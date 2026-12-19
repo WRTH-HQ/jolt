@@ -1,53 +1,34 @@
 # The Jolt Documentation
 
-Welcome to the official documentation for the **Jolt** programming language.
+This documentation is organized into three parts: a guide to learning the language, reference pages for the standard library, and manuals for the `jolt` toolchain and target platforms.
 
----
+## Learning Jolt
 
-## Getting Started
+Start with [Getting Started](getting-started.md) to install Jolt, compile your first program, create a project with `jolt init`, and learn how Jolt's ownership, error handling, and type rules relate to TypeScript.
 
-- **[Getting Started](getting-started.md)** — Install Jolt, build your first program, create a project with `jolt init`, and learn the five core shifts from TypeScript.
+Once you have a project running, read the language guide in order or jump to a specific topic:
 
----
+1. [Names, variables, functions and operators](basics.md) covers lexical scoping, `const` and `let`, function declarations, control flow, and operators.
+2. [Types](types.md) explains primitive types, sized integers (`i8` through `u64`, `isize`, `usize`), UTF-8 strings, optionals (`T?`), union narrowing, arrays, views, `Map`, `Set`, and enums.
+3. [Objects, interfaces, classes and generics](objects.md) describes object layouts, methods, interfaces, value equality (`===`), and monomorphized generics.
+4. [Ownership](ownership.md) presents the eight ownership and borrowing rules that let Jolt free memory deterministically without a garbage collector or lifetime annotations.
+5. [Errors](errors.md) introduces `Result<T, E>`, `Ok`, `Err`, propagating errors with `try`, and recovering with `catch`.
+6. [Concurrency](concurrency.md) covers multi-core `async` and `await`, `spawn`, structured task lifetimes, `Channel<T>`, `Shared<T>`, `TaskGroup`, and `isolate`.
+7. [Low-level programming](low-level.md) documents fixed-size arrays, C-compatible struct layout, `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline assembly, C FFI, and freestanding builds.
+8. [Projects, modules and tools](projects.md) explains module imports, program entry points, built-in testing, embedded files, and dependency permissions.
 
-## The Jolt Book
+## Standard Library
 
-Read these chapters in order to learn the complete language:
+The [standard library reference](std/README.md) documents the built-in prelude (`T[]`, `View<T>`, `Map`, `Set`, `Result`, `Promise`, `Channel`, `Shared`, `console`, `Math`) alongside dedicated pages for all 16 `std/*` modules:
 
-1. **[Names, Variables, Functions & Operators](basics.md)** — Declarations, scoping, control flow, and operators.
-2. **[Types](types.md)** — Primitives, sized integers, UTF-8 `string`, optionals (`T?`), union narrowing, `T[]`, `View<T>`, `Map`, `Set`, and enums.
-3. **[Objects, Interfaces, Classes & Generics](objects.md)** — Object layouts, interfaces, classes, value equality (`===`), and monomorphized generics.
-4. **[Ownership & Borrowing](ownership.md)** — The eight ownership rules that eliminate garbage collection without lifetime annotations.
-5. **[Error Handling](errors.md)** — `Result<T, E>`, `Ok` / `Err`, propagating errors with `try`, and recovering with `catch`.
-6. **[Concurrency](concurrency.md)** — Multi-core `async` / `await`, `spawn`, `Promise.all` / `race`, `Channel<T>`, `Shared<T>`, `TaskGroup`, and `isolate`.
-7. **[Low-Level & Systems Programming](low-level.md)** — Fixed arrays, `@layout("C")`, `@packed`, `@align`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline `asm`, C FFI, and freestanding builds.
-8. **[Projects, Modules & Permissions](projects.md)** — Module resolution, `jolt.json`, testing, embedding files, and per-dependency permissions.
+[`std/collections`](std/collections.md), [`std/crypto`](std/crypto.md), [`std/fs`](std/fs.md), [`std/http`](std/http.md), [`std/io`](std/io.md), [`std/json`](std/json.md), [`std/math`](std/math.md), [`std/mem`](std/mem.md), [`std/net`](std/net.md), [`std/os`](std/os.md), [`std/path`](std/path.md), [`std/process`](std/process.md), [`std/random`](std/random.md), [`std/regex`](std/regex.md), [`std/test`](std/test.md), and [`std/time`](std/time.md).
 
----
+## Tooling and Platforms
 
-## Standard Library Reference (`std`)
+The [CLI and package manager manual](cli.md) documents every `jolt` subcommand (`init`, `add`, `remove`, `install`, `run`, `build`, `test`, `check`, `fmt`, `lsp`), the `jolt.json` manifest, deterministic lockfiles (`jolt.lock`), incremental build caching, parallel codegen, and VS Code integration.
 
-Browse the **[Standard Library Index](std/README.md)** or jump straight to a module:
+The [cross-compilation and C FFI guide](cross-compilation.md) explains how to build native binaries and libraries for Linux, macOS, Windows, Android, and iOS, how to expose Jolt functions to C via `@extern("C")`, and how to target freestanding environments with `"runtime": "none"`.
 
-| Data & Text | Systems & I/O | Networking & Async | Tooling & Math |
-| --- | --- | --- | --- |
-| [`std/collections`](std/collections.md) | [`std/fs`](std/fs.md) | [`std/http`](std/http.md) | [`std/math`](std/math.md) |
-| [`std/json`](std/json.md) | [`std/io`](std/io.md) | [`std/net`](std/net.md) | [`std/random`](std/random.md) |
-| [`std/regex`](std/regex.md) | [`std/os`](std/os.md) | [`std/time`](std/time.md) | [`std/test`](std/test.md) |
-| [`std/crypto`](std/crypto.md) | [`std/path`](std/path.md) | | |
-| | [`std/process`](std/process.md) | | |
-| | [`std/mem`](std/mem.md) | | |
+## Specification and Architecture
 
----
-
-## Tooling & Platforms
-
-- **[The `jolt` CLI & Package Manager](cli.md)** — Full command reference (`init`, `add`, `remove`, `install`, `run`, `build`, `test`, `check`, `fmt`, `lsp`), `jolt.json`, `jolt.lock`, build caching, parallel codegen, and VS Code LSP setup.
-- **[Cross-Compilation, C Libraries & Freestanding](cross-compilation.md)** — Target aliases and triples for Linux, macOS, Windows, Android, and iOS; emitting executables, shared libraries (`.so`/`.dylib`/`.dll`), and static archives (`.a`); `@extern("C")` interop and `"runtime": "none"`.
-
----
-
-## Language Specification & Architecture
-
-- **[Design Decisions](decisions.md)** — Core design principles, rationale, and exact differences from TypeScript.
-- **[Roadmap & Compiler Architecture](roadmap.md)** — Deep modules connected by queries, compiler phases, milestone history, and versioning.
+For the design principles behind the language and the exact places where Jolt deliberately diverges from TypeScript, read [Design Decisions](decisions.md). For the compiler's query-based module architecture and milestone history, read [Roadmap](roadmap.md).

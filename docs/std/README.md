@@ -1,47 +1,41 @@
 [← Documentation Home](../README.md) · [Getting Started](../getting-started.md) · [CLI & Package Manager](../cli.md)
 
-# The Jolt Standard Library (`std`)
+# The Jolt Standard Library
 
-The Jolt Standard Library is a self-hosted collection of modules shipped with every Jolt toolchain under `lib/std/`. It provides cross-platform filesystem, networking, HTTP/HTTPS, cryptography, regular expressions, JSON, collections, process management, time, and low-level memory primitives — all written in Jolt with zero external runtime dependencies.
+The Jolt standard library (`lib/std/`) ships with every toolchain and is written in Jolt with no external runtime dependencies. Every module is imported by its `"std/<name>"` path and compiles alongside your application into a single native binary.
 
----
+## The prelude
 
-## Prelude (Available Without Import)
-
-The following types, constructors, and globals are available in every `.jt` file automatically:
-
-| Symbol | Category | Description |
-| --- | --- | --- |
-| `T[]`, `View<T>` | Collections | Heap-allocated growable array and zero-copy borrowed slice/filter view |
-| `Map<K, V>`, `Set<T>` | Collections | Insertion-ordered hash map and hash set |
-| `Result<T, E>`, `Ok`, `Err` | Error handling | Explicit success/failure return type |
-| `Promise<T>`, `Channel<T>`, `Shared<T>`, `Weak<T>` | Concurrency | Multi-core tasks, bounded/unbounded channels, shared ownership |
-| `Bytes` | Alias | Shorthand for `u8[]` |
-| `console` | Output | `console.log`, `console.warn`, `console.error` |
-| `Math`, `Number` | Numerics | Standard math functions and `Number.isNaN` / `Number.isFinite` |
-| `panic(message)` | Control | Abort the current task/program with a diagnostic message |
-
----
+Core types and globals are always in scope without an import: dynamic arrays (`T[]`), zero-copy borrowed views (`View<T>`), insertion-ordered hash collections (`Map<K, V>` and `Set<T>`), byte buffers (`Bytes`, an alias for `u8[]`), explicit error results (`Result<T, E>`, `Ok`, `Err`), concurrency handles (`Promise<T>`, `Channel<T>`, `Shared<T>`, `Weak<T>`), `console`, `Math`, `Number`, and `panic`.
 
 ## Modules
 
-| Module | Permission | Summary |
-| --- | --- | --- |
-| [`std/collections`](collections.md) | — | `Deque<T>`, generational `Pool<T>` / `Handle`, binary heap `PriorityQueue<T>` |
-| [`std/crypto`](crypto.md) | — | `sha256`, `hmacSha256`, OS CSPRNG `randomBytes`, Hex & Base64 codecs |
-| [`std/fs`](fs.md) | `fs` | Filesystem reads, writes, directory listing, metadata checks, `IoError` |
-| [`std/http`](http.md) | `net` | Async HTTP/1.1 & HTTPS `fetch` client and `serve` server |
-| [`std/io`](io.md) | — | Stdin/stdout/stderr helpers, `TextEncoder`, `TextDecoder`, `Utf8Error` |
-| [`std/json`](json.md) | — | Compile-time typed `parse<T>` / `stringify` and dynamic `JsonValue` |
-| [`std/math`](math.md) | — | Mathematical constants, float/trig/integer functions, `wrap`/`clamp`/`safe` |
-| [`std/mem`](mem.md) | `unsafe` (for raw ops) | `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, `asm`, alignment utilities |
-| [`std/net`](net.md) | `net` | Async `TcpListener`, `TcpStream`, and TLS (`tlsExchange`) |
-| [`std/os`](os.md) | `env` (for `env()`) | CLI `args`, `program`, `env`, `exit`, and compile-time target introspection |
-| [`std/path`](path.md) | — | Cross-platform path joining, normalization, basename, dirname, extension |
-| [`std/process`](process.md) | `process` | Subprocess `Command` builder, `run`, `Output`, `cwd`, `pid` |
-| [`std/random`](random.md) | — | Fast uniform floating-point pseudo-random generator |
-| [`std/regex`](regex.md) | — | Linear-time PikeVM `RegExp` matching, capture groups, and replacement |
-| [`std/test`](test.md) | — | Built-in `test` and `expect` assertions for `jolt test` |
-| [`std/time`](time.md) | — | Wall/monotonic clocks, async `sleep`, `timeout`, `AbortController`/`AbortSignal` |
+### Data structures and text
 
-> **Permissions:** Application code has full access to every module. Third-party dependencies in `jolt.json` must be explicitly granted the listed permission (`fs`, `net`, `env`, `process`, `unsafe`) before importing restricted modules. See [Projects & Permissions](../projects.md#what-a-dependency-is-allowed-to-do).
+- [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, and the binary min-heap `PriorityQueue<T>`.
+- [`std/json`](json.md) provides compile-time typed `parse<T>` and `stringify` as well as dynamic `parseValue` and `JsonValue`.
+- [`std/regex`](regex.md) implements a linear-time PikeVM regular expression engine (`RegExp`, `Match`) that avoids catastrophic backtracking.
+- [`std/crypto`](crypto.md) provides SHA-256, HMAC-SHA256, OS cryptographic random bytes, and Hex and Base64 codecs.
+
+### Filesystem, streams, and processes
+
+- [`std/fs`](fs.md) reads and writes files, queries file metadata, and manages directories (`IoError`). Requires the `fs` permission for third-party dependencies.
+- [`std/io`](io.md) covers standard input, output, and error streams alongside `TextEncoder` and `TextDecoder` for UTF-8 conversion.
+- [`std/path`](path.md) handles cross-platform lexical path joining, normalization, and extension/directory splitting.
+- [`std/os`](os.md) exposes command-line arguments, environment variables (`env` permission for dependencies), process exit, and compile-time target introspection.
+- [`std/process`](process.md) spawns child processes via `Command` and `run`, captures `Output`, and queries `cwd` and `pid` (`process` permission for dependencies).
+
+### Networking and time
+
+- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, and `tlsExchange` integrated with the native event reactor (`net` permission for dependencies).
+- [`std/http`](http.md) builds an async HTTP/1.1 and HTTPS `fetch` client and multi-core `serve` server on top of `std/net` (`net` permission for dependencies).
+- [`std/time`](time.md) provides wall and monotonic clocks, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
+
+### Math, memory, randomness, and testing
+
+- [`std/math`](math.md) exports mathematical constants, floating-point and trigonometric functions, integer helpers, and the `wrap`, `clamp`, and `safe` overflow namespaces.
+- [`std/mem`](mem.md) exposes `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, `alloc`, `free`, `sizeOf`, `alignOf`, alignment utilities, and inline `asm`.
+- [`std/random`](random.md) provides a fast non-cryptographic floating-point generator (`random`).
+- [`std/test`](test.md) provides `test` and `expect` for `*.test.jt` files run with `jolt test`.
+
+Application code can import any standard module freely. Third-party dependencies listed in `jolt.json` must be explicitly granted any required capability (`fs`, `net`, `env`, `process`, or `unsafe`) before the compiler allows them to import restricted APIs.

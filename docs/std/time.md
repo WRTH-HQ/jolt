@@ -14,48 +14,19 @@ import {
 } from "std/time";
 ```
 
-Wall-clock and monotonic timers, non-blocking async `sleep`, task timeouts, and cooperative cancellation via `AbortController` / `AbortSignal`.
+`std/time` provides wall-clock and monotonic timestamps, non-blocking async timers, task deadlines, and cooperative cancellation through `AbortController` and `AbortSignal`.
 
----
+## Clocks, `sleep`, and `timeout`
 
-## Clocks & Timers
+Use `nowMs(): number` when you need the current Unix epoch timestamp in milliseconds for logs, expiration dates, or external APIs. Use `monotonicMs(): number` whenever you measure elapsed durations or intervals, because the monotonic clock never jumps backwards when the system clock adjusts.
 
-| Signature | Description |
-| --- | --- |
-| `nowMs(): number` | Current Unix epoch time in milliseconds (wall clock; may jump on NTP adjustment). |
-| `monotonicMs(): number` | Monotonically increasing clock in milliseconds (safe for measuring elapsed durations). |
-| `sleep(milliseconds: number): Promise<void>` | Suspends the current async task without blocking worker threads. |
-| `timeout<T>(milliseconds: number, task: Promise<T>): Promise<Result<T, TimeoutError>>` | Awaits `task`, returning `Err(TimeoutError)` and cancelling `task` if the deadline expires first. |
+`sleep(milliseconds: number): Promise<void>` suspends the current async task without blocking worker threads, yielding the core to other runnable tasks. `timeout<T>(milliseconds: number, task: Promise<T>): Promise<Result<T, TimeoutError>>` races `task` against a deadline; if the deadline expires first, `timeout` cancels `task` cleanly and returns `Err(new TimeoutError())`.
 
-### Class `TimeoutError`
+## Cooperative cancellation
 
-Marker error class returned by `timeout(...)` when a task exceeds its deadline.
+`AbortController` and `AbortSignal` coordinate cancellation across one or more concurrent tasks without abruptly killing them mid-operation. Create a controller with `new AbortController()`, pass its `controller.signal` to worker tasks, and call `controller.abort(reason = "aborted")` when shutdown begins.
 
----
-
-## Cooperative Cancellation
-
-### Class `AbortController`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `new AbortController()` | Constructor | Creates a new cancellation controller and linked signal. |
-| `get signal(): AbortSignal` | Getter | Returns a cloneable handle to the linked `AbortSignal`. |
-| `abort(reason?: string): void` | Method | Marks the signal aborted (default reason `"aborted"`) and wakes any tasks awaiting `untilAborted()`. |
-| `[Symbol.dispose](): void` | Method | Releases the underlying signal handle at scope exit. |
-
-### Class `AbortSignal`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `get aborted(): boolean` | Getter | `true` once `controller.abort()` has been called. |
-| `get reason(): string?` | Getter | Cancellation reason string, or `null` if not aborted. |
-| `untilAborted(): Promise<void>` | Method | Resolves as soon as the signal is aborted (immediately if already aborted). |
-| `[Symbol.dispose](): void` | Method | Releases the signal handle at scope exit. |
-
----
-
-## Example
+Tasks holding an `AbortSignal` can poll `signal.aborted: boolean` and `signal.reason: string?`, or await `signal.untilAborted(): Promise<void>` inside `Promise.race` to wake immediately upon cancellation. Both `AbortController` and `AbortSignal` implement `[Symbol.dispose]()` to release their underlying handle when leaving scope.
 
 ```ts
 import { monotonicMs, sleep, AbortController, AbortSignal } from "std/time";
@@ -79,9 +50,4 @@ async function main(): Promise<void> {
 }
 ```
 
----
-
-## See Also
-
-- [Concurrency](../concurrency.md) — structured task lifetimes, `Promise.race`, and cancellation
-- [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt)
+See [Concurrency](../concurrency.md) for structured task lifetimes and cancellation semantics, and [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt) for a multi-worker cancellation example.

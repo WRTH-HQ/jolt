@@ -1,4 +1,4 @@
-[← `std/crypto`](crypto.md) · [`std` Index](README.md) · [`std/http` →](http.md)
+[← `std/crypto`](crypto.md) · [`std` Index](README.md) · Next: [`std/http`](http.md)
 
 # Module `std/fs`
 
@@ -19,55 +19,21 @@ import {
 } from "std/fs";
 ```
 
-**Permission required for third-party dependencies:** `fs`
+`std/fs` provides filesystem operations backed directly by native POSIX and Win32 calls. Third-party dependencies require the `fs` permission in `jolt.json` to import this module.
 
-Cross-platform file and directory operations backed by native OS calls on Linux, macOS, Windows, Android, and iOS. Every fallible operation returns `Result<T, IoError>`.
+Every operation that can fail returns `Result<T, IoError>`. `IoError` exposes three fields: `path: string` (the path passed to the call), `kind: "not-found" | "denied" | "not-text" | "other"`, and `message: string`. When reading UTF-8 text via `readText`, invalid byte sequences produce `kind === "not-text"`.
 
----
+## Reading and writing files
 
-## Error Type
+`readText(path: string): Result<string, IoError>` reads the entire file into memory and validates UTF-8. Use `readBytes(path: string): Result<Bytes, IoError>` for binary data or files whose encoding is not UTF-8.
 
-### Class `IoError`
+`writeText(path: string, text: string): Result<void, IoError>` and `writeBytes(path: string, data: Bytes): Result<void, IoError>` create the file if it does not exist, or truncate and overwrite it if it does. `removeFile(path: string): Result<void, IoError>` unlinks a single file.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `path` | `string` | Path that triggered the error. |
-| `kind` | `"not-found" \| "denied" \| "not-text" \| "other"` | Structured error category. |
-| `message` | `string` | Detailed error description. |
+## Directories and metadata
 
-- `"not-found"`: File or directory does not exist (`ENOENT`).
-- `"denied"`: Insufficient permissions (`EACCES` / `EPERM`).
-- `"not-text"`: File contains invalid UTF-8 bytes when read via `readText`.
-- `"other"`: Any other OS I/O error.
+Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. These predicates return `false` when the path does not exist or cannot be stat'd.
 
----
-
-## Reading & Writing Files
-
-| Signature | Description |
-| --- | --- |
-| `readText(path: string): Result<string, IoError>` | Reads the entire file at `path` and validates UTF-8. |
-| `writeText(path: string, text: string): Result<void, IoError>` | Creates or truncates `path` and writes UTF-8 `text`. |
-| `readBytes(path: string): Result<Bytes, IoError>` | Reads the raw bytes of the file at `path`. |
-| `writeBytes(path: string, data: Bytes): Result<void, IoError>` | Creates or truncates `path` and writes raw `data`. |
-| `removeFile(path: string): Result<void, IoError>` | Deletes the file at `path`. |
-
----
-
-## Directories & Metadata
-
-| Signature | Description |
-| --- | --- |
-| `exists(path: string): boolean` | Returns `true` if any filesystem entry exists at `path`. |
-| `isFile(path: string): boolean` | Returns `true` if `path` exists and is a regular file. |
-| `isDir(path: string): boolean` | Returns `true` if `path` exists and is a directory. |
-| `createDir(path: string): Result<void, IoError>` | Creates directory `path` (succeeds if it already exists). |
-| `readDir(path: string): Result<string[], IoError>` | Lists entry names in directory `path` (excluding `.` and `..`). |
-| `removeDir(path: string): Result<void, IoError>` | Removes an empty directory at `path`. |
-
----
-
-## Example
+`createDir(path: string): Result<void, IoError>` creates a directory (succeeding if it already exists). `readDir(path: string): Result<string[], IoError>` returns the entry names inside `path`, omitting `.` and `..`. `removeDir(path: string): Result<void, IoError>` removes an empty directory.
 
 ```ts
 import {
@@ -102,10 +68,4 @@ function main(): Result<void, IoError> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/path`](path.md) — cross-platform path joining and normalization
-- [`std/io`](io.md) — standard streams and UTF-8 codecs
-- [Error Handling](../errors.md) — `try` and `catch`
+Combine `std/fs` with [`std/path`](path.md) for portable path handling across POSIX and Windows. For error handling patterns with `try` and `catch`, see [Errors](../errors.md).

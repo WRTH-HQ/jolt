@@ -1,50 +1,39 @@
-[← Documentation Home](README.md) · [`std` Reference](std/README.md) · [Cross-Compilation →](cross-compilation.md)
+[Documentation Home](README.md) · [`std` Reference](std/README.md) · Next: [Cross-Compilation](cross-compilation.md)
 
-# The `jolt` CLI & Package Manager
+# The `jolt` CLI and Package Manager
 
-A single `jolt` binary provides compiling, running, testing, formatting, package management, cross-compilation, and the Language Server Protocol (LSP).
+Jolt ships as a single executable, `jolt`, that handles building, running, testing, formatting, package management, cross-compilation, and editor integration via LSP. You do not need a separate build tool, bundler, or test runner.
 
----
+## Everyday commands
 
-## Command Reference
-
-| Command | Description |
-| --- | --- |
-| `jolt init [<name>]` | Create a new project with `jolt.json` and `src/main.jt` |
-| `jolt add [<name>] (<url> \| <path> \| --path <dir> \| --git <url>) [--tag <ref>] [--allow <perms>]` | Add a dependency to `jolt.json` and install it |
-| `jolt remove <name>` | Remove a dependency from `jolt.json` and update `jolt.lock` |
-| `jolt install [--frozen]` | Install dependencies and sync `jolt.lock` (`--frozen` fails if lockfile is out of date) |
-| `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Compile and run a program |
-| `jolt build [options] [<file>] [-o <output>]` | Compile an executable, shared/static library, object file, or LLVM bitcode |
-| `jolt test [path]...` | Discover and execute `*.test.jt` test suites |
-| `jolt check [--runtime none] [<file>...]` | Run parser, type checker, ownership checker, and permissions check without linking |
-| `jolt fmt [--check] <file>...` | Format `.jt` source files (`--check` exits non-zero if changes are needed) |
-| `jolt lsp` | Start the JSON-RPC Language Server over stdio |
-| `jolt --version` | Print the installed compiler version |
-
----
-
-## Build Options (`jolt build`)
+To run a single file or the entry file of the current project, use `jolt run`:
 
 ```bash
+jolt run src/main.jt arg1 arg2
+jolt run
+```
+
+Any arguments after the `.jt` file are forwarded to the program and readable via `args()` from `std/os`. Passing `--no-cache` forces a fresh compilation instead of reusing cached objects in `.jolt/cache/`.
+
+To compile a standalone binary without running it, use `jolt build`:
+
+```bash
+jolt build src/main.jt -o app
 jolt build --release src/main.jt -o app
 ```
 
-| Flag | Description |
-| --- | --- |
-| `--release` | Enable LLVM `-O3` optimizations, dead-code stripping, and thin/core bitcode inlining |
-| `--target <triple>` | Cross-compile for another OS/architecture (see [Cross-Compilation](cross-compilation.md)) |
-| `--emit obj\|bc\|shared\|static` | Emit a relocatable object (`.o`), LLVM bitcode (`.bc`), shared library (`.so`/`.dylib`/`.dll`), or static archive (`.a`) |
-| `--jobs <n>` | Split LLVM codegen across `<n>` parallel codegen units (CGUs) |
-| `--runtime none` | Freestanding mode: link no runtime core (for kernels, embedded, and pure C libraries) |
-| `--no-cache` | Bypass the incremental `.jolt/cache/` object cache |
-| `-o <output>` | Explicit output path |
+Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
 
----
+During development, `jolt check` runs the lexer, parser, name resolver, type checker, ownership checker, and dependency permission checks without generating code or invoking the linker:
 
-## Manifest (`jolt.json`)
+```bash
+jolt check
+jolt check src/parser.jt src/lexer.jt
+```
 
-Every Jolt project is described by a `jolt.json` file at the project root:
+## Manifest (`jolt.json`) and lockfile (`jolt.lock`)
+
+A Jolt project starts with a `jolt.json` file at its root, created by `jolt init [<name>]`:
 
 ```json
 {
@@ -66,68 +55,56 @@ Every Jolt project is described by a `jolt.json` file at the project root:
 }
 ```
 
-### Fields
+The `entry` field tells `jolt run` and `jolt build` which file contains `main`. Setting `runtime` to `"none"` switches the project to freestanding mode, which omits `libjolt_core` and statically rejects features that require the runtime allocator or task scheduler. Setting `unsafe` to `true` opts the package into `unsafe` blocks and C FFI; by default `unsafe` is `false` and the compiler rejects `unsafe` code in that package. You can also supply an optional `link` array of extra flags passed directly to the C linker (for example, `["-lz"]`).
 
-- `name` — Package identifier.
-- `version` — SemVer string (`MAJOR.MINOR.PATCH`).
-- `entry` — Entry `.jt` file for `jolt run` and `jolt build` when no file argument is passed.
-- `runtime` — `"default"` (standard runtime core) or `"none"` (freestanding).
-- `unsafe` — Boolean (`false` by default). Must be `true` to allow `unsafe` blocks in this package.
-- `link` — Optional array of extra linker arguments (e.g. `["-lz"]`).
-- `dependencies` — Map of local (`path`) or Git (`git` + optional `tag`/`rev`/`branch`) packages.
-
----
-
-## Managing Dependencies
-
-Add dependencies with shorthand paths or URLs (package name is inferred from the directory/repository name if omitted):
+Manage dependencies with `jolt add`, `jolt remove`, and `jolt install`:
 
 ```bash
-jolt add ../shared-models
+jolt add ../utils
 jolt add https://github.com/example/jolt-router.git
 jolt add router https://github.com/example/jolt-router.git --tag v1.2.0 --allow net
 jolt remove router
 ```
 
-Lock exact resolved revisions in `jolt.lock`:
+When you pass a bare local path or Git URL without an explicit package name, Jolt infers the name from the directory or repository name. `jolt install` resolves every dependency and writes a deterministic, sorted `jolt.lock` file recording exact commit hashes and paths. In CI environments, run `jolt install --frozen` to guarantee that `jolt.lock` matches `jolt.json` with no unexpected updates.
 
-```bash
-jolt install           # resolve dependencies and write deterministic jolt.lock
-jolt install --frozen  # CI mode: fail if jolt.lock does not match jolt.json
-```
+## Dependency permissions
 
-### Per-Dependency Permissions
+Application code has access to the entire standard library, but third-party packages are sandboxed at compile time. Unless your `jolt.json` explicitly lists capabilities under a dependency's `"allow"` array (or you pass `--allow` to `jolt add`), the compiler refuses to compile any dependency that imports restricted APIs:
 
-Third-party dependencies cannot access the filesystem, network, environment, subprocesses, or `unsafe` code unless explicitly granted in `jolt.json` (`"allow"` or `--allow`):
+- `fs` grants access to `std/fs`.
+- `net` grants access to `std/net` and `std/http`.
+- `env` grants access to `env()` in `std/os`.
+- `process` grants access to `std/process`.
+- `unsafe` allows the dependency to use `unsafe` blocks and `@extern("C")` declarations.
 
-- `fs` — `std/fs`
-- `net` — `std/net`, `std/http`
-- `env` — `std/os` environment access
-- `process` — `std/process`
-- `unsafe` — `unsafe` blocks and C FFI
+Because permissions are checked during compilation, a dependency cannot quietly read files or open network sockets at runtime unless your manifest explicitly authorized it.
 
----
+## Testing, formatting, and editor support
 
-## Testing, Formatting & Editor Support
+`jolt test` discovers every `*.test.jt` file under the current directory (or the paths you pass on the command line), compiles each test file, and reports pass/fail results. Test files import `test` and `expect` from [`std/test`](std/test.md) and do not define `main`.
 
-### Running Tests
-
-Any file ending in `.test.jt` is discovered automatically by `jolt test`:
-
-```bash
-jolt test
-jolt test tests/parser.test.jt
-```
-
-### Formatting
-
-Jolt enforces a single canonical style:
+`jolt fmt <file>...` rewrites Jolt source files in the language's single canonical layout. Pass `--check` in CI to exit with a non-zero status if any file is not formatted:
 
 ```bash
 jolt fmt src/main.jt
 jolt fmt --check src/main.jt
 ```
 
-### VS Code & LSP
+`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, live diagnostics, hover types, go-to-definition, find references, rename, document and workspace symbols, quick-fix code actions, and format-on-save.
 
-The VS Code extension in [`editors/vscode`](../editors/vscode) provides TextMate syntax highlighting and connects directly to `jolt lsp` for real-time diagnostics, hover types, go-to-definition, references, rename, document/workspace symbols, quick-fix code actions, and format-on-save.
+## Complete command summary
+
+| Command | Purpose |
+| --- | --- |
+| `jolt init [<name>]` | Scaffold a new `jolt.json` project |
+| `jolt add [<name>] (<url> \| <path> \| --path <dir> \| --git <url>) [--tag <ref>] [--allow <perms>]` | Add and install a dependency |
+| `jolt remove <name>` | Remove a dependency and update `jolt.lock` |
+| `jolt install [--frozen]` | Install dependencies and sync `jolt.lock` |
+| `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
+| `jolt build [--release] [--runtime none] [--target <triple>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
+| `jolt test [path]...` | Run `*.test.jt` test suites |
+| `jolt check [--runtime none] [<file>...]` | Type-check and ownership-check without linking |
+| `jolt fmt [--check] <file>...` | Format source files or verify formatting |
+| `jolt lsp` | Start the Language Server on stdio |
+| `jolt --version` | Print the compiler version |

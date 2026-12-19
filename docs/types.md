@@ -19,7 +19,7 @@
 
 ```ts
 const name: string = "ada";
-const price: number = 9.99;     // f64
+const price: number = 9.99;
 const count: i32 = 42;
 const big: u64 = 18_000_000_000;
 ```
@@ -33,9 +33,9 @@ const big: u64 = 18_000_000_000;
   Whole-number division is a method:
 
 ```ts
-const ratio = done.length / all.length;     // 0.5: a number, as in TypeScript
-const mid = (lo + hi).div(2);               // integer division: isize
-const rest = count % 10;                    // remainder stays an integer
+const ratio = done.length / all.length;
+const mid = (lo + hi).div(2);
+const rest = count % 10;
 ```
 
   `.div` and `%` on integers stop the program when the divisor is zero.
@@ -60,8 +60,8 @@ const rest = count % 10;                    // remainder stays an integer
 ```ts
 const small: u8 = 200;
 const count: i32 = 7;
-const wide: u32 = small;          // u8 to u32: nothing to write
-const ratio = count * 0.5;        // i32 with a number: a number
+const wide: u32 = small;
+const ratio = count * 0.5;
 const sum = small + count;        // error: a u8 and an i32. Write `small as i32 + count`
 ```
 
@@ -92,11 +92,11 @@ const sum = small + count;        // error: a u8 and an i32. Write `small as i32
   work:
 
 ```ts
-for (let i = 0; i < items.length; i++) {    // `i` is an isize: compared with a length,
-  sum += items[i];                          // and used as an index
+for (let i = 0; i < items.length; i++) {
+  sum += items[i];
 }
 
-let total = 0;                              // a number: nothing asks for an integer
+let total = 0;
 ```
 
 - **A module-level constant takes no type from its uses.** Many functions
@@ -129,10 +129,10 @@ let total = 0;                              // a number: nothing asks for an int
 
 ```ts
 const gain: f32 = 0.1;
-const louder = gain * 2;          // f32: the literal is one too
-const exact: number = gain;       // 0.10000000149011612
-const back = (exact * 3) as f32;  // a number to an f32: written
-console.log(gain);                // 0.1
+const louder = gain * 2;
+const exact: number = gain;
+const back = (exact * 3) as f32;
+console.log(gain);
 ```
 
 - **A number comes from text with `parse`, and the text may not be one.**
@@ -209,11 +209,11 @@ const price = number.parse("19.9");
 if (price === null) {
   console.log("not a price");
 } else {
-  console.log(price.toFixed(2));        // 19.90
-  console.log(Math.round(price), Math.max(1, price, 7));    // 20 19.9
+  console.log(price.toFixed(2));
+  console.log(Math.round(price), Math.max(1, price, 7));
 }
-const port = u16.parse("8080") ?? 80;   // 8080
-const junk = i32.parse("42px");         // null
+const port = u16.parse("8080") ?? 80;
+const junk = i32.parse("42px");
 console.log(Number("19.9"));            // error: `number.parse` reads a number from text
 ```
 
@@ -231,7 +231,7 @@ stays usable, exactly as in TypeScript:
 ```ts
 const a = "hello";
 const b = a;
-console.log(a, b);    // fine
+console.log(a, b);
 ```
 
 Under the hood a copy shares the same text buffer and bumps a thread-safe
@@ -250,9 +250,9 @@ last string in it is gone. To keep a small part of a large text and let
 the text go, give the part bytes of its own with `part.clone()`:
 
 ```ts
-const text = try readText(path);              // a large file
-const title = text.slice(text.start, end);    // shares the file's bytes
-const kept = title.clone();                   // a few bytes of its own
+const text = try readText(path);
+const title = text.slice(text.start, end);
+const kept = title.clone();
 ```
 
 `clone()` of a string that is all of its buffer copies nothing.
@@ -264,23 +264,23 @@ has its own type, `StringPos`, which comes from searching or stepping.
 ```ts
 const s = "héllo";
 
-const at = s.indexOf("l");        // StringPos?
+const at = s.indexOf("l");
 if (at !== null) {
-  s.slice(s.start, at);           // "hé"
-  s.slice(at);                    // "llo"
-  s.slice(s.next(at));            // "lo": everything after the match
-  s.charAt(at);                   // "l"
+  s.slice(s.start, at);
+  s.slice(at);
+  s.slice(s.next(at));
+  s.charAt(at);
 }
 
-for (const ch of s) { ... }       // "h", "é", "l", "l", "o": characters, as in JavaScript
-[...s].length;                    // 5
-s.byteLength;                     // 6
+for (const ch of s) { ... }
+[...s].length;
+s.byteLength;
 
 s.length;                         // error: use `byteLength`, or count characters
 s[1];                             // error: strings are not indexed
 s.slice(0, 3);                    // error: a position is not a number
-s.first(3);                       // "hél": the first three characters
-s.last(2);                        // "lo": the last two
+s.first(3);
+s.last(2);
 ```
 
 - `s.start` and `s.end` are the two ends. `s.next(pos)` and `s.prev(pos)`
@@ -330,8 +330,8 @@ that mean something in it.
 
 ```ts
 const count = 3;
-console.log("count: " + count);        // count: 3
-console.log(`twice: ${count * 2}`);    // twice: 6
+console.log("count: " + count);
+console.log(`twice: ${count * 2}`);
 ```
 
 The methods that take no positions behave as in JavaScript: `includes`,
@@ -363,10 +363,10 @@ other characters outside the basic plane.
 
 ```ts
 const line = "  name: Ada Lovelace  ";
-const parts = line.trim().split(": ");                 // ["name", "Ada Lovelace"]
-console.log(parts[1].toUpperCase());                   // ADA LOVELACE
-console.log("7".padStart(3, "0"));                     // 007
-console.log("a-b-c".replaceAll("-", "+"));             // a+b+c
+const parts = line.trim().split(": ");
+console.log(parts[1].toUpperCase());
+console.log("7".padStart(3, "0"));
+console.log("a-b-c".replaceAll("-", "+"));
 console.log("a-b".replace("-", "$&"));                 // error: `$&` is put in as it is
 ```
 
@@ -393,14 +393,14 @@ does. `T | null` written out is the same type.
 ```ts
 type User = {
   name: string;
-  nickname: string?;         // TypeScript: nickname?: string
+  nickname: string?;
 };
 
 function find(id: u64): User? { ... }
 function greet(name: string, title: string?): string { ... }
 
-const ids: u64?[] = [1, null, 3];     // an array of optional numbers
-const maybe: u64[]? = null;           // an optional array
+const ids: u64?[] = [1, null, 3];
+const maybe: u64[]? = null;
 ```
 
 `?` and `[]` apply left to right, like `[]` in TypeScript. `?` binds tighter
@@ -432,11 +432,11 @@ rewrites it to `x: string?`.
 const user = find(42);
 
 user.name;                        // error: `user` may be null
-if (user !== null) user.name;     // ok: narrowed to User
-if (user) user.name;              // ok: the same check, shorter
-user?.name;                       // string?
-user?.nickname ?? "anonymous";    // string
-user!.name;                       // checked at run time; stops if null
+if (user !== null) user.name;
+if (user) user.name;
+user?.name;
+user?.nickname ?? "anonymous";
+user!.name;
 ```
 
   A check holds until the value might have changed: see
@@ -474,7 +474,7 @@ user!.name;                       // checked at run time; stops if null
 ```ts
 let name: string? = find(42)?.name;
 name ??= "guest";
-name.length;                      // ok: `name` is a string here
+name.length;
 ```
 
 - **Only on a `T?`.** `x!`, `x?.y`, `x ?? y`, `x ??= y` and a comparison
@@ -510,12 +510,12 @@ A condition must be a `boolean`, or an optional object, array or class
 instance, where it means "is not null".
 
 ```ts
-if (user) { ... }                 // ok: User?
-if (items.length > 0) { ... }     // ok: boolean
+if (user) { ... }
+if (items.length > 0) { ... }
 
 if (count) { ... }                // error: write `count !== 0`
 if (name) { ... }                 // error: write `name !== ""`
-if (maybeCount) { ... }           // error for number?: is 0 false? write `!== null`
+if (maybeCount) { ... }
 const label = name || "none";     // error: use `??` for optionals, or compare
 ```
 
@@ -692,7 +692,7 @@ function describe(order: Order): string {
   }
 }
 
-describe("asc");               // fine
+describe("asc");
 describe("up");                // error: expected an `Order`, found the string `"up"`
 ```
 
@@ -730,7 +730,7 @@ describe("up");                // error: expected an `Order`, found the string `
     if (size === "auto") {
       return whole;
     }
-    return size;                 // a number here
+    return size;
   }
   ```
 
@@ -799,7 +799,7 @@ enum Heat: i8 {
 }
 
 interface Reading {
-  heat: Heat;                    // one byte
+  heat: Heat;
   at: number;
 }
 ```
@@ -882,10 +882,10 @@ interface Reading {
   borrow](ownership.md#rule-3-functions-can-return-a-borrow).
 
   ```ts
-  const ada = users.find((u) => u.name === "ada");   // User?: borrows `users`
-  if (ada !== null) ada.age += 1;                    // changes the user in `users`
-  users.at(-1)!.seen = true;                         // the last user, where it is
-  const kept = users.find((u) => u.age > 40)?.clone();   // User?: an object of its own
+  const ada = users.find((u) => u.name === "ada");
+  if (ada !== null) ada.age += 1;
+  users.at(-1)!.seen = true;
+  const kept = users.find((u) => u.age > 40)?.clone();
   ```
 
   While a name for such an element is in use, the array or the `Map`
@@ -991,18 +991,18 @@ has. Nothing is allocated, whatever the elements are.
 
 ```ts
 const numbers = [1, 2, 3, 4, 5];
-const middle = numbers.slice(1, 4);          // View<number>: 2, 3, 4, where they are in `numbers`
-console.log(middle.length, middle[0]);       // 3 2
-for (const n of middle) console.log(n);      // 2, 3, 4
-const copy = numbers.slice(1, 4).clone();    // number[]: a new array of the three
+const middle = numbers.slice(1, 4);
+console.log(middle.length, middle[0]);
+for (const n of middle) console.log(n);
+const copy = numbers.slice(1, 4).clone();
 
 function total(part: View<number>): number {
   let sum = 0;
   for (const n of part) sum += n;
   return sum;
 }
-total(middle);                               // 9
-total(numbers);                              // 15: an array is given as a view of all of it
+total(middle);
+total(numbers);
 ```
 
 - **`slice(from, to)` gives the elements from `from` up to `to`**, and
@@ -1064,7 +1064,7 @@ total(numbers);                              // 15: an array is given as a view 
   function tail(numbers: number[]): View<number> {
     return numbers.slice(1);
   }
-  const rest = tail(numbers);     // borrows `numbers`, as `numbers.slice(1)` does
+  const rest = tail(numbers);
   ```
 
   The result borrows from the arguments it can be a view of, by [the
@@ -1101,17 +1101,17 @@ type is written `mut View<T>` in a message:
 
 ```ts
 const numbers = [1, 2, 3, 4, 5];
-const middle = mut numbers.slice(1, 4);    // mut View<number>
-middle[0] = 20;                            // writes `numbers[1]`
-middle.reverse();                          // 4, 3, 20, where they are in `numbers`
-middle.sort((a, b) => a - b);              // 3, 4, 20
-console.log(numbers);                      // [1, 3, 4, 20, 5]
+const middle = mut numbers.slice(1, 4);
+middle[0] = 20;
+middle.reverse();
+middle.sort((a, b) => a - b);
+console.log(numbers);
 
 function clear(mut part: View<number>) {
   for (let i = 0; i < part.length; i += 1) part[i] = 0;
 }
-clear(mut numbers.slice(0, 2));            // [0, 0, 4, 20, 5]
-clear(mut numbers);                        // all of it
+clear(mut numbers.slice(0, 2));
+clear(mut numbers);
 ```
 
 - **`mut` goes in front of what makes the view**: a call of `slice`, or
@@ -1141,11 +1141,11 @@ function. Nothing is allocated, and the function runs when the elements
 are gone through.
 
 ```ts
-const adults = users.filter((u) => u.age >= 18);    // nothing runs yet
-for (const u of adults) u.verified = true;          // changes the users in `users`
-console.log(adults.count());                        // how many the function picks now
-const names = users.filter((u) => u.age >= 18).map((u) => u.name);   // string[]
-const kept = adults.clone();                        // User[]: copies, to keep
+const adults = users.filter((u) => u.age >= 18);
+for (const u of adults) u.verified = true;
+console.log(adults.count());
+const names = users.filter((u) => u.age >= 18).map((u) => u.name);
+const kept = adults.clone();
 ```
 
 - **A lazy view is gone through**: with `for...of`, and with `forEach`,

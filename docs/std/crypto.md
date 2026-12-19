@@ -1,4 +1,4 @@
-[← `std/collections`](collections.md) · [`std` Index](README.md) · [`std/fs` →](fs.md)
+[← `std/collections`](collections.md) · [`std` Index](README.md) · Next: [`std/fs`](fs.md)
 
 # Module `std/crypto`
 
@@ -17,51 +17,23 @@ import {
 } from "std/crypto";
 ```
 
-Cryptographic hashing (SHA-256, HMAC-SHA256), OS-backed cryptographically secure random bytes, and Hex/Base64 encoding and decoding.
+`std/crypto` implements SHA-256 hashing, HMAC-SHA256 authentication, operating-system cryptographic random byte generation, and Hex and Base64 codecs in pure Jolt. Decoding routines return `Result<Bytes, CryptoError>`, where `CryptoError` carries a human-readable `message: string`.
 
----
+## Hashing and HMAC
 
-## Error Type
+Use `sha256(text: string): string` to hash UTF-8 text and receive a 64-character lowercase hexadecimal digest, or `sha256Bytes(bytes: Bytes): Bytes` when working directly with binary buffers and wanting the raw 32-byte digest.
 
-### Class `CryptoError`
+For keyed message authentication codes, `hmacSha256(key: string, data: string): string` returns a 64-character lowercase hex digest and `hmacSha256Bytes(key: Bytes, data: Bytes): Bytes` operates on raw bytes.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `message` | `string` | Human-readable decoding or validation failure reason. |
+## Cryptographic randomness
 
----
+`randomBytes(count: number): Bytes` fills and returns a `Bytes` buffer of length `count` sourced directly from the host OS CSPRNG: `getrandom` on Linux and Android, `arc4random_buf` on macOS and iOS, and `BCryptGenRandom` on Windows. Always use `randomBytes` rather than [`std/random`](random.md) for session tokens, API keys, salts, or nonces.
 
-## Hashing & Message Authentication
+## Hex and Base64 encoding
 
-| Signature | Description |
-| --- | --- |
-| `sha256(text: string): string` | Computes the SHA-256 digest of UTF-8 `text` as a 64-character lowercase hex string. |
-| `sha256Bytes(bytes: Bytes): Bytes` | Computes the raw 32-byte SHA-256 digest of `bytes`. |
-| `hmacSha256(key: string, data: string): string` | Computes HMAC-SHA256 over UTF-8 `key` and `data`, returning a 64-character lowercase hex string. |
-| `hmacSha256Bytes(key: Bytes, data: Bytes): Bytes` | Computes the raw 32-byte HMAC-SHA256 digest over raw byte slices. |
+`toHex(bytes: Bytes): string` formats a byte buffer as lowercase hexadecimal. `fromHex(text: string): Result<Bytes, CryptoError>` decodes hexadecimal input and returns an error if the length is odd or any character is outside `[0-9a-fA-F]`.
 
----
-
-## Cryptographic Randomness
-
-| Signature | Description |
-| --- | --- |
-| `randomBytes(count: number): Bytes` | Returns `count` cryptographically secure random bytes from the OS CSPRNG (`getrandom` on Linux/Android, `arc4random_buf` on macOS/iOS, `BCryptGenRandom` on Windows). |
-
----
-
-## Encoding & Decoding
-
-| Signature | Description |
-| --- | --- |
-| `toHex(bytes: Bytes): string` | Encodes `bytes` into lowercase hexadecimal (`[0-9a-f]`). |
-| `fromHex(text: string): Result<Bytes, CryptoError>` | Decodes hexadecimal `text` into bytes. Returns `Err(CryptoError)` on odd length or invalid hex digits. |
-| `toBase64(bytes: Bytes): string` | Encodes `bytes` using standard RFC 4648 Base64 with `=` padding. |
-| `fromBase64(text: string): Result<Bytes, CryptoError>` | Decodes Base64 `text` (ignoring ASCII whitespace). Returns `Err(CryptoError)` on malformed input or invalid padding. |
-
----
-
-## Example
+`toBase64(bytes: Bytes): string` encodes bytes using standard RFC 4648 Base64 with `=` padding. `fromBase64(text: string): Result<Bytes, CryptoError>` skips ASCII whitespace while decoding and returns `Err(CryptoError)` if the input length is not a multiple of 4, contains invalid characters, or has misplaced padding.
 
 ```ts
 import {
@@ -91,10 +63,4 @@ function main(): Result<void, CryptoError> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/io`](io.md) — `TextEncoder` / `TextDecoder` for `string` ↔ `Bytes`
-- [`std/random`](random.md) — non-cryptographic floating-point PRNG
-- [`examples/api_server.jt`](../../examples/api_server.jt)
+See [`std/io`](io.md) for converting between `string` and `Bytes`, and [`examples/api_server.jt`](../../examples/api_server.jt) for HMAC-SHA256 request signing in an HTTP service.

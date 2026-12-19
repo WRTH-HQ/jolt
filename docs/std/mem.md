@@ -1,4 +1,4 @@
-[← `std/math`](math.md) · [`std` Index](README.md) · [`std/net` →](net.md)
+[← `std/math`](math.md) · [`std` Index](README.md) · Next: [`std/net`](net.md)
 
 # Module `std/mem`
 
@@ -19,40 +19,23 @@ import {
 } from "std/mem";
 ```
 
-**Permission required for third-party dependencies:** `unsafe` (for raw pointer dereferencing, `alloc`/`free`, `volatile`, and inline `asm`; additionally, the package's `jolt.json` must enable `"unsafe": true`).
+`std/mem` exposes Jolt's low-level memory layout queries, alignment utilities, bump arenas, lock-free atomics, raw pointers, volatile hardware I/O, and inline assembly. Safe layout and synchronization primitives (`sizeOf`, `alignOf`, `alignUp`, `alignDown`, `isAligned`, `Atomic<T>`, and `Arena`) require no `unsafe` block. Raw pointer dereferencing, manual heap allocation (`alloc` and `free`), `volatile` loads and stores, and `asm` require `"unsafe": true` in `jolt.json` and an explicit `unsafe` block at the call site.
 
-Low-level memory layout introspection, bump arenas, lock-free atomics, raw pointers, volatile I/O, alignment helpers, and inline assembly.
+## Layout and alignment
 
----
+`sizeOf<T>(): usize` and `alignOf<T>(): usize` evaluate at compile time to the byte size and alignment of type `T`. Combine them with `@layout("C")`, `@packed`, and `@align(N)` when matching binary wire formats or C structs.
 
-## Layout & Alignment Functions
+For address arithmetic, `isAligned(address: usize, align: usize): boolean` checks whether `address` lies on an `align`-byte boundary, while `alignDown(address, align)` and `alignUp(address, align)` round addresses down or up to the nearest multiple of `align`.
 
-| Signature | Description |
-| --- | --- |
-| `sizeOf<T>(): usize` | Compile-time size of type `T` in bytes. |
-| `alignOf<T>(): usize` | Compile-time alignment of type `T` in bytes. |
-| `isAligned(address: usize, align: usize): boolean` | Returns `true` if `address` is aligned to `align`. |
-| `alignDown(address: usize, align: usize): usize` | Rounds `address` down to the nearest multiple of `align`. |
-| `alignUp(address: usize, align: usize): usize` | Rounds `address` up to the nearest multiple of `align`. |
+## Atomics and arenas
 
----
+`Atomic<T>` provides lock-free atomic operations over integer and boolean scalars without a mutex. Construct one with `new Atomic<T>(initial)` and operate on it with `load()`, `store(value)`, `exchange(value)`, `compareExchange(expected, desired)`, and for integer atomics `add(value)`, `sub(value)`, `and(value)`, `or(value)`, and `xor(value)`.
 
-## Built-in Systems Primitives
+`Arena` is a bump allocator suited to request-scoped or batch allocations where many small objects share the same lifetime. Calling `reset()` reclaims the arena's memory in bulk, and leaving scope frees the backing storage automatically.
 
-| Primitive | Description |
-| --- | --- |
-| `Pointer<T>` | Raw typed memory address (`Pointer.null<T>()`, `Pointer.fromAddress<T>(addr)`, `.address()`, `.isNull()`, `.cast<U>()`, indexing inside `unsafe`). |
-| `alloc<T>(count: usize): Pointer<T>` | Allocates uninitialized memory for `count` elements of `T` (requires `unsafe`). |
-| `free<T>(ptr: Pointer<T>): void` | Releases memory allocated by `alloc` (requires `unsafe`). |
-| `volatile.read<T>(ptr: Pointer<T>): T` | Volatile memory load for MMIO/hardware registers (requires `unsafe`). |
-| `volatile.write<T>(ptr: Pointer<T>, val: T): void` | Volatile memory store (requires `unsafe`). |
-| `Atomic<T>` | Lock-free atomic scalar (`load()`, `store(v)`, `exchange(v)`, `compareExchange(expected, desired)`, `add(v)`, `sub(v)`, `and(v)`, `or(v)`, `xor(v)`). |
-| `Arena` | Bump allocator for batch allocations freed together on `.reset()` or scope exit. |
-| `asm(...)` | Inline assembly with named inputs/outputs inside `unsafe`. |
+## Raw pointers, volatile I/O, and inline assembly
 
----
-
-## Example
+`Pointer<T>` represents a raw typed memory address (`Pointer.null<T>()`, `Pointer.fromAddress<T>(addr)`, `.address()`, `.isNull()`, and `.cast<U>()`). Indexing or dereferencing a pointer and calling `alloc<T>(count)` or `free<T>(ptr)` must occur inside an `unsafe` block. For memory-mapped hardware registers that the optimizer must not elide or reorder, use `volatile.read<T>(ptr)` and `volatile.write<T>(ptr, value)`. For target-specific instructions, `unsafe asm(...)` supports named input and output operands.
 
 ```ts
 import { Atomic, sizeOf, alignOf, alignUp } from "std/mem";
@@ -76,9 +59,4 @@ function main(): void {
 }
 ```
 
----
-
-## See Also
-
-- [Low-Level Programming](../low-level.md) — full specification of `@layout("C")`, `@packed`, `@align`, `unsafe`, `Pointer<T>`, `volatile`, and `Atomic<T>`
-- [`examples/low_level_packet.jt`](../../examples/low_level_packet.jt)
+See [Low-level programming](../low-level.md) for the complete specification of `unsafe`, layout attributes, and freestanding builds, and [`examples/low_level_packet.jt`](../../examples/low_level_packet.jt) for a runnable systems example.

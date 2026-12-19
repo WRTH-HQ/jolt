@@ -1,4 +1,4 @@
-[← `std/random`](random.md) · [`std` Index](README.md) · [`std/test` →](test.md)
+[← `std/random`](random.md) · [`std` Index](README.md) · Next: [`std/test`](test.md)
 
 # Module `std/regex`
 
@@ -6,61 +6,22 @@
 import { RegExp, Match, RegexError } from "std/regex";
 ```
 
-A pure-Jolt linear-time PikeVM regular expression engine. Matching runs in $O(n \cdot m)$ worst-case time with respect to input length and pattern size — immune to exponential backtracking (ReDoS).
+`std/regex` implements a pure-Jolt PikeVM regular expression engine. Unlike backtracking engines that can stall exponentially on adversarial input, the PikeVM executes in $O(n \cdot m)$ worst-case time with respect to input length and pattern size, making it safe to run against untrusted input.
 
----
+## Compiling and matching
 
-## Error Type
+Compile a pattern once with `RegExp.compile(pattern: string): Result<RegExp, RegexError>` and reuse the resulting `RegExp` across as many inputs as needed. Invalid pattern syntax produces `Err(RegexError)` with a descriptive `message: string`.
 
-### Class `RegexError`
+A compiled `RegExp` supports five operations:
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `message` | `string` | Description of the pattern syntax error. |
+- `test(text: string): boolean` checks whether the pattern matches anywhere in `text`.
+- `match(text: string): Match?` returns the leftmost-first match, or `null` if none exists. A `Match` exposes the matched substring `text: string`, byte offsets `start: number` and `end: number`, and captured parenthesized subexpressions in `groups: string[]` (where `groups[0]` is the first capture group).
+- `findAll(text: string): string[]` collects every non-overlapping match in `text`.
+- `replace(text: string, replacement: string): string` replaces the first match, while `replaceAll(text, replacement)` replaces every non-overlapping match.
 
----
+## Supported syntax
 
-## Class `Match`
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `text` | `string` | Matched substring. |
-| `start` | `number` | Start byte offset of the match in the input string. |
-| `end` | `number` | Exclusive end byte offset of the match. |
-| `groups` | `string[]` | Captured parenthesized groups (index `0` is the first capture group). |
-
----
-
-## Class `RegExp`
-
-| Signature | Description |
-| --- | --- |
-| `static compile(pattern: string): Result<RegExp, RegexError>` | Compiles a regex pattern into bytecode. |
-| `test(text: string): boolean` | Returns `true` if `pattern` matches anywhere in `text`. |
-| `match(text: string): Match?` | Returns the leftmost-first `Match` (with capture groups), or `null`. |
-| `findAll(text: string): string[]` | Returns every non-overlapping match in `text`. |
-| `replace(text: string, replacement: string): string` | Replaces the first match in `text` with `replacement`. |
-| `replaceAll(text: string, replacement: string): string` | Replaces every non-overlapping match in `text` with `replacement`. |
-
----
-
-## Supported Pattern Syntax
-
-| Syntax | Meaning |
-| --- | --- |
-| `.` | Any character except `\n` |
-| `^`, `$` | Start / end of input |
-| `\b`, `\B` | Word boundary / non-word boundary |
-| `*`, `+`, `?`, `*?`, `+?`, `??` | Greedy and non-greedy quantifiers |
-| `{n}`, `{n,}`, `{n,m}` | Bounded repetition |
-| `(...)`, `(?:...)` | Capturing and non-capturing groups |
-| `a\|b` | Alternation |
-| `[abc]`, `[a-z]`, `[^0-9]` | Character classes and negated classes |
-| `\d`, `\D`, `\w`, `\W`, `\s`, `\S` | Shorthand character classes |
-
----
-
-## Example
+The pattern compiler supports `.` (any character except newline), anchors (`^`, `$`, `\b`, `\B`), greedy and non-greedy quantifiers (`*`, `+`, `?`, `*?`, `+?`, `??`), bounded repetitions (`{n}`, `{n,}`, `{n,m}`), capturing `(...)` and non-capturing `(?:...)` groups, alternation (`|`), character classes (`[abc]`, `[a-z]`, `[^0-9]`), and shorthand escapes (`\d`, `\D`, `\w`, `\W`, `\s`, `\S`).
 
 ```ts
 import { RegExp, RegexError } from "std/regex";
@@ -78,8 +39,4 @@ function main(): Result<void, RegexError> {
 }
 ```
 
----
-
-## See Also
-
-- [`examples/jgrep.jt`](../../examples/jgrep.jt) — recursive regex search CLI
+For a full command-line tool built with `std/regex` and `std/fs`, see [`examples/jgrep.jt`](../../examples/jgrep.jt).

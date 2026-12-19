@@ -1,4 +1,4 @@
-[← `std/regex`](regex.md) · [`std` Index](README.md) · [`std/time` →](time.md)
+[← `std/regex`](regex.md) · [`std` Index](README.md) · Next: [`std/time`](time.md)
 
 # Module `std/test`
 
@@ -6,27 +6,11 @@
 import { test, expect } from "std/test";
 ```
 
-Built-in unit testing primitives executed by `jolt test`. Place tests in files ending with `.test.jt`; `jolt test` discovers and runs every `test(...)` block automatically without requiring a `main()` function.
+`std/test` provides the built-in unit testing primitives executed by `jolt test`. Place tests in files whose names end in `.test.jt`; `jolt test` discovers those files automatically and generates the test runner entry point, so test files do not define `main()`.
 
----
+## Writing tests and assertions
 
-## Functions & Assertions
-
-| Signature | Description |
-| --- | --- |
-| `test(name: string, body: () => void): void` | Registers a named test case. |
-| `expect<T extends Equatable>(value: T): Expectation<T>` | Wraps `value` for assertions. |
-
-### Class `Expectation<T extends Equatable>`
-
-| Signature | Description |
-| --- | --- |
-| `toBe(expected: T): void` | Asserts `value === expected` (deep value equality in Jolt) and fails the test with a diff if unequal. |
-| `toEqual(expected: T): void` | Alias for value equality comparison against `expected`. |
-
----
-
-## Example
+Register a test case with `test(name: string, body: () => void)`. Inside the callback, wrap any `Equatable` value with `expect<T extends Equatable>(value: T): Expectation<T>` and compare it using `toBe(expected: T)` or `toEqual(expected: T)`. Because `===` in Jolt compares objects, arrays, and strings by value rather than reference identity, both methods check deep structural equality and report the mismatch if the assertion fails.
 
 ```ts
 import { test, expect } from "std/test";
@@ -38,16 +22,4 @@ test("path helpers normalize segments", () => {
 });
 ```
 
-Run with:
-
-```bash
-jolt test
-jolt test src/path.test.jt
-```
-
----
-
-## See Also
-
-- [The `jolt` CLI: Running Tests](../cli.md#running-tests)
-- [Projects: Tests](../projects.md#tests)
+Run every test file in the project with `jolt test`, or pass a specific file or directory path such as `jolt test src/path.test.jt`. See [CLI: Testing](../cli.md#testing-formatting-and-editor-support) and [Projects: Tests](../projects.md#tests) for details.

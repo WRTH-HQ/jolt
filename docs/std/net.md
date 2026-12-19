@@ -1,4 +1,4 @@
-[← `std/mem`](mem.md) · [`std` Index](README.md) · [`std/os` →](os.md)
+[← `std/mem`](mem.md) · [`std` Index](README.md) · Next: [`std/os`](os.md)
 
 # Module `std/net`
 
@@ -6,61 +6,34 @@
 import { TcpListener, TcpStream, tlsExchange, NetError } from "std/net";
 ```
 
-**Permission required for third-party dependencies:** `net`
+`std/net` provides non-blocking TCP sockets and TLS exchange wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
 
-Non-blocking TCP networking integrated with Jolt's native event reactor (`epoll` on Linux/Android, `kqueue` on macOS/iOS, `WSAPoll` on Windows), plus TLS exchange support. Both `TcpListener` and `TcpStream` implement `[Symbol.dispose]()` so sockets are closed automatically when leaving scope.
+Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. Both `TcpListener` and `TcpStream` implement `[Symbol.dispose]()`, closing their underlying file descriptor or Win32 socket automatically when the owning variable leaves scope or a task is cancelled.
 
----
+## `TcpListener`
 
-## Error Type
+Bind a listening socket asynchronously with `TcpListener.bind(host: string, port: number): Promise<Result<TcpListener, NetError>>`. Passing `port: 0` asks the operating system for an ephemeral port, which you can inspect afterwards with `localPort(): number`.
 
-### Class `NetError`
+Call `accept(): Promise<Result<TcpStream, NetError>>` in a loop to accept incoming connections without blocking the worker thread. Call `close(): void` if you want to release the listening socket before the listener leaves scope.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `kind` | `"refused" \| "addr-in-use" \| "reset" \| "timed-out" \| "other"` | Structured network error category. |
-| `message` | `string` | Human-readable error message. |
+## `TcpStream`
 
----
+Open an outbound connection with `TcpStream.connect(host: string, port: number): Promise<Result<TcpStream, NetError>>`.
 
-## Class `TcpListener`
+For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, NetError>>` (which returns `""` once the peer closes the stream) and `write(data: string): Promise<Result<number, NetError>>`. For binary protocols, use `readBytes(maxBytes)` and `writeBytes(data: Bytes)`. Configure per-operation deadlines with `setReadTimeout(ms)` and `setWriteTimeout(ms)`, inspect the remote endpoint with `peerAddr(): string`, or shut down early with `close()`.
 
-| Signature | Description |
-| --- | --- |
-| `static async bind(host: string, port: number): Promise<Result<TcpListener, NetError>>` | Binds a TCP listening socket. Pass `port: 0` to request an ephemeral port. |
-| `localPort(): number` | Returns the bound local port number. |
-| `accept(): Promise<Result<TcpStream, NetError>>` | Asynchronously accepts the next incoming client connection. |
-| `close(): void` | Explicitly closes the listening socket. |
-| `[Symbol.dispose](): void` | Closes the socket automatically when the listener goes out of scope. |
+## `tlsExchange`
 
----
+```ts
+declare function tlsExchange(
+  host: string,
+  port: number,
+  request: string,
+  verifyCert: boolean,
+): Promise<Result<string, string>>;
+```
 
-## Class `TcpStream`
-
-| Signature | Description |
-| --- | --- |
-| `static async connect(host: string, port: number): Promise<Result<TcpStream, NetError>>` | Asynchronously connects to `host:port`. |
-| `async read(maxBytes: number): Promise<Result<string, NetError>>` | Reads up to `maxBytes` as UTF-8 text (`""` on EOF). |
-| `write(data: string): Promise<Result<number, NetError>>` | Writes UTF-8 `data` and returns the number of bytes sent. |
-| `readBytes(maxBytes: number): Promise<Result<Bytes, NetError>>` | Reads up to `maxBytes` of raw binary data. |
-| `writeBytes(data: Bytes): Promise<Result<number, NetError>>` | Writes raw `Bytes` and returns the number of bytes sent. |
-| `setReadTimeout(ms: number): Result<void, NetError>` | Configures socket receive timeout in milliseconds. |
-| `setWriteTimeout(ms: number): Result<void, NetError>` | Configures socket send timeout in milliseconds. |
-| `peerAddr(): string` | Returns the remote peer's `ip:port` string. |
-| `close(): void` | Explicitly closes the connection. |
-| `[Symbol.dispose](): void` | Closes the connection automatically at scope exit. |
-
----
-
-## TLS
-
-| Signature | Description |
-| --- | --- |
-| `async tlsExchange(host: string, port: number, request: string, verifyCert: boolean): Promise<Result<string, string>>` | Opens a TLS connection to `host:port`, sends `request`, and reads the response. Set `verifyCert` to `true` in production. |
-
----
-
-## Example
+`tlsExchange` opens a TLS session to `host:port`, transmits `request`, and returns the full response text. Keep `verifyCert` set to `true` in production so server certificates are verified against system trust roots.
 
 ```ts
 import { TcpListener, TcpStream, NetError } from "std/net";
@@ -88,10 +61,4 @@ async function main(): Promise<Result<void, NetError>> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/http`](http.md) — high-level HTTP/HTTPS client and server
-- [Concurrency](../concurrency.md) — tasks, `spawn`, and cancellation
-- [`examples/tcp_echo.jt`](../../examples/tcp_echo.jt)
+For higher-level HTTP/HTTPS requests and routing, see [`std/http`](http.md). For a full concurrent echo server example, see [`examples/tcp_echo.jt`](../../examples/tcp_echo.jt).

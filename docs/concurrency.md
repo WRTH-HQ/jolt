@@ -32,8 +32,8 @@ async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
 
 async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
   const [x, y] = try await Promise.all([
-    fetchPrice(client, a),          // both run at the same time,
-    fetchPrice(client, b),          // possibly on different cores
+    fetchPrice(client, a),
+    fetchPrice(client, b),
   ]);
   return Ok(x + y);
 }
@@ -52,7 +52,7 @@ async function double(n: number): Promise<number> {
 }
 
 async function quadruple(n: number): Promise<number> {
-  return await double(await double(n));     // `return double(...)` is an error
+  return await double(await double(n));
 }
 ```
 
@@ -84,13 +84,13 @@ of it by its name starts a task as a call of an `async` function does.
 import { sleep } from "std/time";
 
 async function report(name: string, wait: number): Promise<string> {
-  console.log(name, "starts");          // runs as soon as `report` is called
+  console.log(name, "starts");
   await sleep(wait);
   return `${name} is done`;
 }
 
 async function main() {
-  const slow = report("slow", 20);      // prints "slow starts", then goes on here
+  const slow = report("slow", 20);
   console.log(await report("quick", 1));
   console.log(await slow);
 }
@@ -109,9 +109,9 @@ joining it into a string and `===` are compile errors.
 Jolt's version of Go's `go` statement, and it returns a `Promise`.
 
 ```ts
-const total = await spawn(() => countWords(hugeText));    // ordinary function, off this task
+const total = await spawn(() => countWords(hugeText));
 
-const worker = spawn(async () => {                        // a block of code as its own task
+const worker = spawn(async () => {
   for await (const job of jobs) await run(job);
 });
 ```
@@ -128,11 +128,11 @@ const worker = spawn(async () => {                        // a block of code as 
 
 ```ts
 const worker = spawn(() => {
-  console.log("in the task");           // on another core, before or after the next line
+  console.log("in the task");
   return 1;
 });
 console.log("after spawn");
-console.log(await worker);              // 1
+console.log(await worker);
 ```
 
 `spawn` takes one function, and that function takes nothing: the task works
@@ -175,10 +175,10 @@ async function double(n: number, wait: number): Promise<number> {
 
 async function main() {
   const both = await Promise.all([double(1, 5), double(2, 1)]);
-  console.log(both);                                              // [2, 4]
-  console.log(await Promise.race([double(1, 50), double(2, 1)])); // 4
+  console.log(both);
+  console.log(await Promise.race([double(1, 50), double(2, 1)]));
   const late = await timeout(5, double(1, 1000));
-  console.log(late.ok);                                           // false
+  console.log(late.ok);
 }
 ```
 
@@ -202,7 +202,7 @@ const sizes = await Promise.all(paths.map((path) => measure(path)));
 
 const tasks: Promise<number>[] = [];
 for (const path of paths) {
-  tasks.push(measure(path.clone()));    // named, so each task owns its path
+  tasks.push(measure(path.clone()));
 }
 const all = await Promise.all(tasks);
 ```
@@ -216,12 +216,12 @@ gives it up and the receiver becomes its owner, so the two tasks never hold
 the same object.
 
 ```ts
-const jobs = new Channel<Job>(100);     // holds at most 100 waiting jobs
+const jobs = new Channel<Job>(100);
 
-await jobs.send(job);                   // `job` is moved in; waits if the channel is full
-const next = await jobs.receive();      // Job?  (null once closed and empty)
+await jobs.send(job);
+const next = await jobs.receive();
 
-for await (const job of jobs) { ... }   // receive until closed
+for await (const job of jobs) { ... }
 jobs.close();
 ```
 
@@ -254,7 +254,7 @@ type Job = { name: string; size: number };
 
 async function produce(jobs: Channel<Job>): Promise<void> {
   for (const name of ["a", "b", "c"]) {
-    await jobs.send({ name, size: 1 });   // waits while two jobs are in the queue
+    await jobs.send({ name, size: 1 });
   }
   jobs.close();
 }
@@ -267,7 +267,7 @@ async function main() {
     total += job.size;
   }
   await producer;
-  console.log(total);                     // 3
+  console.log(total);
 }
 ```
 
@@ -285,7 +285,7 @@ await Promise.all(files.map(async (path) => {
     if (r.ok) s.uploaded += 1;
     else s.failed += 1;
   });
-}));       // each task handles its own failure, so none of them returns `Err`
+}));
 
 console.log(stats.read((s) => s.uploaded));
 ```
@@ -303,9 +303,9 @@ console.log(stats.read((s) => s.uploaded));
   object would outlive the lock.
 
 ```ts
-const n = stats.read((s) => s.uploaded);        // ok: a number is copied out
+const n = stats.read((s) => s.uploaded);
 const tags = cfg.read((c) => c.tags);           // error: `c.tags` is borrowed from inside the lock
-const tags = cfg.read((c) => c.tags.clone());   // ok
+const tags = cfg.read((c) => c.tags.clone());
 ```
 
 - **Freed with the last handle.**
@@ -338,7 +338,7 @@ type Leaf = { name: string; parent: Weak<Config>? };
 const root = new Shared({ name: "root" });
 const leaf = new Shared({ name: "leaf", parent: root.weak() });
 const up = leaf.read((l) => l.parent);
-const parent = up === null ? null : up.deref();   // `Shared<Config>?`
+const parent = up === null ? null : up.deref();
 ```
 
 Neither a handle nor a weak handle has text, a field or anything to
@@ -426,19 +426,18 @@ closure with no `await` before it is such a task too: it takes the
 closure's variables, so the closure starts one task that way and no more.
 
 ```ts
-const price = await fetchPrice(client, "bolt");            // borrows `client`
-const [a, b] = await Promise.all([                         // both borrow `client`
+const price = await fetchPrice(client, "bolt");
+const [a, b] = await Promise.all([
   fetchPrice(client, "bolt"), fetchPrice(client, "nut"),
 ]);
 
-const pending = fetchPrice(client, "bolt");       // named: `client` moves into the task
+const pending = fetchPrice(client, "bolt");
 const other = await fetchPrice(client, "nut");    // error: `client` was moved into `pending`
 
 let done = 0;
-await spawn(() => { done += 1; });                // awaited here: `done` is changed in place
-const counting = spawn(() => { done += 1; });     // named: `done` is the task's own from here
+await spawn(() => { done += 1; });
+const counting = spawn(() => { done += 1; });
 console.log(done);                                // error: `done` moved into the task
-                                                  // help: have the task return the value
 ```
 
 **Rule B: tasks running at the same time may read the same value, but not
@@ -452,7 +451,7 @@ let done = 0;
 await Promise.all(files.map(async (path) => {
   const r = await upload(path);
   if (r.ok) done += 1;    // error: `done` is changed by tasks that run at the same time
-}));                      // help: wrap it in `Shared`
+}));
 ```
 
 The tasks of one `Promise.all`, `Promise.allSettled` or `Promise.race`
@@ -464,8 +463,6 @@ as they do wherever a call is passed two of them.
 
 ```ts
 const got = await Promise.all([rename(user), show(user)]);
-// error[changed-by-tasks]: `user` is changed by a task while another task
-//                          that runs at the same time uses it
 ```
 
 Together with "sending moves", these two rules mean no two tasks can ever
@@ -495,17 +492,14 @@ and a function that awaits a promise it is passed takes it over.
 
 ```ts
 sendMetrics();                    // error: this promise is not used
-await sendMetrics();              // wait for it
-this.metrics = sendMetrics();     // or keep it: it runs as long as its owner lives
+await sendMetrics();
+this.metrics = sendMetrics();
 
 const logged = audit(req.id);     // error: `logged` is never awaited or kept,
-return respond(req);              //        so `audit` would be cancelled here
+return respond(req);
 
 items.forEach(async (x) => { await save(x); });
 // error: `forEach` throws away what its callback returns, so these tasks
-//        would be cancelled as soon as they start
-// help: `for (const x of items) await save(x);`
-//       or `await Promise.all(items.map((x) => save(x)));`
 ```
 
 - **`await` uses up the promise.** A result is delivered once. A promise
@@ -513,10 +507,8 @@ items.forEach(async (x) => { await save(x); });
   field optional and write `await this.job.take()!`.
 
 ```ts
-// If the timer wins, the download is cancelled and its socket is closed.
 const body = try await timeout(5000, download(url));
 
-// If one upload fails, the others are cancelled before the error is returned.
 try await Promise.all(files.map((f) => upload(f)));
 ```
 
@@ -541,10 +533,8 @@ on and frees what was borrowed.
   One that has not had its turn yet is not started.
 
 ```ts
-// Gives `Err(TimeoutError)` after one second: `download` stops at its next `await`.
 const page = await timeout(1000, download(url));
 
-// `resize` is a plain function. The answer comes when it finishes, however long that is.
 const small = await timeout(1000, spawn(() => resize(image)));
 ```
 
@@ -562,9 +552,9 @@ the group is dropped, every task still in it is cancelled.
 async function serve(listener: Listener): Promise<void> {
   const tasks = new TaskGroup();
   for await (const conn of listener) {
-    tasks.add(handle(conn));          // `conn` moves into the task
+    tasks.add(handle(conn));
   }
-}                                     // leaving `serve` stops every connection
+}
 ```
 
 - `add` accepts tasks that return nothing, so a task that can fail has to
@@ -596,7 +586,6 @@ async function resizeAll(paths: string[]): Promise<void> {
   const jobs = new Channel<string>(100);
   const stats = new Shared({ done: 0, failed: 0 });
 
-  // Four workers pull from the same channel.
   const workers = [1, 2, 3, 4].map(() => spawn(async () => {
     for await (const path of jobs) {
       const r = await resize(path);

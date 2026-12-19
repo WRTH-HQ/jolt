@@ -1,4 +1,4 @@
-[← `std` Index](README.md) · [`std/crypto` →](crypto.md)
+[← `std` Index](README.md) · Next: [`std/crypto`](crypto.md)
 
 # Module `std/collections`
 
@@ -6,35 +6,13 @@
 import { Deque, Pool, Handle, PriorityQueue } from "std/collections";
 ```
 
-General-purpose data structures beyond the built-in `T[]`, `Map<K, V>`, and `Set<T>`.
+While Jolt's prelude provides dynamic arrays (`T[]`), `Map<K, V>`, and `Set<T>`, systems code frequently needs queues with fast front removal, heap-ordered work lists, or stable handles into graphs and object pools without reference cycles. `std/collections` supplies these structures in pure Jolt.
 
----
+## `Deque<T>`
 
-## Class `Deque<T>`
+`Deque<T>` is a double-ended queue supporting amortized $O(1)$ insertion and removal at both ends. Prefer `Deque<T>` over `T[]` whenever you consume items from the front of a queue, since `Array.shift()` shifts remaining elements in linear time.
 
-A double-ended queue with amortized $O(1)$ push and pop at both ends.
-
-### Constructor
-
-```ts
-const q = new Deque<number>();
-```
-
-### Properties & Methods
-
-| Signature | Description |
-| --- | --- |
-| `get length(): number` | Number of elements currently stored. |
-| `isEmpty(): boolean` | Returns `true` if `length === 0`. |
-| `pushBack(value: T): void` | Appends `value` to the back of the queue. |
-| `pushFront(value: T): void` | Prepends `value` to the front of the queue. |
-| `popFront(): T?` | Removes and returns the front element, or `null` if empty. |
-| `popBack(): T?` | Removes and returns the back element, or `null` if empty. |
-| `peekFront(): T?` | Borrows the front element without removing it, or `null` if empty. |
-| `peekBack(): T?` | Borrows the back element without removing it, or `null` if empty. |
-| `clear(): void` | Removes all elements and frees their storage. |
-
-### Example
+Construct an empty queue with `new Deque<T>()`. Check size with `deque.length` or `deque.isEmpty()`. Append or prepend elements with `pushBack(value: T)` and `pushFront(value: T)`. Remove elements from either end with `popFront(): T?` and `popBack(): T?`, or borrow the end elements without removing them using `peekFront(): T?` and `peekBack(): T?`. Call `clear()` to release all stored items.
 
 ```ts
 import { Deque } from "std/collections";
@@ -54,32 +32,11 @@ function main(): void {
 }
 ```
 
----
+## `Pool<T>` and `Handle`
 
-## Class `Pool<T>` & Class `Handle`
+Because Jolt manages memory through single ownership rather than a garbage collector, cyclic graphs or parent-child trees cannot hold direct owning references back to one another. `Pool<T>` solves this cleanly: the pool owns every node in a contiguous slot array, and callers refer to entries through lightweight generational `Handle` values containing `index: number` and `generation: number`.
 
-A generational slot allocator for representing trees, graphs, ECS entities, or caches without reference cycles. Each inserted object returns a `Handle` (`index` + `generation`). Removing an entry increments the slot's generation so stale handles safely return `null` instead of aliasing a newly inserted object.
-
-### Class `Handle`
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `index` | `number` | Slot index inside the owning `Pool<T>`. |
-| `generation` | `number` | Monotonic generation counter for stale-handle detection. |
-
-### `Pool<T>` Methods
-
-| Signature | Description |
-| --- | --- |
-| `get length(): number` | Number of live elements in the pool. |
-| `isEmpty(): boolean` | Returns `true` if no live elements remain. |
-| `insert(value: T): Handle` | Stores `value` (reusing freed slots when available) and returns its `Handle`. |
-| `has(handle: Handle): boolean` | Returns `true` if `handle` still refers to a live entry. |
-| `get(handle: Handle): T?` | Borrows the entry for `handle`, or `null` if removed/stale. |
-| `set(handle: Handle, value: T): boolean` | Replaces the live entry at `handle`; returns `false` if stale. |
-| `remove(handle: Handle): T?` | Removes and returns the entry, invalidating `handle`. |
-
-### Example
+When you insert an item with `insert(value: T): Handle`, the pool reuses a freed slot if one is available and returns a fresh `Handle`. Removing an entry via `remove(handle: Handle): T?` bumps that slot's generation counter, so any stale handle kept elsewhere safely observes `has(handle) === false` and `get(handle) === null` instead of accidentally aliasing a newer object. Use `set(handle: Handle, value: T): boolean` to replace a live entry in place, and check occupancy with `length` and `isEmpty()`.
 
 ```ts
 import { Pool, Handle } from "std/collections";
@@ -101,30 +58,11 @@ function main(): void {
 }
 ```
 
----
+## `PriorityQueue<T>`
 
-## Class `PriorityQueue<T>`
+`PriorityQueue<T>` is a binary min-heap parameterized by a comparator function `(a: T, b: T) => number` passed to `new PriorityQueue<T>(compare)`. Whenever `compare(a, b) < 0`, `a` has higher priority and is popped before `b`.
 
-A binary min-heap ordered by a caller-supplied comparator `(a: T, b: T) => number`. The smallest element according to `compare(a, b) < 0` is always popped first.
-
-### Constructor
-
-```ts
-const pq = new PriorityQueue<number>((a, b) => a - b);
-```
-
-### Properties & Methods
-
-| Signature | Description |
-| --- | --- |
-| `get length(): number` | Number of queued items. |
-| `isEmpty(): boolean` | Returns `true` if the heap is empty. |
-| `peek(): T?` | Borrows the minimum item without removing it, or `null` if empty. |
-| `push(value: T): void` | Inserts `value` in $O(\log n)$ time. |
-| `pop(): T?` | Removes and returns the minimum item in $O(\log n)$ time, or `null` if empty. |
-| `clear(): void` | Empties the heap. |
-
-### Example
+Insertion (`push(value: T)`) and minimum extraction (`pop(): T?`) both run in $O(\log n)$ time. Use `peek(): T?` to inspect the highest-priority element in $O(1)$ time without removing it, `length` and `isEmpty()` to check size, and `clear()` to discard all queued entries.
 
 ```ts
 import { PriorityQueue } from "std/collections";
@@ -146,10 +84,4 @@ function main(): void {
 }
 ```
 
----
-
-## See Also
-
-- [Types: Arrays, `Map`, and `Set`](../types.md#arrays-map-and-set)
-- [Ownership](../ownership.md) — why `Pool<T>` and `Handle` avoid cyclic ownership
-- [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt)
+For standard arrays, maps, and sets, see [Types: Arrays, `Map`, and `Set`](../types.md#arrays-map-and-set). For a larger multi-core example combining `PriorityQueue` and `Pool`, see [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt).

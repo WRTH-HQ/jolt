@@ -48,17 +48,17 @@ makes a separate object.
 
 ```ts
 let x = 5;
-let y = x;                // numbers are copied: `x` still works
+let y = x;
 
 type User = { name: string; age: number };
 
 const a: User = { name: "ada", age: 36 };
-const b = a;              // moved: `b` owns the object, `a` is no longer usable
+const b = a;
 b.age += 1;
-const c = b.clone();      // a separate object: `b` and `c` both work
+const c = b.clone();
 
-const n = b.age;          // numbers are copied
-const s = b.name;         // strings are copied
+const n = b.age;
+const s = b.name;
 ```
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`, and the
@@ -92,39 +92,35 @@ This applies the same way to parameters and to local variables.
 
 ```ts
 function greet(user: User): string {
-  return `hello ${user.name}`;         // reads
+  return `hello ${user.name}`;
 }
 
 function birthday(user: User): void {
-  user.age += 1;                       // changes
+  user.age += 1;
 }
 
 function archive(store: User[], user: User): void {
-  store.push(user);                    // keeps `user`, changes `store`
+  store.push(user);
 }
 
 const u: User = { name: "ada", age: 36 };
-greet(u);            // lent, read-only
-birthday(u);         // lent, changed in place
-archive(store, u);   // moved in
+greet(u);
+birthday(u);
+archive(store, u);
 greet(u);            // error: `u` was moved into `archive`,
-                     //        which stores it in `store` (line 10)
-                     // help: pass `u.clone()` to keep your copy
 ```
 
 **Local variables:**
 
 ```ts
-const first = users[0];           // a borrow of the element: no copy
+const first = users[0];
 console.log(first.name);
 
-const cfg = app.config;           // a borrow of the field
-cfg.retries += 1;                 // changes app.config in place
+const cfg = app.config;
+cfg.retries += 1;
 
 const kept = users[0];
 archive(store, kept);             // error: `users[0]` is inside `users` and
-                                  //        cannot be moved out
-                                  // help: `users[0].clone()` or `users.remove(0)`
 ```
 
 All of this is valid TypeScript, and as in TypeScript every name for an
@@ -135,10 +131,10 @@ A variable declared from another whole variable (`const next = job` or
 first name is used up from that line on. To keep both, write `.clone()`.
 
 ```ts
-const next = job;                 // moves `job` into `next`
+const next = job;
 console.log(job.id);              // error: `job` moved into `next`
 
-const copy = next.clone();        // explicit copy: `next` and `copy` both work
+const copy = next.clone();
 ```
 
 A `const` declared from a field (`app.config`), an element (`users[0]`), a
@@ -169,7 +165,7 @@ let draft: User = { name: "ada", age: 36 };
 if (ready) cache.latest = draft;
 console.log(draft.name);        // error: `draft` may have moved into `cache.latest`
 draft = { name: "bob", age: 41 };
-console.log(draft.name);        // fine: `draft` holds a new object
+console.log(draft.name);
 ```
 
 An object picked with `? :` or `??` is used from the side that is picked.
@@ -178,8 +174,8 @@ Which side is picked is known only when the program runs, so every rule
 holds for each side:
 
 ```ts
-birthday(a.age > b.age ? a : b);      // lends `a` or `b`, and changes it
-team.lead = a.age > b.age ? a : b;    // moves `a` or `b`
+birthday(a.age > b.age ? a : b);
+team.lead = a.age > b.age ? a : b;
 console.log(a.name);                  // error: `a` may have moved into `team.lead`
 ```
 
@@ -188,7 +184,7 @@ argument moves in, and what the function does not keep is freed.
 
 ```ts
 function adopt(cache: Cache, order: Order): void {
-  cache.latest = order.customer;     // `order` is `own`
+  cache.latest = order.customer;
 }
 ```
 
@@ -212,15 +208,15 @@ for the compiler to read. An unmarked parameter there is a read borrow.
 
 ```ts
 interface Sink {
-  write(mut this, own chunk: Bytes): void;     // an interface method
+  write(mut this, own chunk: Bytes): void;
 }
 
 class Button {
-  onClick: mut (event: ClickEvent) => void;    // a function stored in a field
+  onClick: mut (event: ClickEvent) => void;
 }
 
 @extern("C")
-declare function free(own p: Ptr<u8>): void;   // a C function
+declare function free(own p: Ptr<u8>): void;
 ```
 
 One more case needs the word: a function that takes an argument over and
@@ -229,12 +225,12 @@ hands it, or part of it, back. Returning part of a parameter is a borrow
 
 ```ts
 function unwrap(own order: Order): Customer {
-  return order.customer;          // moves out; the rest of `order` is freed
+  return order.customer;
 }
 
 function normalize(own u: User): User {
   if (u.name === "") u.name = "anon";
-  return u;                       // the caller gets its object back
+  return u;
 }
 ```
 
@@ -247,8 +243,8 @@ Everywhere else they are inferred, and you do not write them:
   and closures that change it.
 
 ```ts
-users.forEach((u) => console.log(u.name));     // reads each user
-users.forEach((u) => { u.age += 1; });         // changes each user in place
+users.forEach((u) => console.log(u.name));
+users.forEach((u) => { u.age += 1; });
 ```
 
 The editor shows the inferred mode on hover and as an inline hint at calls
@@ -271,13 +267,11 @@ does today:
 
 ```ts
 function rename(mut user: User, name: string): void {
-  user.name = name;                 // fine: `mut` lets it change `user`
+  user.name = name;
 }
 
 function adopt(cache: Cache, mut user: User): void {
   cache.latest = user;              // error: `user` is written `mut`, so
-                                    //        `adopt` borrows it
-                                    // help: write `own`
 }
 ```
 
@@ -303,16 +297,16 @@ class Registry {
   private users: Map<u64, User> = new Map();
 
   get(id: u64): User? {
-    return this.users.get(id);        // a borrow of the stored User
+    return this.users.get(id);
   }
 }
 
-const u = registry.get(42);           // no copy
+const u = registry.get(42);
 console.log(u?.name);
-if (u !== null) u.age += 1;           // changes the User inside the registry
+if (u !== null) u.age += 1;
 
 function older(a: User, b: User): User {
-  return a.age > b.age ? a : b;       // a borrow of whichever is older
+  return a.age > b.age ? a : b;
 }
 ```
 
@@ -348,7 +342,7 @@ function older(a: User, b: User): User {
 
 ```ts
 cache.latest = older(x, y);           // error: what `older` returns is borrowed
-cache.latest = older(x, y).clone();   // ok: a copy
+cache.latest = older(x, y).clone();
 ```
 
 - **Changing through the result needs the right to change the source.**
@@ -374,7 +368,6 @@ cache.latest = older(x, y).clone();   // ok: a copy
 function getOrGuest(reg: Registry, id: u64): User {
   return reg.get(id) ?? { name: "guest", age: 0 };
   // error: one path returns a borrow of `reg`, the other a new object
-  // help: `reg.get(id)?.clone() ?? { name: "guest", age: 0 }`
 }
 ```
 
@@ -397,12 +390,11 @@ be moved.
 type Cache = { latest: User };
 
 function remember(cache: Cache, user: User): void {
-  cache.latest = user;        // keeps `user`: the parameter is `own`
+  cache.latest = user;
 }
 
 const u = registry.get(42);
 cache.latest = u;             // error: `u` is borrowed from `registry`
-                              // help: `u.clone()`
 ```
 
 This is the rule that removes lifetime annotations. A borrow only ever lives
@@ -421,11 +413,11 @@ that time:
 ```ts
 const first = users[0];
 users.push(newUser);              // error: `users` is borrowed by `first`,
-console.log(first.name);          //        which is used on the next line
+console.log(first.name);
 
 const first = users[0];
-console.log(first.name);          // last use of `first`
-users.push(newUser);              // ok: the borrow is over
+console.log(first.name);
+users.push(newUser);
 ```
 
 The `push` in the first version could move the array's storage and leave
@@ -437,13 +429,13 @@ object that holds it, and protects that field the same way:
 ```ts
 const home = user.home;
 user.home = { city: "oslo" };     // error: `user.home` is changed while
-console.log(home.city);           //        `home` borrows it
+console.log(home.city);
 
 const cfg = app.config;
-cfg.retries += 1;                 // `cfg` is a `mut` borrow of `app.config`
-console.log(app.name);            // ok: another field of `app`
+cfg.retries += 1;
+console.log(app.name);
 console.log(app.config.retries);  // error: `app.config` is used while `cfg`
-cfg.retries += 1;                 //        borrows it to change it
+cfg.retries += 1;
 ```
 
 A name declared from a borrowed field or result works with its leave. After
@@ -464,7 +456,7 @@ does not narrow when `current` is a getter; give the value a name first.
 
 ```ts
 if (s.nick !== null) {
-  rename(s);                    // `rename` changes `s`
+  rename(s);
   s.nick.trim();                // error: `s.nick` may be null again; check it again
 }
 ```
@@ -480,12 +472,10 @@ function transfer(from: Account, to: Account, amount: number): void {
   to.balance += amount;
 }
 
-transfer(a, b, 50);                        // ok: different objects
+transfer(a, b, 50);
 transfer(a, a, 50);                        // error: `transfer` changes both
-                                           //        parameters, so they must differ
-merge(bank.checking, bank.savings);        // ok: separate fields
+merge(bank.checking, bank.savings);
 audit(bank, bank.savings);                 // error: `bank.savings` is inside `bank`,
-                                           //        which `audit` changes
 transfer(accts[i], accts[j], 50);          // error: cannot prove i !== j
 ```
 
@@ -503,8 +493,7 @@ before it passes:
 
 ```ts
 show(user, { lead: user });           // error: `user` has moved into the new
-                                      //        object when `show` starts
-show(user, { lead: user.clone() });   // ok
+show(user, { lead: user.clone() });
 ```
 
 Nor can an argument give an object that an argument before it passes a
@@ -513,9 +502,7 @@ field is in. Both are `borrowed-while-changed`:
 
 ```ts
 show(team.lead, swapLead(team));      // error: `swapLead` can replace `team.lead`
-                                      //        before `show` starts
 team.lead.age = swapLead(team);       // error: `team.lead` can be replaced while
-                                      //        the value for its field is worked out
 ```
 
 For the last case the standard library provides `accts.swap(i, j)` and
@@ -534,8 +521,8 @@ for (const u of users) {
   users.push(u.clone());        // error: `users` is borrowed by the loop
 }
 
-for (const u of users) u.age += 1;          // changes each element in place
-for (const [id, user] of registry) { ... }  // destructured names borrow too
+for (const u of users) u.age += 1;
+for (const [id, user] of registry) { ... }
 ```
 
 A loop that keeps its elements takes the whole collection, so it is allowed
@@ -543,10 +530,9 @@ only on a collection the code owns. Elements the body does not keep are
 freed when the loop ends.
 
 ```ts
-for (const u of users) archive(store, u);   // ok if `users` is ours: it is consumed
+for (const u of users) archive(store, u);
 for (const u of this.users) archive(store, u);
 // error: `this.users` is borrowed and cannot be emptied this way
-// help: `this.users.drain()` takes the elements and leaves an empty array
 ```
 
 `map.keys()`, `map.values()`, `array.entries()` and the like give iterators.
@@ -572,12 +558,12 @@ function, and so is the function that a call returns, as in `adder(2)(3)`.
 
 ```ts
 const user = loadUser();
-const greet = () => console.log(user.name);    // uses `user` when it is called
+const greet = () => console.log(user.name);
 greet();
-console.log(user.age);                         // fine
+console.log(user.age);
 
 let total = 0;
-orders.forEach((o) => { total += o.amount; }); // borrows `total` for the call
+orders.forEach((o) => { total += o.amount; });
 console.log(total);
 
 orders.forEach((o) => { orders.push(o.clone()); });
@@ -585,7 +571,7 @@ orders.forEach((o) => { orders.push(o.clone()); });
 
 function counter(): () => number {
   let n = 0;
-  return () => { n += 1; return n; };    // kept, so `n` lives in the closure
+  return () => { n += 1; return n; };
 }
 ```
 
@@ -646,18 +632,17 @@ objects:
 ```ts
 let count = 0;
 const show = () => console.log(count);
-count += 1;                  // fine: `show` is not running
-show();                      // prints 1
+count += 1;
+show();
 
 const user = loadUser();
 const greet = () => console.log(user.name);
-team.lead = user;            // `user` moves
+team.lead = user;
 greet();                     // error: `greet` uses `user`, which has moved
 
 const lead = team.lead;
 const older = () => { lead.age = team.lead.age + 1; };
 older();                     // error: `lead` and `team.lead` name one object,
-                             //        and `older` changes it through one
 ```
 
 ```ts
@@ -666,10 +651,10 @@ function twice(make: () => number): number {
 }
 
 const next = counter();
-console.log(next(), next());   // 1 2
-console.log(twice(next));      // 7: `next` is lent to `twice` for the call
+console.log(next(), next());
+console.log(twice(next));
 
-const moved = next;            // moves the closure to `moved`
+const moved = next;
 next();                        // error: `next` moved into `moved`
 console.log(moved());
 ```
@@ -681,12 +666,11 @@ function each(user: User, visit: (u: User) => void) {
 
 const team = loadTeam();
 const lead = team.lead;
-each(team.lead, (u) => console.log(u.name));   // fine: this call only reads `team.lead`
+each(team.lead, (u) => console.log(u.name));
 each(team.lead, (u) => { u.age += 1; });       // error: this call changes `team.lead`
-console.log(lead.age);                         //        while `lead` borrows it
+console.log(lead.age);
 
 each(team.lead, () => { team.lead.age += 1; }); // error: `each` is passed `team.lead` with
-                                                //        a closure that changes it
 ```
 
 A closure runs later than the line that declares it, so what that line knew
@@ -699,7 +683,6 @@ closure that gives a variable a new value ends what was checked about it.
 const report = buildReport();
 [1, 2].forEach(() => upload(report));
 // error: this closure gives `report` away, so it can run once,
-//        and `forEach` calls it for every element
 
 async function parallelEach<T>(items: T[], fn: (x: T) => void): Promise<void> {
   await Promise.all(items.map((x) => spawn(() => fn(x))));
@@ -708,8 +691,6 @@ async function parallelEach<T>(items: T[], fn: (x: T) => void): Promise<void> {
 let sum = 0;
 await parallelEach(orders, (o) => { sum += o.amount; });
 // error: this closure changes `sum`, and `parallelEach` calls it from
-//        several tasks at once
-// help: use a `Shared`
 ```
 
 **Function types say which kind they hold**, with the same words used for
@@ -717,11 +698,11 @@ parameters. An unmarked function type is a closure that only reads.
 
 ```ts
 class Button {
-  label: () => string;                 // only reads: any task may call it
-  onClick: mut (e: ClickEvent) => void;     // may change its own state
+  label: () => string;
+  onClick: mut (e: ClickEvent) => void;
 }
 
-const jobs = new Channel<own () => void>(16);   // each job runs once
+const jobs = new Channel<own () => void>(16);
 ```
 
 - Calling `button.onClick(e)` changes `button`, as calling any `mut` method
@@ -745,11 +726,9 @@ would outlive the call that lent it.
 let oldest: User? = null;
 users.forEach((u) => { if (oldest === null || u.age > oldest.age) oldest = u; });
 // error: `u` is borrowed for this call only and cannot be stored in `oldest`
-// help: use a `for...of` loop, where the borrow lasts as long as `users` is unchanged
 
 const cities = users.map((u) => u.address);
 // error: `u.address` is borrowed, and the new array would have to own it
-// help: `u.address.clone()`, or `u.address.city` if a string is enough
 ```
 
 The second error is a real cost of having no borrows in collections: `map`
@@ -764,9 +743,8 @@ whenever either side changes it.
 
 ```ts
 let clicks = 0;
-button.onClick = () => { clicks += 1; };   // kept: `clicks` now belongs to the closure
+button.onClick = () => { clicks += 1; };
 console.log(clicks);                       // error: `clicks` was taken by the closure
-                                           // help: use `new Shared(0)` to share a counter
 ```
 
 - It takes whole variables, never a copy of one field. A kept closure that
@@ -782,10 +760,10 @@ a borrow of it is still in use (rule 5).
 
 ```ts
 function save(path: string, data: Bytes): Result<void, IoError> {
-  const f = try File.create(path);    // `f` owns the handle
+  const f = try File.create(path);
   try f.write(data);
   return Ok();
-}                                     // `f` freed on every path: file closed
+}
 ```
 
 ## Rule 8: shared ownership is opt-in
@@ -810,7 +788,7 @@ const leaf = nodes.add({ name: "leaf", parent: root, children: [] });
 nodes.get(root)!.children.push(leaf);
 
 nodes.remove(leaf);
-nodes.get(leaf);            // null: the handle is out of date, never dangling
+nodes.get(leaf);
 ```
 
 A handle carries a slot number and a generation count. `get` checks both, so
@@ -829,17 +807,17 @@ type Inventory = { items: Item[] };
 
 function find(inv: Inventory, sku: string): Item? {
   for (const item of inv.items) {
-    if (item.sku === sku) return item;     // a borrow of the element
+    if (item.sku === sku) return item;
   }
   return null;
 }
 
 function receive(inv: Inventory, item: Item): void {
-  const existing = find(inv, item.sku);    // borrows from `inv`, no copy
+  const existing = find(inv, item.sku);
   if (existing !== null) {
-    existing.qty += item.qty;              // changes the element in place
+    existing.qty += item.qty;
   } else {
-    inv.items.push(item);                  // keeps `item`
+    inv.items.push(item);
   }
 }
 
@@ -853,11 +831,10 @@ function main(): void {
   const inv: Inventory = { items: [] };
   const bolt: Item = { sku: "bolt-m4", qty: 100 };
 
-  receive(inv, bolt);                          // `bolt` moved in
+  receive(inv, bolt);
   receive(inv, { sku: "bolt-m4", qty: 50 });
-  console.log(total(inv));                     // 150
-  // console.log(bolt.qty);   // error: `bolt` was moved into `receive`
-}                                              // `inv` freed: all memory released
+  console.log(total(inv));
+}
 ```
 
 The compiler infers:

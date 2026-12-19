@@ -1,40 +1,36 @@
-[← Documentation Home](README.md) · [Chapter 1: Basics →](basics.md)
+[Documentation Home](README.md) · Next: [Basics](basics.md)
 
 # Getting Started
 
-This guide walks you through installing Jolt, running your first native program, creating a project, and understanding the core differences from TypeScript in five minutes.
+This chapter walks you through installing Jolt, compiling and running your first program, starting a multi-file project, and adjusting your mental model if you are coming from TypeScript.
 
----
+## Installing Jolt
 
-## 1. Installation
+Jolt distributes standalone toolchains for Linux (`x86_64` and `arm64`), macOS (`arm64`), and Windows (`x86_64`). Each archive contains the `jolt` compiler, its bundled LLVM shared library, the core runtime library (`libjolt_core`), and the standard library (`lib/std/`), so you do not need to install LLVM separately.
 
-Standalone releases bundle the `jolt` compiler, LLVM, `libjolt_core`, and the standard library (`lib/std/`). You do **not** need to install LLVM separately.
-
-### Linux & macOS
+On Linux or macOS, run the installer script:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
 ```
 
-### Windows (PowerShell)
+On Windows, run the PowerShell installer:
 
 ```powershell
 powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
 ```
 
-Restart your terminal (or follow the printed `PATH` instruction) and verify:
+The installer verifies the archive's SHA-256 checksum, unpacks it into `~/.jolt`, and adds `~/.jolt/bin` to your shell profile. Open a new terminal and verify the installation:
 
 ```bash
 jolt --version
 ```
 
-> **Note:** Linking native binaries on your host requires a C linker (`cc` / `gcc` / `clang` on Linux, Xcode Command Line Tools on macOS, or MinGW-w64 `gcc` / MSYS2 UCRT64 on Windows).
+Jolt generates native object files internally using its bundled LLVM, then invokes the host system's C linker to produce the final executable. Make sure you have `cc` or `gcc` on Linux, Xcode Command Line Tools on macOS (`xcode-select --install`), or MinGW-w64 `gcc` (such as MSYS2 UCRT64) on Windows.
 
----
+## Hello, World
 
-## 2. Hello, World!
-
-Create a file named `hello.jt`:
+Create a file named `hello.jt` with the following contents:
 
 ```ts
 function main(): void {
@@ -42,33 +38,33 @@ function main(): void {
 }
 ```
 
-Every executable program starts in `main()`. Top-level code holds only declarations (functions, classes, types, `const` values, imports, and exports).
+Unlike JavaScript or TypeScript scripts, Jolt programs do not execute arbitrary statements at the top level of a file. The top level of a module holds declarations only: imports, exports, functions, classes, types, interfaces, enums, and constants. Execution always begins in `main`.
 
-Compile and run it in one step:
+Compile and run the file in one step:
 
 ```bash
 jolt run hello.jt
 ```
 
-Or build an optimized native executable:
+When you are ready to produce a standalone optimized binary, pass `--release` to `jolt build`:
 
 ```bash
 jolt build --release hello.jt -o hello
 ./hello
 ```
 
----
+`jolt build --release` enables LLVM `-O3` optimizations, dead-code stripping, and cross-module bitcode inlining with `libjolt_core.bc`.
 
-## 3. Creating a Project
+## Creating a project
 
-Use `jolt init` to scaffold a new project:
+Real programs usually span multiple files and pull in dependencies. Use `jolt init` to scaffold a project directory:
 
 ```bash
 jolt init greeter
 cd greeter
 ```
 
-This creates `jolt.json` and `src/main.jt`:
+This creates a `jolt.json` manifest and a starter entry file at `src/main.jt`:
 
 ```json
 {
@@ -78,33 +74,23 @@ This creates `jolt.json` and `src/main.jt`:
 }
 ```
 
-Run, check, format, and test your project:
+Inside a project directory, `jolt run` and `jolt build` automatically pick up the `entry` field from `jolt.json` without needing a file path. Use `jolt check` to run parsing, type checking, ownership analysis, and permission checks without linking; `jolt fmt` to rewrite files in Jolt's standard layout; and `jolt test` to discover and run every `*.test.jt` file in the project.
+
+Dependencies can point to a local directory or a Git repository:
 
 ```bash
-jolt run                  # compile and run the project's entry file
-jolt build --release      # build an optimized release executable
-jolt check                # type-check and ownership-check without linking
-jolt fmt src/main.jt      # format source in the standard layout
-jolt test                 # discover and run all *.test.jt files
-```
-
-Add dependencies from local paths or Git repositories:
-
-```bash
-jolt add ../my-utils
+jolt add ../shared-utils
 jolt add https://github.com/example/jolt-router.git --tag v1.0.0
 jolt install --frozen
 ```
 
----
+Running `jolt install` writes exact resolved revisions into `jolt.lock`, and `jolt install --frozen` verifies that the lockfile matches `jolt.json` during CI builds.
 
-## 4. Coming from TypeScript: 5-Minute Mental Model
+## Coming from TypeScript
 
-If you know TypeScript, you already know 90% of Jolt's syntax. Here are the five key shifts that give Jolt native speed and memory safety:
+If you already write TypeScript, Jolt's syntax will feel immediately familiar, but the runtime model is much closer to Rust or C. Five changes account for most of the difference.
 
-### 1. Explicit errors with `Result<T, E>`
-
-Jolt has no `throw` or runtime exceptions. Functions that can fail return `Result<T, E>`. Use `try` to propagate an error to the caller, or `catch` to handle it locally:
+First, **errors are values rather than exceptions**. Jolt has no `throw` statement and no runtime exception unwinding. Any function that can fail returns `Result<T, E>`, constructed with `Ok(value)` or `Err(error)`. Callers either propagate the error up the call stack with `try` or handle it on the spot with `catch`:
 
 ```ts
 import { readText, IoError } from "std/fs";
@@ -120,9 +106,9 @@ function main(): void {
 }
 ```
 
-### 2. Optionals use `T?` and `null`
+In `loadConfig`, `try readText(path)` returns `Err(e)` early if reading fails, and otherwise binds the file contents to `text`. In `main`, `catch "default"` supplies a fallback string so `cfg` is a plain `string`.
 
-There is no `undefined`, `any`, or `unknown`. Optional values are written `T?` and must be checked before use:
+Second, **there is only one "no value": `null`**. Jolt removes `undefined`, `any`, and `unknown`. An optional value has type `T?` and must be narrowed before its inner value can be used:
 
 ```ts
 function greet(name: string?): string {
@@ -133,9 +119,7 @@ function greet(name: string?): string {
 }
 ```
 
-### 3. Inferred ownership (no garbage collector)
-
-Every value has a single owner and is freed automatically when its scope ends. Passing an object to a function that only reads it **borrows** it automatically — no `&` or lifetime annotations required. Passing it to a function that stores it **moves** ownership unless you call `.clone()`.
+Third, **memory is managed by inferred ownership instead of a garbage collector**. Every heap-allocated object has a single owner and is freed deterministically when that owner's scope ends. When you pass an object to a function that only reads or mutates it, the compiler borrows it automatically without requiring `&` or lifetime annotations. When you pass it to a function that stores it or moves it into a data structure, ownership transfers unless you explicitly call `.clone()`.
 
 ```ts
 type User = { name: string };
@@ -151,22 +135,12 @@ function main(): void {
 }
 ```
 
-See [Ownership](ownership.md) for all eight rules.
+Because `printName` only reads `u.name`, the compiler lends `user` for the duration of the call, so `user` remains valid on the following line and is freed when `main` exits.
 
-### 4. Sized numeric types & UTF-8 strings
+Fourth, **numbers have explicit widths and strings are valid UTF-8**. `number` is an alias for `f64`, just as in TypeScript, and Jolt adds `f32`, signed integers (`i8`, `i16`, `i32`, `i64`, `isize`), and unsigned integers (`u8`, `u16`, `u32`, `u64`, `usize`). Standard integer arithmetic stops on overflow rather than silently wrapping; when wrapping or saturating behavior is wanted, `std/math` provides `wrap`, `clamp`, and `safe`. Strings are immutable UTF-8 text and are not indexed by raw integer positions; you slice them using positions returned by searches, `.first(n)` for characters, or `TextEncoder.encode` when you want raw bytes.
 
-- `number` is a 64-bit IEEE float (`f64`). For integers and systems programming, use `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64`, `usize`, and `f32`.
-- Integer arithmetic checks for overflow by default; use `wrap` or `clamp` from `std/math` when wrapping or saturating is intended.
-- Strings are valid UTF-8 and are never indexed by raw integer offsets; use search positions, `.first(n)`, `.split(...)`, or `TextEncoder.encode(...)` for raw bytes.
+Fifth, **concurrency runs across all CPU cores without data races**. Calling an `async` function or `spawn` schedules a task on Jolt's multi-core work-stealing runtime. Ownership rules prevent two tasks from mutating the same unsynchronized object; tasks communicate by moving values over `Channel<T>` or sharing state explicitly through `Shared<T>`.
 
-### 5. Multi-core concurrency without data races
+## Where to go next
 
-`async` functions and `spawn` tasks run across all CPU cores. Values passed into `spawn` are moved or shared explicitly via `Shared<T>` and `Channel<T>`, so data races are impossible in safe code.
-
----
-
-## Next Steps
-
-- Read **[Chapter 1: Basics](basics.md)** to start the full language guide.
-- Browse the **[Standard Library Reference](std/README.md)** to see all 16 built-in `std/*` modules.
-- Check the **[CLI & Package Manager Guide](cli.md)** for flags, permissions, and VS Code LSP setup.
+Continue to [Chapter 1: Basics](basics.md) for the full language guide, browse the [Standard Library Reference](std/README.md) to explore the built-in modules, or read the [CLI and Package Manager Manual](cli.md) for project configuration and editor setup.

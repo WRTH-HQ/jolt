@@ -218,8 +218,8 @@ is left, including the early return that `try` makes.
 ```ts
 function copy(from: string, to: string): Result<void, IoError> {
   const src = try File.open(from);
-  const dst = try File.create(to);     // on failure, `src` is closed
-  try dst.write(try src.readAll());    // on failure, both are closed
+  const dst = try File.create(to);
+  try dst.write(try src.readAll());
   return Ok();
 }
 ```

@@ -1,4 +1,4 @@
-[← `std/path`](path.md) · [`std` Index](README.md) · [`std/random` →](random.md)
+[← `std/path`](path.md) · [`std` Index](README.md) · Next: [`std/random`](random.md)
 
 # Module `std/process`
 
@@ -6,60 +6,21 @@
 import { Command, Output, ProcessError, run, cwd, pid } from "std/process";
 ```
 
-**Permission required for third-party dependencies:** `process`
+`std/process` spawns external executables across POSIX and Windows, captures their standard output and error streams, and queries the current working directory and process ID. Third-party dependencies require the `process` permission in `jolt.json`.
 
-Cross-platform subprocess execution (`posix_spawn` / `fork` + `exec` on POSIX, `CreateProcessA` on Windows), working-directory lookup, and process ID inspection.
+Failures return `Result<T, ProcessError>`, where `ProcessError` carries `kind: "not-found" | "denied" | "other"` and `message: string`.
 
----
+## Running commands with `Command` and `run`
 
-## Error Type
+Build a child process invocation with `new Command(program: string)` (bare executable names are resolved through `PATH`). Append individual arguments with `arg(value: string)` or batches with `args(values: string[])`, override environment variables with `env(key, value)`, and change the child's working directory with `cwd(dir)`.
 
-### Class `ProcessError`
+Calling `output(): Result<Output, ProcessError>` spawns the process, waits for it to exit, and returns an `Output` containing `status: number`, `stdout: string`, `stderr: string`, and `ok(): boolean` (true when `status === 0`). Note that a non-zero exit code from a successfully launched program returns `Ok(output)` with `output.ok() === false`; `Err(ProcessError)` is reserved for launch failures such as a missing executable.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `kind` | `"not-found" \| "denied" \| "other"` | Structured process failure category. |
-| `message` | `string` | Human-readable error message. |
+For simple invocations that need no custom environment or working directory, `run(program: string, args: string[]): Result<Output, ProcessError>` runs the command in one call.
 
----
+## Working directory and process ID
 
-## Class `Output`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `status` | `number` | Child process exit code (`0` on success). |
-| `stdout` | `string` | Captured standard output. |
-| `stderr` | `string` | Captured standard error. |
-| `ok(): boolean` | Method | Returns `true` when `status === 0`. |
-
----
-
-## Class `Command`
-
-A builder for configuring and executing a child process.
-
-| Signature | Description |
-| --- | --- |
-| `new Command(program: string)` | Creates a command for executable `program` (resolved via `PATH` if not a path). |
-| `arg(value: string): void` | Appends a single argument. |
-| `args(values: string[]): void` | Appends multiple arguments in order. |
-| `env(key: string, value: string): void` | Sets an environment variable for the child process. |
-| `cwd(dir: string): void` | Sets the working directory for the child process. |
-| `output(): Result<Output, ProcessError>` | Spawns the process, waits for completion, and returns captured stdout/stderr/status. |
-
----
-
-## Functions
-
-| Signature | Description |
-| --- | --- |
-| `run(program: string, args: string[]): Result<Output, ProcessError>` | Convenience shorthand for building a `Command`, passing `args`, and calling `.output()`. |
-| `cwd(): Result<string, ProcessError>` | Returns the current process's working directory. |
-| `pid(): number` | Returns the current process ID. |
-
----
-
-## Example
+`cwd(): Result<string, ProcessError>` returns the current process's working directory, and `pid(): number` returns the operating-system process identifier of the running process.
 
 ```ts
 import { Command, cwd, pid, ProcessError } from "std/process";
@@ -75,8 +36,4 @@ function main(): Result<void, ProcessError> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/os`](os.md) — current process arguments, environment, and `exit`
+See [`std/os`](os.md) for inspecting the current process's own arguments and environment variables.

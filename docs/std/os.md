@@ -1,4 +1,4 @@
-[← `std/net`](net.md) · [`std` Index](README.md) · [`std/path` →](path.md)
+[← `std/net`](net.md) · [`std` Index](README.md) · Next: [`std/path`](path.md)
 
 # Module `std/os`
 
@@ -6,34 +6,17 @@
 import { args, program, env, exit, os, arch, target } from "std/os";
 ```
 
-**Permission required for third-party dependencies:** `env` (for `env()`)
+`std/os` gives programs access to their command-line arguments, environment variables, exit status, and compile-time target platform identifiers. Reading environment variables via `env()` requires the `env` permission for third-party dependencies.
 
-Process arguments, environment variables, process termination, and compile-time target platform inspection.
+## Process arguments, environment, and exit
 
----
+`args(): string[]` returns the arguments passed after the executable name (for `jolt run app.jt foo bar`, `args()` returns `["foo", "bar"]`). `program(): string` returns the executable path or invocation name (`argv[0]`).
 
-## Process Functions
+`env(name: string): string?` looks up an environment variable and returns `null` when it is not defined. `exit(code: number): void` terminates the process immediately with the given integer exit code (0 indicates success).
 
-| Signature | Description |
-| --- | --- |
-| `args(): string[]` | Command-line arguments passed to the program (excluding the executable name). |
-| `program(): string` | Path or invocation name of the current executable (`argv[0]`). |
-| `env(name: string): string?` | Returns the value of environment variable `name`, or `null` if unset. |
-| `exit(code: number): void` | Immediately terminates the process with exit status `code`. |
+## Target introspection
 
----
-
-## Target Introspection
-
-| Signature | Description |
-| --- | --- |
-| `os(): string` | Target operating system (`"linux"`, `"macos"`, `"ios"`, `"windows"`, `"android"`). |
-| `arch(): string` | Target CPU architecture (`"x86_64"`, `"aarch64"`). |
-| `target(): string` | Full target identifier (`"${os()}/${arch()}"`). |
-
----
-
-## Example
+`os(): string` returns the target operating system (`"linux"`, `"macos"`, `"ios"`, `"windows"`, or `"android"`). `arch(): string` returns the target CPU architecture (`"x86_64"` or `"aarch64"`). `target(): string` combines both as `"${os()}/${arch()}"`. These values reflect the compiled target even when cross-compiling from a different host.
 
 ```ts
 import { args, env, os, arch } from "std/os";
@@ -44,9 +27,4 @@ function main(): void {
 }
 ```
 
----
-
-## See Also
-
-- [`std/process`](process.md) — spawning child processes, `cwd`, and `pid`
-- [Cross-Compilation](../cross-compilation.md) — supported targets
+See [`std/process`](process.md) for spawning child processes, `cwd`, and `pid`, and [Cross-Compilation](../cross-compilation.md) for the full list of supported targets.

@@ -1,4 +1,4 @@
-[← `std/process`](process.md) · [`std` Index](README.md) · [`std/regex` →](regex.md)
+[← `std/process`](process.md) · [`std` Index](README.md) · Next: [`std/regex`](regex.md)
 
 # Module `std/random`
 
@@ -6,21 +6,9 @@
 import { random } from "std/random";
 ```
 
-Fast non-cryptographic pseudo-random number generation.
+`std/random` provides a fast, non-cryptographic pseudo-random number generator suitable for simulations, games, jitter, and randomized tests.
 
----
-
-## Functions
-
-| Signature | Description |
-| --- | --- |
-| `random(): number` | Returns a uniform floating-point number in the half-open interval $[0, 1)$. |
-
-> **Security note:** Do not use `std/random` for tokens, keys, nonces, or passwords. Use [`randomBytes`](crypto.md#cryptographic-randomness) from `std/crypto` instead.
-
----
-
-## Example
+`random(): number` returns a uniform floating-point number in the half-open interval $[0, 1)$. Do not use `random()` for security-sensitive values such as tokens, keys, or nonces; use [`randomBytes`](crypto.md#cryptographic-randomness) from `std/crypto` instead.
 
 ```ts
 import { random } from "std/random";
@@ -33,9 +21,3 @@ function main(): void {
   console.log(rollDie());
 }
 ```
-
----
-
-## See Also
-
-- [`std/crypto`](crypto.md) — OS-backed cryptographic randomness (`randomBytes`)

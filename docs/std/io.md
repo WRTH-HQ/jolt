@@ -1,4 +1,4 @@
-[← `std/http`](http.md) · [`std` Index](README.md) · [`std/json` →](json.md)
+[← `std/http`](http.md) · [`std` Index](README.md) · Next: [`std/json`](json.md)
 
 # Module `std/io`
 
@@ -16,56 +16,17 @@ import {
 } from "std/io";
 ```
 
-Standard input/output stream operations and UTF-8 conversion between `string` and `Bytes` (`u8[]`).
+`std/io` handles standard input, output, and error streams alongside UTF-8 conversion between `string` and `Bytes` (`u8[]`). Stream errors are reported through `IoError` (`kind: "eof" | "broken-pipe" | "not-text" | "other"`, `message: string`), and invalid UTF-8 decoding produces `Utf8Error` (`message: string`).
 
----
+## Standard streams
 
-## Error Types
+Use `readLine(): Result<string?, IoError>` to read a single line from standard input with trailing `\n` or `\r\n` stripped; it returns `Ok(null)` once standard input reaches end-of-file. When piping entire inputs into a CLI tool, `readAll(): Result<string, IoError>` reads standard input to EOF as validated UTF-8 text, while `readAllBytes(): Result<Bytes, IoError>` preserves raw binary bytes.
 
-### Class `IoError`
+Unlike `console.log`, which appends a newline and formats values, `writeStdout(text: string): Result<void, IoError>` and `writeStderr(text: string): Result<void, IoError>` write UTF-8 text verbatim to stdout and stderr.
 
-| Field | Type | Description |
-| --- | --- | --- |
-| `kind` | `"eof" \| "broken-pipe" \| "not-text" \| "other"` | Failure classification. |
-| `message` | `string` | Human-readable details. |
+## UTF-8 encoding and decoding
 
-### Class `Utf8Error`
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `message` | `string` | Explanation of the invalid UTF-8 byte sequence. |
-
----
-
-## Standard Streams
-
-| Signature | Description |
-| --- | --- |
-| `readLine(): Result<string?, IoError>` | Reads one line from `stdin` (stripping trailing `\n` / `\r\n`). Returns `Ok(null)` on EOF. |
-| `readAll(): Result<string, IoError>` | Reads all remaining bytes from `stdin` and validates UTF-8. |
-| `readAllBytes(): Result<Bytes, IoError>` | Reads all remaining raw bytes from `stdin`. |
-| `writeStdout(text: string): Result<void, IoError>` | Writes UTF-8 `text` directly to `stdout` without an automatic newline. |
-| `writeStderr(text: string): Result<void, IoError>` | Writes UTF-8 `text` directly to `stderr` without an automatic newline. |
-
----
-
-## UTF-8 Codecs
-
-### Class `TextEncoder`
-
-| Signature | Description |
-| --- | --- |
-| `TextEncoder.encode(text: string): Bytes` | Encodes a UTF-8 `string` into a `Bytes` (`u8[]`) buffer. |
-
-### Class `TextDecoder`
-
-| Signature | Description |
-| --- | --- |
-| `TextDecoder.decode(bytes: Bytes): Result<string, Utf8Error>` | Validates UTF-8 and decodes `bytes` into a `string`. |
-
----
-
-## Example
+Because Jolt strings are guaranteed valid UTF-8 and are not indexed by raw byte offsets, converting to `Bytes` is the standard way to inspect or transform raw bytes. `TextEncoder.encode(text: string): Bytes` copies a string's UTF-8 bytes into a mutable `Bytes` buffer, and `TextDecoder.decode(bytes: Bytes): Result<string, Utf8Error>` validates UTF-8 and constructs a `string` from raw bytes.
 
 ```ts
 import { TextEncoder, TextDecoder, writeStdout, IoError, Utf8Error } from "std/io";
@@ -78,9 +39,4 @@ function main(): Result<void, IoError | Utf8Error> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/fs`](fs.md) — reading and writing files
-- [`std/crypto`](crypto.md) — Hex and Base64 codecs for `Bytes`
+See [`std/fs`](fs.md) for file I/O and [`std/crypto`](crypto.md) for Hex and Base64 encoding of `Bytes`.

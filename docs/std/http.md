@@ -1,4 +1,4 @@
-[← `std/fs`](fs.md) · [`std` Index](README.md) · [`std/io` →](io.md)
+[← `std/fs`](fs.md) · [`std` Index](README.md) · Next: [`std/io`](io.md)
 
 # Module `std/http`
 
@@ -15,93 +15,35 @@ import {
 } from "std/http";
 ```
 
-**Permission required for third-party dependencies:** `net`
+`std/http` provides an async HTTP/1.1 client (supporting both plain HTTP and HTTPS over TLS) and a concurrent HTTP server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
-Async HTTP/1.1 client (with HTTPS/TLS support) and multi-core HTTP server built on top of `std/net` and Jolt's native event reactor (`epoll` / `kqueue` / `WSAPoll`).
+All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "other"` and `message: string`.
 
----
-
-## Error Type
-
-### Class `HttpError`
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `kind` | `"invalid-url" \| "network" \| "protocol" \| "other"` | Failure classification. |
-| `message` | `string` | Human-readable error details. |
-
----
-
-## Types & Classes
-
-### Class `Request`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `method` | `string` | HTTP verb (e.g. `"GET"`, `"POST"`). |
-| `url` | `string` | Raw request target including query string. |
-| `path` | `string` | URL path without query string. |
-| `query` | `string` | Query string without leading `?`. |
-| `headers` | `Map<string, string>` | Request headers. |
-| `body` | `string` | Request body text. |
-| `header(name: string): string?` | Method | Case-insensitive header lookup. |
-
-### Class `Response`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `status` | `number` | HTTP status code (e.g. `200`, `404`). |
-| `headers` | `Map<string, string>` | Response headers. |
-| `body` | `string` | Response body text. |
-| `header(name: string): string?` | Method | Case-insensitive header lookup. |
-| `Response.text(body: string, status?: number): Response` | Static | Creates a `text/plain; charset=utf-8` response (default `200`). |
-| `Response.json(body: string, status?: number): Response` | Static | Creates an `application/json; charset=utf-8` response (default `200`). |
-| `Response.html(body: string, status?: number): Response` | Static | Creates a `text/html; charset=utf-8` response (default `200`). |
-
-### Type `FetchOptions`
+## Making requests with `fetch`
 
 ```ts
-type FetchOptions = {
-  method: string?;
-  headers: Map<string, string>?;
-  body: string?;
-  insecure: boolean?;
-};
+declare function fetch(
+  url: string,
+  options: FetchOptions? = null,
+): Promise<Result<Response, HttpError>>;
 ```
 
-Set `insecure: true` only for self-signed development certificates; TLS certificate verification is enforced by default.
+`fetch` parses `url`, opens a TCP or TLS connection asynchronously, sends the HTTP request, and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, and `insecure: boolean?`. TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
 
-### Type `ServeOptions`
+A `Response` holds `status: number`, `headers: Map<string, string>`, and `body: string`, plus `header(name: string): string?` for case-insensitive lookup. On the server side, you can construct responses concisely using `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, or `Response.html(body, status = 200)`.
+
+## Serving HTTP with `serve`
 
 ```ts
-type ServeOptions = {
-  host: string?;
-  port: number;
-};
+declare function serve(
+  options: ServeOptions,
+  handler: (req: Request) => Response,
+): Promise<Result<HttpServer, HttpError>>;
 ```
 
-Passing `port: 0` binds an ephemeral OS-assigned port, readable from `server.port`.
+`serve` binds a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an available ephemeral port). Each incoming request is dispatched concurrently to `handler`, receiving a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, and case-insensitive `header(name)`.
 
-### Class `HttpServer`
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `port` | `number` | Bound listening port. |
-| `async close(): Promise<void>` | Method | Gracefully stops accepting requests and waits for the accept loop to exit. |
-| `[Symbol.dispose](): void` | Method | Automatically signals shutdown when the server leaves scope. |
-
----
-
-## Functions
-
-| Signature | Description |
-| --- | --- |
-| `async fetch(url: string, options?: FetchOptions?): Promise<Result<Response, HttpError>>` | Performs an async HTTP or HTTPS request. |
-| `async serve(options: ServeOptions, handler: (req: Request) => Response): Promise<Result<HttpServer, HttpError>>` | Starts an async HTTP server dispatching each connection concurrently. |
-
----
-
-## Example
+The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that stops the accept loop cleanly, and `[Symbol.dispose]()` so the server automatically signals shutdown if it leaves scope.
 
 ```ts
 import { fetch, serve, Response, HttpError } from "std/http";
@@ -122,10 +64,4 @@ async function main(): Promise<Result<void, HttpError>> {
 }
 ```
 
----
-
-## See Also
-
-- [`std/net`](net.md) — lower-level TCP sockets and TLS
-- [`std/json`](json.md) — typed JSON request/response parsing
-- [`examples/api_server.jt`](../../examples/api_server.jt)
+For lower-level TCP sockets and raw TLS, see [`std/net`](net.md). For a complete REST API server with authentication and shared state, see [`examples/api_server.jt`](../../examples/api_server.jt).
