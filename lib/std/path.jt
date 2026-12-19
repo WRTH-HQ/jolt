@@ -1,6 +1,37 @@
 // `std/path`: pure-Jolt path manipulation utilities.
+import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
+
+function hasDrivePrefix(path: string): boolean {
+  if (path.byteLength < 2) {
+    return false;
+  }
+  const c0 = path.slice(path.start, path.next(path.start));
+  const c1 = path.slice(path.next(path.start), path.next(path.next(path.start)));
+  if (c1 !== ":") {
+    return false;
+  }
+  return (c0 >= "A" && c0 <= "Z") || (c0 >= "a" && c0 <= "z");
+}
+
+function toPosixSlashes(path: string): string {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return path.replaceAll("\\", "/");
+  }
+  return path;
+}
 
 export function isAbsolute(path: string): boolean {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const clean = path.replaceAll("\\", "/");
+    if (clean.startsWith("/")) {
+      return true;
+    }
+    if (hasDrivePrefix(clean) && clean.byteLength >= 3) {
+      const p2 = clean.next(clean.next(clean.start));
+      return clean.slice(p2, clean.next(p2)) === "/";
+    }
+    return false;
+  }
   return path.startsWith("/");
 }
 
@@ -8,8 +39,18 @@ export function normalize(path: string): string {
   if (path === "") {
     return ".";
   }
-  const absolute = path.startsWith("/");
-  const parts = path.split("/");
+  const raw = toPosixSlashes(path);
+  let drivePrefix = "";
+  let rest = raw;
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (hasDrivePrefix(raw)) {
+      const p2 = raw.next(raw.next(raw.start));
+      drivePrefix = raw.slice(raw.start, p2);
+      rest = raw.slice(p2, raw.end);
+    }
+  }
+  const absolute = rest.startsWith("/");
+  const parts = rest.split("/");
   const stack: string[] = [];
   for (const part of parts) {
     if (part === "" || part === ".") {
@@ -33,19 +74,19 @@ export function normalize(path: string): string {
     joined += stack[i];
   }
   if (absolute) {
-    return "/" + joined;
+    return drivePrefix + "/" + joined;
   }
   if (joined === "") {
-    return ".";
+    return drivePrefix !== "" ? drivePrefix + "." : ".";
   }
-  return joined;
+  return drivePrefix + joined;
 }
 
 export function join(base: string, part: string): string {
   if (part === "") {
     return normalize(base);
   }
-  if (part.startsWith("/") || base === "") {
+  if (isAbsolute(part) || base === "") {
     return normalize(part);
   }
   return normalize(base + "/" + part);
@@ -65,6 +106,11 @@ export function dirname(path: string): string {
   if (clean === "/") {
     return "/";
   }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (hasDrivePrefix(clean) && clean.byteLength === 3 && clean.endsWith("/")) {
+      return clean;
+    }
+  }
   const parts = clean.split("/");
   if (parts.length <= 1) {
     return ".";
@@ -83,6 +129,11 @@ export function dirname(path: string): string {
   }
   if (absolute) {
     return "/" + out;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (hasDrivePrefix(out) && out.byteLength === 2) {
+      return out + "/";
+    }
   }
   if (out === "") {
     return ".";

@@ -189,10 +189,19 @@ docs/              Language specification and roadmap
 
 ## Installing
 
-Install a prebuilt release tarball (compiler, `libjolt_core`, and `lib/std/`):
+Install a standalone prebuilt release (includes the `jolt` compiler, bundled
+LLVM, `libjolt_core`, and `lib/std/` — **no separate LLVM install required**):
+
+**Linux & macOS:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
+```
+
+**Windows (PowerShell):**
+
+```powershell
+powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
 ```
 
 ## Building from source

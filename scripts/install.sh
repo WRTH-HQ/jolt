@@ -2,20 +2,23 @@
 set -eu
 
 REPO="rink3y/jolt"
-INSTALL_DIR="${JOLT_HOME:-$HOME/.jolt}"
-VERSION=""
+INSTALL_DIR="${JOLT_INSTALL:-${JOLT_HOME:-$HOME/.jolt}}"
+VERSION="${JOLT_VERSION:-}"
 DRY_RUN=0
+NO_MODIFY_PATH="${JOLT_NO_MODIFY_PATH:-0}"
 
 usage() {
   cat <<'EOF'
-Install the Jolt compiler, core runtime, and standard library.
+Install Jolt (compiler, bundled LLVM, core runtime, and standard library).
 
 Usage:
-  install.sh [--version <tag>] [--dir <path>] [--dry-run] [--help]
+  curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
+  install.sh [--version <tag>] [--dir <path>] [--no-modify-path] [--dry-run] [--help]
 
 Options:
-  --version <tag>   Install a specific release tag (e.g. v0.7.6); defaults to latest
-  --dir <path>      Installation prefix (default: $JOLT_HOME or ~/.jolt)
+  --version <tag>   Install a specific release tag (e.g. v0.8.1); defaults to latest
+  --dir <path>      Installation prefix (default: $JOLT_INSTALL, $JOLT_HOME, or ~/.jolt)
+  --no-modify-path  Do not edit shell profile files to add Jolt to PATH
   --dry-run         Print resolved platform and download URL without installing
   --help            Show this message
 EOF
@@ -32,6 +35,10 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "error: --dir requires a path" >&2; exit 2; }
       INSTALL_DIR="$2"
       shift 2
+      ;;
+    --no-modify-path)
+      NO_MODIFY_PATH=1
+      shift
       ;;
     --dry-run)
       DRY_RUN=1
@@ -54,7 +61,17 @@ detect_target() {
   arch="$(uname -m)"
   case "$os" in
     Linux)  os_part="linux" ;;
-    Darwin) os_part="macos" ;;
+    Darwin)
+      os_part="macos"
+      if [ "$arch" = "x86_64" ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
+        arch="arm64"
+      fi
+      ;;
+    MINGW*|MSYS*|CYGWIN*)
+      echo "error: on Windows, use PowerShell:" >&2
+      echo "  powershell -c \"irm https://raw.githubusercontent.com/${REPO}/main/scripts/install.ps1 | iex\"" >&2
+      exit 1
+      ;;
     *)
       echo "error: unsupported OS '$os' (supported: Linux, macOS)" >&2
       exit 1
@@ -104,6 +121,64 @@ verify_sha256() {
   fi
 }
 
+append_line_if_missing() {
+  file="$1"
+  line="$2"
+  if [ -f "$file" ] && grep -Fq "$line" "$file" 2>/dev/null; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$file")"
+  {
+    echo ""
+    echo "# Jolt"
+    echo "$line"
+  } >> "$file"
+}
+
+configure_shell_path() {
+  bin_dir="${INSTALL_DIR}/bin"
+  case ":${PATH}:" in
+    *":${bin_dir}:"*) return 0 ;;
+  esac
+  if [ "$NO_MODIFY_PATH" = "1" ]; then
+    echo ""
+    echo "Add Jolt to your PATH:"
+    echo "  export PATH=\"${bin_dir}:\$PATH\""
+    return 0
+  fi
+
+  shell_name="$(basename "${SHELL:-sh}")"
+  export_line="export PATH=\"${bin_dir}:\$PATH\""
+  profile=""
+  case "$shell_name" in
+    zsh)
+      profile="${ZDOTDIR:-$HOME}/.zshrc"
+      append_line_if_missing "$profile" "$export_line"
+      ;;
+    bash)
+      if [ -f "$HOME/.bashrc" ]; then
+        profile="$HOME/.bashrc"
+      else
+        profile="$HOME/.bash_profile"
+      fi
+      append_line_if_missing "$profile" "$export_line"
+      ;;
+    fish)
+      profile="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+      append_line_if_missing "$profile" "fish_add_path \"${bin_dir}\""
+      ;;
+    *)
+      profile="$HOME/.profile"
+      append_line_if_missing "$profile" "$export_line"
+      ;;
+  esac
+
+  echo ""
+  echo "Added ${bin_dir} to PATH in ${profile}"
+  echo "To get started, restart your shell or run:"
+  echo "  source ${profile}"
+}
+
 TARGET="$(detect_target)"
 if [ -z "$VERSION" ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
@@ -143,12 +218,8 @@ mkdir -p "${INSTALL_DIR}"
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${INSTALL_DIR}"
 chmod +x "${INSTALL_DIR}/bin/jolt"
 
-echo "Installed Jolt ${VERSION} to ${INSTALL_DIR}"
-case ":${PATH}:" in
-  *":${INSTALL_DIR}/bin:"*) ;;
-  *)
-    echo ""
-    echo "Add Jolt to your PATH:"
-    echo "  export PATH=\"${INSTALL_DIR}/bin:\$PATH\""
-    ;;
-esac
+INSTALLED_VER="$("${INSTALL_DIR}/bin/jolt" --version 2>/dev/null || echo "jolt ${VERSION}")"
+echo "Installed ${INSTALLED_VER} to ${INSTALL_DIR}"
+configure_shell_path
+echo ""
+echo "Run 'jolt --help' to get started."

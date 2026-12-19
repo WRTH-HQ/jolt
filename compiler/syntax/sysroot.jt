@@ -1,8 +1,19 @@
 import { exists, isDir, readDir, readText } from "std/fs";
 import { TextDecoder, TextEncoder } from "std/io";
+import { Pointer } from "std/mem";
 import { env, program } from "std/os";
 import { dirname, join } from "std/path";
+import { jolt_target_os_id } from "std/sys/platform";
 import { stdModuleNames as fallbackStdModuleNames, stdPrelude } from "./stdSources.jt";
+
+@extern("C")
+declare function GetModuleFileNameA(
+  hModule: Pointer<u8>,
+  lpFilename: Pointer<u8>,
+  nSize: u32,
+): u32;
+
+const SYSROOT_TARGET_OS_WINDOWS: i32 = 2;
 
 export type StdModule = {
   name: string;
@@ -22,14 +33,29 @@ function isSpaceByte(b: u8): boolean {
   return b === 32 || b === 9 || b === 10 || b === 13;
 }
 
-function resolveExecutablePath(): string {
+export function resolveExecutablePath(): string {
+  if (unsafe jolt_target_os_id() === SYSROOT_TARGET_OS_WINDOWS) {
+    let buf: Array<u8, 4096> = Array.fill(0);
+    const n = unsafe GetModuleFileNameA(Pointer.null<u8>(), Pointer.of(buf[0]), 4096);
+    if (n > 0 && n < 4096) {
+      const bytes: Bytes = [];
+      for (let i: usize = 0; i < (n as usize); i += 1) {
+        bytes.push(buf[i]);
+      }
+      const decoded = TextDecoder.decode(bytes);
+      if (decoded.ok && decoded.value.byteLength > 0) {
+        return decoded.value;
+      }
+    }
+  }
   const exe = program();
-  if (exe.byteLength === 0 || exe.includes("/")) {
+  if (exe.byteLength === 0 || exe.includes("/") || exe.includes("\\")) {
     return exe;
   }
   const pathEnv = env("PATH");
   if (pathEnv !== null && pathEnv.byteLength > 0) {
-    const dirs = pathEnv.split(":");
+    const sep = (unsafe jolt_target_os_id() === SYSROOT_TARGET_OS_WINDOWS) ? ";" : ":";
+    const dirs = pathEnv.split(sep);
     for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
       if (dirs[i].byteLength === 0) {
         continue;
@@ -37,6 +63,12 @@ function resolveExecutablePath(): string {
       const candidate = join(dirs[i], exe);
       if (exists(candidate)) {
         return candidate;
+      }
+      if (unsafe jolt_target_os_id() === SYSROOT_TARGET_OS_WINDOWS) {
+        const withExe = `${candidate}.exe`;
+        if (exists(withExe)) {
+          return withExe;
+        }
       }
     }
   }

@@ -258,55 +258,56 @@ function execInherited(programPath: string, arguments: string[]): i32 {
       writeStderr(out.value.stderr) catch {};
     }
     return out.value.status as i32;
-  }
-  const argc = (arguments.length as usize) + 1;
-  const argv = unsafe alloc<Pointer<u8>>(argc + 1);
-  const pathC = toCString(programPath);
-  unsafe {
-    argv[0] = pathC;
-  }
-  for (let i: usize = 0; i < (arguments.length as usize); i += 1) {
-    const argC = toCString(arguments[i]);
+  } else {
+    const argc = (arguments.length as usize) + 1;
+    const argv = unsafe alloc<Pointer<u8>>(argc + 1);
+    const pathC = toCString(programPath);
     unsafe {
-      argv[i + 1] = argC;
+      argv[0] = pathC;
     }
-  }
-  unsafe {
-    argv[argc] = Pointer.null<u8>();
-    fflush(Pointer.null<u8>());
-  }
-  const child = unsafe fork();
-  if (child < 0) {
-    console.error(`error: cannot run \`${programPath}\``);
+    for (let i: usize = 0; i < (arguments.length as usize); i += 1) {
+      const argC = toCString(arguments[i]);
+      unsafe {
+        argv[i + 1] = argC;
+      }
+    }
+    unsafe {
+      argv[argc] = Pointer.null<u8>();
+      fflush(Pointer.null<u8>());
+    }
+    const child = unsafe fork();
+    if (child < 0) {
+      console.error(`error: cannot run \`${programPath}\``);
+      for (let i: usize = 0; i < argc; i += 1) {
+        unsafe free(argv[i]);
+      }
+      unsafe free(argv);
+      return 1;
+    }
+    if (child === 0) {
+      unsafe {
+        execv(pathC, argv);
+        _exit(127);
+      }
+    }
+    const statusPtr = unsafe alloc<i32>(1);
+    unsafe {
+      statusPtr[0] = 0;
+      waitpid(child, statusPtr, 0);
+    }
+    const status = unsafe statusPtr[0];
+    unsafe free(statusPtr);
     for (let i: usize = 0; i < argc; i += 1) {
       unsafe free(argv[i]);
     }
     unsafe free(argv);
-    return 1;
-  }
-  if (child === 0) {
-    unsafe {
-      execv(pathC, argv);
-      _exit(127);
+    const sig = status & 0x7f;
+    if (sig === 0) {
+      return (status >> 8) & 0xff;
     }
+    console.error(`error: the system stopped the program with signal ${sig}`);
+    return (128 + sig) & 0xff;
   }
-  const statusPtr = unsafe alloc<i32>(1);
-  unsafe {
-    statusPtr[0] = 0;
-    waitpid(child, statusPtr, 0);
-  }
-  const status = unsafe statusPtr[0];
-  unsafe free(statusPtr);
-  for (let i: usize = 0; i < argc; i += 1) {
-    unsafe free(argv[i]);
-  }
-  unsafe free(argv);
-  const sig = status & 0x7f;
-  if (sig === 0) {
-    return (status >> 8) & 0xff;
-  }
-  console.error(`error: the system stopped the program with signal ${sig}`);
-  return (128 + sig) & 0xff;
 }
 
 function runProgram(path: string, arguments: string[], options: BuildOptions): i32 {

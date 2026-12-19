@@ -1,14 +1,39 @@
 import { TextEncoder } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
 import { cwd } from "std/process";
+import { jolt_target_os_id } from "std/sys/platform";
 import { Span, decodeUtf8At, decodeUtf8Lossy, utf8CharWidth } from "../syntax/source.jt";
 import { Json, jsonNumber, jsonObject, jsonSet, parseJson } from "./json.jt";
+
+const LSP_TARGET_OS_WINDOWS: i32 = 2;
 
 @extern("C")
 declare function read(fd: i32, buf: Pointer<u8>, count: usize): isize;
 
 @extern("C")
 declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
+
+@extern("C")
+declare function _read(fd: i32, buf: Pointer<u8>, count: u32): i32;
+
+@extern("C")
+declare function _write(fd: i32, buf: Pointer<u8>, count: u32): i32;
+
+function readFd(fd: i32, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() === LSP_TARGET_OS_WINDOWS) {
+    return (unsafe _read(fd, buf, count as u32)) as isize;
+  } else {
+    return unsafe read(fd, buf, count);
+  }
+}
+
+function writeFd(fd: i32, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() === LSP_TARGET_OS_WINDOWS) {
+    return (unsafe _write(fd, buf, count as u32)) as isize;
+  } else {
+    return unsafe write(fd, buf, count);
+  }
+}
 
 export type LspPos = {
   line: u32;
@@ -17,7 +42,7 @@ export type LspPos = {
 
 function readByteStdin(): i32 {
   const buf = unsafe alloc<u8>(1);
-  const n = unsafe read(0, buf, 1);
+  const n = readFd(0, buf, 1);
   let res: i32 = -1;
   if (n === 1) {
     res = (unsafe buf.read()) as i32;
@@ -32,7 +57,7 @@ function readExactStdin(len: usize): u8[]? {
   const buf = unsafe alloc<u8>(len);
   let got: usize = 0;
   while (got < len) {
-    const n = unsafe read(0, unsafe buf.add(got), len - got);
+    const n = readFd(0, unsafe buf.add(got), len - got);
     if (n <= 0) {
       unsafe free(buf);
       return null;
@@ -70,7 +95,7 @@ function writeAllStdout(text: string): void {
   }
   let written: usize = 0;
   while (written < len) {
-    const n = unsafe write(1, unsafe buf.add(written), len - written);
+    const n = writeFd(1, unsafe buf.add(written), len - written);
     if (n <= 0) { break; }
     written += n as usize;
   }

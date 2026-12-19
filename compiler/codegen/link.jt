@@ -1,7 +1,9 @@
 import { exists, removeFile } from "std/fs";
-import { env, program } from "std/os";
+import { env } from "std/os";
 import { dirname, join } from "std/path";
 import { Command } from "std/process";
+import { jolt_target_os_id } from "std/sys/platform";
+import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import {
   TARGET_ARCH_AARCH64,
   TARGET_ARCH_X86_64,
@@ -23,7 +25,7 @@ function findInPath(name: string): string? {
   if (pathEnv === null || pathEnv.byteLength === 0) {
     return null;
   }
-  const sep = pathEnv.includes(";") && !pathEnv.includes(":") ? ";" : ":";
+  const sep = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ";" : ":";
   const parts = pathEnv.split(sep);
   for (let i: usize = 0; i < (parts.length as usize); i += 1) {
     if (parts[i].byteLength === 0) {
@@ -33,13 +35,21 @@ function findInPath(name: string): string? {
     if (exists(candidate)) {
       return candidate;
     }
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      if (!name.endsWith(".exe")) {
+        const withExe = `${candidate}.exe`;
+        if (exists(withExe)) {
+          return withExe;
+        }
+      }
+    }
   }
   return null;
 }
 
 function findAndroidNdkClang(targetSpec: TargetSpec): string? {
   const ndkVars = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME"];
-  const hosts = ["linux-x86_64", "darwin-x86_64", "darwin-arm64"];
+  const hosts = ["linux-x86_64", "darwin-x86_64", "darwin-arm64", "windows-x86_64"];
   const stripped = targetSpec.triple.replace("-unknown-", "-");
   const tools: string[] = [`${stripped}-clang`, `${targetSpec.triple}-clang`];
   if (stripped.endsWith("-android")) {
@@ -73,6 +83,21 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
     return { program: fromEnv, needsTargetFlag: false };
   }
   if (targetSpec.isNative) {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      const clang = findInPath("clang");
+      if (clang !== null) {
+        return { program: clang, needsTargetFlag: false };
+      }
+      const gcc = findInPath("gcc");
+      if (gcc !== null) {
+        return { program: gcc, needsTargetFlag: false };
+      }
+      const cc = findInPath("cc");
+      if (cc !== null) {
+        return { program: cc, needsTargetFlag: false };
+      }
+      return { program: "gcc", needsTargetFlag: false };
+    }
     return { program: "cc", needsTargetFlag: false };
   }
   if (targetSpec.osId === TARGET_OS_LINUX && targetSpec.archId === TARGET_ARCH_AARCH64) {
@@ -108,7 +133,7 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return Ok(fromEnv);
   }
-  const exe = program();
+  const exe = resolveExecutablePath();
   const exeDir = dirname(exe);
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
@@ -169,7 +194,7 @@ export function resolveRuntimeBitcode(runtimeLib: string?, targetSpec: TargetSpe
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return bitcodeSibling(fromEnv);
   }
-  const exe = program();
+  const exe = resolveExecutablePath();
   const exeDir = dirname(exe);
   const candidates: string[] = [];
   if (!targetSpec.isNative) {

@@ -1,6 +1,5 @@
 import { TextDecoder, TextEncoder } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
-import { os } from "std/os";
 import { join } from "std/path";
 import {
   CodeGenOptLevel,
@@ -39,7 +38,8 @@ import {
   llvmSetVisibility,
   llvmWriteBitcodeToMemoryBuffer,
 } from "./llvm.jt";
-import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import { jolt_target_os_id } from "std/sys/platform";
+import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 
 @extern("C")
 declare function sysconf(name: i32): i64;
@@ -63,6 +63,25 @@ declare function pthread_attr_setstacksize(attr: Pointer<u8>, stacksize: usize):
 
 @extern("C")
 declare function pthread_attr_destroy(attr: Pointer<u8>): i32;
+
+@extern("C")
+declare function GetSystemInfo(lpSystemInfo: Pointer<u8>): void;
+
+@extern("C")
+declare function CreateThread(
+  lpThreadAttributes: Pointer<u8>,
+  dwStackSize: usize,
+  lpStartAddress: Pointer<u8>,
+  lpParameter: Pointer<u8>,
+  dwCreationFlags: u32,
+  lpThreadId: Pointer<u32>,
+): Pointer<u8>;
+
+@extern("C")
+declare function WaitForSingleObject(hHandle: Pointer<u8>, dwMilliseconds: u32): u32;
+
+@extern("C")
+declare function CloseHandle(hObject: Pointer<u8>): i32;
 
 @extern("C")
 declare function memcpy(dst: Pointer<u8>, src: Pointer<u8>, n: usize): Pointer<u8>;
@@ -91,8 +110,23 @@ type CguJob = {
 };
 
 export function defaultJobCount(): u32 {
-  const scName: i32 = os() === "macos" ? 58 : 84;
-  let cores = unsafe sysconf(scName);
+  let cores: i64 = 1;
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let info: Array<u8, 64> = Array.fill(0);
+    unsafe GetSystemInfo(Pointer.of(info[0]));
+    cores = (unsafe Pointer.of(info[32]).cast<u32>().read()) as i64;
+  } else {
+    let scName: i32 = 84;
+    if (
+      unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+      unsafe jolt_target_os_id() === TARGET_OS_IOS
+    ) {
+      scName = 58;
+    } else if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
+      scName = 97;
+    }
+    cores = unsafe sysconf(scName);
+  }
   if (cores < 1) {
     cores = 1;
   }
@@ -326,35 +360,62 @@ export function emitParallelCgus(
     }
   }
 
-  let attr: Array<u8, 64> = Array.fill(0);
-  const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
-  const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK_BYTES);
-
-  const tids: usize[] = [];
-  const spawned: boolean[] = [];
-  tids.push(0);
-  spawned.push(false);
-  for (let i: usize = 1; i < cguCount; i += 1) {
-    let tid: usize = 0;
-    const rc = unsafe pthread_create(
-      Pointer.of(tid),
-      Pointer.of(attr[0]),
-      Pointer.fnOf(jolt_cgu_worker_main),
-      jobs.add(i).cast<u8>(),
-    );
-    tids.push(tid);
-    spawned.push(rc === 0);
-    if (rc !== 0) {
-      const _sync = jolt_cgu_worker_main(unsafe jobs.add(i).cast<u8>());
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const handles: Pointer<u8>[] = [];
+    handles.push(Pointer.null<u8>());
+    for (let i: usize = 1; i < cguCount; i += 1) {
+      let tid: u32 = 0;
+      const h = unsafe CreateThread(
+        Pointer.null<u8>(),
+        WORKER_STACK_BYTES,
+        Pointer.fnOf(jolt_cgu_worker_main),
+        jobs.add(i).cast<u8>(),
+        0,
+        Pointer.of(tid),
+      );
+      handles.push(h);
+      if (h.isNull()) {
+        const _sync = jolt_cgu_worker_main(unsafe jobs.add(i).cast<u8>());
+      }
     }
-  }
-  const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
+    const _main = jolt_cgu_worker_main(unsafe jobs.cast<u8>());
+    for (let i: usize = 1; i < cguCount; i += 1) {
+      if (!handles[i].isNull()) {
+        const _w = unsafe WaitForSingleObject(handles[i], 4294967295);
+        const _c = unsafe CloseHandle(handles[i]);
+      }
+    }
+  } else {
+    let attr: Array<u8, 64> = Array.fill(0);
+    const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
+    const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK_BYTES);
 
-  const _main = jolt_cgu_worker_main(unsafe jobs.cast<u8>());
+    const tids: usize[] = [];
+    const spawned: boolean[] = [];
+    tids.push(0);
+    spawned.push(false);
+    for (let i: usize = 1; i < cguCount; i += 1) {
+      let tid: usize = 0;
+      const rc = unsafe pthread_create(
+        Pointer.of(tid),
+        Pointer.of(attr[0]),
+        Pointer.fnOf(jolt_cgu_worker_main),
+        jobs.add(i).cast<u8>(),
+      );
+      tids.push(tid);
+      spawned.push(rc === 0);
+      if (rc !== 0) {
+        const _sync = jolt_cgu_worker_main(unsafe jobs.add(i).cast<u8>());
+      }
+    }
+    const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
 
-  for (let i: usize = 1; i < cguCount; i += 1) {
-    if (spawned[i]) {
-      const _j = unsafe pthread_join(tids[i], Pointer.null<u8>());
+    const _main = jolt_cgu_worker_main(unsafe jobs.cast<u8>());
+
+    for (let i: usize = 1; i < cguCount; i += 1) {
+      if (spawned[i]) {
+        const _j = unsafe pthread_join(tids[i], Pointer.null<u8>());
+      }
     }
   }
 

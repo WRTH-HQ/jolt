@@ -47,116 +47,421 @@ jobs:
           fi
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
 
-  build:
+  build-linux:
     needs: resolve-tag
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x86_64
-          - os: macos-latest
-            target: macos-arm64
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-tag.outputs.tag }}
           fetch-depth: 0
 
-      - name: Install LLVM 18 (Linux)
-        if: runner.os == 'Linux'
+      - name: Install toolchain and cross-compilers
         run: |
           sudo apt-get update
-          sudo apt-get install -y llvm-18-dev libpolly-18-dev libzstd-dev libssl-dev
+          sudo apt-get install -y \
+            llvm-18-dev libpolly-18-dev libzstd-dev libssl-dev \
+            gcc-aarch64-linux-gnu qemu-user-static \
+            gcc-mingw-w64-x86-64
 
-      - name: Install LLVM 18 (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install llvm@18 openssl@3
-          echo "$(brew --prefix llvm@18)/bin" >> "${GITHUB_PATH}"
-
-      - name: Cache bootstrap seed compiler (Linux)
-        if: runner.os == 'Linux'
-        uses: actions/cache@v4
+      - name: Restore bootstrap seed cache (fallback when no prior release exists)
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/jolt-seed
           key: jolt-seed-b28321b-v1
 
-      - name: Fetch bootstrap compiler from previous release
+      - name: Obtain bootstrap compiler
         id: bootstrap
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET: ${{ matrix.target }}
           CUR_TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
           mkdir -p /tmp/jolt-bootstrap
           PREV_TAG="$(gh release list --limit 20 --json tagName --jq '[.[].tagName | select(. != env.CUR_TAG)][0] // empty' || true)"
-          if [ -n "${PREV_TAG}" ] && gh release download "${PREV_TAG}" --pattern "jolt-${PREV_TAG}-${TARGET}.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
-            tar -xzf "/tmp/jolt-bootstrap/jolt-${PREV_TAG}-${TARGET}.tar.gz" -C /tmp/jolt-bootstrap
+          if [ -n "${PREV_TAG}" ] && gh release download "${PREV_TAG}" --pattern "jolt-${PREV_TAG}-linux-x86_64.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
+            tar -xzf "/tmp/jolt-bootstrap/jolt-${PREV_TAG}-linux-x86_64.tar.gz" -C /tmp/jolt-bootstrap
+            echo "Using previous release ${PREV_TAG} as bootstrap compiler"
             echo "jolt=/tmp/jolt-bootstrap/bin/jolt" >> "${GITHUB_OUTPUT}"
-            echo "found=true" >> "${GITHUB_OUTPUT}"
-          elif [ "${RUNNER_OS}" = "Linux" ] && [ -x /tmp/jolt-seed/bin/jolt ]; then
-            echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
-            echo "found=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "found=false" >> "${GITHUB_OUTPUT}"
+            exit 0
           fi
+          if [ -x /tmp/jolt-seed/bin/jolt ]; then
+            echo "Using cached bootstrap seed compiler"
+            echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "No previous release or cached seed compiler found" >&2
+          exit 1
 
-      - name: Build self-hosted Jolt toolchain
-        if: steps.bootstrap.outputs.found == 'true'
-        env:
-          JOLT: ${{ steps.bootstrap.outputs.jolt }}
+      - name: Build self-hosted compiler and run full test suite
         run: |
-          make build JOLT="${JOLT}"
+          make compiler JOLT="${{ steps.bootstrap.outputs.jolt }}"
+          ./build/jolt --version
           make test
 
-      - name: Package release tarball
-        if: steps.bootstrap.outputs.found == 'true'
+      - name: Package standalone linux-x86_64 tarball (bundled LLVM)
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
-          TARGET: ${{ matrix.target }}
         run: |
-          STAGE="dist/jolt-${TAG}-${TARGET}"
+          STAGE="dist/jolt-${TAG}-linux-x86_64"
           mkdir -p "${STAGE}/bin" "${STAGE}/lib"
-          cp build/jolt "${STAGE}/bin/jolt"
+          ./build/jolt build --release --emit obj compiler/cli/main.jt -o /tmp/jolt-linux-x86_64.o
+          LLVM_LIBDIR="$(llvm-config-18 --libdir)"
+          cc /tmp/jolt-linux-x86_64.o build/libjolt_core.a \
+            -L"${LLVM_LIBDIR}" -lLLVM-18 -lm -lpthread -ldl \
+            -Wl,--gc-sections \
+            -Wl,--disable-new-dtags,-rpath,'$ORIGIN/../lib' \
+            -o "${STAGE}/bin/jolt"
           chmod +x "${STAGE}/bin/jolt"
+
+          # Bundle libLLVM and its non-glibc shared dependencies so users need zero LLVM install.
+          ldd "${STAGE}/bin/jolt" | awk '/=> \// { print $3 }' | while read -r lib; do
+            base="$(basename "${lib}")"
+            case "${base}" in
+              libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
+                continue
+                ;;
+            esac
+            cp -L "${lib}" "${STAGE}/lib/${base}"
+          done
+
           cp build/libjolt_core.a build/libjolt_core.bc "${STAGE}/lib/"
           cp -R lib/std "${STAGE}/lib/std"
           cp LICENSE README.md "${STAGE}/"
-          mkdir -p artifacts
-          tar -C "${STAGE}" -czf "artifacts/jolt-${TAG}-${TARGET}.tar.gz" .
 
-      - name: Upload build artifact
-        if: steps.bootstrap.outputs.found == 'true'
-        uses: actions/upload-artifact@v4
+          # Verify standalone execution from outside the repo.
+          ldd "${STAGE}/bin/jolt" | grep -F "${STAGE}/lib/libLLVM"
+          mkdir -p /tmp/smoke-linux-x64
+          cat <<'EOF' > /tmp/smoke-linux-x64/hello.jt
+          function main(): void {
+            console.log("standalone-linux-x64-ok");
+          }
+          EOF
+          (
+            cd /tmp/smoke-linux-x64
+            "$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" --version
+            test "$("$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" run hello.jt)" = "standalone-linux-x64-ok"
+          )
+
+          mkdir -p artifacts
+          tar -C "${STAGE}" -czf "artifacts/jolt-${TAG}-linux-x86_64.tar.gz" .
+
+      - name: Cross-emit compiler bundles for linux-arm64, macos-arm64, and windows-x86_64
+        run: |
+          for entry in "linux-arm64:linux-arm64" "macos-arm64:macos-arm64" "windows-x86_64:windows-x64"; do
+            dist_name="${entry%%:*}"
+            target_alias="${entry##*:}"
+            out_dir="cross-compilers/${dist_name}"
+            mkdir -p "${out_dir}"
+            echo "=== Cross-emitting ${dist_name} (${target_alias}) ==="
+            ./build/jolt build --release --runtime none --target "${target_alias}" --emit obj lib/core/mod.jt -o "${out_dir}/core.o"
+            if [ "${dist_name}" = "macos-arm64" ]; then
+              llvm-ar-18 --format=darwin rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
+            else
+              ar rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
+            fi
+            rm -f "${out_dir}/core.o"
+            ./build/jolt build --release --runtime none --target "${target_alias}" --emit bc lib/core/mod.jt -o "${out_dir}/libjolt_core.bc"
+            ./build/jolt build --release --target "${target_alias}" --emit obj compiler/cli/main.jt -o "${out_dir}/jolt.o"
+          done
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: jolt-${{ matrix.target }}
-          path: artifacts/jolt-*.tar.gz
+          name: release-linux-x86_64
+          path: artifacts/jolt-*-linux-x86_64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-compilers
+          path: cross-compilers
+
+  package-linux-arm64:
+    needs: [resolve-tag, build-linux]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-compilers
+          path: cross-compilers
+
+      - name: Install LLVM 18 for linking and bundling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev libzstd-dev
+
+      - name: Link, bundle LLVM, verify, and package linux-arm64
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          STAGE="dist/jolt-${TAG}-linux-arm64"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          LLVM_LIBDIR="$(llvm-config-18 --libdir)"
+          cc cross-compilers/linux-arm64/jolt.o cross-compilers/linux-arm64/libjolt_core.a \
+            -L"${LLVM_LIBDIR}" -lLLVM-18 -lm -lpthread -ldl \
+            -Wl,--gc-sections \
+            -Wl,--disable-new-dtags,-rpath,'$ORIGIN/../lib' \
+            -o "${STAGE}/bin/jolt"
+          chmod +x "${STAGE}/bin/jolt"
+
+          ldd "${STAGE}/bin/jolt" | awk '/=> \// { print $3 }' | while read -r lib; do
+            base="$(basename "${lib}")"
+            case "${base}" in
+              libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
+                continue
+                ;;
+            esac
+            cp -L "${lib}" "${STAGE}/lib/${base}"
+          done
+
+          cp cross-compilers/linux-arm64/libjolt_core.a cross-compilers/linux-arm64/libjolt_core.bc "${STAGE}/lib/"
+          cp -R lib/std "${STAGE}/lib/std"
+          cp LICENSE README.md "${STAGE}/"
+
+          ldd "${STAGE}/bin/jolt" | grep -F "${STAGE}/lib/libLLVM"
+          mkdir -p /tmp/smoke-linux-arm64
+          cat <<'EOF' > /tmp/smoke-linux-arm64/hello.jt
+          function main(): void {
+            console.log("standalone-linux-arm64-ok");
+          }
+          EOF
+          (
+            cd /tmp/smoke-linux-arm64
+            "$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" --version
+            test "$("$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" run hello.jt)" = "standalone-linux-arm64-ok"
+          )
+
+          mkdir -p artifacts
+          tar -C "${STAGE}" -czf "artifacts/jolt-${TAG}-linux-arm64.tar.gz" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-arm64
+          path: artifacts/jolt-*-linux-arm64.tar.gz
+
+  package-macos-arm64:
+    needs: [resolve-tag, build-linux]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-compilers
+          path: cross-compilers
+
+      - name: Install LLVM 18 for linking and bundling
+        run: brew install llvm@18
+
+      - name: Link, bundle LLVM dylibs, verify, and package macos-arm64
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          STAGE="dist/jolt-${TAG}-macos-arm64"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          LLVM_PREFIX="$(brew --prefix llvm@18)"
+          clang cross-compilers/macos-arm64/jolt.o cross-compilers/macos-arm64/libjolt_core.a \
+            -L"${LLVM_PREFIX}/lib" -lLLVM -lm -lpthread \
+            -Wl,-dead_strip \
+            -Wl,-rpath,@loader_path/../lib \
+            -o "${STAGE}/bin/jolt"
+          chmod +x "${STAGE}/bin/jolt"
+
+          python3 - "${STAGE}/bin/jolt" "${STAGE}/lib" "${LLVM_PREFIX}/lib" <<'PY'
+          import os, shutil, subprocess, sys
+
+          exe = os.path.abspath(sys.argv[1])
+          lib_dir = os.path.abspath(sys.argv[2])
+          llvm_lib = os.path.abspath(sys.argv[3])
+
+          def deps(path):
+            out = subprocess.check_output(["otool", "-L", path], text=True).splitlines()[1:]
+            res = []
+            for line in out:
+              dep = line.strip().split(" ")[0]
+              if dep:
+                res.append(dep)
+            return res
+
+          def resolve(dep, parent_dir):
+            if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
+              return dep
+            if dep.startswith("@rpath/"):
+              name = dep[len("@rpath/"):]
+              for d in (llvm_lib, parent_dir, "/opt/homebrew/lib", "/usr/local/lib"):
+                cand = os.path.join(d, name)
+                if os.path.exists(cand):
+                  return cand
+            if dep.startswith("@loader_path/"):
+              cand = os.path.normpath(os.path.join(parent_dir, dep[len("@loader_path/"):]))
+              if os.path.exists(cand):
+                return cand
+            return None
+
+          seen = set()
+          queue = [(exe, os.path.dirname(exe))]
+          while queue:
+            cur, cur_dir = queue.pop(0)
+            for dep in deps(cur):
+              if dep.startswith("/usr/lib/") or dep.startswith("/System/"):
+                continue
+              resolved = resolve(dep, cur_dir)
+              if not resolved or not os.path.exists(resolved):
+                continue
+              base = os.path.basename(dep)
+              dst = os.path.join(lib_dir, base)
+              if base not in seen:
+                seen.add(base)
+                shutil.copy2(os.path.realpath(resolved), dst)
+                os.chmod(dst, 0o755)
+                subprocess.check_call(["install_name_tool", "-id", f"@rpath/{base}", dst])
+                queue.append((dst, os.path.dirname(os.path.realpath(resolved))))
+              subprocess.check_call(["install_name_tool", "-change", dep, f"@rpath/{base}", cur])
+
+          for name in sorted(seen):
+            subprocess.check_call(["codesign", "--force", "--sign", "-", os.path.join(lib_dir, name)])
+          subprocess.check_call(["codesign", "--force", "--sign", "-", exe])
+          PY
+
+          otool -L "${STAGE}/bin/jolt"
+          if otool -L "${STAGE}/bin/jolt" | grep -E "/opt/homebrew|/usr/local"; then
+            echo "ERROR: macOS binary still references Homebrew path" >&2
+            exit 1
+          fi
+
+          cp cross-compilers/macos-arm64/libjolt_core.a cross-compilers/macos-arm64/libjolt_core.bc "${STAGE}/lib/"
+          cp -R lib/std "${STAGE}/lib/std"
+          cp LICENSE README.md "${STAGE}/"
+
+          mkdir -p /tmp/smoke-macos-arm64
+          cat <<'EOF' > /tmp/smoke-macos-arm64/hello.jt
+          function main(): void {
+            console.log("standalone-macos-arm64-ok");
+          }
+          EOF
+          (
+            cd /tmp/smoke-macos-arm64
+            JOLT_BIN="${GITHUB_WORKSPACE}/${STAGE}/bin/jolt"
+            "${JOLT_BIN}" --version
+            test "$("${JOLT_BIN}" run hello.jt)" = "standalone-macos-arm64-ok"
+          )
+
+          mkdir -p artifacts
+          tar -C "${STAGE}" -czf "artifacts/jolt-${TAG}-macos-arm64.tar.gz" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: artifacts/jolt-*-macos-arm64.tar.gz
+
+  package-windows-x86_64:
+    needs: [resolve-tag, build-linux]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-tag.outputs.tag }}
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-compilers
+          path: cross-compilers
+
+      - name: Setup MSYS2 UCRT64 with GCC and LLVM
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-llvm
+
+      - name: Link, bundle LLVM DLLs, and stage windows-x86_64
+        shell: msys2 {0}
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          STAGE="dist/jolt-${TAG}-windows-x86_64"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          gcc cross-compilers/windows-x86_64/jolt.o cross-compilers/windows-x86_64/libjolt_core.a \
+            $(llvm-config --ldflags) -lLLVM -lws2_32 -lbcrypt -lkernel32 -lm \
+            -o "${STAGE}/bin/jolt.exe"
+
+          # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe beside it in bin/.
+          ldd "${STAGE}/bin/jolt.exe" | awk '/=> \/ucrt64\// { print $3 }' | while read -r dll; do
+            cp -L "${dll}" "${STAGE}/bin/$(basename "${dll}")"
+          done
+          ls -lh "${STAGE}/bin"
+
+          cp cross-compilers/windows-x86_64/libjolt_core.a cross-compilers/windows-x86_64/libjolt_core.bc "${STAGE}/lib/"
+          cp -R lib/std "${STAGE}/lib/std"
+          cp LICENSE README.md "${STAGE}/"
+
+      - name: Verify standalone Windows binary (zero MSYS2/LLVM in PATH) and zip
+        shell: pwsh
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+        run: |
+          $stage = Join-Path $PWD "dist\jolt-$env:TAG-windows-x86_64"
+          $joltExe = Join-Path $stage "bin\jolt.exe"
+
+          # Verify jolt.exe runs with ONLY Windows system directories in PATH.
+          $savedPath = $env:PATH
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $ver = & $joltExe --version
+          Write-Host "Standalone Windows version: $ver"
+          if ($LASTEXITCODE -ne 0 -or -not ($ver -match "^jolt ")) {
+            throw "Standalone jolt.exe --version failed"
+          }
+          $env:PATH = $savedPath
+
+          # Verify compiling and running a Jolt program natively on Windows.
+          $smokeDir = Join-Path $env:TEMP "jolt-smoke-win"
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          Set-Content -Path (Join-Path $smokeDir "hello.jt") -Value 'function main(): void { console.log("standalone-windows-x64-ok"); }'
+          Push-Location $smokeDir
+          $env:PATH = "C:\msys64\ucrt64\bin;$savedPath"
+          $out = & $joltExe run hello.jt
+          Pop-Location
+          Write-Host "Windows run output: $out"
+          if ($LASTEXITCODE -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
+            throw "Windows jolt.exe run failed: $out"
+          }
+
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Compress-Archive -Path "$stage\*" -DestinationPath "artifacts\jolt-$env:TAG-windows-x86_64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: artifacts/jolt-*-windows-x86_64.zip
 
   publish:
-    needs: [resolve-tag, build]
+    needs: [resolve-tag, build-linux, package-linux-arm64, package-macos-arm64, package-windows-x86_64]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-        continue-on-error: true
 
       - name: Generate SHA256SUMS and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
-          mkdir -p artifacts
-          if ls artifacts/jolt-*.tar.gz >/dev/null 2>&1; then
-            (cd artifacts && sha256sum jolt-*.tar.gz > SHA256SUMS)
-            if gh release view "${TAG}" >/dev/null 2>&1; then
-              gh release upload "${TAG}" artifacts/jolt-*.tar.gz artifacts/SHA256SUMS --clobber
-            else
-              gh release create "${TAG}" artifacts/jolt-*.tar.gz artifacts/SHA256SUMS --title "${TAG}" --notes-from-tag
-            fi
+          ls -lh artifacts
+          (cd artifacts && sha256sum jolt-*.tar.gz jolt-*.zip > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --clobber
           else
-            echo "No prebuilt tarballs produced for ${TAG}; upload initial bootstrap tarball to enable automated CI builds."
+            gh release create "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --title "${TAG}" --notes-from-tag
           fi
