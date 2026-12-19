@@ -35,6 +35,7 @@ import { isTestFile } from "../sema/pipeline.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, createSourceFile } from "../syntax/source.jt";
 import { addCommand, initCommand, installCommand, removeCommand, removeDirTree } from "./package.jt";
+import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
 
 @extern("C") declare function fork(): i32;
 @extern("C") declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
@@ -60,6 +61,8 @@ const USAGE =
   "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
   "       jolt fmt --check <file>...             list the files that `jolt fmt` would change\n" +
   "       jolt lsp                               start the Language Server on stdio\n" +
+  "       jolt upgrade [--version <tag>] [--force] [--dry-run]\n" +
+  "                                              upgrade Jolt to the latest (or specified) release\n" +
   "       jolt --version                         print the version";
 
 type ProjectEntryResult = {
@@ -814,10 +817,14 @@ function dispatch(argv: string[]): i32 {
     runLsp();
     return 0;
   }
+  if (cmd === "upgrade") {
+    return upgradeCommand(sliceStrings(argv, 1), VERSION);
+  }
   return usage();
 }
 
 function main(): void {
+  cleanupStaleUpgradeBinary();
   const code = dispatch(args());
   if (code !== 0) {
     exit(code as number);

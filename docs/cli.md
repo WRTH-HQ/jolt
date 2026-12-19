@@ -107,4 +107,5 @@ jolt fmt --check src/main.jt
 | `jolt check [--runtime none] [<file>...]` | Type-check and ownership-check without linking |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
 | `jolt lsp` | Start the Language Server on stdio |
+| `jolt upgrade [--version <tag>] [--force] [--dry-run]` | Upgrade Jolt to the latest (or specified) release |
 | `jolt --version` | Print the compiler version |
