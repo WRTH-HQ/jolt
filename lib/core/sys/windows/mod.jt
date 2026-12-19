@@ -20,7 +20,7 @@ export declare function _errno(): Pointer<i32>;
 export declare function _write(fd: i32, buf: Pointer<u8>, count: u32): i32;
 
 @extern("C")
-export declare function _setjmp(env: Pointer<u8>, frame: Pointer<u8>): i32;
+export declare function setjmp(env: Pointer<u8>, frame: Pointer<u8>): i32;
 
 @extern("C")
 export declare function longjmp(env: Pointer<u8>, val: i32): void;
