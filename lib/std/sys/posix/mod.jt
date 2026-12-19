@@ -23,11 +23,17 @@ declare function close(fd: i32): i32;
 @extern("C")
 declare function open(path: Pointer<u8>, flags: i32, mode: u32): i32;
 @extern("C")
+declare function lseek(fd: i32, offset: i64, whence: i32): i64;
+@extern("C")
+declare function fsync(fd: i32): i32;
+@extern("C")
 declare function stat(path: Pointer<u8>, buf: Pointer<u8>): i32;
 @extern("C")
 declare function mkdir(path: Pointer<u8>, mode: u32): i32;
 @extern("C")
 declare function unlink(path: Pointer<u8>): i32;
+@extern("C")
+declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 @extern("C")
 declare function rmdir(path: Pointer<u8>): i32;
 @extern("C")
@@ -174,6 +180,20 @@ export function posixOpen(path: Pointer<u8>, flags: i32, mode: u32): i32 {
   return -1;
 }
 
+export function posixLseek(fd: i32, offset: i64, whence: i32): i64 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe lseek(fd, offset, whence);
+  }
+  return -1;
+}
+
+export function posixFsync(fd: i32): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe fsync(fd);
+  }
+  return -1;
+}
+
 export function posixStat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
   if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
     return unsafe stat(path, buf);
@@ -184,6 +204,13 @@ export function posixStat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
 export function posixUnlink(path: Pointer<u8>): i32 {
   if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
     return unsafe unlink(path);
+  }
+  return -1;
+}
+
+export function posixRename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe rename(oldPath, newPath);
   }
   return -1;
 }

@@ -12,12 +12,15 @@ import {
   ANDROID_ERR_EINPROGRESS,
   ANDROID_ERR_ETIMEDOUT,
   ANDROID_MSG_NOSIGNAL,
+  ANDROID_O_APPEND,
   ANDROID_O_CREAT,
   ANDROID_O_NONBLOCK,
   ANDROID_O_TRUNC,
   ANDROID_SOL_SOCKET,
   ANDROID_SO_ERROR,
   ANDROID_SO_REUSEADDR,
+  ANDROID_STAT_MTIME_OFFSET,
+  ANDROID_STAT_SIZE_OFFSET,
   ANDROID_X86_64_STAT_MODE_OFFSET,
   androidErrno,
 } from "std/sys/android";
@@ -33,6 +36,7 @@ import {
   DARWIN_ERR_EINPROGRESS,
   DARWIN_ERR_ETIMEDOUT,
   DARWIN_MSG_NOSIGNAL,
+  DARWIN_O_APPEND,
   DARWIN_O_CREAT,
   DARWIN_O_NONBLOCK,
   DARWIN_O_TRUNC,
@@ -40,6 +44,8 @@ import {
   DARWIN_SO_ERROR,
   DARWIN_SO_REUSEADDR,
   DARWIN_STAT_MODE_OFFSET,
+  DARWIN_STAT_MTIME_OFFSET,
+  DARWIN_STAT_SIZE_OFFSET,
   DARWIN_X86_64_DIRENT_NAME_OFFSET,
   darwinErrno,
   darwinFillRandom,
@@ -57,12 +63,15 @@ import {
   LINUX_ERR_EINPROGRESS,
   LINUX_ERR_ETIMEDOUT,
   LINUX_MSG_NOSIGNAL,
+  LINUX_O_APPEND,
   LINUX_O_CREAT,
   LINUX_O_NONBLOCK,
   LINUX_O_TRUNC,
   LINUX_SOL_SOCKET,
   LINUX_SO_ERROR,
   LINUX_SO_REUSEADDR,
+  LINUX_STAT_MTIME_OFFSET,
+  LINUX_STAT_SIZE_OFFSET,
   LINUX_X86_64_STAT_MODE_OFFSET,
   getrandom,
   linuxErrno,
@@ -77,6 +86,7 @@ import {
   posixDynOpen,
   posixDynSym,
   posixFreeaddrinfo,
+  posixFsync,
   posixGaiStrerror,
   posixGetaddrinfo,
   posixGetpeername,
@@ -84,6 +94,7 @@ import {
   posixGetsockopt,
   posixInetNtop,
   posixListen,
+  posixLseek,
   posixMkdir,
   posixNetInit,
   posixOpen,
@@ -91,6 +102,7 @@ import {
   posixReadDir,
   posixReadFd,
   posixRecv,
+  posixRename,
   posixRmdir,
   posixRunCommand,
   posixSend,
@@ -113,6 +125,7 @@ import {
   WIN_ERR_EINPROGRESS,
   WIN_ERR_ETIMEDOUT,
   WIN_MSG_NOSIGNAL,
+  WIN_O_APPEND,
   WIN_O_CREAT,
   WIN_O_NONBLOCK,
   WIN_O_TRUNC,
@@ -120,6 +133,8 @@ import {
   WIN_SO_ERROR,
   WIN_SO_REUSEADDR,
   WIN_STAT_MODE_OFFSET,
+  WIN_STAT_MTIME_OFFSET,
+  WIN_STAT_SIZE_OFFSET,
   winAccept,
   winBind,
   winCloseFd,
@@ -131,12 +146,14 @@ import {
   winErrno,
   winFillRandom,
   winFreeaddrinfo,
+  winFsync,
   winGetaddrinfo,
   winGetpeername,
   winGetsockname,
   winGetsockopt,
   winInetNtop,
   winListen,
+  winLseek,
   winMkdir,
   winMonotonicMs,
   winNetInit,
@@ -146,6 +163,7 @@ import {
   winReadDir,
   winReadFd,
   winRecv,
+  winRename,
   winRmdir,
   winRunCommand,
   winSend,
@@ -285,6 +303,22 @@ export function platformOTrunc(): i32 {
     return ANDROID_O_TRUNC;
   }
   return LINUX_O_TRUNC;
+}
+
+export function platformOAppend(): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return DARWIN_O_APPEND;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return WIN_O_APPEND;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
+    return ANDROID_O_APPEND;
+  }
+  return LINUX_O_APPEND;
 }
 
 export function platformONonblock(): i32 {
@@ -530,6 +564,20 @@ export function platformOpen(path: Pointer<u8>, flags: i32, mode: u32): i32 {
   return posixOpen(path, flags, mode);
 }
 
+export function platformLseek(fd: i32, offset: i64, whence: i32): i64 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winLseek(fd, offset, whence);
+  }
+  return posixLseek(fd, offset, whence);
+}
+
+export function platformFsync(fd: i32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winFsync(fd);
+  }
+  return posixFsync(fd);
+}
+
 export function platformStatMode(stBuf: Pointer<u8>): i32 {
   if (
     unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
@@ -552,15 +600,67 @@ export function platformStatMode(stBuf: Pointer<u8>): i32 {
   return (unsafe stBuf.add(LINUX_X86_64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
 }
 
-export function platformStatPath(cpath: Pointer<u8>): i32 {
+function platformStatSize(stBuf: Pointer<u8>): i64 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return unsafe stBuf.add(DARWIN_STAT_SIZE_OFFSET).cast<i64>().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe stBuf.add(WIN_STAT_SIZE_OFFSET).cast<i64>().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
+    return unsafe stBuf.add(ANDROID_STAT_SIZE_OFFSET).cast<i64>().read();
+  }
+  return unsafe stBuf.add(LINUX_STAT_SIZE_OFFSET).cast<i64>().read();
+}
+
+function platformStatMtimeSec(stBuf: Pointer<u8>): i64 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return unsafe stBuf.add(DARWIN_STAT_MTIME_OFFSET).cast<i64>().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe stBuf.add(WIN_STAT_MTIME_OFFSET).cast<i64>().read();
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
+    return unsafe stBuf.add(ANDROID_STAT_MTIME_OFFSET).cast<i64>().read();
+  }
+  return unsafe stBuf.add(LINUX_STAT_MTIME_OFFSET).cast<i64>().read();
+}
+
+export type StatInfo = {
+  ok: boolean;
+  errCode: i32;
+  mode: i32;
+  size: i64;
+  mtimeSec: i64;
+};
+
+export function platformStatInfo(cpath: Pointer<u8>): StatInfo {
   let stBuf: Array<u8, 160> = Array.fill(0);
   const rc = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
     ? winStat(cpath, Pointer.of(stBuf[0]))
     : posixStat(cpath, Pointer.of(stBuf[0]));
   if (rc !== 0) {
-    return -1;
+    return { ok: false, errCode: platformErrno(), mode: 0, size: 0, mtimeSec: 0 };
   }
-  return platformStatMode(Pointer.of(stBuf[0]));
+  const ptr = Pointer.of(stBuf[0]);
+  return {
+    ok: true,
+    errCode: 0,
+    mode: platformStatMode(ptr),
+    size: platformStatSize(ptr),
+    mtimeSec: platformStatMtimeSec(ptr),
+  };
+}
+
+export function platformStatPath(cpath: Pointer<u8>): i32 {
+  const info = platformStatInfo(cpath);
+  return info.ok ? info.mode : -1;
 }
 
 export function platformUnlink(cpath: Pointer<u8>): i32 {
@@ -568,6 +668,16 @@ export function platformUnlink(cpath: Pointer<u8>): i32 {
     return winUnlink(cpath);
   }
   return posixUnlink(cpath);
+}
+
+export function platformRename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winRename(oldPath, newPath);
+  }
+  if (posixRename(oldPath, newPath) !== 0) {
+    return platformErrno();
+  }
+  return 0;
 }
 
 export function platformMkdir(cpath: Pointer<u8>, mode: u32): i32 {

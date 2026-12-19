@@ -4,18 +4,25 @@
 
 ```ts
 import {
-  readText,
-  writeText,
-  readBytes,
-  writeBytes,
-  exists,
-  isFile,
-  isDir,
-  createDir,
-  readDir,
-  removeFile,
-  removeDir,
+  File,
+  FileInfo,
   IoError,
+  appendBytes,
+  appendText,
+  copyFile,
+  createDir,
+  exists,
+  isDir,
+  isFile,
+  metadata,
+  readBytes,
+  readDir,
+  readText,
+  removeDir,
+  removeFile,
+  rename,
+  writeBytes,
+  writeText,
 } from "std/fs";
 ```
 
@@ -27,23 +34,32 @@ Every operation that can fail returns `Result<T, IoError>`. `IoError` exposes th
 
 `readText(path: string): Result<string, IoError>` reads the entire file into memory and validates UTF-8. Use `readBytes(path: string): Result<Bytes, IoError>` for binary data or files whose encoding is not UTF-8.
 
-`writeText(path: string, text: string): Result<void, IoError>` and `writeBytes(path: string, data: Bytes): Result<void, IoError>` create the file if it does not exist, or truncate and overwrite it if it does. `removeFile(path: string): Result<void, IoError>` unlinks a single file.
+`writeText(path: string, text: string): Result<void, IoError>` and `writeBytes(path: string, data: Bytes): Result<void, IoError>` create the file if it does not exist, or truncate and overwrite it if it does. To append without truncating, use `appendText` or `appendBytes`.
+
+`copyFile(fromPath: string, toPath: string): Result<void, IoError>` copies a file in 16 KiB chunks so large files do not have to fit in memory. `rename(fromPath: string, toPath: string): Result<void, IoError>` moves or atomically replaces a file, and `removeFile(path: string): Result<void, IoError>` unlinks a single file.
+
+## Streaming with `File`
+
+When working with large files, append-only logs, or random-access binary formats, open a `File` handle with `File.open(path)` (read-only), `File.create(path)` (write, create or truncate), `File.openAppend(path)` (write at end), or `File.openReadWrite(path)` (read and write without truncating).
+
+`File` exposes `read(maxBytes: number): Result<Bytes, IoError>` (returning an empty buffer at end of file), `readAll(): Result<Bytes, IoError>`, `write(data: Bytes): Result<void, IoError>`, `writeText(text: string): Result<void, IoError>`, `seek(offset: number, whence?: "start" | "current" | "end"): Result<number, IoError>`, `flush(): Result<void, IoError>`, and `close(): void`. Because `File` implements `[Symbol.dispose]()`, its file descriptor closes automatically when the handle goes out of scope.
 
 ## Directories and metadata
 
-Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. These predicates return `false` when the path does not exist or cannot be stat'd.
+Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size and modification time, call `metadata(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, and `modifiedMs: number`.
 
-`createDir(path: string): Result<void, IoError>` creates a directory (succeeding if it already exists). `readDir(path: string): Result<string[], IoError>` returns the entry names inside `path`, omitting `.` and `..`. `removeDir(path: string): Result<void, IoError>` removes an empty directory.
+`createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively.
 
 ```ts
 import {
-  createDir,
-  writeText,
-  readText,
-  readDir,
-  removeFile,
-  removeDir,
+  File,
   IoError,
+  appendText,
+  createDir,
+  metadata,
+  readText,
+  removeDir,
+  writeText,
 } from "std/fs";
 import { join } from "std/path";
 
@@ -52,17 +68,19 @@ function main(): Result<void, IoError> {
   const file = join(dir, "note.txt");
 
   try createDir(dir);
-  try writeText(file, "hello from jolt");
+  try writeText(file, "hello from jolt\n");
+  try appendText(file, "second line\n");
 
-  const entries = try readDir(dir);
-  for (const name of entries) {
-    console.log(name);
+  const info = try metadata(file);
+  console.log(info.size);
+
+  {
+    const handle = try File.open(file);
+    const firstChunk = try handle.read(5);
+    console.log(firstChunk.length);
   }
 
-  const content = try readText(file);
-  console.log(content);
-
-  try removeFile(file);
+  console.log(try readText(file));
   try removeDir(dir);
   return Ok();
 }

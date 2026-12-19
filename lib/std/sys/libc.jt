@@ -38,6 +38,7 @@ export const POLLIN: i16 = 1;
 export const POLLOUT: i16 = 4;
 export const O_RDONLY: i32 = 0;
 export const O_WRONLY: i32 = 1;
+export const O_RDWR: i32 = 2;
 export const AF_UNSPEC: i32 = 0;
 export const AF_INET: i32 = 2;
 export const SOCK_STREAM: i32 = 1;

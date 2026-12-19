@@ -7,6 +7,7 @@ export declare function __errno(): Pointer<i32>;
 export const ANDROID_CLOCK_MONOTONIC: i32 = 1;
 export const ANDROID_O_CREAT: i32 = 64;
 export const ANDROID_O_TRUNC: i32 = 512;
+export const ANDROID_O_APPEND: i32 = 1024;
 export const ANDROID_O_NONBLOCK: i32 = 2048;
 export const ANDROID_AF_INET6: i32 = 10;
 export const ANDROID_SOL_SOCKET: i32 = 1;
@@ -22,6 +23,8 @@ export const ANDROID_ERR_ECONNREFUSED: i32 = 111;
 export const ANDROID_ERR_EINPROGRESS: i32 = 115;
 export const ANDROID_X86_64_STAT_MODE_OFFSET: usize = 24;
 export const ANDROID_AARCH64_STAT_MODE_OFFSET: usize = 16;
+export const ANDROID_STAT_SIZE_OFFSET: usize = 48;
+export const ANDROID_STAT_MTIME_OFFSET: usize = 88;
 export const ANDROID_DIRENT_NAME_OFFSET: usize = 19;
 
 export function androidErrno(): i32 {

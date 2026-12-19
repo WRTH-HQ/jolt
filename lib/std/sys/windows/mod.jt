@@ -20,9 +20,19 @@ declare function _write(fd: i32, buf: Pointer<u8>, count: u32): i32;
 @extern("C")
 declare function _close(fd: i32): i32;
 @extern("C")
+declare function _lseeki64(fd: i32, offset: i64, origin: i32): i64;
+@extern("C")
+declare function _commit(fd: i32): i32;
+@extern("C")
 declare function _stat64(path: Pointer<u8>, buf: Pointer<u8>): i32;
 @extern("C")
 declare function _unlink(path: Pointer<u8>): i32;
+@extern("C")
+declare function MoveFileExA(
+  lpExistingFileName: Pointer<u8>,
+  lpNewFileName: Pointer<u8>,
+  dwFlags: u32,
+): i32;
 @extern("C")
 declare function _mkdir(path: Pointer<u8>): i32;
 @extern("C")
@@ -167,6 +177,7 @@ export const WIN_CLOCK_MONOTONIC: i32 = 1;
 export const WIN_O_BINARY: i32 = 0x8000;
 export const WIN_O_CREAT: i32 = 256;
 export const WIN_O_TRUNC: i32 = 512;
+export const WIN_O_APPEND: i32 = 8;
 export const WIN_O_NONBLOCK: i32 = 0;
 export const WIN_AF_INET6: i32 = 23;
 export const WIN_SOL_SOCKET: i32 = 65535;
@@ -181,6 +192,8 @@ export const WIN_ERR_ETIMEDOUT: i32 = 10060;
 export const WIN_ERR_ECONNREFUSED: i32 = 10061;
 export const WIN_ERR_EINPROGRESS: i32 = 10036;
 export const WIN_STAT_MODE_OFFSET: usize = 6;
+export const WIN_STAT_SIZE_OFFSET: usize = 24;
+export const WIN_STAT_MTIME_OFFSET: usize = 40;
 export const WIN_BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
 
 const WIN_INVALID_SOCKET: usize = 0xffff_ffff_ffff_ffff;
@@ -272,6 +285,20 @@ export function winOpen(path: Pointer<u8>, flags: i32, mode: u32): i32 {
   return -1;
 }
 
+export function winLseek(fd: i32, offset: i64, origin: i32): i64 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe _lseeki64(fd, offset, origin);
+  }
+  return -1;
+}
+
+export function winFsync(fd: i32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe _commit(fd);
+  }
+  return -1;
+}
+
 export function winStat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     return unsafe _stat64(path, buf);
@@ -284,6 +311,23 @@ export function winUnlink(path: Pointer<u8>): i32 {
     return unsafe _unlink(path);
   }
   return -1;
+}
+
+export function winRename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if ((unsafe MoveFileExA(oldPath, newPath, 1)) !== 0) {
+      return 0;
+    }
+    const err = unsafe GetLastError();
+    if (err === 2 || err === 3) {
+      return 2;
+    }
+    if (err === 5) {
+      return 13;
+    }
+    return 1;
+  }
+  return 1;
 }
 
 export function winMkdir(path: Pointer<u8>): i32 {

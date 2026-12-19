@@ -1,0 +1,62 @@
+// projects #the-standard-library: `std/fs` supports streaming `File`, append, copy, rename, and `metadata`
+import {
+  File,
+  IoError,
+  appendText,
+  copyFile,
+  createDir,
+  exists,
+  metadata,
+  readText,
+  removeDir,
+  rename,
+  writeText,
+} from "std/fs";
+import { join } from "std/path";
+import { pid } from "std/process";
+
+function main(): Result<void, IoError> {
+  const dir = `/tmp/jolt-fs-stream-${pid()}`;
+  try createDir(dir);
+
+  const logPath = join(dir, "app.log");
+  try writeText(logPath, "line1\n");
+  try appendText(logPath, "line2\n");
+
+  const info = try metadata(logPath);
+  // prints: 12 true false true
+  console.log(info.size, info.isFile, info.isDir, info.modifiedMs > 0);
+
+  const copyPath = join(dir, "copy.log");
+  try copyFile(logPath, copyPath);
+  // prints: line1
+  // prints: line2
+  const copied = try readText(copyPath);
+  console.log(copied.trim());
+
+  const movedPath = join(dir, "moved.log");
+  try rename(copyPath, movedPath);
+  // prints: false true
+  console.log(exists(copyPath), exists(movedPath));
+
+  const rwPath = join(dir, "stream.bin");
+  {
+    const f = try File.openReadWrite(rwPath);
+    try f.writeText("abcdef");
+    const posEnd = try f.seek(0, "current");
+    const posBack = try f.seek(2, "start");
+    try f.writeText("XY");
+    try f.flush();
+    const posStart = try f.seek(0, "start");
+    const head = try f.read(4);
+    const tail = try f.read(16);
+    const eof = try f.read(4);
+    // prints: 6 2 0 4 2 0
+    console.log(posEnd, posBack, posStart, head.length, tail.length, eof.length);
+  }
+  // prints: abXYef
+  console.log(try readText(rwPath));
+
+  try removeDir(dir);
+  return Ok();
+}
