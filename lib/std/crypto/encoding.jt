@@ -155,3 +155,132 @@ export function fromBase64(text: string): Result<Bytes, CryptoError> {
   }
   return Ok(out);
 }
+
+function b64UrlEncodeChar(idx: u32): u8 {
+  if (idx < 26) {
+    return (65 + idx) as u8;
+  }
+  if (idx < 52) {
+    return (97 + (idx - 26)) as u8;
+  }
+  if (idx < 62) {
+    return (48 + (idx - 52)) as u8;
+  }
+  return idx === 62 ? 45 : 95;
+}
+
+function b64UrlDecodeVal(ch: u8): i32 {
+  if (ch >= 65 && ch <= 90) {
+    return (ch - 65) as i32;
+  }
+  if (ch >= 97 && ch <= 122) {
+    return (ch - 97 + 26) as i32;
+  }
+  if (ch >= 48 && ch <= 57) {
+    return (ch - 48 + 52) as i32;
+  }
+  if (ch === 45) {
+    return 62;
+  }
+  if (ch === 95) {
+    return 63;
+  }
+  return -1;
+}
+
+export function toBase64Url(bytes: Bytes): string {
+  const len = bytes.length as usize;
+  const out: Bytes = [];
+  let i: usize = 0;
+  while (i < len) {
+    const b0 = bytes[i] as u32;
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1: u32 = has1 ? (bytes[i + 1] as u32) : 0;
+    const b2: u32 = has2 ? (bytes[i + 2] as u32) : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out.push(b64UrlEncodeChar((triple >> 18) & 0x3f));
+    out.push(b64UrlEncodeChar((triple >> 12) & 0x3f));
+    if (has1) {
+      out.push(b64UrlEncodeChar((triple >> 6) & 0x3f));
+    }
+    if (has2) {
+      out.push(b64UrlEncodeChar(triple & 0x3f));
+    }
+    i += 3;
+  }
+  return stringFromBytes(out);
+}
+
+export function fromBase64Url(text: string): Result<Bytes, CryptoError> {
+  const raw = stringToBytes(text);
+  const clean: Bytes = [];
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    const b = raw[i];
+    if (b === 32 || b === 9 || b === 10 || b === 13) {
+      continue;
+    }
+    clean.push(b);
+  }
+  let len = clean.length as usize;
+  while (len > 0 && clean[len - 1] === 61) {
+    len -= 1;
+  }
+  const rem = len % 4;
+  if (rem === 1) {
+    return Err(new CryptoError("invalid base64url length"));
+  }
+  const out: Bytes = [];
+  let i: usize = 0;
+  while (i + 4 <= len) {
+    const v0 = b64UrlDecodeVal(clean[i]);
+    const v1 = b64UrlDecodeVal(clean[i + 1]);
+    const v2 = b64UrlDecodeVal(clean[i + 2]);
+    const v3 = b64UrlDecodeVal(clean[i + 3]);
+    if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) {
+      return Err(new CryptoError("invalid base64url character"));
+    }
+    const triple = ((v0 as u32) << 18) | ((v1 as u32) << 12) | ((v2 as u32) << 6) | (v3 as u32);
+    out.push(((triple >> 16) & 0xff) as u8);
+    out.push(((triple >> 8) & 0xff) as u8);
+    out.push((triple & 0xff) as u8);
+    i += 4;
+  }
+  if (rem === 2) {
+    const v0 = b64UrlDecodeVal(clean[i]);
+    const v1 = b64UrlDecodeVal(clean[i + 1]);
+    if (v0 < 0 || v1 < 0) {
+      return Err(new CryptoError("invalid base64url character"));
+    }
+    const triple = ((v0 as u32) << 18) | ((v1 as u32) << 12);
+    out.push(((triple >> 16) & 0xff) as u8);
+  } else if (rem === 3) {
+    const v0 = b64UrlDecodeVal(clean[i]);
+    const v1 = b64UrlDecodeVal(clean[i + 1]);
+    const v2 = b64UrlDecodeVal(clean[i + 2]);
+    if (v0 < 0 || v1 < 0 || v2 < 0) {
+      return Err(new CryptoError("invalid base64url character"));
+    }
+    const triple = ((v0 as u32) << 18) | ((v1 as u32) << 12) | ((v2 as u32) << 6);
+    out.push(((triple >> 16) & 0xff) as u8);
+    out.push(((triple >> 8) & 0xff) as u8);
+  }
+  return Ok(out);
+}
+
+export function constantTimeEqual(a: Bytes, b: Bytes): boolean {
+  const lenA = a.length as usize;
+  const lenB = b.length as usize;
+  if (lenA !== lenB) {
+    return false;
+  }
+  let diff: u8 = 0;
+  for (let i: usize = 0; i < lenA; i += 1) {
+    diff = diff | (a[i] ^ b[i]);
+  }
+  return diff === 0;
+}
+
+export function constantTimeEqualText(a: string, b: string): boolean {
+  return constantTimeEqual(stringToBytes(a), stringToBytes(b));
+}

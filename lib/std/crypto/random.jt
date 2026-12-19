@@ -1,4 +1,5 @@
 import { Pointer } from "std/mem";
+import { toHex } from "std/crypto/encoding";
 import { bytesFromPtr, free, malloc } from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";
 
@@ -18,4 +19,38 @@ export function randomBytes(count: number): Bytes {
   const out = bytesFromPtr(buf, filled);
   unsafe free(buf);
   return out;
+}
+
+export function uuidV4(): string {
+  const b = randomBytes(16);
+  while (b.length < 16) {
+    b.push(0);
+  }
+  b[6] = ((b[6] & 0x0f) | 0x40) as u8;
+  b[8] = ((b[8] & 0x3f) | 0x80) as u8;
+  const hex = toHex(b);
+  let p = hex.start;
+  let p8 = p;
+  for (let i = 0; i < 8; i += 1) {
+    p8 = hex.next(p8);
+  }
+  let p12 = p8;
+  for (let i = 0; i < 4; i += 1) {
+    p12 = hex.next(p12);
+  }
+  let p16 = p12;
+  for (let i = 0; i < 4; i += 1) {
+    p16 = hex.next(p16);
+  }
+  let p20 = p16;
+  for (let i = 0; i < 4; i += 1) {
+    p20 = hex.next(p20);
+  }
+  return (
+    hex.slice(p, p8) + "-" +
+    hex.slice(p8, p12) + "-" +
+    hex.slice(p12, p16) + "-" +
+    hex.slice(p16, p20) + "-" +
+    hex.slice(p20)
+  );
 }

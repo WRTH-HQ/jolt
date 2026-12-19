@@ -1,3 +1,14 @@
-export { CryptoError, fromBase64, fromHex, toBase64, toHex } from "std/crypto/encoding";
-export { randomBytes } from "std/crypto/random";
+export {
+  CryptoError,
+  constantTimeEqual,
+  constantTimeEqualText,
+  fromBase64,
+  fromBase64Url,
+  fromHex,
+  toBase64,
+  toBase64Url,
+  toHex,
+} from "std/crypto/encoding";
+export { randomBytes, uuidV4 } from "std/crypto/random";
 export { hmacSha256, hmacSha256Bytes, sha256, sha256Bytes } from "std/crypto/sha256";
+export { hmacSha512, hmacSha512Bytes, sha512, sha512Bytes } from "std/crypto/sha512";
