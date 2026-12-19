@@ -113,6 +113,24 @@ declare function send(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize;
 @extern("C")
 declare function recv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize;
 @extern("C")
+declare function sendto(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  destAddr: Pointer<u8>,
+  addrlen: u32,
+): isize;
+@extern("C")
+declare function recvfrom(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  srcAddr: Pointer<u8>,
+  addrlen: Pointer<u32>,
+): isize;
+@extern("C")
 declare function getaddrinfo(
   node: Pointer<u8>,
   service: Pointer<u8>,
@@ -377,6 +395,34 @@ export function posixSend(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): is
 export function posixRecv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize {
   if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
     return unsafe recv(fd, buf, len, flags);
+  }
+  return -1;
+}
+
+export function posixSendto(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  destAddr: Pointer<u8>,
+  addrlen: u32,
+): isize {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe sendto(fd, buf, len, flags, destAddr, addrlen);
+  }
+  return -1;
+}
+
+export function posixRecvfrom(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  srcAddr: Pointer<u8>,
+  addrlen: Pointer<u32>,
+): isize {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe recvfrom(fd, buf, len, flags, srcAddr, addrlen);
   }
   return -1;
 }

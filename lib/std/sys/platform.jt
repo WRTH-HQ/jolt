@@ -111,11 +111,13 @@ import {
   posixReadDir,
   posixReadFd,
   posixRecv,
+  posixRecvfrom,
   posixRename,
   posixRmdir,
   posixRunCommand,
   posixRunStatus,
   posixSend,
+  posixSendto,
   posixSetCwd,
   posixSetEnv,
   posixSetNonblocking,
@@ -194,11 +196,13 @@ import {
   winReadDir,
   winReadFd,
   winRecv,
+  winRecvfrom,
   winRename,
   winRmdir,
   winRunCommand,
   winRunStatus,
   winSend,
+  winSendto,
   winSetCwd,
   winSetEnv,
   winSetNonblocking,
@@ -886,6 +890,34 @@ export function platformRecv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32):
     return winRecv(fd, buf, len, flags);
   }
   return posixRecv(fd, buf, len, flags);
+}
+
+export function platformSendto(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  destAddr: Pointer<u8>,
+  addrlen: u32,
+): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winSendto(fd, buf, len, flags, destAddr, addrlen);
+  }
+  return posixSendto(fd, buf, len, flags, destAddr, addrlen);
+}
+
+export function platformRecvfrom(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  srcAddr: Pointer<u8>,
+  addrlen: Pointer<u32>,
+): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winRecvfrom(fd, buf, len, flags, srcAddr, addrlen);
+  }
+  return posixRecvfrom(fd, buf, len, flags, srcAddr, addrlen);
 }
 
 export function platformGetaddrinfo(

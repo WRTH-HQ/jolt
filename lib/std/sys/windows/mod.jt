@@ -181,6 +181,24 @@ declare function send(s: usize, buf: Pointer<u8>, len: i32, flags: i32): i32;
 @extern("C")
 declare function recv(s: usize, buf: Pointer<u8>, len: i32, flags: i32): i32;
 @extern("C")
+declare function sendto(
+  s: usize,
+  buf: Pointer<u8>,
+  len: i32,
+  flags: i32,
+  to: Pointer<u8>,
+  tolen: i32,
+): i32;
+@extern("C")
+declare function recvfrom(
+  s: usize,
+  buf: Pointer<u8>,
+  len: i32,
+  flags: i32,
+  from: Pointer<u8>,
+  fromlen: Pointer<i32>,
+): i32;
+@extern("C")
 declare function getaddrinfo(
   node: Pointer<u8>,
   service: Pointer<u8>,
@@ -544,6 +562,43 @@ export function winRecv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isiz
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     const chunk: i32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as i32);
     return (unsafe recv((fd as u32) as usize, buf, chunk, flags)) as isize;
+  }
+  return -1;
+}
+
+export function winSendto(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  destAddr: Pointer<u8>,
+  addrlen: u32,
+): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const chunk: i32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as i32);
+    return (unsafe sendto((fd as u32) as usize, buf, chunk, flags, destAddr, addrlen as i32)) as isize;
+  }
+  return -1;
+}
+
+export function winRecvfrom(
+  fd: i32,
+  buf: Pointer<u8>,
+  len: usize,
+  flags: i32,
+  srcAddr: Pointer<u8>,
+  addrlen: Pointer<u32>,
+): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const chunk: i32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as i32);
+    return (unsafe recvfrom(
+      (fd as u32) as usize,
+      buf,
+      chunk,
+      flags,
+      srcAddr,
+      unsafe addrlen.cast<i32>(),
+    )) as isize;
   }
   return -1;
 }

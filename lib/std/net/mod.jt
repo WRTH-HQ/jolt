@@ -1,2 +1,3 @@
 export { NetError, TcpListener, TcpStream } from "std/net/tcp";
-export { tlsExchange, tlsExchangeBytes } from "std/net/tls";
+export { TlsStream, tlsExchange, tlsExchangeBytes } from "std/net/tls";
+export { UdpDatagram, UdpSocket } from "std/net/udp";

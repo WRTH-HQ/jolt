@@ -42,6 +42,7 @@ export const O_RDWR: i32 = 2;
 export const AF_UNSPEC: i32 = 0;
 export const AF_INET: i32 = 2;
 export const SOCK_STREAM: i32 = 1;
+export const SOCK_DGRAM: i32 = 2;
 export const ERR_EPERM: i32 = 1;
 export const ERR_ENOENT: i32 = 2;
 export const ERR_EINTR: i32 = 4;

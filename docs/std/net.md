@@ -3,12 +3,21 @@
 # Module `std/net`
 
 ```ts
-import { TcpListener, TcpStream, tlsExchange, NetError } from "std/net";
+import {
+  NetError,
+  TcpListener,
+  TcpStream,
+  TlsStream,
+  UdpDatagram,
+  UdpSocket,
+  tlsExchange,
+  tlsExchangeBytes,
+} from "std/net";
 ```
 
-`std/net` provides non-blocking TCP sockets and TLS exchange wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/net` provides non-blocking TCP sockets, UDP sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
 
-Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. Both `TcpListener` and `TcpStream` implement `[Symbol.dispose]()`, closing their underlying file descriptor or Win32 socket automatically when the owning variable leaves scope or a task is cancelled.
+Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled.
 
 ## `TcpListener`
 
@@ -22,21 +31,18 @@ Open an outbound connection with `TcpStream.connect(host: string, port: number):
 
 For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, NetError>>` (which returns `""` once the peer closes the stream) and `write(data: string): Promise<Result<number, NetError>>`. For binary protocols, use `readBytes(maxBytes)` and `writeBytes(data: Bytes)`. Configure per-operation deadlines with `setReadTimeout(ms)` and `setWriteTimeout(ms)`, inspect the remote endpoint with `peerAddr(): string`, or shut down early with `close()`.
 
-## `tlsExchange`
+## `UdpSocket`
+
+Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number): Promise<Result<UdpSocket, NetError>>` and inspect the bound port with `localPort(): number`. Send datagrams asynchronously using `sendTo(data: Bytes, host: string, port: number)` or `sendTextTo(text: string, host: string, port: number)`, and receive them with `recvFrom(maxBytes = 65535): Promise<Result<UdpDatagram, NetError>>` (configurable with `setReadTimeout(ms)`). Each `UdpDatagram` holds `data: Bytes`, `host: string`, `port: number`, and `text(): string`.
+
+## `TlsStream` and `tlsExchange`
+
+Open a persistent client TLS session with `TlsStream.connect(host: string, port: number, verifyCert = true): Promise<Result<TlsStream, NetError>>`, then exchange multiple messages over the same encrypted connection via `read(maxBytes)`, `readBytes(maxBytes)`, `write(data)`, `writeBytes(data)`, and `close()`. Keep `verifyCert` set to `true` in production so certificates and hostnames are verified against system trust roots.
+
+For one-shot request/response exchanges, `tlsExchange(host, port, request, verifyCert)` and `tlsExchangeBytes(host, port, request, verifyCert)` connect, transmit, read to EOF, and close in one call.
 
 ```ts
-declare function tlsExchange(
-  host: string,
-  port: number,
-  request: string,
-  verifyCert: boolean,
-): Promise<Result<string, string>>;
-```
-
-`tlsExchange` opens a TLS session to `host:port`, transmits `request`, and returns the full response text. Keep `verifyCert` set to `true` in production so server certificates are verified against system trust roots.
-
-```ts
-import { TcpListener, TcpStream, NetError } from "std/net";
+import { NetError, TcpListener, TcpStream } from "std/net";
 
 async function runEcho(listener: TcpListener): Promise<Result<string, NetError>> {
   const conn = try await listener.accept();

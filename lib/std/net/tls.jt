@@ -1,7 +1,8 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { tcpConnectBlockingFd } from "std/net/tcp";
+import { NetError, tcpConnectBlockingFd } from "std/net/tcp";
 import {
+  bytesFromPtr,
   calloc,
   cstrBytes,
   free,
@@ -135,12 +136,17 @@ function getOpenSsl(): Pointer<OpenSsl> {
   return unsafe Pointer.fromAddress<OpenSsl>(OPENSSL_PTR.load());
 }
 
-function tlsExchangeBytesBlocking(
+type TlsHandles = {
+  fd: i32;
+  ctxAddr: usize;
+  sslAddr: usize;
+};
+
+function tlsOpenHandlesBlocking(
   host: string,
   port: number,
-  reqBytes: Bytes,
   verifyCert: boolean,
-): Result<Bytes, string> {
+): Result<TlsHandles, string> {
   const libPtr = getOpenSsl();
   if (libPtr.isNull()) {
     return Err("TLS library (libssl) not found on this system");
@@ -208,42 +214,181 @@ function tlsExchangeBytesBlocking(
     const _c = platformCloseSocket(fd);
     return Err(`TLS handshake failed with ${host}:${portNum}`);
   }
+  return Ok({ fd, ctxAddr: ctx.address(), sslAddr: ssl.address() });
+}
 
-  const reqLen = reqBytes.length as usize;
+function tlsWriteBlocking(sslAddr: usize, data: Bytes): Result<number, string> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull() || sslAddr === 0) {
+    return Err("TLS stream is closed");
+  }
+  const lib = unsafe libPtr.read();
+  const ssl = unsafe Pointer.fromAddress<u8>(sslAddr);
+  const reqLen = data.length as usize;
   let sent: usize = 0;
   while (sent < reqLen) {
     const rem = reqLen - sent;
     const chunk: i32 = rem > 2147483647 ? 2147483647 : rem as i32;
-    const n = unsafe lib.sslWrite.call<i32>(ssl, reqBytes.pointer().add(sent), chunk);
+    const n = unsafe lib.sslWrite.call<i32>(ssl, data.pointer().add(sent), chunk);
     if (n <= 0) {
-      const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
-      unsafe lib.sslFree.call<void>(ssl);
-      unsafe lib.ctxFree.call<void>(ctx);
-      const _c = platformCloseSocket(fd);
       return Err("TLS write failed");
     }
     sent += n as usize;
   }
+  return Ok(sent as number);
+}
 
-  const resp: Bytes = [];
-  const readBuf = unsafe malloc(8192);
-  if (readBuf !== null) {
-    while (true) {
-      const n = unsafe lib.sslRead.call<i32>(ssl, readBuf, 8192 as i32);
-      if (n > 0) {
-        for (let i: usize = 0; i < (n as usize); i += 1) {
-          resp.push(unsafe readBuf[i]);
-        }
-      } else {
-        break;
+function tlsReadBlocking(sslAddr: usize, maxBytes: usize): Result<Bytes, string> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull() || sslAddr === 0) {
+    return Err("TLS stream is closed");
+  }
+  const lib = unsafe libPtr.read();
+  const ssl = unsafe Pointer.fromAddress<u8>(sslAddr);
+  const want: usize = maxBytes === 0 ? 1 : (maxBytes > 65536 ? 65536 : maxBytes);
+  const readBuf = unsafe malloc(want);
+  if (readBuf === null) {
+    return Err("out of memory");
+  }
+  const n = unsafe lib.sslRead.call<i32>(ssl, readBuf, want as i32);
+  if (n > 0) {
+    const out = bytesFromPtr(readBuf, n as usize);
+    unsafe free(readBuf);
+    return Ok(out);
+  }
+  unsafe free(readBuf);
+  return Ok([]);
+}
+
+function tlsCloseHandles(fd: i32, ctxAddr: usize, sslAddr: usize): void {
+  const libPtr = getOpenSsl();
+  if (!libPtr.isNull()) {
+    const lib = unsafe libPtr.read();
+    if (lib.ok !== 0) {
+      if (sslAddr !== 0) {
+        const ssl = unsafe Pointer.fromAddress<u8>(sslAddr);
+        const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
+        unsafe lib.sslFree.call<void>(ssl);
+      }
+      if (ctxAddr !== 0) {
+        unsafe lib.ctxFree.call<void>(unsafe Pointer.fromAddress<u8>(ctxAddr));
       }
     }
-    unsafe free(readBuf);
   }
-  const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
-  unsafe lib.sslFree.call<void>(ssl);
-  unsafe lib.ctxFree.call<void>(ctx);
-  const _c = platformCloseSocket(fd);
+  if (fd >= 0) {
+    const _c = platformCloseSocket(fd);
+  }
+}
+
+export class TlsStream {
+  private fd: i32;
+  private ctxAddr: usize;
+  private sslAddr: usize;
+
+  constructor(fd: i32, ctxAddr: usize, sslAddr: usize) {
+    this.fd = fd;
+    this.ctxAddr = ctxAddr;
+    this.sslAddr = sslAddr;
+  }
+
+  static async connect(
+    host: string,
+    port: number,
+    verifyCert: boolean = true,
+  ): Promise<Result<TlsStream, NetError>> {
+    const h = host.clone();
+    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert));
+    if (!res.ok) {
+      return Err(new NetError("other", res.error));
+    }
+    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr));
+  }
+
+  async readBytes(maxBytes: number = 8192): Promise<Result<Bytes, NetError>> {
+    if (this.sslAddr === 0) {
+      return Err(new NetError("other", "TLS stream is closed"));
+    }
+    const want: usize = maxBytes <= 0 ? 0 : (Math.floor(maxBytes) as usize);
+    if (want === 0) {
+      return Ok([]);
+    }
+    const addr = this.sslAddr;
+    const res = await spawn(() => tlsReadBlocking(addr, want));
+    if (!res.ok) {
+      return Err(new NetError("other", res.error));
+    }
+    return Ok(res.value);
+  }
+
+  async read(maxBytes: number = 8192): Promise<Result<string, NetError>> {
+    const raw = try await this.readBytes(maxBytes);
+    if (raw.length === 0) {
+      return Ok("");
+    }
+    if (!isValidUtf8Bytes(raw)) {
+      return Err(new NetError("other", "TLS stream bytes are not valid UTF-8"));
+    }
+    return Ok(stringFromBytes(raw));
+  }
+
+  async writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+    if (this.sslAddr === 0) {
+      return Err(new NetError("other", "TLS stream is closed"));
+    }
+    const addr = this.sslAddr;
+    const copy = data.clone();
+    const res = await spawn(() => tlsWriteBlocking(addr, copy));
+    if (!res.ok) {
+      return Err(new NetError("other", res.error));
+    }
+    return Ok(res.value);
+  }
+
+  async write(data: string): Promise<Result<number, NetError>> {
+    return await this.writeBytes(stringToBytes(data));
+  }
+
+  close(): void {
+    if (this.sslAddr !== 0 || this.ctxAddr !== 0 || this.fd >= 0) {
+      const fd = this.fd;
+      const ctx = this.ctxAddr;
+      const ssl = this.sslAddr;
+      this.fd = -1;
+      this.ctxAddr = 0;
+      this.sslAddr = 0;
+      tlsCloseHandles(fd, ctx, ssl);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+function tlsExchangeBytesBlocking(
+  host: string,
+  port: number,
+  reqBytes: Bytes,
+  verifyCert: boolean,
+): Result<Bytes, string> {
+  const opened = try tlsOpenHandlesBlocking(host, port, verifyCert);
+  const wrote = tlsWriteBlocking(opened.sslAddr, reqBytes);
+  if (!wrote.ok) {
+    tlsCloseHandles(opened.fd, opened.ctxAddr, opened.sslAddr);
+    return Err(wrote.error);
+  }
+  const resp: Bytes = [];
+  while (true) {
+    const chunkRes = tlsReadBlocking(opened.sslAddr, 8192);
+    if (!chunkRes.ok || chunkRes.value.length === 0) {
+      break;
+    }
+    const chunk = chunkRes.value;
+    for (let i: usize = 0; i < (chunk.length as usize); i += 1) {
+      resp.push(chunk[i]);
+    }
+  }
+  tlsCloseHandles(opened.fd, opened.ctxAddr, opened.sslAddr);
   return Ok(resp);
 }
 
