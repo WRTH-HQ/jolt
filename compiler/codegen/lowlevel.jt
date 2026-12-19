@@ -911,33 +911,51 @@ function cAbiFnType(
   hasResultAbi: boolean,
   resultAbi: CStructAbi,
   taken: LlvmType[],
+  isVarArg: boolean,
 ): LlvmType {
   if (hasResultAbi) {
     if (resultAbi.kind === CStructAbiKind.Empty || resultAbi.kind === CStructAbiKind.Indirect) {
-      return llvmFunctionType(llvmVoidType(g.context), taken, false);
+      return llvmFunctionType(llvmVoidType(g.context), taken, isVarArg);
     }
     if (resultAbi.parts.length === 1) {
-      return llvmFunctionType(resultAbi.parts[0], taken, false);
+      return llvmFunctionType(resultAbi.parts[0], taken, isVarArg);
     }
     const pairTy = llvmStructType(g.context, [resultAbi.parts[0], resultAbi.parts[1]], false);
-    return llvmFunctionType(pairTy, taken, false);
+    return llvmFunctionType(pairTy, taken, isVarArg);
   }
   if (result.kind === TypeKind.Void) {
-    return llvmFunctionType(llvmVoidType(g.context), taken, false);
+    return llvmFunctionType(llvmVoidType(g.context), taken, isVarArg);
   }
   if (result.kind === TypeKind.Boolean) {
-    return llvmFunctionType(llvmInt8Type(g.context), taken, false);
+    return llvmFunctionType(llvmInt8Type(g.context), taken, isVarArg);
   }
   if (result.kind === TypeKind.Number) {
-    return llvmFunctionType(llvmDoubleType(g.context), taken, false);
+    return llvmFunctionType(llvmDoubleType(g.context), taken, isVarArg);
   }
   if (result.kind === TypeKind.F32) {
-    return llvmFunctionType(llvmFloatType(g.context), taken, false);
+    return llvmFunctionType(llvmFloatType(g.context), taken, isVarArg);
   }
   if (result.kind === TypeKind.Integer) {
-    return llvmFunctionType(g.integerType(integerFromId(result.id)), taken, false);
+    return llvmFunctionType(g.integerType(integerFromId(result.id)), taken, isVarArg);
   }
-  return llvmFunctionType(g.ptrType(), taken, false);
+  return llvmFunctionType(g.ptrType(), taken, isVarArg);
+}
+
+// Darwin ARM64 passes C variadic arguments on the stack rather than in registers.
+function cVariadicFixedCount(name: string): isize {
+  if (name === "open" || name === "fcntl" || name === "ioctl") {
+    return 2;
+  }
+  if (name === "snprintf" || name === "openat") {
+    return 3;
+  }
+  if (name === "printf" || name === "scanf") {
+    return 1;
+  }
+  if (name === "fprintf" || name === "sprintf" || name === "sscanf") {
+    return 2;
+  }
+  return -1;
 }
 
 export function externCalled(
@@ -1031,7 +1049,29 @@ export function callCAbi(
     }
   }
 
-  const signature = cAbiFnType(g, prog, result.clone(), isStructResult, resultAbi.clone(), taken);
+  let isVarArg = false;
+  let fixedCount: isize = -1;
+  if (target.kind === CCallTargetKind.Named) {
+    fixedCount = cVariadicFixedCount(target.name);
+  }
+  let sigTaken: LlvmType[] = [];
+  if (fixedCount >= 0 && (fixedCount as usize) <= (taken.length as usize)) {
+    isVarArg = true;
+    for (let i: usize = 0; i < (fixedCount as usize); i += 1) {
+      sigTaken.push(taken[i]);
+    }
+  } else {
+    sigTaken = taken;
+  }
+  const signature = cAbiFnType(
+    g,
+    prog,
+    result.clone(),
+    isStructResult,
+    resultAbi.clone(),
+    sigTaken,
+    isVarArg,
+  );
   let callVal = Pointer.null<u8>();
   if (target.kind === CCallTargetKind.Named) {
     let declared = llvmGetNamedFunction(g.module, target.name.clone());

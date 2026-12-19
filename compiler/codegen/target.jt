@@ -28,10 +28,10 @@ function expandAlias(raw: string): string {
     return "aarch64-unknown-linux-gnu";
   }
   if (lower === "macos-arm64" || lower === "macos-aarch64" || lower === "darwin-arm64") {
-    return "aarch64-apple-darwin";
+    return "arm64-apple-macos12.0";
   }
   if (lower === "macos-x64" || lower === "macos-x86_64" || lower === "darwin-x64") {
-    return "x86_64-apple-darwin";
+    return "x86_64-apple-macos12.0";
   }
   if (lower === "ios-arm64" || lower === "ios-aarch64") {
     return "arm64-apple-ios15.0";
