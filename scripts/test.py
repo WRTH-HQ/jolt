@@ -607,44 +607,108 @@ def test_lsp():
 def test_cross_targets():
     tmp = tempfile.mkdtemp(prefix="jolt-cross-")
     try:
-        prog = os.path.join(tmp, "app.jt")
-        open(prog, "w").write("""import { arch, os, target } from "std/os";
-import { exists } from "std/fs";
-import { randomBytes } from "std/crypto";
-function main() {
-  console.log(os(), arch(), target(), exists("."), randomBytes(4).length);
-}
-""")
-        # Verify object magic bytes + architecture for each supported target (both debug -O0 and --release)
+        smoke = os.path.join(ROOT, "scripts", "platform_smoke.jt")
+        # Verify object magic bytes + architecture for every supported target (debug -O0 and --release bc)
         targets = [
             ("linux-arm64", lambda b: b[:4] == b"\x7fELF" and b[18:20] == b"\xb7\x00"),
             ("macos-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
             ("macos-x64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x07\x00\x00\x01"),
+            ("ios-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+            ("ios-sim-arm64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x0c\x00\x00\x01"),
+            ("ios-sim-x64", lambda b: b[:4] == b"\xcf\xfa\xed\xfe" and b[4:8] == b"\x07\x00\x00\x01"),
+            ("android-arm64", lambda b: b[:4] == b"\x7fELF" and b[18:20] == b"\xb7\x00"),
+            ("android-x64", lambda b: b[:4] == b"\x7fELF" and b[18:20] == b"\x3e\x00"),
             ("windows-x64", lambda b: b[:2] == b"\x64\x86"),
+            ("windows-arm64", lambda b: b[:2] == b"\x64\xaa"),
         ]
         for triple, check_hdr in targets:
             obj = os.path.join(tmp, f"app-{triple}.o")
             bc = os.path.join(tmp, f"app-{triple}.bc")
-            p = run([JOLT, "build", "--target", triple, "--emit", "obj", prog, "-o", obj])
+            p = run([JOLT, "build", "--target", triple, "--emit", "obj", smoke, "-o", obj])
             assert p.returncode == 0, f"{triple} obj failed: {p.stderr.decode()}"
             data = open(obj, "rb").read(64)
             assert check_hdr(data), f"{triple} unexpected object header: {data[:20].hex()}"
-            p_bc = run([JOLT, "build", "--release", "--target", triple, "--emit", "bc", prog, "-o", bc])
+            p_bc = run([JOLT, "build", "--release", "--target", triple, "--emit", "bc", smoke, "-o", bc])
             assert p_bc.returncode == 0, f"{triple} bc failed: {p_bc.stderr.decode()}"
             bc_hdr = open(bc, "rb").read(24)
             is_bc = bc_hdr[:4] == b"BC\xc0\xde" or (
                 bc_hdr[:4] == b"\xde\xc0\x17\x0b" and bc_hdr[20:24] == b"BC\xc0\xde"
             )
             assert is_bc, f"{triple} invalid bitcode magic: {bc_hdr[:24].hex()}"
-        # Ensure dead OS branches are folded away even in -O0 debug objects
-        nm_mac = subprocess.run(["llvm-nm-18", "-u", os.path.join(tmp, "app-macos-arm64.o")], capture_output=True, text=True)
-        if nm_mac.returncode == 0:
-            for bad in ["__errno_location", "getrandom", "BCryptGenRandom", "jolt_target_os_id"]:
-                assert bad not in nm_mac.stdout, f"macos-arm64 object leaked foreign symbol {bad}"
-        nm_win = subprocess.run(["llvm-nm-18", "-u", os.path.join(tmp, "app-windows-x64.o")], capture_output=True, text=True)
-        if nm_win.returncode == 0:
-            for bad in ["__errno_location", "__error", "getrandom", "arc4random_buf", "jolt_target_os_id"]:
-                assert bad not in nm_win.stdout, f"windows-x64 object leaked foreign symbol {bad}"
+
+        # Verify dead OS branches are folded away even in -O0 debug objects
+        if shutil.which("llvm-nm-18"):
+            hygiene = [
+                ("macos-arm64", ["__errno_location", "__errno", "getrandom", "BCryptGenRandom", "CreateProcessA", "jolt_target_os_id"]),
+                ("ios-arm64", ["__errno_location", "__errno", "getrandom", "BCryptGenRandom", "CreateProcessA", "jolt_target_os_id"]),
+                ("android-arm64", ["__errno_location", "__error", "arc4random_buf", "BCryptGenRandom", "CreateProcessA", "jolt_target_os_id"]),
+                ("windows-x64", ["__errno_location", "__errno", "__error", "getrandom", "arc4random_buf", "fork", "dlopen", "pthread_create", "jolt_target_os_id"]),
+                ("windows-arm64", ["__errno_location", "__errno", "__error", "getrandom", "arc4random_buf", "fork", "dlopen", "pthread_create", "jolt_target_os_id"]),
+            ]
+            for triple, forbidden in hygiene:
+                nm = subprocess.run(["llvm-nm-18", "-u", os.path.join(tmp, f"app-{triple}.o")], capture_output=True, text=True)
+                assert nm.returncode == 0, f"llvm-nm-18 failed on {triple}"
+                syms = {line.strip().split()[-1] for line in nm.stdout.splitlines() if line.strip()}
+                for bad in forbidden:
+                    assert bad not in syms and f"_{bad}" not in syms, f"{triple} leaked foreign symbol {bad}"
+
+        # Verify --emit shared and --emit static callable from C
+        lib_src = os.path.join(ROOT, "scripts", "shared_lib_smoke.jt")
+        so_path = os.path.join(tmp, "libsmoke.so")
+        a_path = os.path.join(tmp, "libsmoke.a")
+        p_so = run([JOLT, "build", "--release", "--runtime", "none", "--emit", "shared", lib_src, "-o", so_path])
+        assert p_so.returncode == 0 and os.path.exists(so_path), f"--emit shared failed: {p_so.stderr.decode()}"
+        p_a = run([JOLT, "build", "--release", "--runtime", "none", "--emit", "static", lib_src, "-o", a_path])
+        assert p_a.returncode == 0 and os.path.exists(a_path), f"--emit static failed: {p_a.stderr.decode()}"
+        caller_c = os.path.join(tmp, "caller.c")
+        open(caller_c, "w").write(
+            '#include <stdio.h>\n'
+            'extern int jolt_add_i32(int a, int b);\n'
+            'extern int jolt_mul_i32(int a, int b);\n'
+            'int main(void) { printf("%d %d\\n", jolt_add_i32(20, 22), jolt_mul_i32(6, 7)); return 0; }\n'
+        )
+        for label, extra in [
+            ("shared", [so_path, f"-Wl,-rpath,{tmp}"]),
+            ("static", [a_path]),
+        ]:
+            bin_path = os.path.join(tmp, f"caller_{label}")
+            cc = subprocess.run(["cc", caller_c] + extra + ["-o", bin_path], capture_output=True, text=True)
+            assert cc.returncode == 0, f"C link ({label}) failed: {cc.stderr}"
+            out = subprocess.run([bin_path], capture_output=True, text=True)
+            assert out.returncode == 0 and out.stdout.strip() == "42 42", f"C FFI ({label}) failed: {out.stdout} {out.stderr}"
+
+        # Live Linux ARM64 cross-link + QEMU execution when toolchain is available
+        if shutil.which("aarch64-linux-gnu-gcc") and shutil.which("qemu-aarch64-static"):
+            arm_core_o = os.path.join(tmp, "core_arm64.o")
+            arm_core_a = os.path.join(tmp, "libjolt_core_arm64.a")
+            p_ac = run([JOLT, "build", "--release", "--runtime", "none", "--target", "linux-arm64", "--emit", "obj", os.path.join(ROOT, "lib", "core", "mod.jt"), "-o", arm_core_o])
+            assert p_ac.returncode == 0, f"linux-arm64 core failed: {p_ac.stderr.decode()}"
+            subprocess.run(["ar", "rcs", arm_core_a, arm_core_o], check=True)
+            arm_bin = os.path.join(tmp, "smoke_arm64")
+            p_ab = run([JOLT, "build", "--release", "--no-cache", "--target", "linux-arm64", "--runtime-lib", arm_core_a, smoke, "-o", arm_bin])
+            assert p_ab.returncode == 0, f"linux-arm64 link failed: {p_ab.stderr.decode()}"
+            q_out = subprocess.run(["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu", arm_bin], cwd=tmp, capture_output=True, text=True, timeout=60)
+            assert q_out.returncode == 0, f"linux-arm64 qemu failed: {q_out.stdout}\n{q_out.stderr}"
+            assert "target=linux/aarch64" in q_out.stdout and "ALL_PLATFORM_CHECKS_PASSED" in q_out.stdout, q_out.stdout
+
+        # Live Windows x64 cross-link + Wine execution when toolchain is available
+        if shutil.which("x86_64-w64-mingw32-gcc") and shutil.which("wine"):
+            win_core_o = os.path.join(tmp, "core_win.o")
+            win_core_a = os.path.join(tmp, "libjolt_core_win.a")
+            p_wc = run([JOLT, "build", "--release", "--runtime", "none", "--target", "windows-x64", "--emit", "obj", os.path.join(ROOT, "lib", "core", "mod.jt"), "-o", win_core_o])
+            assert p_wc.returncode == 0, f"windows-x64 core failed: {p_wc.stderr.decode()}"
+            subprocess.run(["ar", "rcs", win_core_a, win_core_o], check=True)
+            win_exe = os.path.join(tmp, "smoke_win.exe")
+            p_wb = run([JOLT, "build", "--release", "--no-cache", "--target", "windows-x64", "--runtime-lib", win_core_a, smoke, "-o", win_exe])
+            assert p_wb.returncode == 0, f"windows-x64 link failed: {p_wb.stderr.decode()}"
+            if shutil.which("llvm-objdump-18"):
+                pe = subprocess.run(["llvm-objdump-18", "-p", win_exe], capture_output=True, text=True)
+                assert "winpthread" not in pe.stdout.lower(), f"Windows binary unexpectedly links winpthread:\n{pe.stdout}"
+            w_env = os.environ.copy()
+            w_env["WINEDEBUG"] = "-all"
+            w_out = subprocess.run(["wine", win_exe], cwd=tmp, env=w_env, capture_output=True, text=True, timeout=60)
+            assert w_out.returncode == 0, f"windows-x64 wine failed: {w_out.stdout}\n{w_out.stderr}"
+            assert "target=windows/x86_64" in w_out.stdout and "ALL_PLATFORM_CHECKS_PASSED" in w_out.stdout, w_out.stdout
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

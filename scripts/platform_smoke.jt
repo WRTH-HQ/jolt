@@ -1,0 +1,133 @@
+import { randomBytes, sha256, toHex } from "std/crypto";
+import {
+  createDir,
+  exists,
+  isDir,
+  isFile,
+  readDir,
+  readText,
+  removeDir,
+  removeFile,
+  writeText,
+} from "std/fs";
+import { TcpListener, TcpStream } from "std/net";
+import { arch, exit, os, target } from "std/os";
+import { Command, cwd, pid } from "std/process";
+import { RegExp } from "std/regex";
+import { monotonicMs, nowMs, sleep } from "std/time";
+
+function check(name: string, ok: boolean): void {
+  if (!ok) {
+    console.error(`FAIL: ${name}`);
+    exit(1);
+  }
+}
+
+async function checkTcp(): Promise<void> {
+  const listener = await TcpListener.bind("127.0.0.1", 0) catch (e) {
+    console.error(`FAIL: tcp bind: ${e.message}`);
+    exit(1);
+    return;
+  };
+  const port = listener.localPort();
+  check("tcp-port", port > 0);
+  const server = spawn(async () => {
+    const s = await listener.accept() catch {
+      listener.close();
+      return;
+    };
+    const msg = await s.read(64) catch {
+      s.close();
+      listener.close();
+      return;
+    };
+    const _w = await s.write(msg);
+    s.close();
+    listener.close();
+  });
+  const client = await TcpStream.connect("127.0.0.1", port) catch (e) {
+    await server;
+    console.error(`FAIL: tcp connect: ${e.message}`);
+    exit(1);
+    return;
+  };
+  const _w = await client.write("hello-jolt");
+  const reply = await client.read(64);
+  client.close();
+  await server;
+  check("tcp-echo", reply.ok && reply.value === "hello-jolt");
+}
+
+async function main() {
+  const curOs = os();
+  const curArch = arch();
+  const curTarget = target();
+  console.log(`target=${curOs}/${curArch} (${curTarget})`);
+  check("os-known", curOs === "linux" || curOs === "macos" || curOs === "windows" || curOs === "android" || curOs === "ios");
+  check("arch-known", curArch === "x86_64" || curArch === "aarch64");
+  check("target-nonempty", curTarget.byteLength > 0);
+
+  check("pid", pid() > 0);
+  const t0 = monotonicMs();
+  check("nowMs", nowMs() > 1700000000000.0);
+  check("sha256", sha256("jolt") === "83ad8e817b0a11afadf0e76130d7a0d764e48fccbf619bf205ac7146befccf93");
+  const rnd = toHex(randomBytes(16));
+  check("randomBytes", rnd.byteLength === 32);
+
+  const a = spawn(async () => {
+    await sleep(15);
+    return 10;
+  });
+  const b = spawn(() => 20);
+  const c = spawn(() => 30);
+  const d = spawn(() => 40);
+  const sum = (await a) + (await b) + (await c) + (await d);
+  check("spawn-sum", sum === 100);
+  check("monotonic-elapsed", monotonicMs() >= t0);
+
+  const iso = isolate(() => {
+    panic("contained");
+    return 1;
+  });
+  check("isolate", !iso.ok);
+
+  await checkTcp();
+
+  const curDir = cwd();
+  check("cwd", curDir.ok && curDir.value.byteLength > 0);
+
+  const dir = `jolt_platform_smoke_${pid() as i64}`;
+  check("createDir", createDir(dir).ok);
+  check("isDir", isDir(dir));
+  const filePath = `${dir}/sample.txt`;
+  check("writeText", writeText(filePath, "line1\nline2").ok);
+  check("isFile", isFile(filePath));
+  const txt = readText(filePath);
+  check("readText", txt.ok && txt.value === "line1\nline2");
+  const entries = readDir(dir);
+  check("readDir", entries.ok && entries.value.length === 1 && entries.value[0] === "sample.txt");
+  check("removeFile", removeFile(filePath).ok);
+  check("removeDir", removeDir(dir).ok);
+  check("cleaned", !exists(dir));
+
+  const re = RegExp.compile("[0-9]+") catch {
+    console.error("FAIL: regex compile");
+    exit(1);
+    return;
+  };
+  const m = re.match("v0.8.0");
+  check("regex", m !== null && m.text === "0");
+
+  if (curOs !== "ios") {
+    const cmd = curOs === "windows" ? new Command("cmd") : new Command("echo");
+    if (curOs === "windows") {
+      cmd.args(["/c", "echo", "proc-ok"]);
+    } else {
+      cmd.arg("proc-ok");
+    }
+    const out = cmd.output();
+    check("process", out.ok && out.value.ok() && out.value.stdout.includes("proc-ok"));
+  }
+
+  console.log("ALL_PLATFORM_CHECKS_PASSED");
+}

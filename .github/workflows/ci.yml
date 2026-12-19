@@ -1,0 +1,197 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install toolchain and cross-compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            llvm-18-dev libpolly-18-dev libzstd-dev libssl-dev \
+            gcc-aarch64-linux-gnu qemu-user-static \
+            gcc-mingw-w64-x86-64
+
+      - name: Cache bootstrap seed compiler
+        id: seed-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/jolt-seed
+          key: jolt-seed-b28321b-v1
+
+      - name: Obtain bootstrap compiler
+        id: bootstrap
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/jolt-bootstrap
+          TAG="$(gh release list --limit 20 --json tagName --jq '.[0].tagName // empty' || true)"
+          if [ -n "${TAG}" ] && gh release download "${TAG}" --pattern "jolt-*-linux-x86_64.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
+            tar -xzf /tmp/jolt-bootstrap/jolt-*-linux-x86_64.tar.gz -C /tmp/jolt-bootstrap
+            echo "jolt=/tmp/jolt-bootstrap/bin/jolt" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [ -x /tmp/jolt-seed/bin/jolt ]; then
+            echo "Using cached bootstrap seed compiler"
+            echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "Bootstrapping seed compiler from git history (070e798 -> 0a2311b -> b28321b)"
+          mkdir -p /tmp/seed-r0 /tmp/seed-s1 /tmp/seed-s2 /tmp/jolt-seed/bin
+          git archive 070e798 | tar -x -C /tmp/seed-r0
+          (
+            cd /tmp/seed-r0
+            LLVM_SYS_180_PREFIX=/usr/lib/llvm-18 cargo build --release --bin jolt
+          )
+          R0=/tmp/seed-r0/target/release/jolt
+          LLVM_LIBDIR="$(llvm-config-18 --libdir)"
+          LLVM_LINK="--link-arg -L${LLVM_LIBDIR} --link-arg -lLLVM-18 --link-arg -Wl,-rpath,${LLVM_LIBDIR}"
+
+          git archive 0a2311b | tar -x -C /tmp/seed-s1
+          (
+            cd /tmp/seed-s1
+            mkdir -p build
+            "${R0}" build --release --runtime none --emit obj lib/core/mod.jt -o build/jolt_core.o
+            ar rcs build/libjolt_core.a build/jolt_core.o
+            "${R0}" build --release --runtime-lib build/libjolt_core.a ${LLVM_LINK} compiler/cli/main.jt -o build/jolt
+          )
+          S1=/tmp/seed-s1/build/jolt
+
+          git archive b28321b | tar -x -C /tmp/seed-s2
+          (
+            cd /tmp/seed-s2
+            make compiler JOLT="${S1}"
+          )
+          cp /tmp/seed-s2/build/jolt /tmp/jolt-seed/bin/jolt
+          chmod +x /tmp/jolt-seed/bin/jolt
+          rm -rf /tmp/seed-r0 /tmp/seed-s1 /tmp/seed-s2
+          echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
+
+      - name: Build compiler and run full test suite (Linux x64 + ARM64 QEMU)
+        run: |
+          make compiler JOLT="${{ steps.bootstrap.outputs.jolt }}"
+          make test
+
+      - name: Link Android ARM64 and x64 binaries with Android NDK
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "${NDK}" ] || [ ! -d "${NDK}" ]; then
+            echo "Android NDK not present on runner, skipping NDK link check"
+            exit 0
+          fi
+          mkdir -p /tmp/android-check
+          for alias in android-arm64 android-x64; do
+            ./build/jolt build --release --runtime none --target "${alias}" --emit obj lib/core/mod.jt -o "/tmp/android-check/core-${alias}.o"
+            ar rcs "/tmp/android-check/libjolt_core-${alias}.a" "/tmp/android-check/core-${alias}.o"
+            ./build/jolt build --release --no-cache --target "${alias}" \
+              --runtime-lib "/tmp/android-check/libjolt_core-${alias}.a" \
+              scripts/platform_smoke.jt -o "/tmp/android-check/smoke-${alias}"
+            ./build/jolt build --release --runtime none --target "${alias}" --emit shared \
+              scripts/shared_lib_smoke.jt -o "/tmp/android-check/libsmoke-${alias}.so"
+            file "/tmp/android-check/smoke-${alias}"
+            file "/tmp/android-check/libsmoke-${alias}.so"
+            llvm-readelf-18 -d "/tmp/android-check/smoke-${alias}" | grep -E "NEEDED|SONAME" || true
+          done
+
+      - name: Cross-emit macOS, iOS Simulator, and Windows bundles
+        run: |
+          mkdir -p cross-artifacts/macos-arm64 cross-artifacts/ios-sim-arm64 cross-artifacts/windows-x64
+          for target in macos-arm64 ios-sim-arm64 windows-x64; do
+            ./build/jolt build --release --runtime none --target "${target}" --emit obj lib/core/mod.jt -o "cross-artifacts/${target}/core.o"
+            ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+            ./build/jolt build --release --target "${target}" --emit obj scripts/platform_smoke.jt -o "cross-artifacts/${target}/platform_smoke.o"
+            ./build/jolt build --release --runtime none --target "${target}" --emit obj scripts/shared_lib_smoke.jt -o "cross-artifacts/${target}/shared_lib_smoke.o"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-artifacts
+          path: cross-artifacts
+
+  macos-and-ios:
+    needs: linux
+    runs-on: macos-14
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-artifacts
+          path: cross-artifacts
+
+      - name: Link and execute native macOS ARM64 binary + dylib FFI
+        run: |
+          clang cross-artifacts/macos-arm64/platform_smoke.o cross-artifacts/macos-arm64/libjolt_core.a \
+            -lm -lpthread -Wl,-dead_strip -o smoke_macos
+          file smoke_macos
+          otool -L smoke_macos
+          ./smoke_macos | tee macos_out.txt
+          grep -q "target=macos/aarch64" macos_out.txt
+          grep -q "ALL_PLATFORM_CHECKS_PASSED" macos_out.txt
+
+          clang -shared cross-artifacts/macos-arm64/shared_lib_smoke.o -o libsmoke.dylib
+          cat <<'EOF' > caller.c
+          #include <stdio.h>
+          extern int jolt_add_i32(int a, int b);
+          extern int jolt_mul_i32(int a, int b);
+          int main(void) { printf("%d %d\n", jolt_add_i32(20, 22), jolt_mul_i32(6, 7)); return 0; }
+          EOF
+          clang caller.c libsmoke.dylib -Wl,-rpath,@loader_path -o caller_macos
+          test "$(./caller_macos)" = "42 42"
+
+      - name: Link and inspect iOS Simulator ARM64 binary via Xcode SDK
+        run: |
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=15.0 \
+            cross-artifacts/ios-sim-arm64/platform_smoke.o cross-artifacts/ios-sim-arm64/libjolt_core.a \
+            -lm -lpthread -Wl,-dead_strip -o smoke_ios_sim
+          file smoke_ios_sim
+          otool -L smoke_ios_sim
+          vtool -show-build smoke_ios_sim | grep -i "IOSSIMULATOR"
+
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-artifacts
+          path: cross-artifacts
+
+      - name: Link and execute native Windows x64 binary + DLL FFI
+        shell: bash
+        run: |
+          gcc cross-artifacts/windows-x64/platform_smoke.o cross-artifacts/windows-x64/libjolt_core.a \
+            -lws2_32 -lbcrypt -lkernel32 -lm -o smoke_win.exe
+          objdump -p smoke_win.exe | grep "DLL Name:"
+          if objdump -p smoke_win.exe | grep -iq "winpthread"; then
+            echo "ERROR: Windows binary unexpectedly links winpthread" >&2
+            exit 1
+          fi
+          ./smoke_win.exe | tee win_out.txt
+          grep -q "target=windows/x86_64" win_out.txt
+          grep -q "ALL_PLATFORM_CHECKS_PASSED" win_out.txt
+
+          gcc -shared cross-artifacts/windows-x64/shared_lib_smoke.o -o smoke.dll
+          cat <<'EOF' > caller.c
+          #include <stdio.h>
+          extern int jolt_add_i32(int a, int b);
+          extern int jolt_mul_i32(int a, int b);
+          int main(void) { printf("%d %d\n", jolt_add_i32(20, 22), jolt_mul_i32(6, 7)); return 0; }
+          EOF
+          gcc caller.c smoke.dll -o caller_win.exe
+          test "$(./caller_win.exe | tr -d '\r')" = "42 42"
