@@ -1,6 +1,6 @@
-# Design decisions
+[← Cross-Compilation](cross-compilation.md) · [Documentation Home](README.md) · [Roadmap →](roadmap.md)
 
-Status: design sketch. Nothing here is implemented yet.
+# Design decisions
 
 This is the record of what Jolt is, what has been decided, and why. When two
 documents disagree, this one wins.

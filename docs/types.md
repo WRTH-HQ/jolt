@@ -1,6 +1,6 @@
-# Types in Jolt
+[← Chapter 1: Basics](basics.md) · [Contents](README.md) · [Chapter 3: Objects & Generics →](objects.md)
 
-Status: design sketch. Nothing here is implemented yet.
+# Types in Jolt
 
 ## Primitive types
 

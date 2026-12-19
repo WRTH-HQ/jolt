@@ -1,7 +1,3 @@
-// Concurrent JSON REST API server with HMAC-SHA256 auth and Shared state.
-//
-//   jolt run examples/api_server.jt
-
 import { hmacSha256, randomBytes, toHex } from "std/crypto";
 import { fetch, HttpError, Request, Response, serve } from "std/http";
 import { parse, stringify } from "std/json";

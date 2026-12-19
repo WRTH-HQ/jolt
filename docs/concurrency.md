@@ -1,16 +1,6 @@
-# Concurrency in Jolt
+[← Chapter 5: Errors](errors.md) · [Contents](README.md) · [Chapter 7: Low-Level →](low-level.md)
 
-Status: built. A program with tasks is built and run: a call of
-an `async` function or closure starts a task, `spawn` starts one from any
-function, `await` waits for it, `Promise.all`, `Promise.allSettled`,
-`Promise.race` and `timeout` wait for several at once, a promise is
-named, passed and returned, and letting go of one ends its task. Tasks
-run on every core. A `Channel<T>` passes values between tasks, a
-`Shared<T>` is one object that many handles reach, a `TaskGroup` keeps
-a changing set of tasks, and an object with `[Symbol.dispose]()` that a
-task or kept closure takes along runs its cleanup once when the task or
-closure finishes or is ended early. See
-[where the work stands](roadmap.md#where-the-work-stands).
+# Concurrency in Jolt
 
 Jolt's concurrency takes one thing from each of three languages:
 

@@ -236,13 +236,22 @@ def test_doc_samples():
                         current.append("")
         assert sample_files, "no code samples found"
         failures = []
+        checked_std = 0
         for label, fname in sample_files:
             p = run([JOLT, "fmt", fname])
             if p.returncode != 0:
                 failures.append(f"{label}: {p.stderr.decode(errors='replace').strip()}")
+                continue
+            if label.startswith("docs/std/"):
+                src = open(fname, "r", encoding="utf-8").read()
+                if "function main(" in src:
+                    checked_std += 1
+                    c = run([JOLT, "check", fname])
+                    if c.returncode != 0:
+                        failures.append(f"{label} (jolt check): {c.stderr.decode(errors='replace').strip()}")
         if failures:
             raise AssertionError(f"{len(failures)}/{len(sample_files)} doc samples failed:\n" + "\n".join(failures[:10]))
-        print(f"  {len(sample_files)} doc samples parsed and formatted")
+        print(f"  {len(sample_files)} doc samples parsed and formatted ({checked_std} std examples typechecked)")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 

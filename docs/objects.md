@@ -1,8 +1,6 @@
-# Objects, interfaces, classes and generics
+[← Chapter 2: Types](types.md) · [Contents](README.md) · [Chapter 4: Ownership →](ownership.md)
 
-Status: object types, the objects written for them, their fields, `===` and
-printing are checked and compiled. Everything from interfaces with methods on is a
-design sketch. See [where the work stands](roadmap.md#where-the-work-stands).
+# Objects, interfaces, classes and generics
 
 ## Objects
 

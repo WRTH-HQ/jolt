@@ -1,7 +1,6 @@
-# Names, variables, functions and operators
+[← Getting Started](getting-started.md) · [Contents](README.md) · [Chapter 2: Types →](types.md)
 
-Status: checked by the compiler for `number`, `boolean` and `string`. See
-[where the work stands](roadmap.md#where-the-work-stands).
+# Names, variables, functions and operators
 
 The everyday parts of Jolt are the everyday parts of TypeScript. This page
 lists the rules the compiler holds them to.

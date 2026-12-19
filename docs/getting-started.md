@@ -1,3 +1,5 @@
+[← Documentation Home](README.md) · [Chapter 1: Basics →](basics.md)
+
 # Getting Started
 
 This guide walks you through installing Jolt, running your first native program, creating a project, and understanding the core differences from TypeScript in five minutes.
@@ -166,5 +168,5 @@ See [Ownership](ownership.md) for all eight rules.
 ## Next Steps
 
 - Read **[Chapter 1: Basics](basics.md)** to start the full language guide.
-- Browse the **[Standard Library Reference](stdlib.md)** to see what ships built-in.
+- Browse the **[Standard Library Reference](std/README.md)** to see all 16 built-in `std/*` modules.
 - Check the **[CLI & Package Manager Guide](cli.md)** for flags, permissions, and VS Code LSP setup.

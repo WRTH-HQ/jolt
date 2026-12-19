@@ -1,8 +1,6 @@
-# Low-level programming in Jolt
+[← Chapter 6: Concurrency](concurrency.md) · [Contents](README.md) · [Chapter 8: Projects & Modules →](projects.md)
 
-Status: built. Fixed-size arrays, views, overflow math, layout attributes,
-automatic heap boxing, `unsafe`, `@extern("C")`, `Pointer<T>`, and
-`"runtime": "none"` are implemented.
+# Low-level programming in Jolt
 
 System software needs control over memory layout, exact integer behaviour,
 and a way to talk to C and the operating system. This document covers those

@@ -1,8 +1,3 @@
-// Multi-core concurrent priority job runner combining `PriorityQueue`, `Pool`,
-// `Channel`, `Shared`, `TaskGroup`, `Arena`, and `AbortController`.
-//
-//   jolt run examples/job_scheduler.jt
-
 import { Deque, Pool, PriorityQueue } from "std/collections";
 import { Arena } from "std/mem";
 import { AbortController, AbortSignal, sleep } from "std/time";

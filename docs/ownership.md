@@ -1,12 +1,6 @@
-# Ownership in Jolt
+[← Chapter 3: Objects & Generics](objects.md) · [Contents](README.md) · [Chapter 5: Errors →](errors.md)
 
-Status: being built. The compiler lends an object to the function it is
-passed to, moves one that is returned or kept, and reports a use after a
-move. It works out which parameters a function changes, checks the
-arguments of a call against each other, lets a function return a borrow of
-what it is passed, and protects an object while a `const` that is a second
-name for it, or for a borrowed result, is in use; nothing else here is
-checked yet. See [where the work stands](roadmap.md#where-the-work-stands).
+# Ownership in Jolt
 
 Jolt has no garbage collector. Every object has one owner, and everything
 else that touches it holds a **borrow**: a pointer to the object where it

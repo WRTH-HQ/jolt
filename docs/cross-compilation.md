@@ -1,3 +1,5 @@
+[← CLI & Package Manager](cli.md) · [Documentation Home](README.md) · [Design Decisions →](decisions.md)
+
 # Cross-Compilation, C Libraries & Freestanding
 
 Jolt uses LLVM 21 with native OS backends under `lib/core/sys/` and `lib/std/sys/` (zero POSIX shims on Windows, zero `winpthreads`), letting a single `jolt` installation target desktop, server, mobile, and bare-metal platforms.

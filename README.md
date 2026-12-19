@@ -100,11 +100,11 @@ See [Design Decisions](docs/decisions.md) for the complete list and rationale.
 
 ## Documentation
 
-Start with **[The Jolt Documentation](docs/README.md)** — organized into guides, language reference, standard library docs, and tooling manuals:
+Start with **[The Jolt Documentation](docs/README.md)** — organized like Rust's documentation into Getting Started, The Jolt Book, per-module Standard Library Reference, and Tooling Guides:
 
 - **Getting Started:** [Installation, Hello World & First Project](docs/getting-started.md)
 - **The Jolt Book:** [Basics](docs/basics.md) · [Types](docs/types.md) · [Objects & Generics](docs/objects.md) · [Ownership](docs/ownership.md) · [Errors](docs/errors.md) · [Concurrency](docs/concurrency.md) · [Low-Level & Unsafe](docs/low-level.md) · [Projects & Modules](docs/projects.md)
-- **Standard Library Reference:** [All 16 `std/*` Modules](docs/stdlib.md)
+- **Standard Library (`std`):** [Full Module Index](docs/std/README.md) ([`fs`](docs/std/fs.md), [`http`](docs/std/http.md), [`net`](docs/std/net.md), [`json`](docs/std/json.md), [`crypto`](docs/std/crypto.md), [`regex`](docs/std/regex.md), [`collections`](docs/std/collections.md), [`time`](docs/std/time.md), [`mem`](docs/std/mem.md), …)
 - **Tooling & Platforms:** [CLI & Package Manager](docs/cli.md) · [Cross-Compilation & C FFI](docs/cross-compilation.md)
 - **Architecture:** [Design Decisions](docs/decisions.md) · [Roadmap](docs/roadmap.md)
 

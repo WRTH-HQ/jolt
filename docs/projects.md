@@ -1,7 +1,6 @@
-# Projects, modules and tools
+[← Chapter 7: Low-Level](low-level.md) · [Contents](README.md) · [`std` Reference →](std/README.md)
 
-Status: partly built. [The roadmap](roadmap.md#where-the-work-stands) says
-which parts.
+# Projects, modules and tools
 
 One tool, `jolt`, builds, runs, tests and formats. There is no separate
 bundler, test runner, linter configuration or type-check step to set up.

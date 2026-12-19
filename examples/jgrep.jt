@@ -1,7 +1,3 @@
-// Recursive regex file search CLI (`jgrep`) built with `std/regex`, `std/fs`, `std/path`, and `std/os`.
-//
-//   jolt run examples/jgrep.jt [-c | -l] <pattern> <path>
-
 import { isDir, isFile, readDir, readText } from "std/fs";
 import { args, exit } from "std/os";
 import { join } from "std/path";

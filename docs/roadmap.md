@@ -1,3 +1,5 @@
+[← Design Decisions](decisions.md) · [Documentation Home](README.md)
+
 # Roadmap
 
 Status: Steps 0–7 are complete and Jolt is **fully self-hosted** on **LLVM 21**

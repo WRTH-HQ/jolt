@@ -1,9 +1,3 @@
-// Low-level systems features: C-compatible struct layout, fixed-size arrays,
-// compile-time `.rodata` constants, wrapping/clamping/safe integer math,
-// lock-free atomics, and volatile pointer I/O.
-//
-//   jolt run examples/low_level_packet.jt
-
 import { clamp, safe, wrap } from "std/math";
 import { Atomic, Pointer, alignOf, sizeOf, volatile } from "std/mem";
 
