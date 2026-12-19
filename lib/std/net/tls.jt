@@ -135,12 +135,12 @@ function getOpenSsl(): Pointer<OpenSsl> {
   return unsafe Pointer.fromAddress<OpenSsl>(OPENSSL_PTR.load());
 }
 
-function tlsExchangeBlocking(
+function tlsExchangeBytesBlocking(
   host: string,
   port: number,
-  request: string,
+  reqBytes: Bytes,
   verifyCert: boolean,
-): Result<string, string> {
+): Result<Bytes, string> {
   const libPtr = getOpenSsl();
   if (libPtr.isNull()) {
     return Err("TLS library (libssl) not found on this system");
@@ -209,7 +209,6 @@ function tlsExchangeBlocking(
     return Err(`TLS handshake failed with ${host}:${portNum}`);
   }
 
-  const reqBytes = stringToBytes(request);
   const reqLen = reqBytes.length as usize;
   let sent: usize = 0;
   while (sent < reqLen) {
@@ -245,11 +244,18 @@ function tlsExchangeBlocking(
   unsafe lib.sslFree.call<void>(ssl);
   unsafe lib.ctxFree.call<void>(ctx);
   const _c = platformCloseSocket(fd);
+  return Ok(resp);
+}
 
-  if (!isValidUtf8Bytes(resp)) {
-    return Err("HTTPS response bytes are not valid UTF-8");
-  }
-  return Ok(stringFromBytes(resp));
+export async function tlsExchangeBytes(
+  host: string,
+  port: number,
+  request: Bytes,
+  verifyCert: boolean,
+): Promise<Result<Bytes, string>> {
+  const h = host.clone();
+  const r = request.clone();
+  return await spawn(() => tlsExchangeBytesBlocking(h, port, r, verifyCert));
 }
 
 export async function tlsExchange(
@@ -258,7 +264,9 @@ export async function tlsExchange(
   request: string,
   verifyCert: boolean,
 ): Promise<Result<string, string>> {
-  const h = host.clone();
-  const r = request.clone();
-  return await spawn(() => tlsExchangeBlocking(h, port, r, verifyCert));
+  const raw = try await tlsExchangeBytes(host, port, stringToBytes(request), verifyCert);
+  if (!isValidUtf8Bytes(raw)) {
+    return Err("HTTPS response bytes are not valid UTF-8");
+  }
+  return Ok(stringFromBytes(raw));
 }

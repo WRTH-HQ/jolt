@@ -4,20 +4,24 @@
 
 ```ts
 import {
-  fetch,
-  serve,
+  FetchOptions,
+  HttpError,
+  HttpServer,
   Request,
   Response,
-  FetchOptions,
   ServeOptions,
-  HttpServer,
-  HttpError,
+  decodeUrlComponent,
+  encodeUrlComponent,
+  fetch,
+  parseQuery,
+  serve,
+  serveAsync,
 } from "std/http";
 ```
 
-`std/http` provides an async HTTP/1.1 client (supporting both plain HTTP and HTTPS over TLS) and a concurrent HTTP server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/http` provides an async HTTP/1.1 client (supporting both plain HTTP and HTTPS over TLS) and a concurrent HTTP/1.1 server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
-All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "other"` and `message: string`.
+All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
 ## Making requests with `fetch`
 
@@ -28,35 +32,49 @@ declare function fetch(
 ): Promise<Result<Response, HttpError>>;
 ```
 
-`fetch` parses `url`, opens a TCP or TLS connection asynchronously, sends the HTTP request, and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, and `insecure: boolean?`. TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
+`fetch` parses `url`, opens a TCP or TLS connection asynchronously, sends the HTTP request, and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, `bodyBytes: Bytes?` (for binary uploads), `insecure: boolean?`, `timeoutMs: number?`, and `maxRedirects: number?` (defaults to `10`; set `0` to return `3xx` responses directly). TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
 
-A `Response` holds `status: number`, `headers: Map<string, string>`, and `body: string`, plus `header(name: string): string?` for case-insensitive lookup. On the server side, you can construct responses concisely using `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, or `Response.html(body, status = 200)`.
+A `Response` holds `status: number`, `headers: Map<string, string>`, `body: string`, and `bodyBytes: Bytes`, plus `header(name: string): string?` for case-insensitive lookup and `bytes(): Bytes` for raw binary payloads. On the server side, construct responses with `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, `Response.html(body, status = 200)`, `Response.bytes(body, contentType = "application/octet-stream", status = 200)`, or `Response.redirect(location, status = 302)`.
 
-## Serving HTTP with `serve`
+## URL and query helpers
+
+Use `encodeUrlComponent(value: string): string` and `decodeUrlComponent(value: string): string` for RFC 3986 percent-encoding, and `parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
+
+## Serving HTTP with `serve` and `serveAsync`
 
 ```ts
 declare function serve(
   options: ServeOptions,
   handler: (req: Request) => Response,
 ): Promise<Result<HttpServer, HttpError>>;
+
+declare function serveAsync(
+  options: ServeOptions,
+  handler: (req: Request) => Promise<Response>,
+): Promise<Result<HttpServer, HttpError>>;
 ```
 
-`serve` binds a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an available ephemeral port). Each incoming request is dispatched concurrently to `handler`, receiving a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, and case-insensitive `header(name)`.
+Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an ephemeral port) and reuse HTTP/1.1 connections via `Connection: keep-alive` until the client or handler closes them. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
 
-The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that stops the accept loop cleanly, and `[Symbol.dispose]()` so the server automatically signals shutdown if it leaves scope.
+The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle keep-alive connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
-import { fetch, serve, Response, HttpError } from "std/http";
+import { HttpError, Request, Response, fetch, serveAsync } from "std/http";
+
+async function handle(req: Request): Promise<Response> {
+  if (req.method === "GET" && req.path === "/ping") {
+    const name = req.queryParam("name") ?? "jolt";
+    return Response.json(`{"pong":"${name}"}`);
+  }
+  return Response.text("Not Found", 404);
+}
 
 async function main(): Promise<Result<void, HttpError>> {
-  const server = try await serve({ host: "127.0.0.1", port: 0 }, (req) => {
-    if (req.method === "GET" && req.path === "/ping") {
-      return Response.json("{\"pong\":true}");
-    }
-    return Response.text("Not Found", 404);
-  });
+  const server = try await serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
 
-  const res = try await fetch(`http://127.0.0.1:${server.port}/ping`);
+  const res = try await fetch(`http://127.0.0.1:${server.port}/ping?name=world`, {
+    timeoutMs: 5000,
+  });
   console.log(`${res.status} ${res.body}`);
 
   await server.close();

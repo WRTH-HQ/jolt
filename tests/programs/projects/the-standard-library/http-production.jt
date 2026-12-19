@@ -1,0 +1,103 @@
+// projects #the-standard-library: `std/http` supports `serveAsync`, keep-alive, redirects, timeouts, binary bodies, and URL helpers
+import {
+  HttpError,
+  Request,
+  Response,
+  decodeUrlComponent,
+  encodeUrlComponent,
+  fetch,
+  parseQuery,
+  serveAsync,
+} from "std/http";
+import { TcpStream } from "std/net";
+import { sleep } from "std/time";
+
+async function handleReq(req: Request): Promise<Response> {
+  if (req.path === "/old") {
+    return Response.redirect("/final?from=redirect", 302);
+  }
+  if (req.path === "/loop") {
+    return Response.redirect("/loop", 302);
+  }
+  if (req.path === "/final") {
+    await sleep(2);
+    const from = req.queryParam("from") ?? "direct";
+    return Response.text(`arrived:${from}`);
+  }
+  if (req.path === "/slow") {
+    await sleep(250);
+    return Response.text("late");
+  }
+  if (req.path === "/bin") {
+    const incoming = req.bytes();
+    const out: Bytes = [255, 0, incoming.length as u8];
+    for (let i: usize = 0; i < (incoming.length as usize); i += 1) {
+      out.push(incoming[i]);
+    }
+    return Response.bytes(out);
+  }
+  if (req.path === "/ka") {
+    const n = req.queryParam("n") ?? "0";
+    return Response.text(`ka:${n}`);
+  }
+  return Response.text("Not Found", 404);
+}
+
+async function main(): Promise<Result<void, HttpError>> {
+  const encoded = encodeUrlComponent("hello world/a+b");
+  // prints: hello%20world%2Fa%2Bb hello world/a+b
+  console.log(encoded, decodeUrlComponent(encoded));
+
+  const parsed = parseQuery("?name=Jane+Doe&tag=a%26b");
+  // prints: Jane Doe a&b
+  console.log(parsed.get("name") ?? "", parsed.get("tag") ?? "");
+
+  const server = try await serveAsync({ port: 0 }, (req) => handleReq(req.clone()));
+  const base = `http://127.0.0.1:${server.port}`;
+
+  const followed = try await fetch(`${base}/old`);
+  // prints: 200 arrived:redirect
+  console.log(followed.status, followed.body);
+
+  const noFollow = try await fetch(`${base}/old`, { maxRedirects: 0 });
+  // prints: 302 /final?from=redirect
+  console.log(noFollow.status, noFollow.header("location") ?? "");
+
+  const tooMany = await fetch(`${base}/loop`, { maxRedirects: 2 });
+  // prints: false protocol
+  console.log(tooMany.ok, !tooMany.ok ? tooMany.error.kind : "");
+
+  const timedOut = await fetch(`${base}/slow`, { timeoutMs: 30 });
+  // prints: false timeout
+  console.log(timedOut.ok, !timedOut.ok ? timedOut.error.kind : "");
+
+  const rawIn: Bytes = [0, 128, 255];
+  const binRes = try await fetch(`${base}/bin`, {
+    method: "POST",
+    bodyBytes: rawIn,
+  });
+  const binOut = binRes.bytes();
+  // prints: 200 6 255 0 3 128
+  console.log(binRes.status, binOut.length, binOut[0], binOut[1], binOut[2], binOut[4]);
+
+  const sock = await TcpStream.connect("127.0.0.1", server.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+  const _w1 = await sock.write("GET /ka?n=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  const r1 = await sock.read(4096) catch (_) {
+    return Err(new HttpError("network", "read1 failed"));
+  };
+  const _w2 = await sock.write("GET /ka?n=2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+  const r2 = await sock.read(4096) catch (_) {
+    return Err(new HttpError("network", "read2 failed"));
+  };
+  // prints: true true true
+  console.log(
+    r1.includes("Connection: keep-alive") && r1.includes("ka:1"),
+    r2.includes("ka:2"),
+    r2.includes("Connection: close"),
+  );
+
+  await server.close();
+  return Ok();
+}
