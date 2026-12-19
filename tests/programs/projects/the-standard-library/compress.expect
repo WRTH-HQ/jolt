@@ -1,0 +1,13 @@
+crc32=true
+adler32=true
+emptyRaw=true
+emptyGz=true
+rawRoundtrip=true
+zlibRoundtrip=true
+gzipRoundtrip=true
+incompressible=true
+pyDynZlib=true
+pyDynGzip=true
+multiGzip=true
+badCrcRejected=true
+badAdlerRejected=true

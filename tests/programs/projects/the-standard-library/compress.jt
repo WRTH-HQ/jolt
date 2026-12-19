@@ -1,0 +1,122 @@
+import {
+  adler32,
+  crc32,
+  deflateRaw,
+  gunzip,
+  gzip,
+  inflateRaw,
+  zlibCompress,
+  zlibDecompress,
+} from "std/compress";
+import { fromHex } from "std/crypto";
+import { TextDecoder, TextEncoder } from "std/io";
+import { wrap } from "std/math";
+
+function bytesEqual(a: Bytes, b: Bytes): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i: usize = 0; i < (a.length as usize); i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function main(): void {
+  const digits = TextEncoder.encode("123456789");
+  console.log(`crc32=${crc32(digits) === 0xcbf43926}`);
+
+  const wiki = TextEncoder.encode("Wikipedia");
+  console.log(`adler32=${adler32(wiki) === 0x11e60398}`);
+
+  const empty: Bytes = [];
+  const emptyDef = deflateRaw(empty);
+  const emptyInf = inflateRaw(emptyDef);
+  console.log(`emptyRaw=${emptyInf.ok && emptyInf.value.length === 0}`);
+
+  const emptyGz = gzip(empty);
+  const emptyUnGz = gunzip(emptyGz);
+  console.log(`emptyGz=${emptyUnGz.ok && emptyUnGz.value.length === 0}`);
+
+  let repeatedText = "";
+  for (let i = 0; i < 12; i += 1) {
+    repeatedText = `${repeatedText}The quick brown fox jumps over the lazy dog. `;
+  }
+  repeatedText = `${repeatedText}0123456789!@#$%^&*()`;
+  const repeated = TextEncoder.encode(repeatedText);
+
+  const rawComp = deflateRaw(repeated);
+  const rawDecomp = inflateRaw(rawComp);
+  console.log(
+    `rawRoundtrip=${rawDecomp.ok && bytesEqual(rawDecomp.value, repeated) && rawComp.length < repeated.length}`,
+  );
+
+  const zComp = zlibCompress(repeated);
+  const zDecomp = zlibDecompress(zComp);
+  console.log(
+    `zlibRoundtrip=${zDecomp.ok && bytesEqual(zDecomp.value, repeated) && zComp.length < repeated.length}`,
+  );
+
+  const gzComp = gzip(repeated);
+  const gzDecomp = gunzip(gzComp);
+  console.log(
+    `gzipRoundtrip=${gzDecomp.ok && bytesEqual(gzDecomp.value, repeated) && gzComp.length < repeated.length}`,
+  );
+
+  const pseudoRandom: Bytes = [];
+  let state: u32 = 0x12345678;
+  for (let i = 0; i < 2048; i += 1) {
+    state = wrap.add(wrap.mul(state, 1664525), 1013904223);
+    pseudoRandom.push(((state >> 24) & 0xff) as u8);
+  }
+  const storedFallback = gzip(pseudoRandom);
+  const storedOut = gunzip(storedFallback);
+  console.log(
+    `incompressible=${storedOut.ok && bytesEqual(storedOut.value, pseudoRandom)}`,
+  );
+
+  const pyZlibHex =
+    "78daed8f4d0e82301085f71e63d6d01f84847215e3a2c109549136ed14620877775c98e80d5cb89befcbcbcbbc0d12c6c5f5081d5cfd44e5600957fb8002220ececfec31972b262a35cb44967262e96f4c77a4e87ac60d42a3a0d3a2ae0a08a681ae16ad799d86ad16eac87d8183baad2bb533f84cc87c026983938b9623da89462e7d8bcc9fa50ff6f1f22d70c199129cf7c3f65ff1332b9e9e67b4a9";
+  const pyZlibBytes = fromHex(pyZlibHex);
+  if (!pyZlibBytes.ok) {
+    panic("bad pyZlibHex");
+  }
+  const pyZlibOut = zlibDecompress(pyZlibBytes.value);
+  console.log(
+    `pyDynZlib=${pyZlibOut.ok && pyZlibOut.value.length === 594 && crc32(pyZlibOut.value) === 0x5b55defc}`,
+  );
+
+  const pyGzipHex =
+    "1f8b08080000000002ff6d6574726963732e6a736f6e00ed8f4d0e82301085f71e63d6d01f84847215e3a2c109549136ed14620877775c98e80d5cb89befcbcbcbbc0d12c6c5f5081d5cfd44e5600957fb8002220ececfec31972b262a35cb44967262e96f4c77a4e87ac60d42a3a0d3a2ae0a08a681ae16ad799d86ad16eac87d8183baad2bb533f84cc87c026983938b9623da89462e7d8bcc9fa50ff6f1f22d70c199129cf7c3f65ff1332b9efcde555b52020000";
+  const pyGzipBytes = fromHex(pyGzipHex);
+  if (!pyGzipBytes.ok) {
+    panic("bad pyGzipHex");
+  }
+  const pyGzipOut = gunzip(pyGzipBytes.value);
+  console.log(
+    `pyDynGzip=${pyGzipOut.ok && pyGzipOut.value.length === 594 && crc32(pyGzipOut.value) === 0x5b55defc}`,
+  );
+
+  const multiGzHex =
+    "1f8b08000000000002032b482c2ad1cdcf4bb5020011557427090000001f8b08000000000002032b482c2ad12d29cf0700fac7d81208000000";
+  const multiGzBytes = fromHex(multiGzHex);
+  if (!multiGzBytes.ok) {
+    panic("bad multiGzHex");
+  }
+  const multiOut = gunzip(multiGzBytes.value);
+  if (!multiOut.ok) {
+    panic(`multi gunzip failed: ${multiOut.error.message}`);
+  }
+  const multiText = TextDecoder.decode(multiOut.value);
+  console.log(`multiGzip=${multiText.ok && multiText.value === "part-one:part-two"}`);
+
+  const badGz = gzComp.clone();
+  badGz[(badGz.length as usize) - 5] = badGz[(badGz.length as usize) - 5] ^ 0xff;
+  console.log(`badCrcRejected=${!gunzip(badGz).ok}`);
+
+  const badZ = zComp.clone();
+  badZ[(badZ.length as usize) - 1] = badZ[(badZ.length as usize) - 1] ^ 0x01;
+  console.log(`badAdlerRejected=${!zlibDecompress(badZ).ok}`);
+}

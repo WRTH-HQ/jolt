@@ -13,23 +13,24 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Data structures and text
 
 - [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, and the binary min-heap `PriorityQueue<T>`.
+- [`std/compress`](compress.md) implements pure-Jolt RFC 1951 deflate/inflate, RFC 1950 zlib, RFC 1952 gzip, and CRC-32 and Adler-32 checksums.
 - [`std/json`](json.md) provides compile-time typed `parse<T>` and `stringify` as well as dynamic `parseValue` and `JsonValue`.
 - [`std/regex`](regex.md) implements a linear-time PikeVM regular expression engine (`RegExp`, `Match`) that avoids catastrophic backtracking.
-- [`std/crypto`](crypto.md) provides SHA-256, HMAC-SHA256, OS cryptographic random bytes, and Hex and Base64 codecs.
+- [`std/crypto`](crypto.md) provides SHA-256, SHA-512, HMAC, constant-time comparison, UUID v4, OS cryptographic random bytes, and Hex, Base64, and Base64URL codecs.
 
 ### Filesystem, streams, and processes
 
-- [`std/fs`](fs.md) reads and writes files, queries file metadata, and manages directories (`IoError`). Requires the `fs` permission for third-party dependencies.
+- [`std/fs`](fs.md) reads and writes files, streams through RAII `File` handles, renames and copies files, and queries metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
 - [`std/io`](io.md) covers standard input, output, and error streams alongside `TextEncoder` and `TextDecoder` for UTF-8 conversion.
 - [`std/path`](path.md) handles cross-platform lexical path joining, normalization, and extension/directory splitting.
-- [`std/os`](os.md) exposes command-line arguments, environment variables (`env` permission for dependencies), process exit, and compile-time target introspection.
-- [`std/process`](process.md) spawns child processes via `Command` and `run`, captures `Output`, and queries `cwd` and `pid` (`process` permission for dependencies).
+- [`std/os`](os.md) exposes command-line arguments, environment variables (`env` permission for dependencies), OS signal listeners (`onSignal`, `onShutdown`), host info, process exit, and compile-time target introspection.
+- [`std/process`](process.md) spawns child processes via `Command` and `run`, streams piped stdio through `Child`, captures `Output`, and queries or changes `cwd` (`process` permission for dependencies).
 
 ### Networking and time
 
-- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, and `tlsExchange` integrated with the native event reactor (`net` permission for dependencies).
+- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, persistent `TlsStream`, and `tlsExchange` integrated with the native event reactor (`net` permission for dependencies).
 - [`std/http`](http.md) builds an async HTTP/1.1 and HTTPS `fetch` client and multi-core `serve` server on top of `std/net` (`net` permission for dependencies).
-- [`std/time`](time.md) provides wall and monotonic clocks, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
+- [`std/time`](time.md) provides wall and monotonic clocks, UTC `DateTime` with ISO-8601 and HTTP date formatting, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
 
 ### Math, memory, randomness, and testing
 

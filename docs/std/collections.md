@@ -1,4 +1,4 @@
-[← `std` Index](README.md) · Next: [`std/crypto`](crypto.md)
+[← `std` Index](README.md) · Next: [`std/compress`](compress.md)
 
 # Module `std/collections`
 
