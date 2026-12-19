@@ -40,19 +40,27 @@ function findInPath(name: string): string? {
 function findAndroidNdkClang(targetSpec: TargetSpec): string? {
   const ndkVars = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME"];
   const hosts = ["linux-x86_64", "darwin-x86_64", "darwin-arm64"];
-  const tool = `${targetSpec.triple}-clang`;
+  const stripped = targetSpec.triple.replace("-unknown-", "-");
+  const tools: string[] = [`${stripped}-clang`, `${targetSpec.triple}-clang`];
+  if (stripped.endsWith("-android")) {
+    tools.push(`${stripped}28-clang`);
+    tools.push(`${stripped}24-clang`);
+  }
   for (let i: usize = 0; i < (ndkVars.length as usize); i += 1) {
     const ndk = env(ndkVars[i]);
     if (ndk === null || ndk.byteLength === 0) {
       continue;
     }
     for (let j: usize = 0; j < (hosts.length as usize); j += 1) {
-      const candidate = join(
+      const binDir = join(
         ndk,
-        join("toolchains", join("llvm", join("prebuilt", join(hosts[j], join("bin", tool))))),
+        join("toolchains", join("llvm", join("prebuilt", join(hosts[j], "bin")))),
       );
-      if (exists(candidate)) {
-        return candidate;
+      for (let k: usize = 0; k < (tools.length as usize); k += 1) {
+        const candidate = join(binDir, tools[k]);
+        if (exists(candidate)) {
+          return candidate;
+        }
       }
     }
   }

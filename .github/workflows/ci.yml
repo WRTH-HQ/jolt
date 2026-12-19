@@ -29,9 +29,9 @@ jobs:
             gcc-aarch64-linux-gnu qemu-user-static \
             gcc-mingw-w64-x86-64
 
-      - name: Cache bootstrap seed compiler
+      - name: Restore bootstrap seed cache
         id: seed-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/jolt-seed
           key: jolt-seed-b28321b-v1
@@ -81,6 +81,14 @@ jobs:
           chmod +x /tmp/jolt-seed/bin/jolt
           rm -rf /tmp/seed-r0 /tmp/seed-s1 /tmp/seed-s2
           echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
+          echo "built_seed=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Save bootstrap seed cache
+        if: steps.bootstrap.outputs.built_seed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/jolt-seed
+          key: jolt-seed-b28321b-v1
 
       - name: Build compiler and run full test suite (Linux x64 + ARM64 QEMU)
         run: |
