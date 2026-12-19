@@ -1,22 +1,11 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { consoleStopping } from "./console.jt";
 import {
-  CLOCK_REALTIME,
-  clock_gettime,
   exit,
   free,
   isFiniteF64,
   memcpy,
   memmove,
-  pthread_cond_broadcast,
-  pthread_cond_signal,
-  pthread_cond_wait,
-  pthread_getspecific,
-  pthread_key_create,
-  pthread_mutex_init,
-  pthread_mutex_lock,
-  pthread_mutex_unlock,
-  pthread_setspecific,
   rawAlloc,
   rawAllocAligned,
   rawAllocZeroed,
@@ -24,7 +13,21 @@ import {
   writeLit,
 } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
-import { sysClockMonotonic, sysCondInitMonotonic, sysCondTimedWaitRelNs } from "./sys/mod.jt";
+import {
+  sysCondBroadcast,
+  sysCondInitMonotonic,
+  sysCondSignal,
+  sysCondTimedWaitRelNs,
+  sysCondWait,
+  sysMonotonicNs,
+  sysMutexInit,
+  sysMutexLock,
+  sysMutexUnlock,
+  sysRealtimeNs,
+  sysTlsCreate,
+  sysTlsGet,
+  sysTlsSet,
+} from "./sys/mod.jt";
 
 export const TASK_CODE: usize = 16;
 export const TASK_BEFORE: usize = 16;
@@ -84,12 +87,6 @@ export type TaskHeader = {
 };
 
 @layout("C")
-type Timespec = {
-  sec: i64;
-  nsec: i64;
-};
-
-@layout("C")
 type IsolatedEntry = {
   addr: usize;
   onCrash: Pointer<u8>;
@@ -133,18 +130,14 @@ export function alignUp16(n: usize): usize {
 }
 
 export function monotonicNs(): u64 {
-  let ts: Timespec = { sec: 0, nsec: 0 };
-  const _rc = unsafe clock_gettime(sysClockMonotonic(), Pointer.of(ts).cast<u8>());
-  return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
+  return sysMonotonicNs();
 }
 
 export function realtimeNs(): u64 {
-  let ts: Timespec = { sec: 0, nsec: 0 };
-  const _rc = unsafe clock_gettime(CLOCK_REALTIME, Pointer.of(ts).cast<u8>());
-  return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
+  return sysRealtimeNs();
 }
 
-// Keep pthread mutex and condvars in a prefix before Scheduler so struct read/write updates never copy live lock state.
+// Keep mutex and condvars in a prefix before Scheduler so struct read/write updates never copy live lock state.
 function getSchedBase(): Pointer<u8> {
   if (SCHED_STATE.load() === 2) {
     return unsafe Pointer.fromAddress<u8>(SCHED_PTR.load());
@@ -152,10 +145,10 @@ function getSchedBase(): Pointer<u8> {
   if (SCHED_STATE.compareExchange(0, 1)) {
     const raw = rawAllocZeroed(SCHED_SYNC_SIZE + sizeOf<Scheduler>());
     const s = unsafe raw.add(SCHED_SYNC_SIZE).cast<Scheduler>();
+    sysMutexInit(unsafe raw.add(SCHED_MUTEX_OFF));
+    sysCondInitMonotonic(unsafe raw.add(SCHED_WORK_COND_OFF));
+    sysCondInitMonotonic(unsafe raw.add(SCHED_STOP_COND_OFF));
     unsafe {
-      const _m = pthread_mutex_init(raw.add(SCHED_MUTEX_OFF), Pointer.null<u8>());
-      sysCondInitMonotonic(raw.add(SCHED_WORK_COND_OFF));
-      sysCondInitMonotonic(raw.add(SCHED_STOP_COND_OFF));
       let val = s.read();
       val.startNs = monotonicNs();
       s.write(val);
@@ -177,8 +170,7 @@ function ensureWorkerTlsKey(): usize {
     return WORKER_TLS_KEY.load();
   }
   if (WORKER_TLS_STATE.compareExchange(0, 1)) {
-    let key: usize = 0;
-    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    const key = sysTlsCreate();
     WORKER_TLS_KEY.store(key);
     WORKER_TLS_STATE.store(2);
     return key;
@@ -201,14 +193,14 @@ export function initWorkerDeques(count: usize): void {
 
 export function setCurrentWorkerId(wid: usize): void {
   const key = ensureWorkerTlsKey();
-  const _rc = unsafe pthread_setspecific(key, Pointer.fromAddress<u8>(wid + 1));
+  sysTlsSet(key, unsafe Pointer.fromAddress<u8>(wid + 1));
 }
 
 export function currentWorkerId(): isize {
   if (WORKER_TLS_STATE.load() !== 2) {
     return -1;
   }
-  const val = unsafe pthread_getspecific(WORKER_TLS_KEY.load());
+  const val = sysTlsGet(WORKER_TLS_KEY.load());
   if (val === null) {
     return -1;
   }
@@ -412,32 +404,32 @@ export function elapsedNs(): u64 {
 
 export function schedulerLock(): void {
   const base = getSchedBase();
-  const _rc = unsafe pthread_mutex_lock(base.add(SCHED_MUTEX_OFF));
+  sysMutexLock(unsafe base.add(SCHED_MUTEX_OFF));
 }
 
 export function schedulerUnlock(): void {
   const base = getSchedBase();
-  const _rc = unsafe pthread_mutex_unlock(base.add(SCHED_MUTEX_OFF));
+  sysMutexUnlock(unsafe base.add(SCHED_MUTEX_OFF));
 }
 
 export function schedulerNotifyOne(): void {
   if (SCHED_WORK_WAITERS.load() > 0) {
     const base = getSchedBase();
-    const _rc = unsafe pthread_cond_signal(base.add(SCHED_WORK_COND_OFF));
+    sysCondSignal(unsafe base.add(SCHED_WORK_COND_OFF));
   }
 }
 
 export function schedulerNotifyAll(): void {
   if (SCHED_WORK_WAITERS.load() > 0) {
     const base = getSchedBase();
-    const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_WORK_COND_OFF));
+    sysCondBroadcast(unsafe base.add(SCHED_WORK_COND_OFF));
   }
 }
 
 export function schedulerNotifyStop(): void {
   if (SCHED_STOP_WAITERS.load() > 0) {
     const base = getSchedBase();
-    const _rc = unsafe pthread_cond_broadcast(base.add(SCHED_STOP_COND_OFF));
+    sysCondBroadcast(unsafe base.add(SCHED_STOP_COND_OFF));
   }
 }
 
@@ -454,7 +446,7 @@ export function schedulerWaitLocked(): void {
   const base = getSchedBase();
   const _prev = SCHED_WORK_WAITERS.add(1);
   if (allLocalDequesEmpty()) {
-    const _rc = unsafe pthread_cond_wait(base.add(SCHED_WORK_COND_OFF), base.add(SCHED_MUTEX_OFF));
+    sysCondWait(unsafe base.add(SCHED_WORK_COND_OFF), unsafe base.add(SCHED_MUTEX_OFF));
   }
   const _after = SCHED_WORK_WAITERS.sub(1);
 }
@@ -797,7 +789,7 @@ export function whenStoppedLock(task: Pointer<u8>): void {
       break;
     }
     const _prev = SCHED_STOP_WAITERS.add(1);
-    const _rc = unsafe pthread_cond_wait(base.add(SCHED_STOP_COND_OFF), base.add(SCHED_MUTEX_OFF));
+    sysCondWait(unsafe base.add(SCHED_STOP_COND_OFF), unsafe base.add(SCHED_MUTEX_OFF));
     const _after = SCHED_STOP_WAITERS.sub(1);
   }
 }

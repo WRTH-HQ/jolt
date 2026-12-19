@@ -9,31 +9,30 @@ import {
   abort,
   free,
   memcpy,
-  pipe,
-  poll,
-  pthread_cond_broadcast,
-  pthread_cond_init,
-  pthread_cond_wait,
-  pthread_create,
-  pthread_detach,
-  pthread_mutex_destroy,
-  pthread_mutex_init,
-  pthread_mutex_lock,
-  pthread_mutex_unlock,
   rawAlloc,
   rawAllocZeroed,
   rawRealloc,
-  read,
-  write,
   writeLit,
 } from "./libc.jt";
 import { JoltString, jolt_string_release } from "./string.jt";
 import {
+  sysCondBroadcast,
+  sysCondInit,
+  sysCondWait,
+  sysMutexDestroy,
+  sysMutexInit,
+  sysMutexLock,
+  sysMutexUnlock,
+  sysPollFallback,
   sysPollerAddWake,
   sysPollerCreate,
   sysPollerDelFd,
   sysPollerSetFd,
   sysPollerWait,
+  sysSpawnDetached,
+  sysWakeDrain,
+  sysWakePairCreate,
+  sysWakeSignal,
 } from "./sys/mod.jt";
 import {
   KIND_IO,
@@ -236,35 +235,29 @@ function getReactor(): Pointer<ReactorState> {
   if (REACTOR_STATE.compareExchange(0, 1)) {
     const raw = rawAllocZeroed(REACTOR_SYNC_SIZE + sizeOf<ReactorState>());
     const r = unsafe raw.add(REACTOR_SYNC_SIZE).cast<ReactorState>();
-    let fds: Array<i32, 2> = [-1, -1];
-    const rc = unsafe pipe(Pointer.of(fds[0]));
+    let wakeR: i32 = -1;
+    let wakeW: i32 = -1;
+    const rc = sysWakePairCreate(Pointer.of(wakeR), Pointer.of(wakeW));
     if (rc !== 0) {
-      writeLit(2, "pipe failed\n");
+      writeLit(2, "reactor wake pair failed\n");
       unsafe abort();
     }
     let pollerFd = sysPollerCreate();
-    if (pollerFd >= 0 && !sysPollerAddWake(pollerFd, fds[0])) {
+    if (pollerFd >= 0 && !sysPollerAddWake(pollerFd, wakeR)) {
       pollerFd = -1;
     }
+    sysMutexInit(raw);
+    sysCondInit(unsafe raw.add(64));
     unsafe {
-      const _m = pthread_mutex_init(raw, Pointer.null<u8>());
-      const _c = pthread_cond_init(raw.add(64), Pointer.null<u8>());
       let rv = r.read();
-      rv.wakeRead = fds[0];
-      rv.wakeWrite = fds[1];
+      rv.wakeRead = wakeR;
+      rv.wakeWrite = wakeW;
       rv.pollerFd = pollerFd;
       r.write(rv);
     }
     REACTOR_PTR.store(r.address());
     REACTOR_STATE.store(2);
-    let tid: usize = 0;
-    const _trc = unsafe pthread_create(
-      Pointer.of(tid),
-      Pointer.null<u8>(),
-      Pointer.fnOf(reactorThreadMain),
-      r.cast<u8>(),
-    );
-    const _d = unsafe pthread_detach(tid);
+    sysSpawnDetached(unsafe Pointer.fnOf(reactorThreadMain), unsafe r.cast<u8>(), 0);
     return r;
   }
   while (REACTOR_STATE.load() !== 2) {}
@@ -272,19 +265,19 @@ function getReactor(): Pointer<ReactorState> {
 }
 
 function reactorLock(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_mutex_lock(reactorMutex(r));
+  sysMutexLock(reactorMutex(r));
 }
 
 function reactorUnlock(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_mutex_unlock(reactorMutex(r));
+  sysMutexUnlock(reactorMutex(r));
 }
 
 function reactorWait(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_cond_wait(reactorCond(r), reactorMutex(r));
+  sysCondWait(reactorCond(r), reactorMutex(r));
 }
 
 function reactorBroadcast(r: Pointer<ReactorState>): void {
-  const _rc = unsafe pthread_cond_broadcast(reactorCond(r));
+  sysCondBroadcast(reactorCond(r));
 }
 
 function wakeReactor(r: Pointer<ReactorState>): void {
@@ -295,8 +288,7 @@ function wakeReactor(r: Pointer<ReactorState>): void {
   const fd = (unsafe r.read()).wakeWrite;
   reactorUnlock(r);
   if (fd >= 0) {
-    let b: u8 = 1;
-    const _w = unsafe write(fd, Pointer.of(b), 1);
+    sysWakeSignal(fd);
   }
 }
 
@@ -405,8 +397,7 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
         const fd = evFds[i];
         const rev = evRevents[i];
         if (fd === wakeRead) {
-          let byte: u8 = 0;
-          const _rd = unsafe read(wakeRead, Pointer.of(byte), 1);
+          sysWakeDrain(wakeRead);
           WAKE_PENDING.store(0);
         } else if (rev !== 0) {
           unsafe readyFds.add(readyLen).write({ fd, events: 0, revents: rev });
@@ -439,14 +430,13 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
       reactorUnlock(r);
 
       const timeoutMs = computeTimeoutMs(hasNearest, nearestRem);
-      const rc = unsafe poll(pollFds.cast<u8>(), (count + 1) as u64, timeoutMs);
+      const rc = sysPollFallback(unsafe pollFds.cast<u8>(), count + 1, timeoutMs);
       if (rc < 0) {
         continue;
       }
       const wakeRevents = (unsafe pollFds.add(0).read()).revents;
       if ((wakeRevents & POLLIN) !== 0) {
-        let byte: u8 = 0;
-        const _rd = unsafe read(wakeRead, Pointer.of(byte), 1);
+        sysWakeDrain(wakeRead);
         WAKE_PENDING.store(0);
       }
       if (count > readyFdsCap) {
@@ -620,7 +610,7 @@ function slotMutex(slot: Pointer<BlockingSlot>): Pointer<u8> {
 
 function blockingSlotDropRef(slot: Pointer<BlockingSlot>): void {
   const mtx = slotMutex(slot);
-  const _l = unsafe pthread_mutex_lock(mtx);
+  sysMutexLock(mtx);
   let destroy = false;
   unsafe {
     let sv = slot.read();
@@ -628,9 +618,9 @@ function blockingSlotDropRef(slot: Pointer<BlockingSlot>): void {
     destroy = sv.refs === 0;
     slot.write(sv);
   }
-  const _u = unsafe pthread_mutex_unlock(mtx);
+  sysMutexUnlock(mtx);
   if (destroy) {
-    const _d = unsafe pthread_mutex_destroy(mtx);
+    sysMutexDestroy(mtx);
     unsafe free(mtx);
   }
 }
@@ -647,7 +637,7 @@ export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
   const tmpBuf = rawAllocZeroed(valSize === 0 ? 1 : valSize);
   unsafe runFn.call<void>(ctx, tmpBuf);
 
-  const _l = unsafe pthread_mutex_lock(mtx);
+  sysMutexLock(mtx);
   let task = Pointer.null<u8>();
   let decPending = false;
   unsafe {
@@ -670,9 +660,9 @@ export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
     }
     finishedInLocked(task);
     schedulerUnlock();
-    const _u = unsafe pthread_mutex_unlock(mtx);
+    sysMutexUnlock(mtx);
   } else {
-    const _u = unsafe pthread_mutex_unlock(mtx);
+    sysMutexUnlock(mtx);
     if (decPending) {
       schedulerLock();
       schedIoPendingDecLocked();
@@ -693,7 +683,7 @@ export function submitBlocking(
 ): Pointer<u8> {
   const raw = rawAllocZeroed(BLOCKING_SYNC_SIZE + sizeOf<BlockingSlot>());
   const slot = unsafe raw.add(BLOCKING_SYNC_SIZE).cast<BlockingSlot>();
-  const _m = unsafe pthread_mutex_init(raw, Pointer.null<u8>());
+  sysMutexInit(raw);
   const task = allocIoTask(valueSize, dropValueFn, IO_KIND_BLOCKING, slot);
   unsafe {
     let sv = slot.read();
@@ -709,14 +699,7 @@ export function submitBlocking(
   schedulerLock();
   schedIoPendingIncLocked();
   schedulerUnlock();
-  let tid: usize = 0;
-  const _rc = unsafe pthread_create(
-    Pointer.of(tid),
-    Pointer.null<u8>(),
-    Pointer.fnOf(blockingWorkerMain),
-    slot.cast<u8>(),
-  );
-  const _d = unsafe pthread_detach(tid);
+  sysSpawnDetached(unsafe Pointer.fnOf(blockingWorkerMain), unsafe slot.cast<u8>(), 0);
   return task;
 }
 
@@ -777,7 +760,7 @@ export function ioReleaseTask(task: Pointer<u8>): void {
   } else {
     const slot = meta.slot;
     const mtx = slotMutex(slot);
-    const _l = unsafe pthread_mutex_lock(mtx);
+    sysMutexLock(mtx);
     let cancelled = false;
     let decPending = false;
     unsafe {
@@ -792,7 +775,7 @@ export function ioReleaseTask(task: Pointer<u8>): void {
         slot.write(sv);
       }
     }
-    const _u = unsafe pthread_mutex_unlock(mtx);
+    sysMutexUnlock(mtx);
     schedulerLock();
     if (decPending) {
       schedIoPendingDecLocked();

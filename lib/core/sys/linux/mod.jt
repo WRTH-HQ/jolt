@@ -1,0 +1,184 @@
+import { Pointer } from "std/mem";
+import {
+  TARGET_ARCH_AARCH64,
+  TARGET_OS_ANDROID,
+  TARGET_OS_LINUX,
+  jolt_target_arch_id,
+  jolt_target_os_id,
+} from "../target.jt";
+import { pthread_cond_init } from "../posix/mod.jt";
+
+@extern("C")
+export declare function __errno_location(): Pointer<i32>;
+
+@extern("C")
+export declare function pthread_condattr_init(attr: Pointer<u8>): i32;
+
+@extern("C")
+export declare function pthread_condattr_setclock(attr: Pointer<u8>, clockId: i32): i32;
+
+@extern("C")
+export declare function pthread_condattr_destroy(attr: Pointer<u8>): i32;
+
+@extern("C")
+export declare function epoll_create1(flags: i32): i32;
+
+@extern("C")
+export declare function epoll_ctl(epfd: i32, op: i32, fd: i32, event: Pointer<u8>): i32;
+
+@extern("C")
+export declare function epoll_wait(
+  epfd: i32,
+  events: Pointer<u8>,
+  maxevents: i32,
+  timeout: i32,
+): i32;
+
+export const LINUX_EPOLL_CLOEXEC: i32 = 524288;
+export const LINUX_EPOLL_CTL_ADD: i32 = 1;
+export const LINUX_EPOLL_CTL_DEL: i32 = 2;
+export const LINUX_EPOLL_CTL_MOD: i32 = 3;
+export const LINUX_EPOLLIN: u32 = 1;
+export const LINUX_EPOLLOUT: u32 = 4;
+export const LINUX_EPOLLERR: u32 = 8;
+export const LINUX_EPOLLHUP: u32 = 16;
+
+export const LINUX_CLOCK_MONOTONIC: i32 = 1;
+export const LINUX_SC_NPROCESSORS_ONLN: i32 = 84;
+export const LINUX_O_NONBLOCK: i32 = 2048;
+export const LINUX_AF_INET6: i32 = 10;
+export const LINUX_SOL_SOCKET: i32 = 1;
+export const LINUX_SO_REUSEADDR: i32 = 2;
+export const LINUX_MSG_NOSIGNAL: i32 = 16384;
+export const LINUX_ERR_EAGAIN: i32 = 11;
+export const LINUX_ERR_EADDRINUSE: i32 = 98;
+export const LINUX_ERR_ECONNABORTED: i32 = 103;
+export const LINUX_ERR_ECONNRESET: i32 = 104;
+export const LINUX_ERR_ETIMEDOUT: i32 = 110;
+export const LINUX_ERR_ECONNREFUSED: i32 = 111;
+
+export function linuxErrno(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
+    return unsafe __errno_location().read();
+  }
+  return 0;
+}
+
+export function linuxCondInitMonotonic(cond: Pointer<u8>): void {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    unsafe {
+      let cattr: Array<u8, 16> = Array.fill(0);
+      const _ca1 = pthread_condattr_init(Pointer.of(cattr[0]));
+      const _ca2 = pthread_condattr_setclock(Pointer.of(cattr[0]), LINUX_CLOCK_MONOTONIC);
+      const _c = pthread_cond_init(cond, Pointer.of(cattr[0]));
+      const _ca3 = pthread_condattr_destroy(Pointer.of(cattr[0]));
+    }
+  }
+}
+
+function writeEpollEvent(buf: Pointer<u8>, events: u32, fd: i32): void {
+  unsafe {
+    buf.cast<u32>().write(events);
+    if (jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
+      buf.add(4).cast<u32>().write(0);
+      buf.add(8).cast<u64>().write((fd as u32) as u64);
+    } else {
+      buf.add(4).cast<u64>().write((fd as u32) as u64);
+    }
+  }
+}
+
+export function epollPollerCreate(): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    return unsafe epoll_create1(LINUX_EPOLL_CLOEXEC);
+  }
+  return -1;
+}
+
+export function epollPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    let ev: Array<u8, 16> = Array.fill(0);
+    writeEpollEvent(Pointer.of(ev[0]), LINUX_EPOLLIN, wakeFd);
+    return (unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_ADD, wakeFd, Pointer.of(ev[0]))) === 0;
+  }
+  return false;
+}
+
+export function epollPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    let mask: u32 = 0;
+    if ((pollMask & 1) !== 0) {
+      mask = mask | LINUX_EPOLLIN;
+    }
+    if ((pollMask & 4) !== 0) {
+      mask = mask | LINUX_EPOLLOUT;
+    }
+    let ev: Array<u8, 16> = Array.fill(0);
+    writeEpollEvent(Pointer.of(ev[0]), mask, fd);
+    const modRc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_MOD, fd, Pointer.of(ev[0]));
+    if (modRc !== 0) {
+      const _addRc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_ADD, fd, Pointer.of(ev[0]));
+    }
+  }
+}
+
+export function epollPollerDelFd(pollerFd: i32, fd: i32): void {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    let ev: Array<u8, 16> = Array.fill(0);
+    const _rc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_DEL, fd, Pointer.of(ev[0]));
+  }
+}
+
+export function epollPollerWait(
+  pollerFd: i32,
+  outFds: Pointer<i32>,
+  outRevents: Pointer<i16>,
+  cap: i32,
+  timeoutMs: i32,
+): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    // 64 * 16 bytes fits both 12-byte packed x86_64 and 16-byte aligned aarch64 epoll_event structs.
+    let buf: Array<u8, 1024> = Array.fill(0);
+    const base = Pointer.of(buf[0]);
+    const n = unsafe epoll_wait(pollerFd, base, cap, timeoutMs);
+    if (n <= 0) {
+      return n;
+    }
+    const stride: usize = (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) ? 16 : 12;
+    const dataOff: usize = (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) ? 8 : 4;
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const slot = unsafe base.add(i * stride);
+      const ev = unsafe slot.cast<u32>().read();
+      const fd = (unsafe slot.add(dataOff).cast<u64>().read()) as i32;
+      let rev: i16 = 0;
+      if ((ev & LINUX_EPOLLIN) !== 0) { rev = rev | 1; }
+      if ((ev & LINUX_EPOLLOUT) !== 0) { rev = rev | 4; }
+      if ((ev & LINUX_EPOLLERR) !== 0) { rev = rev | 8; }
+      if ((ev & LINUX_EPOLLHUP) !== 0) { rev = rev | 16; }
+      unsafe {
+        outFds.add(i).write(fd);
+        outRevents.add(i).write(rev);
+      }
+    }
+    return n;
+  }
+  return -1;
+}

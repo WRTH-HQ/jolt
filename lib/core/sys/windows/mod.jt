@@ -1,0 +1,526 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { TARGET_OS_WINDOWS, jolt_target_os_id } from "../target.jt";
+
+@extern("C")
+declare function malloc(size: usize): Pointer<u8>?;
+
+@extern("C")
+declare function free(ptr: Pointer<u8>): void;
+
+@extern("C")
+declare function memchr(s: Pointer<u8>, c: i32, n: usize): Pointer<u8>;
+
+@extern("C")
+declare function memcmp(a: Pointer<u8>, b: Pointer<u8>, n: usize): i32;
+
+@extern("C")
+export declare function _errno(): Pointer<i32>;
+
+@extern("C")
+export declare function _write(fd: i32, buf: Pointer<u8>, count: u32): i32;
+
+@extern("C")
+export declare function _setjmp(env: Pointer<u8>, frame: Pointer<u8>): i32;
+
+@extern("C")
+export declare function longjmp(env: Pointer<u8>, val: i32): void;
+
+@extern("C")
+declare function InitializeSRWLock(srw: Pointer<u8>): void;
+
+@extern("C")
+declare function AcquireSRWLockExclusive(srw: Pointer<u8>): void;
+
+@extern("C")
+declare function ReleaseSRWLockExclusive(srw: Pointer<u8>): void;
+
+@extern("C")
+declare function InitializeConditionVariable(cv: Pointer<u8>): void;
+
+@extern("C")
+declare function SleepConditionVariableSRW(
+  cv: Pointer<u8>,
+  srw: Pointer<u8>,
+  dwMilliseconds: u32,
+  flags: u32,
+): i32;
+
+@extern("C")
+declare function WakeConditionVariable(cv: Pointer<u8>): void;
+
+@extern("C")
+declare function WakeAllConditionVariable(cv: Pointer<u8>): void;
+
+@extern("C")
+declare function TlsAlloc(): u32;
+
+@extern("C")
+declare function TlsGetValue(dwTlsIndex: u32): Pointer<u8>?;
+
+@extern("C")
+declare function TlsSetValue(dwTlsIndex: u32, lpTlsValue: Pointer<u8>): i32;
+
+@extern("C")
+declare function CreateThread(
+  lpThreadAttributes: Pointer<u8>,
+  dwStackSize: usize,
+  lpStartAddress: Pointer<u8>,
+  lpParameter: Pointer<u8>,
+  dwCreationFlags: u32,
+  lpThreadId: Pointer<u32>,
+): Pointer<u8>;
+
+@extern("C")
+declare function CloseHandle(hObject: Pointer<u8>): i32;
+
+@extern("C")
+declare function SwitchToThread(): i32;
+
+@extern("C")
+declare function GetSystemInfo(lpSystemInfo: Pointer<u8>): void;
+
+@extern("C")
+declare function QueryPerformanceCounter(lpPerformanceCount: Pointer<i64>): i32;
+
+@extern("C")
+declare function QueryPerformanceFrequency(lpFrequency: Pointer<i64>): i32;
+
+@extern("C")
+declare function GetSystemTimeAsFileTime(lpSystemTimeAsFileTime: Pointer<u64>): void;
+
+@extern("C")
+declare function WSAStartup(versionRequested: u16, wsaData: Pointer<u8>): i32;
+
+@extern("C")
+declare function WSAPoll(fdArray: Pointer<u8>, fds: u32, timeout: i32): i32;
+
+@extern("C")
+declare function socket(af: i32, kind: i32, proto: i32): usize;
+
+@extern("C")
+declare function bind(s: usize, addr: Pointer<u8>, namelen: i32): i32;
+
+@extern("C")
+declare function listen(s: usize, backlog: i32): i32;
+
+@extern("C")
+declare function getsockname(s: usize, addr: Pointer<u8>, namelen: Pointer<i32>): i32;
+
+@extern("C")
+declare function connect(s: usize, addr: Pointer<u8>, namelen: i32): i32;
+
+@extern("C")
+declare function accept(s: usize, addr: Pointer<u8>, addrlen: Pointer<i32>): usize;
+
+@extern("C")
+declare function closesocket(s: usize): i32;
+
+@extern("C")
+declare function ioctlsocket(s: usize, cmd: i32, argp: Pointer<u32>): i32;
+
+@extern("C")
+declare function send(s: usize, buf: Pointer<u8>, len: i32, flags: i32): i32;
+
+@extern("C")
+declare function recv(s: usize, buf: Pointer<u8>, len: i32, flags: i32): i32;
+
+export const WIN_CLOCK_MONOTONIC: i32 = 1;
+export const WIN_SC_NPROCESSORS_ONLN: i32 = 84;
+export const WIN_O_NONBLOCK: i32 = 0;
+export const WIN_AF_INET6: i32 = 23;
+export const WIN_SOL_SOCKET: i32 = 65535;
+export const WIN_SO_REUSEADDR: i32 = 4;
+export const WIN_MSG_NOSIGNAL: i32 = 0;
+export const WIN_ERR_EAGAIN: i32 = 10035;
+export const WIN_ERR_EADDRINUSE: i32 = 10048;
+export const WIN_ERR_ECONNABORTED: i32 = 10053;
+export const WIN_ERR_ECONNRESET: i32 = 10054;
+export const WIN_ERR_ETIMEDOUT: i32 = 10060;
+export const WIN_ERR_ECONNREFUSED: i32 = 10061;
+
+const WIN_INFINITE: u32 = 0xffff_ffff;
+const WIN_FILETIME_EPOCH_OFFSET: u64 = 116444736000000000;
+const WIN_INVALID_SOCKET: usize = 0xffff_ffff_ffff_ffff;
+const WIN_FIONBIO: i32 = -2147195266;
+const WIN_POLLRDNORM: i16 = 0x0100;
+const WIN_POLLWRNORM: i16 = 0x0010;
+const WIN_POLLERR: i16 = 0x0001;
+const WIN_POLLHUP: i16 = 0x0002;
+const WIN_POLLNVAL: i16 = 0x0004;
+
+const WIN_QPC_FREQ: Atomic<i64> = new Atomic<i64>(0);
+const WIN_WSA_STATE: Atomic<u32> = new Atomic<u32>(0);
+
+@layout("C")
+type WinThreadStart = {
+  fnPtr: Pointer<u8>;
+  fnArg: Pointer<u8>;
+};
+
+@layout("C")
+type WsaPollFd = {
+  fd: usize;
+  events: i16;
+  revents: i16;
+  pad: u32;
+};
+
+@extern("C")
+function jolt_win_thread_trampoline(arg: Pointer<u8>): u32 {
+  const start = unsafe arg.cast<WinThreadStart>().read();
+  unsafe free(arg);
+  const _res = unsafe start.fnPtr.call<Pointer<u8>>(start.fnArg);
+  return 0;
+}
+
+function winEnsureWsa(): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (WIN_WSA_STATE.load() === 2) {
+      return;
+    }
+    if (WIN_WSA_STATE.compareExchange(0, 1)) {
+      let data: Array<u8, 408> = Array.fill(0);
+      const _rc = unsafe WSAStartup(0x0202, Pointer.of(data[0]));
+      WIN_WSA_STATE.store(2);
+      return;
+    }
+    while (WIN_WSA_STATE.load() !== 2) {}
+  }
+}
+
+export function winErrno(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe _errno().read();
+  }
+  return 0;
+}
+
+export function winWriteFd(fd: i32, ptr: Pointer<u8>, len: usize): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const chunk: u32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as u32);
+    return (unsafe _write(fd, ptr, chunk)) as isize;
+  }
+  return -1;
+}
+
+export function winAllocAligned(outPtr: Pointer<Pointer<u8>>, size: usize): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    // Win64 malloc guarantees 16-byte alignment and pairs directly with free().
+    const p = unsafe malloc(size === 0 ? 1 : size);
+    if (p === null) {
+      return -1;
+    }
+    unsafe outPtr.write(p);
+    return 0;
+  }
+  return -1;
+}
+
+export function winMemmem(
+  haystack: Pointer<u8>,
+  haystackLen: usize,
+  needle: Pointer<u8>,
+  needleLen: usize,
+): Pointer<u8> {
+  if (needleLen === 0) {
+    return haystack;
+  }
+  if (needleLen > haystackLen) {
+    return Pointer.null<u8>();
+  }
+  const first = (unsafe needle[0]) as i32;
+  let pos: usize = 0;
+  const limit = haystackLen - needleLen + 1;
+  while (pos < limit) {
+    const found = unsafe memchr(haystack.add(pos), first, limit - pos);
+    if (found.isNull()) {
+      return Pointer.null<u8>();
+    }
+    if (needleLen === 1 || (unsafe memcmp(found, needle, needleLen)) === 0) {
+      return found;
+    }
+    pos = (found.address() - haystack.address()) + 1;
+  }
+  return Pointer.null<u8>();
+}
+
+export function winYield(): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const _rc = unsafe SwitchToThread();
+  }
+}
+
+export function winCpuCount(): i64 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let info: Array<u8, 64> = Array.fill(0);
+    unsafe GetSystemInfo(Pointer.of(info[0]));
+    const count = unsafe Pointer.of(info[0]).add(32).cast<u32>().read();
+    return count as i64;
+  }
+  return 2;
+}
+
+export function winMonotonicNs(): u64 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let freq = WIN_QPC_FREQ.load();
+    if (freq === 0) {
+      let f: i64 = 0;
+      const _ok = unsafe QueryPerformanceFrequency(Pointer.of(f));
+      freq = f > 0 ? f : 10_000_000;
+      WIN_QPC_FREQ.store(freq);
+    }
+    let count: i64 = 0;
+    const _ok = unsafe QueryPerformanceCounter(Pointer.of(count));
+    const uCount = count as u64;
+    const uFreq = freq as u64;
+    const sec = uCount.div(uFreq);
+    const rem = uCount % uFreq;
+    return sec * 1_000_000_000 + (rem * 1_000_000_000).div(uFreq);
+  }
+  return 0;
+}
+
+export function winRealtimeNs(): u64 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let ft: u64 = 0;
+    unsafe GetSystemTimeAsFileTime(Pointer.of(ft));
+    if (ft <= WIN_FILETIME_EPOCH_OFFSET) {
+      return 0;
+    }
+    return (ft - WIN_FILETIME_EPOCH_OFFSET) * 100;
+  }
+  return 0;
+}
+
+export function winTlsCreate(): usize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return (unsafe TlsAlloc()) as usize;
+  }
+  return 0;
+}
+
+export function winTlsGet(key: usize): Pointer<u8>? {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe TlsGetValue(key as u32);
+  }
+  return null;
+}
+
+export function winTlsSet(key: usize, val: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const _rc = unsafe TlsSetValue(key as u32, val);
+  }
+}
+
+export function winMutexInit(mtx: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe InitializeSRWLock(mtx);
+  }
+}
+
+export function winMutexLock(mtx: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe AcquireSRWLockExclusive(mtx);
+  }
+}
+
+export function winMutexUnlock(mtx: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe ReleaseSRWLockExclusive(mtx);
+  }
+}
+
+export function winCondInit(cond: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe InitializeConditionVariable(cond);
+  }
+}
+
+export function winCondWait(cond: Pointer<u8>, mtx: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const _rc = unsafe SleepConditionVariableSRW(cond, mtx, WIN_INFINITE, 0);
+  }
+}
+
+export function winCondTimedWaitRelNs(
+  cond: Pointer<u8>,
+  mtx: Pointer<u8>,
+  relWaitNs: u64,
+): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let ms = relWaitNs.div(1_000_000);
+    if (ms === 0 && relWaitNs > 0) {
+      ms = 1;
+    }
+    if (ms > 0xffff_fffe) {
+      ms = 0xffff_fffe;
+    }
+    const ok = unsafe SleepConditionVariableSRW(cond, mtx, ms as u32, 0);
+    return ok !== 0 ? 0 : 1;
+  }
+  return 0;
+}
+
+export function winCondSignal(cond: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe WakeConditionVariable(cond);
+  }
+}
+
+export function winCondBroadcast(cond: Pointer<u8>): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe WakeAllConditionVariable(cond);
+  }
+}
+
+export function winSpawnDetached(
+  fnPtr: Pointer<u8>,
+  arg: Pointer<u8>,
+  stackSize: usize,
+): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const raw = unsafe malloc(sizeOf<WinThreadStart>());
+    if (raw === null) {
+      return;
+    }
+    unsafe raw.cast<WinThreadStart>().write({ fnPtr, fnArg: arg });
+    let tid: u32 = 0;
+    const handle = unsafe CreateThread(
+      Pointer.null<u8>(),
+      stackSize,
+      Pointer.fnOf(jolt_win_thread_trampoline),
+      raw,
+      0,
+      Pointer.of(tid),
+    );
+    if (!handle.isNull()) {
+      const _c = unsafe CloseHandle(handle);
+    } else {
+      unsafe free(raw);
+    }
+  }
+}
+
+export function winWakePairCreate(outRead: Pointer<i32>, outWrite: Pointer<i32>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    winEnsureWsa();
+    const listener = unsafe socket(2, 1, 6);
+    if (listener === WIN_INVALID_SOCKET) {
+      return -1;
+    }
+    let addr: Array<u8, 16> = Array.fill(0);
+    addr[0] = 2;
+    addr[4] = 127;
+    addr[7] = 1;
+    if ((unsafe bind(listener, Pointer.of(addr[0]), 16)) !== 0) {
+      const _c = unsafe closesocket(listener);
+      return -1;
+    }
+    if ((unsafe listen(listener, 1)) !== 0) {
+      const _c = unsafe closesocket(listener);
+      return -1;
+    }
+    let bound: Array<u8, 16> = Array.fill(0);
+    let boundLen: i32 = 16;
+    if ((unsafe getsockname(listener, Pointer.of(bound[0]), Pointer.of(boundLen))) !== 0) {
+      const _c = unsafe closesocket(listener);
+      return -1;
+    }
+    const writer = unsafe socket(2, 1, 6);
+    if (writer === WIN_INVALID_SOCKET) {
+      const _c = unsafe closesocket(listener);
+      return -1;
+    }
+    if ((unsafe connect(writer, Pointer.of(bound[0]), 16)) !== 0) {
+      const _c1 = unsafe closesocket(writer);
+      const _c2 = unsafe closesocket(listener);
+      return -1;
+    }
+    const reader = unsafe accept(listener, Pointer.null<u8>(), Pointer.null<i32>());
+    const _cl = unsafe closesocket(listener);
+    if (reader === WIN_INVALID_SOCKET) {
+      const _cw = unsafe closesocket(writer);
+      return -1;
+    }
+    let nb: u32 = 1;
+    const _nb1 = unsafe ioctlsocket(reader, WIN_FIONBIO, Pointer.of(nb));
+    const _nb2 = unsafe ioctlsocket(writer, WIN_FIONBIO, Pointer.of(nb));
+    unsafe {
+      outRead.write(reader as i32);
+      outWrite.write(writer as i32);
+    }
+    return 0;
+  }
+  return -1;
+}
+
+export function winWakeSignal(fd: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let b: u8 = 1;
+    const _s = unsafe send((fd as u32) as usize, Pointer.of(b), 1, 0);
+  }
+}
+
+export function winWakeDrain(fd: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    let b: u8 = 0;
+    const _r = unsafe recv((fd as u32) as usize, Pointer.of(b), 1, 0);
+  }
+}
+
+export function winPoll(fds: Pointer<u8>, count: usize, timeoutMs: i32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    winEnsureWsa();
+    if (count === 0) {
+      return 0;
+    }
+    let stackBuf: Array<WsaPollFd, 64> = Array.fill({
+      fd: 0,
+      events: 0,
+      revents: 0,
+      pad: 0,
+    });
+    let wsaPtr = Pointer.of(stackBuf[0]);
+    let heapRaw = Pointer.null<u8>();
+    if (count > 64) {
+      const allocRaw = unsafe malloc(count * sizeOf<WsaPollFd>());
+      if (allocRaw === null) {
+        return -1;
+      }
+      heapRaw = allocRaw;
+      wsaPtr = unsafe heapRaw.cast<WsaPollFd>();
+    }
+    for (let i: usize = 0; i < count; i += 1) {
+      const slot = unsafe fds.add(i * 8);
+      const fd = unsafe slot.cast<i32>().read();
+      const ev = unsafe slot.add(4).cast<i16>().read();
+      let wev: i16 = 0;
+      if ((ev & 1) !== 0) { wev = wev | WIN_POLLRDNORM; }
+      if ((ev & 4) !== 0) { wev = wev | WIN_POLLWRNORM; }
+      unsafe wsaPtr.add(i).write({
+        fd: (fd as u32) as usize,
+        events: wev,
+        revents: 0,
+        pad: 0,
+      });
+    }
+    const rc = unsafe WSAPoll(wsaPtr.cast<u8>(), count as u32, timeoutMs);
+    if (rc > 0) {
+      for (let i: usize = 0; i < count; i += 1) {
+        const w = unsafe wsaPtr.add(i).read();
+        let rev: i16 = 0;
+        if ((w.revents & WIN_POLLRDNORM) !== 0) { rev = rev | 1; }
+        if ((w.revents & WIN_POLLWRNORM) !== 0) { rev = rev | 4; }
+        if ((w.revents & WIN_POLLERR) !== 0) { rev = rev | 8; }
+        if ((w.revents & WIN_POLLHUP) !== 0) { rev = rev | 16; }
+        if ((w.revents & WIN_POLLNVAL) !== 0) { rev = rev | 32; }
+        unsafe fds.add(i * 8 + 6).cast<i16>().write(rev);
+      }
+    }
+    if (!heapRaw.isNull()) {
+      unsafe free(heapRaw);
+    }
+    return rc;
+  }
+  return -1;
+}

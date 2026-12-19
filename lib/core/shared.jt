@@ -4,16 +4,13 @@ import {
   free,
   litLen,
   litPtr,
-  pthread_getspecific,
-  pthread_key_create,
-  pthread_setspecific,
   rawAlloc,
   rawAllocAligned,
   rawAllocZeroed,
   rawRealloc,
-  sched_yield,
 } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
+import { sysTlsCreate, sysTlsGet, sysTlsSet, sysYield } from "./sys/mod.jt";
 
 const INSIDE_OFFSET: usize = 48;
 const DAMAGED_STATE: isize = -2;
@@ -45,8 +42,7 @@ function getHeldKey(): usize {
     return HELD_KEY_VAL.load();
   }
   if (HELD_KEY_STATE.compareExchange(0, 1)) {
-    let key: usize = 0;
-    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    const key = sysTlsCreate();
     HELD_KEY_VAL.store(key);
     HELD_KEY_STATE.store(2);
     return key;
@@ -57,12 +53,12 @@ function getHeldKey(): usize {
 
 function getHeldStack(): Pointer<HeldStack> {
   const key = getHeldKey();
-  const existing = unsafe pthread_getspecific(key);
+  const existing = sysTlsGet(key);
   if (existing !== null) {
     return unsafe existing.cast<HeldStack>();
   }
   const block = rawAllocZeroed(sizeOf<HeldStack>());
-  const _rc = unsafe pthread_setspecific(key, block);
+  sysTlsSet(key, block);
   return unsafe block.cast<HeldStack>();
 }
 
@@ -266,7 +262,7 @@ export function jolt_shared_lock(block: Pointer<u8>, changes: u8): u8 {
     } else if (mine) {
       return 0;
     } else {
-      const _rc = unsafe sched_yield();
+      sysYield();
       continue;
     }
     if (unsafe lockPtr[0].compareExchange(known, wanted)) {

@@ -1,0 +1,252 @@
+import { Pointer } from "std/mem";
+import { TARGET_OS_IOS, TARGET_OS_MACOS, jolt_target_os_id } from "../target.jt";
+
+@extern("C")
+export declare function __error(): Pointer<i32>;
+
+@extern("C")
+export declare function pthread_cond_timedwait_relative_np(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  reltime: Pointer<u8>,
+): i32;
+
+@extern("C")
+export declare function kqueue(): i32;
+
+@extern("C")
+export declare function kevent(
+  kq: i32,
+  changelist: Pointer<u8>,
+  nchanges: i32,
+  eventlist: Pointer<u8>,
+  nevents: i32,
+  timeout: Pointer<u8>,
+): i32;
+
+export const DARWIN_EVFILT_READ: i16 = -1;
+export const DARWIN_EVFILT_WRITE: i16 = -2;
+export const DARWIN_EV_ADD: u16 = 1;
+export const DARWIN_EV_DELETE: u16 = 2;
+export const DARWIN_EV_ENABLE: u16 = 4;
+export const DARWIN_EV_EOF: u16 = 32768;
+export const DARWIN_EV_ERROR: u16 = 16384;
+
+export const DARWIN_CLOCK_MONOTONIC: i32 = 6;
+export const DARWIN_SC_NPROCESSORS_ONLN: i32 = 58;
+export const DARWIN_O_NONBLOCK: i32 = 4;
+export const DARWIN_AF_INET6: i32 = 30;
+export const DARWIN_SOL_SOCKET: i32 = 65535;
+export const DARWIN_SO_REUSEADDR: i32 = 4;
+export const DARWIN_MSG_NOSIGNAL: i32 = 0;
+export const DARWIN_ERR_EAGAIN: i32 = 35;
+export const DARWIN_ERR_EADDRINUSE: i32 = 48;
+export const DARWIN_ERR_ECONNABORTED: i32 = 53;
+export const DARWIN_ERR_ECONNRESET: i32 = 54;
+export const DARWIN_ERR_ETIMEDOUT: i32 = 60;
+export const DARWIN_ERR_ECONNREFUSED: i32 = 61;
+
+@layout("C")
+type DarwinTimespec = {
+  sec: i64;
+  nsec: i64;
+};
+
+@layout("C")
+type Kevent64 = {
+  ident: usize;
+  filter: i16;
+  flags: u16;
+  fflags: u32;
+  data: isize;
+  udata: Pointer<u8>;
+};
+
+export function darwinErrno(): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return unsafe __error().read();
+  }
+  return 0;
+}
+
+export function darwinCondTimedWaitRelNs(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  relWaitNs: u64,
+): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    let relTs: DarwinTimespec = {
+      sec: relWaitNs.div(1_000_000_000) as i64,
+      nsec: (relWaitNs % 1_000_000_000) as i64,
+    };
+    return unsafe pthread_cond_timedwait_relative_np(
+      cond,
+      mutex,
+      Pointer.of(relTs).cast<u8>(),
+    );
+  }
+  return 0;
+}
+
+export function darwinPollerCreate(): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return unsafe kqueue();
+  }
+  return -1;
+}
+
+export function darwinPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    let ch: Kevent64 = {
+      ident: wakeFd as usize,
+      filter: DARWIN_EVFILT_READ,
+      flags: DARWIN_EV_ADD | DARWIN_EV_ENABLE,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    };
+    return (unsafe kevent(
+      pollerFd,
+      Pointer.of(ch).cast<u8>(),
+      1,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    )) >= 0;
+  }
+  return false;
+}
+
+export function darwinPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    let changes: Array<Kevent64, 2> = [
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_READ,
+        flags: (pollMask & 1) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_WRITE,
+        flags: (pollMask & 4) !== 0 ? (DARWIN_EV_ADD | DARWIN_EV_ENABLE) : DARWIN_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+    ];
+    const _rc = unsafe kevent(
+      pollerFd,
+      Pointer.of(changes[0]).cast<u8>(),
+      2,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+  }
+}
+
+export function darwinPollerDelFd(pollerFd: i32, fd: i32): void {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    let changes: Array<Kevent64, 2> = [
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_READ,
+        flags: DARWIN_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_WRITE,
+        flags: DARWIN_EV_DELETE,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+    ];
+    const _rc = unsafe kevent(
+      pollerFd,
+      Pointer.of(changes[0]).cast<u8>(),
+      2,
+      Pointer.null<u8>(),
+      0,
+      Pointer.null<u8>(),
+    );
+  }
+}
+
+export function darwinPollerWait(
+  pollerFd: i32,
+  outFds: Pointer<i32>,
+  outRevents: Pointer<i16>,
+  cap: i32,
+  timeoutMs: i32,
+): i32 {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    let evs: Array<Kevent64, 64> = Array.fill({
+      ident: 0,
+      filter: 0,
+      flags: 0,
+      fflags: 0,
+      data: 0,
+      udata: Pointer.null<u8>(),
+    });
+    let ts: DarwinTimespec = { sec: 0, nsec: 0 };
+    let tsPtr = Pointer.null<u8>();
+    if (timeoutMs >= 0) {
+      ts.sec = (timeoutMs as i64).div(1000);
+      ts.nsec = ((timeoutMs as i64) % 1000) * 1_000_000;
+      tsPtr = unsafe Pointer.of(ts).cast<u8>();
+    }
+    const n = unsafe kevent(
+      pollerFd,
+      Pointer.null<u8>(),
+      0,
+      Pointer.of(evs[0]).cast<u8>(),
+      cap,
+      tsPtr,
+    );
+    if (n <= 0) {
+      return n;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const k = evs[i];
+      let rev: i16 = 0;
+      if (k.filter === DARWIN_EVFILT_READ) { rev = rev | 1; }
+      if (k.filter === DARWIN_EVFILT_WRITE) { rev = rev | 4; }
+      if ((k.flags & DARWIN_EV_EOF) !== 0) { rev = rev | 16; }
+      if ((k.flags & DARWIN_EV_ERROR) !== 0) { rev = rev | 8; }
+      unsafe {
+        outFds.add(i).write(k.ident as i32);
+        outRevents.add(i).write(rev);
+      }
+    }
+    return n;
+  }
+  return -1;
+}

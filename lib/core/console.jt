@@ -14,9 +14,6 @@ import {
   getenv,
   litPtr,
   memcmp,
-  pthread_getspecific,
-  pthread_key_create,
-  pthread_setspecific,
   rawAllocZeroed,
   strlen,
   writeAllFd,
@@ -25,6 +22,7 @@ import { TEST_FAILED, TEST_RAN } from "./memory.jt";
 import { pushF32, pushF64 } from "./number.jt";
 import { ShownState, shownFinish } from "./show.jt";
 import { joltStringCheckLive } from "./string.jt";
+import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
 
 const STREAM_ERRORS: u32 = 2;
 const LEVEL_PRINTED: u32 = 1;
@@ -55,8 +53,7 @@ function getConsoleTlsKey(): usize {
     return TLS_KEY_VAL.load();
   }
   if (TLS_KEY_STATE.compareExchange(0, 1)) {
-    let key: usize = 0;
-    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    const key = sysTlsCreate();
     TLS_KEY_VAL.store(key);
     TLS_KEY_STATE.store(2);
     return key;
@@ -67,12 +64,12 @@ function getConsoleTlsKey(): usize {
 
 function getConsoleTls(): Pointer<ConsoleTls> {
   const key = getConsoleTlsKey();
-  const existing = unsafe pthread_getspecific(key);
+  const existing = sysTlsGet(key);
   if (existing !== null) {
     return unsafe existing.cast<ConsoleTls>();
   }
   const block = rawAllocZeroed(sizeOf<ConsoleTls>());
-  const _rc = unsafe pthread_setspecific(key, block);
+  sysTlsSet(key, block);
   return unsafe block.cast<ConsoleTls>();
 }
 

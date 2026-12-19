@@ -3,16 +3,10 @@ import { runGuardedResume } from "./bug.jt";
 import {
   free,
   memcpy,
-  pthread_attr_destroy,
-  pthread_attr_init,
-  pthread_attr_setstacksize,
-  pthread_create,
-  pthread_detach,
   rawAlloc,
   rawRealloc,
-  sysconf,
 } from "./libc.jt";
-import { sysScNprocessorsOnln } from "./sys/mod.jt";
+import { sysCpuCount, sysSpawnDetached } from "./sys/mod.jt";
 import { JoltString, joltStringNull } from "./string.jt";
 import { abortReleaseTask } from "./taskAbort.jt";
 import { channelReleaseTask } from "./taskChannel.jt";
@@ -678,7 +672,7 @@ function startWorkerThreads(): void {
   if (!WORKERS_STARTED.compareExchange(0, 1)) {
     return;
   }
-  let cores: i64 = unsafe sysconf(sysScNprocessorsOnln());
+  let cores: i64 = sysCpuCount();
   if (cores < 2) {
     cores = 2;
   }
@@ -686,20 +680,13 @@ function startWorkerThreads(): void {
     cores = MAX_WORKERS as i64;
   }
   initWorkerDeques(cores as usize);
-  let attr: Array<u8, 64> = Array.fill(0);
-  const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
-  const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), WORKER_STACK);
   for (let i: i64 = 1; i < cores; i += 1) {
-    let tid: usize = 0;
-    const _rc = unsafe pthread_create(
-      Pointer.of(tid),
-      Pointer.of(attr[0]),
-      Pointer.fnOf(workerThreadMain),
-      Pointer.fromAddress<u8>(i as usize),
+    sysSpawnDetached(
+      unsafe Pointer.fnOf(workerThreadMain),
+      unsafe Pointer.fromAddress<u8>(i as usize),
+      WORKER_STACK,
     );
-    const _d = unsafe pthread_detach(tid);
   }
-  const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
 }
 
 @extern("C")

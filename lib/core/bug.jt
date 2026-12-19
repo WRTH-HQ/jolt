@@ -1,14 +1,9 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { consoleStopping } from "./console.jt";
 import {
-  _longjmp,
-  _setjmp,
   exit,
   free,
   memcpy,
-  pthread_getspecific,
-  pthread_key_create,
-  pthread_setspecific,
   rawAlloc,
   rawAllocZeroed,
   writeAllFd,
@@ -16,6 +11,10 @@ import {
 } from "./libc.jt";
 import { memoryNoteCrash } from "./memory.jt";
 import { JoltString, joltStringNew } from "./string.jt";
+import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
+import { _longjmp as posixLongjmp, _setjmp as posixSetjmp } from "./sys/posix/mod.jt";
+import { TARGET_OS_WINDOWS, jolt_target_os_id } from "./sys/target.jt";
+import { _setjmp as winSetjmp, longjmp as winLongjmp } from "./sys/windows/mod.jt";
 
 const BUG_EXIT_CODE: i32 = 70;
 const JMP_BUF_BYTES: usize = 512;
@@ -47,8 +46,7 @@ function getIsoKey(): usize {
     return ISO_KEY_VAL.load();
   }
   if (ISO_KEY_STATE.compareExchange(0, 1)) {
-    let key: usize = 0;
-    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+    const key = sysTlsCreate();
     ISO_KEY_VAL.store(key);
     ISO_KEY_STATE.store(2);
     return key;
@@ -59,7 +57,7 @@ function getIsoKey(): usize {
 
 function getTopFrame(): Pointer<u8> {
   const key = getIsoKey();
-  const existing = unsafe pthread_getspecific(key);
+  const existing = sysTlsGet(key);
   if (existing === null) {
     return Pointer.null<u8>();
   }
@@ -68,7 +66,7 @@ function getTopFrame(): Pointer<u8> {
 
 function setTopFrame(frame: Pointer<u8>): void {
   const key = getIsoKey();
-  const _rc = unsafe pthread_setspecific(key, frame);
+  sysTlsSet(key, frame);
 }
 
 export function isIsolated(): boolean {
@@ -90,7 +88,11 @@ export function isolateRaiseBytes(msg: Pointer<u8>, len: usize): void {
     f.msgPtr = copy;
     f.msgLen = len;
     top.write(f);
-    _longjmp(topRaw, 1);
+    if (jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      winLongjmp(topRaw, 1);
+    } else {
+      posixLongjmp(topRaw, 1);
+    }
   }
 }
 
@@ -171,7 +173,9 @@ export function runGuardedCall(
     frame.write(f);
   }
   setTopFrame(frameRaw);
-  const jumped = unsafe _setjmp(frameRaw);
+  const jumped = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
+    ? unsafe winSetjmp(frameRaw, Pointer.null<u8>())
+    : unsafe posixSetjmp(frameRaw);
   if (jumped === 0) {
     unsafe func.call<void>(env, out);
     setTopFrame(prev);
@@ -214,7 +218,9 @@ export function runGuardedResume(
     frame.write(f);
   }
   setTopFrame(frameRaw);
-  const jumped = unsafe _setjmp(frameRaw);
+  const jumped = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
+    ? unsafe winSetjmp(frameRaw, Pointer.null<u8>())
+    : unsafe posixSetjmp(frameRaw);
   if (jumped === 0) {
     unsafe resumeFn.call<void>(task);
     setTopFrame(prev);

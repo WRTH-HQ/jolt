@@ -1,5 +1,5 @@
 import { Pointer, sizeOf } from "std/mem";
-import { sysErrno } from "./sys/mod.jt";
+import { sysAllocAligned, sysErrno, sysWriteFd } from "./sys/mod.jt";
 
 @layout("C")
 export type RawString = {
@@ -16,16 +16,6 @@ export declare function calloc(count: usize, size: usize): Pointer<u8>?;
 
 @extern("C")
 export declare function realloc(ptr: Pointer<u8>, size: usize): Pointer<u8>?;
-
-@extern("C")
-export declare function aligned_alloc(align: usize, size: usize): Pointer<u8>?;
-
-@extern("C")
-export declare function posix_memalign(
-  outPtr: Pointer<Pointer<u8>>,
-  align: usize,
-  size: usize,
-): i32;
 
 @extern("C")
 export declare function free(ptr: Pointer<u8>): void;
@@ -49,147 +39,13 @@ export declare function strlen(s: Pointer<u8>): usize;
 export declare function memchr(s: Pointer<u8>, c: i32, n: usize): Pointer<u8>;
 
 @extern("C")
-export declare function memmem(
-  haystack: Pointer<u8>,
-  haystackLen: usize,
-  needle: Pointer<u8>,
-  needleLen: usize,
-): Pointer<u8>;
-
-@extern("C")
 export declare function getenv(name: Pointer<u8>): Pointer<u8>?;
 
 @extern("C")
 export declare function exit(code: i32): void;
 
 @extern("C")
-export declare function _exit(code: i32): void;
-
-@extern("C")
 export declare function abort(): void;
-
-@extern("C")
-export declare function read(fd: i32, buf: Pointer<u8>, count: usize): isize;
-
-@extern("C")
-export declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
-
-@extern("C")
-export declare function close(fd: i32): i32;
-
-@extern("C")
-export declare function open(path: Pointer<u8>, flags: i32, mode: u32): i32;
-
-@extern("C")
-export declare function getpid(): i32;
-
-@extern("C")
-export declare function getrandom(buf: Pointer<u8>, buflen: usize, flags: u32): isize;
-
-@extern("C")
-export declare function clock_gettime(clkId: i32, tp: Pointer<u8>): i32;
-
-@extern("C")
-export declare function nanosleep(req: Pointer<u8>, rem: Pointer<u8>): i32;
-
-@extern("C")
-export declare function sched_yield(): i32;
-
-@extern("C")
-export declare function sysconf(name: i32): i64;
-
-@extern("C")
-export declare function _setjmp(env: Pointer<u8>): i32;
-
-@extern("C")
-export declare function _longjmp(env: Pointer<u8>, val: i32): void;
-
-@extern("C")
-export declare function pthread_create(
-  thread: Pointer<usize>,
-  attr: Pointer<u8>,
-  startRoutine: Pointer<u8>,
-  arg: Pointer<u8>,
-): i32;
-
-@extern("C")
-export declare function pthread_join(thread: usize, retval: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_mutex_init(mutex: Pointer<u8>, attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_mutex_destroy(mutex: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_mutex_lock(mutex: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_mutex_unlock(mutex: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_cond_init(cond: Pointer<u8>, attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_cond_destroy(cond: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_cond_wait(cond: Pointer<u8>, mutex: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_cond_timedwait(
-  cond: Pointer<u8>,
-  mutex: Pointer<u8>,
-  abstime: Pointer<u8>,
-): i32;
-
-@extern("C")
-export declare function pthread_cond_signal(cond: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_cond_broadcast(cond: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_detach(thread: usize): i32;
-
-@extern("C")
-export declare function pthread_attr_init(attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_attr_setstacksize(attr: Pointer<u8>, stacksize: usize): i32;
-
-@extern("C")
-export declare function pthread_attr_destroy(attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_condattr_init(attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_condattr_setclock(attr: Pointer<u8>, clockId: i32): i32;
-
-@extern("C")
-export declare function pthread_condattr_destroy(attr: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_key_create(key: Pointer<usize>, destructor: Pointer<u8>): i32;
-
-@extern("C")
-export declare function pthread_getspecific(key: usize): Pointer<u8>?;
-
-@extern("C")
-export declare function pthread_setspecific(key: usize, value: Pointer<u8>): i32;
-
-@extern("C")
-export declare function send(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize;
-
-@extern("C")
-export declare function recv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize;
-
-@extern("C")
-export declare function signal(signum: i32, handler: Pointer<u8>): Pointer<u8>;
-
-@extern("C")
-export declare function gai_strerror(errcode: i32): Pointer<u8>;
 
 @extern("C")
 export declare function floor(x: f64): f64;
@@ -230,141 +86,6 @@ export declare function copysign(x: f64, y: f64): f64;
 @extern("C")
 export declare function strtod(nptr: Pointer<u8>, endptr: Pointer<Pointer<u8>>): f64;
 
-@extern("C")
-export declare function snprintf(
-  buf: Pointer<u8>,
-  size: usize,
-  fmt: Pointer<u8>,
-  value: f64,
-): i32;
-
-@extern("C")
-export declare function dlopen(filename: Pointer<u8>, flags: i32): Pointer<u8>?;
-
-@extern("C")
-export declare function dlsym(handle: Pointer<u8>, symbol: Pointer<u8>): Pointer<u8>?;
-
-@extern("C")
-export declare function dlclose(handle: Pointer<u8>): i32;
-
-@extern("C")
-export declare function __errno_location(): Pointer<i32>;
-
-@extern("C")
-export declare function strerror(errnum: i32): Pointer<u8>;
-
-@extern("C")
-export declare function poll(fds: Pointer<u8>, nfds: u64, timeout: i32): i32;
-
-@extern("C")
-export declare function pipe(fds: Pointer<i32>): i32;
-
-@extern("C")
-export declare function fcntl(fd: i32, cmd: i32, arg: i32): i32;
-
-@extern("C")
-export declare function socket(domain: i32, kind: i32, protocol: i32): i32;
-
-@extern("C")
-export declare function setsockopt(
-  fd: i32,
-  level: i32,
-  optname: i32,
-  optval: Pointer<u8>,
-  optlen: u32,
-): i32;
-
-@extern("C")
-export declare function bind(fd: i32, addr: Pointer<u8>, addrlen: u32): i32;
-
-@extern("C")
-export declare function listen(fd: i32, backlog: i32): i32;
-
-@extern("C")
-export declare function accept(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32;
-
-@extern("C")
-export declare function connect(fd: i32, addr: Pointer<u8>, addrlen: u32): i32;
-
-@extern("C")
-export declare function getsockname(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32;
-
-@extern("C")
-export declare function getpeername(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32;
-
-@extern("C")
-export declare function getsockopt(
-  fd: i32,
-  level: i32,
-  optname: i32,
-  optval: Pointer<u8>,
-  optlen: Pointer<u32>,
-): i32;
-
-@extern("C")
-export declare function shutdown(fd: i32, how: i32): i32;
-
-@extern("C")
-export declare function getaddrinfo(
-  node: Pointer<u8>,
-  service: Pointer<u8>,
-  hints: Pointer<u8>,
-  res: Pointer<Pointer<u8>>,
-): i32;
-
-@extern("C")
-export declare function freeaddrinfo(res: Pointer<u8>): void;
-
-@extern("C")
-export declare function inet_ntop(
-  af: i32,
-  src: Pointer<u8>,
-  dst: Pointer<u8>,
-  size: u32,
-): Pointer<u8>?;
-
-@extern("C")
-export declare function stat(path: Pointer<u8>, buf: Pointer<u8>): i32;
-
-@extern("C")
-export declare function mkdir(path: Pointer<u8>, mode: u32): i32;
-
-@extern("C")
-export declare function unlink(path: Pointer<u8>): i32;
-
-@extern("C")
-export declare function rmdir(path: Pointer<u8>): i32;
-
-@extern("C")
-export declare function opendir(name: Pointer<u8>): Pointer<u8>?;
-
-@extern("C")
-export declare function readdir(dirp: Pointer<u8>): Pointer<u8>?;
-
-@extern("C")
-export declare function closedir(dirp: Pointer<u8>): i32;
-
-@extern("C")
-export declare function getcwd(buf: Pointer<u8>, size: usize): Pointer<u8>?;
-
-@extern("C")
-export declare function fork(): i32;
-
-@extern("C")
-export declare function dup2(oldfd: i32, newfd: i32): i32;
-
-@extern("C")
-export declare function execvp(file: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
-
-@extern("C")
-export declare function waitpid(pid: i32, status: Pointer<i32>, options: i32): i32;
-
-@extern("C")
-export declare function chdir(path: Pointer<u8>): i32;
-
-@extern("C")
-export declare function setenv(name: Pointer<u8>, value: Pointer<u8>, overwrite: i32): i32;
-
 export function litPtr(text: string): Pointer<u8> {
   const raw = unsafe Pointer.of(text).cast<RawString>().read();
   return raw.ptr;
@@ -378,7 +99,7 @@ export function litLen(text: string): usize {
 export function writeAllFd(fd: i32, ptr: Pointer<u8>, len: usize): boolean {
   let offset: usize = 0;
   while (offset < len) {
-    const written = unsafe write(fd, ptr.add(offset), len - offset);
+    const written = sysWriteFd(fd, unsafe ptr.add(offset), len - offset);
     if (written <= 0) {
       return false;
     }
@@ -428,7 +149,7 @@ export function getErrno(): i32 {
 export function rawAllocAligned(size: usize, align: usize): Pointer<u8> {
   const effAlign: usize = align < 16 ? 16 : align;
   let out: Pointer<u8> = Pointer.null<u8>();
-  const rc = unsafe posix_memalign(Pointer.of(out), effAlign, size === 0 ? 1 : size);
+  const rc = sysAllocAligned(Pointer.of(out), effAlign, size === 0 ? 1 : size);
   if (rc !== 0 || out.isNull()) {
     writeLit(2, "out of memory\n");
     unsafe abort();
@@ -491,31 +212,8 @@ export function isFiniteF64(x: f64): boolean {
 }
 
 export const PTR_SIZE: usize = sizeOf<usize>();
-export const CLOCK_REALTIME: i32 = 0;
-export const CLOCK_MONOTONIC: i32 = 1;
-export const SC_NPROCESSORS_ONLN: i32 = 84;
 export const POLLIN: i16 = 1;
 export const POLLOUT: i16 = 4;
 export const POLLERR: i16 = 8;
 export const POLLHUP: i16 = 16;
 export const POLLNVAL: i16 = 32;
-export const F_GETFL: i32 = 3;
-export const F_SETFL: i32 = 4;
-export const O_NONBLOCK: i32 = 2048;
-export const AF_UNSPEC: i32 = 0;
-export const AF_INET: i32 = 2;
-export const AF_INET6: i32 = 10;
-export const SOCK_STREAM: i32 = 1;
-export const SOL_SOCKET: i32 = 1;
-export const SO_REUSEADDR: i32 = 2;
-export const MSG_NOSIGNAL: i32 = 16384;
-export const SIGPIPE: i32 = 13;
-export const RTLD_LAZY: i32 = 1;
-export const ERR_EINTR: i32 = 4;
-export const ERR_EAGAIN: i32 = 11;
-export const ERR_EPIPE: i32 = 32;
-export const ERR_EADDRINUSE: i32 = 98;
-export const ERR_ECONNABORTED: i32 = 103;
-export const ERR_ECONNRESET: i32 = 104;
-export const ERR_ETIMEDOUT: i32 = 110;
-export const ERR_ECONNREFUSED: i32 = 111;
