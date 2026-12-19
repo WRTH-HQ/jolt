@@ -84,13 +84,13 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   }
   if (targetSpec.isNative) {
     if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-      const clang = findInPath("clang");
-      if (clang !== null) {
-        return { program: clang, needsTargetFlag: false };
-      }
       const gcc = findInPath("gcc");
       if (gcc !== null) {
         return { program: gcc, needsTargetFlag: false };
+      }
+      const clang = findInPath("clang");
+      if (clang !== null) {
+        return { program: clang, needsTargetFlag: false };
       }
       const cc = findInPath("cc");
       if (cc !== null) {
@@ -252,6 +252,9 @@ function addTargetLinkerArgs(
       cmd.args(["-lws2_32", "-lbcrypt", "-lkernel32", "-lm"]);
     } else {
       cmd.arg("-lm");
+    }
+    if (!shared && !targetSpec.triple.includes("-msvc")) {
+      cmd.arg("-Wl,--stack,8388608");
     }
   } else if (targetSpec.osId === TARGET_OS_ANDROID) {
     if (withRuntime) {

@@ -408,6 +408,7 @@ jobs:
           echo "Using LLVM_LIBS=${LLVM_LIBS}"
           gcc cross-compilers/windows-x86_64/jolt.o /tmp/llvm_compat.o cross-compilers/windows-x86_64/libjolt_core.a \
             $(llvm-config --ldflags) ${LLVM_LIBS} -lws2_32 -lbcrypt -lkernel32 -lm \
+            -Wl,--stack,16777216 \
             -o "${STAGE}/bin/jolt.exe"
 
           # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe beside it in bin/.
@@ -427,39 +428,55 @@ jobs:
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
+          $ErrorActionPreference = "Continue"
           $stage = Join-Path $PWD "dist\jolt-$env:TAG-windows-x86_64"
           $joltExe = Join-Path $stage "bin\jolt.exe"
 
           # Verify jolt.exe runs with ONLY Windows system directories in PATH.
           $savedPath = $env:PATH
           $env:PATH = "C:\Windows\System32;C:\Windows"
-          $ver = & $joltExe --version
-          Write-Host "Standalone Windows version: $ver"
-          if ($LASTEXITCODE -ne 0 -or -not ($ver -match "^jolt ")) {
-            throw "Standalone jolt.exe --version failed"
+          $ver = (& $joltExe --version 2>&1) | Out-String
+          $code = $LASTEXITCODE
+          Write-Host "Standalone Windows version (exit $code): $($ver.Trim())"
+          if ($code -ne 0 -or -not ($ver.Trim() -match "^jolt ")) {
+            throw "Standalone jolt.exe --version failed (exit $code): $ver"
           }
           $env:PATH = $savedPath
 
-          # Verify compiling and running a Jolt program natively on Windows.
+          # Verify typechecking, running, and release-building a Jolt program natively on Windows.
           $smokeDir = Join-Path $env:TEMP "jolt-smoke-win"
           New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
           Set-Content -Path (Join-Path $smokeDir "hello.jt") -Value 'function main(): void { console.log("standalone-windows-x64-ok"); }'
           Push-Location $smokeDir
           $env:PATH = "$env:MSYS_UCRT_BIN;$savedPath"
-          $out = & $joltExe run hello.jt
-          Write-Host "Windows run output: $out"
-          if ($LASTEXITCODE -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
-            throw "Windows jolt.exe run failed: $out"
+          $env:JOLT_CC = Join-Path $env:MSYS_UCRT_BIN "gcc.exe"
+
+          $chk = (& $joltExe check hello.jt 2>&1) | Out-String
+          $code = $LASTEXITCODE
+          Write-Host "Windows check (exit $code / 0x$($code.ToString('X8'))): $($chk.Trim())"
+          if ($code -ne 0) {
+            throw "Windows jolt.exe check failed (exit $code): $chk"
           }
-          & $joltExe build --release hello.jt -o hello_rel.exe
-          if ($LASTEXITCODE -ne 0) {
-            throw "Windows jolt.exe build --release failed"
+
+          $out = (& $joltExe run hello.jt 2>&1) | Out-String
+          $code = $LASTEXITCODE
+          Write-Host "Windows run (exit $code / 0x$($code.ToString('X8'))): $($out.Trim())"
+          if ($code -ne 0 -or $out.Trim() -ne "standalone-windows-x64-ok") {
+            throw "Windows jolt.exe run failed (exit $code): $out"
           }
-          $relOut = & .\hello_rel.exe
+
+          $bld = (& $joltExe build --release hello.jt -o hello_rel.exe 2>&1) | Out-String
+          $code = $LASTEXITCODE
+          Write-Host "Windows build --release (exit $code / 0x$($code.ToString('X8'))): $($bld.Trim())"
+          if ($code -ne 0) {
+            throw "Windows jolt.exe build --release failed (exit $code): $bld"
+          }
+          $relOut = (& .\hello_rel.exe 2>&1) | Out-String
+          $code = $LASTEXITCODE
           Pop-Location
-          Write-Host "Windows release output: $relOut"
-          if ($LASTEXITCODE -ne 0 -or $relOut.Trim() -ne "standalone-windows-x64-ok") {
-            throw "Windows release binary failed: $relOut"
+          Write-Host "Windows release output (exit $code): $($relOut.Trim())"
+          if ($code -ne 0 -or $relOut.Trim() -ne "standalone-windows-x64-ok") {
+            throw "Windows release binary failed (exit $code): $relOut"
           }
 
           New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
