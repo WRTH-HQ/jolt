@@ -3,7 +3,7 @@
 Status: Steps 0–7 are built (`v0.8.2`). Jolt is fully self-hosted: the
 compiler (`compiler/`), minimal language core (`lib/core/`), standard library
 (`lib/std/`), formatter, LSP, and package manager are written entirely in Jolt
-(`.jt`) and compile themselves to native code via LLVM 18 with zero garbage
+(`.jt`) and compile themselves to native code via LLVM 21 with zero garbage
 collector and zero Rust dependency. Native OS backends cover Linux
 (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`, pure Win32 with zero
 `winpthreads`), macOS (`arm64`, `x86_64`), iOS (`arm64`, Simulator), and
@@ -161,7 +161,7 @@ compiler/          Self-hosted Jolt compiler (pure `.jt`)
   fmt/             Code formatter (`jolt fmt`)
   sema/            Names, control flow, types, ownership, const eval, permissions
   lsp/             Language Server (`jolt lsp`)
-  codegen/         LLVM 18 C-API backend, DWARF debug info, and linking
+  codegen/         LLVM 21 C-API backend, DWARF debug info, and linking
   cli/             The `jolt` CLI and package manager (`init`, `add`, `remove`, `install`)
 lib/
   core/            Minimal language core (`libjolt_core.a`: memory, string, array, Chase-Lev scheduler, epoll/kqueue/WSAPoll reactor, `sys/{posix,linux,android,darwin,windows}/`)
@@ -206,11 +206,11 @@ powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/in
 
 ## Building from source
 
-Jolt compiles itself with LLVM 18 and a system C linker (`cc`). On Debian or
-Ubuntu, install LLVM 18:
+Jolt compiles itself with LLVM 21 and a system C linker (`cc`). On Debian or
+Ubuntu, install `llvm-21-dev` from `apt.llvm.org` and `libzstd-dev`:
 
 ```bash
-sudo apt-get install llvm-18-dev libpolly-18-dev libzstd-dev
+sudo apt-get install llvm-21-dev libzstd-dev
 ```
 
 With an existing `jolt` binary (in `build/jolt` or passed via `JOLT=/path/to/jolt`):

@@ -23,15 +23,17 @@ jobs:
 
       - name: Install toolchain and cross-compilers
         run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
           sudo apt-get install -y \
-            llvm-18-dev libpolly-18-dev libzstd-dev libssl-dev \
+            llvm-21-dev libzstd-dev libssl-dev \
             gcc-aarch64-linux-gnu qemu-user-static \
             gcc-mingw-w64-x86-64
 
       - name: Restore bootstrap seed cache
         id: seed-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: /tmp/jolt-seed
           key: jolt-seed-b28321b-v1
@@ -45,6 +47,7 @@ jobs:
           TAG="$(gh release list --limit 20 --json tagName --jq '.[0].tagName // empty' || true)"
           if [ -n "${TAG}" ] && gh release download "${TAG}" --pattern "jolt-*-linux-x86_64.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
             tar -xzf /tmp/jolt-bootstrap/jolt-*-linux-x86_64.tar.gz -C /tmp/jolt-bootstrap
+            echo "Using published release ${TAG} as bootstrap compiler"
             echo "jolt=/tmp/jolt-bootstrap/bin/jolt" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -53,46 +56,14 @@ jobs:
             echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          echo "Bootstrapping seed compiler from git history (070e798 -> 0a2311b -> b28321b)"
-          mkdir -p /tmp/seed-r0 /tmp/seed-s1 /tmp/seed-s2 /tmp/jolt-seed/bin
-          git archive 070e798 | tar -x -C /tmp/seed-r0
-          (
-            cd /tmp/seed-r0
-            LLVM_SYS_180_PREFIX=/usr/lib/llvm-18 cargo build --release --bin jolt
-          )
-          R0=/tmp/seed-r0/target/release/jolt
-          LLVM_LIBDIR="$(llvm-config-18 --libdir)"
-          LLVM_LINK="--link-arg -L${LLVM_LIBDIR} --link-arg -lLLVM-18 --link-arg -Wl,-rpath,${LLVM_LIBDIR}"
-
-          git archive 0a2311b | tar -x -C /tmp/seed-s1
-          (
-            cd /tmp/seed-s1
-            mkdir -p build
-            "${R0}" build --release ${LLVM_LINK} compiler/cli/main.jt -o build/jolt
-          )
-          S1=/tmp/seed-s1/build/jolt
-
-          git archive b28321b | tar -x -C /tmp/seed-s2
-          (
-            cd /tmp/seed-s2
-            make compiler JOLT="${S1}"
-          )
-          cp /tmp/seed-s2/build/jolt /tmp/jolt-seed/bin/jolt
-          chmod +x /tmp/jolt-seed/bin/jolt
-          rm -rf /tmp/seed-r0 /tmp/seed-s1 /tmp/seed-s2
-          echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
-          echo "built_seed=true" >> "${GITHUB_OUTPUT}"
-
-      - name: Save bootstrap seed cache
-        if: steps.bootstrap.outputs.built_seed == 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/jolt-seed
-          key: jolt-seed-b28321b-v1
+          echo "No published release or cached seed compiler found" >&2
+          exit 1
 
       - name: Build compiler and run full test suite (Linux x64 + ARM64 QEMU)
         run: |
           make compiler JOLT="${{ steps.bootstrap.outputs.jolt }}"
+          make core
+          ./build/jolt --version
           make test
 
       - name: Link Android ARM64 and x64 binaries with Android NDK
@@ -113,7 +84,7 @@ jobs:
               scripts/shared_lib_smoke.jt -o "/tmp/android-check/libsmoke-${alias}.so"
             file "/tmp/android-check/smoke-${alias}"
             file "/tmp/android-check/libsmoke-${alias}.so"
-            llvm-readelf-18 -d "/tmp/android-check/smoke-${alias}" | grep -E "NEEDED|SONAME" || true
+            llvm-readelf-21 -d "/tmp/android-check/smoke-${alias}" | grep -E "NEEDED|SONAME" || true
           done
 
       - name: Cross-emit macOS, iOS Simulator, and Windows bundles
@@ -122,7 +93,7 @@ jobs:
           for target in macos-arm64 ios-sim-arm64 windows-x64; do
             ./build/jolt build --release --runtime none --target "${target}" --emit obj lib/core/mod.jt -o "cross-artifacts/${target}/core.o"
             if [ "${target}" = "macos-arm64" ] || [ "${target}" = "ios-sim-arm64" ]; then
-              llvm-ar-18 --format=darwin rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+              llvm-ar-21 --format=darwin rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
             else
               ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
             fi
@@ -130,7 +101,7 @@ jobs:
             ./build/jolt build --release --runtime none --target "${target}" --emit obj scripts/shared_lib_smoke.jt -o "cross-artifacts/${target}/shared_lib_smoke.o"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cross-artifacts
           path: cross-artifacts
@@ -139,7 +110,7 @@ jobs:
     needs: linux
     runs-on: macos-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: cross-artifacts
           path: cross-artifacts
@@ -177,7 +148,7 @@ jobs:
     needs: linux
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: cross-artifacts
           path: cross-artifacts

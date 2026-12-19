@@ -5,8 +5,8 @@
   "runtime": "default",
   "unsafe": true,
   "link": [
-    "-L/usr/lib/llvm-18/lib",
-    "-lLLVM-18",
-    "-Wl,-rpath,/usr/lib/llvm-18/lib"
+    "-L/usr/lib/llvm-21/lib",
+    "-lLLVM-21",
+    "-Wl,-rpath,/usr/lib/llvm-21/lib"
   ]
 }

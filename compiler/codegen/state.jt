@@ -28,6 +28,7 @@ import {
 import { Types } from "../sema/types/tables.jt";
 import { alignOf, sizeOf } from "../sema/types/lowlevel.jt";
 import {
+  LlvmAttribute,
   LlvmBlock,
   LlvmBuilder,
   LlvmContext,
@@ -650,10 +651,9 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
 
   const coldId = llvmGetEnumAttributeKind("cold");
   const noreturnId = llvmGetEnumAttributeKind("noreturn");
-  const nocaptureId = llvmGetEnumAttributeKind("nocapture");
   const cold = llvmCreateEnumAttribute(ctx, coldId, 0);
   const noreturn = llvmCreateEnumAttribute(ctx, noreturnId, 0);
-  const nocapture = llvmCreateEnumAttribute(ctx, nocaptureId, 0);
+  const nocapture = makeNoCaptureAttr(ctx);
 
   llvmAddFunctionAttribute(rt.bug, cold);
   llvmAddFunctionAttribute(rt.bug, noreturn);
@@ -702,6 +702,14 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
   llvmAddParamAttribute(rt.textFinish, 1, nocapture);
 
   return rt;
+}
+
+function makeNoCaptureAttr(ctx: LlvmContext): LlvmAttribute {
+  const capturesId = llvmGetEnumAttributeKind("captures");
+  if (capturesId !== 0) {
+    return llvmCreateEnumAttribute(ctx, capturesId, 0);
+  }
+  return llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nocapture"), 0);
 }
 
 export class CodegenState {
@@ -792,10 +800,9 @@ export class CodegenState {
     const rt = declareRuntime(ctx, mod, sizeTy);
     const readonlyId = llvmGetEnumAttributeKind("readonly");
     const nounwindId = llvmGetEnumAttributeKind("nounwind");
-    const nocaptureId = llvmGetEnumAttributeKind("nocapture");
     const readonlyAttr = llvmCreateEnumAttribute(ctx, readonlyId, 0);
     const nounwindAttr = llvmCreateEnumAttribute(ctx, nounwindId, 0);
-    const nocaptureAttr = llvmCreateEnumAttribute(ctx, nocaptureId, 0);
+    const nocaptureAttr = makeNoCaptureAttr(ctx);
 
     const memcmp = declareFn(mod, "memcmp", i32Ty, [ptr, ptr, sizeTy]);
     llvmAddFunctionAttribute(memcmp, nounwindAttr);

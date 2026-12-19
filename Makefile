@@ -1,6 +1,6 @@
 JOLT ?= build/jolt
-LLVM_LIBDIR ?= $(shell llvm-config-18 --libdir 2>/dev/null || echo /usr/lib/llvm-18/lib)
-LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-18 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
+LLVM_LIBDIR ?= $(shell llvm-config-21 --libdir 2>/dev/null || echo /usr/lib/llvm-21/lib)
+LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-21 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
 
 .PHONY: all build core compiler bootstrap test sync-std clean
 

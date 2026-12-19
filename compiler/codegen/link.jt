@@ -387,8 +387,8 @@ export function archiveStaticLibrary(
   if (arEnv !== null && arEnv.byteLength > 0) {
     ar = arEnv;
   } else if (isDarwin && !targetSpec.isNative) {
-    const llvmAr18 = findInPath("llvm-ar-18");
-    const llvmAr = llvmAr18 !== null ? llvmAr18 : findInPath("llvm-ar");
+    const llvmAr21 = findInPath("llvm-ar-21");
+    const llvmAr = llvmAr21 !== null ? llvmAr21 : findInPath("llvm-ar");
     if (llvmAr !== null) {
       ar = llvmAr;
       darwinFormat = true;

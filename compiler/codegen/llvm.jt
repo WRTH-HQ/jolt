@@ -1467,7 +1467,7 @@ declare function LLVMDIBuilderCreateDebugLocation(
 ): LlvmMetadata;
 
 @extern("C")
-declare function LLVMDIBuilderInsertDeclareAtEnd(
+declare function LLVMDIBuilderInsertDeclareRecordAtEnd(
   builder: LlvmDiBuilder,
   storage: LlvmValue,
   varInfo: LlvmMetadata,
@@ -3332,7 +3332,7 @@ export function llvmDiInsertDeclareAtEnd(
   debugLoc: LlvmMetadata,
   block: LlvmBlock,
 ): LlvmValue {
-  return unsafe LLVMDIBuilderInsertDeclareAtEnd(
+  return unsafe LLVMDIBuilderInsertDeclareRecordAtEnd(
     builder,
     storage,
     varInfo,
