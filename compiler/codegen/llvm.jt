@@ -1976,6 +1976,9 @@ export function llvmCreateEnumAttribute(
   kindId: u32,
   val: u64,
 ): LlvmAttribute {
+  if (kindId === 0) {
+    return Pointer.null<u8>();
+  }
   return unsafe LLVMCreateEnumAttribute(ctx, kindId, val);
 }
 
@@ -1984,6 +1987,9 @@ export function llvmCreateTypeAttribute(
   kindId: u32,
   ty: LlvmType,
 ): LlvmAttribute {
+  if (kindId === 0) {
+    return Pointer.null<u8>();
+  }
   return unsafe LLVMCreateTypeAttribute(ctx, kindId, ty);
 }
 
@@ -1991,6 +1997,9 @@ export function llvmAddFunctionAttribute(
   fn: LlvmValue,
   attr: LlvmAttribute,
 ): void {
+  if (attr.isNull()) {
+    return;
+  }
   unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Function as u32, attr);
 }
 
@@ -1999,6 +2008,9 @@ export function llvmAddParamAttribute(
   paramIndex: u32,
   attr: LlvmAttribute,
 ): void {
+  if (attr.isNull()) {
+    return;
+  }
   unsafe LLVMAddAttributeAtIndex(fn, attrIndexParam(paramIndex), attr);
 }
 
@@ -2007,6 +2019,9 @@ export function llvmAddCallSiteParamAttribute(
   paramIndex: u32,
   attr: LlvmAttribute,
 ): void {
+  if (attr.isNull()) {
+    return;
+  }
   unsafe LLVMAddCallSiteAttribute(call, attrIndexParam(paramIndex), attr);
 }
 

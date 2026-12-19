@@ -413,6 +413,9 @@ jobs:
           STAGE="dist/jolt-${TAG}-windows-x86_64"
           mkdir -p "${STAGE}/bin" "${STAGE}/lib"
           cat <<'EOF' > /tmp/llvm_compat.c
+          #include <stddef.h>
+          #include <stdint.h>
+          #include <llvm-c/Core.h>
           #include <llvm-c/DebugInfo.h>
           #include <llvm/Config/llvm-config.h>
           #if LLVM_VERSION_MAJOR >= 19
@@ -422,6 +425,21 @@ jobs:
             return (LLVMValueRef)LLVMDIBuilderInsertDeclareRecordAtEnd(B, S, V, E, DL, BB);
           }
           #endif
+          LLVMAttributeRef __real_LLVMCreateEnumAttribute(LLVMContextRef C, unsigned KindID, uint64_t Val);
+          LLVMAttributeRef __wrap_LLVMCreateEnumAttribute(LLVMContextRef C, unsigned KindID, uint64_t Val) {
+            if (KindID == 0) return NULL;
+            return __real_LLVMCreateEnumAttribute(C, KindID, Val);
+          }
+          void __real_LLVMAddAttributeAtIndex(LLVMValueRef F, LLVMAttributeIndex Idx, LLVMAttributeRef A);
+          void __wrap_LLVMAddAttributeAtIndex(LLVMValueRef F, LLVMAttributeIndex Idx, LLVMAttributeRef A) {
+            if (A == NULL) return;
+            __real_LLVMAddAttributeAtIndex(F, Idx, A);
+          }
+          void __real_LLVMAddCallSiteAttribute(LLVMValueRef C, LLVMAttributeIndex Idx, LLVMAttributeRef A);
+          void __wrap_LLVMAddCallSiteAttribute(LLVMValueRef C, LLVMAttributeIndex Idx, LLVMAttributeRef A) {
+            if (A == NULL) return;
+            __real_LLVMAddCallSiteAttribute(C, Idx, A);
+          }
           EOF
           gcc -c /tmp/llvm_compat.c $(llvm-config --cflags) -o /tmp/llvm_compat.o
           LLVM_LIBS="$(llvm-config --link-shared --libs 2>/dev/null || llvm-config --libs)"
@@ -429,6 +447,9 @@ jobs:
           gcc cross-compilers/windows-x86_64/jolt.o /tmp/llvm_compat.o cross-compilers/windows-x86_64/libjolt_core.a \
             $(llvm-config --ldflags) ${LLVM_LIBS} -lws2_32 -lbcrypt -lkernel32 -lm \
             -Wl,--stack,16777216 \
+            -Wl,--wrap=LLVMCreateEnumAttribute \
+            -Wl,--wrap=LLVMAddAttributeAtIndex \
+            -Wl,--wrap=LLVMAddCallSiteAttribute \
             -o "${STAGE}/bin/jolt.exe"
 
           # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe beside it in bin/.
