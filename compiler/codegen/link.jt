@@ -1,15 +1,95 @@
-import { exists } from "std/fs";
+import { exists, removeFile } from "std/fs";
 import { env, program } from "std/os";
 import { dirname, join } from "std/path";
 import { Command } from "std/process";
-import { TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import {
+  TARGET_ARCH_AARCH64,
+  TARGET_ARCH_X86_64,
+  TARGET_OS_ANDROID,
+  TARGET_OS_IOS,
+  TARGET_OS_LINUX,
+  TARGET_OS_MACOS,
+  TARGET_OS_WINDOWS,
+  TargetSpec,
+} from "./target.jt";
 
-function linkerProgram(): string {
+type LinkerChoice = {
+  program: string;
+  needsTargetFlag: boolean;
+};
+
+function findInPath(name: string): string? {
+  const pathEnv = env("PATH");
+  if (pathEnv === null || pathEnv.byteLength === 0) {
+    return null;
+  }
+  const sep = pathEnv.includes(";") && !pathEnv.includes(":") ? ";" : ":";
+  const parts = pathEnv.split(sep);
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    if (parts[i].byteLength === 0) {
+      continue;
+    }
+    const candidate = join(parts[i], name);
+    if (exists(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function findAndroidNdkClang(targetSpec: TargetSpec): string? {
+  const ndkVars = ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_NDK_LATEST_HOME"];
+  const hosts = ["linux-x86_64", "darwin-x86_64", "darwin-arm64"];
+  const tool = `${targetSpec.triple}-clang`;
+  for (let i: usize = 0; i < (ndkVars.length as usize); i += 1) {
+    const ndk = env(ndkVars[i]);
+    if (ndk === null || ndk.byteLength === 0) {
+      continue;
+    }
+    for (let j: usize = 0; j < (hosts.length as usize); j += 1) {
+      const candidate = join(
+        ndk,
+        join("toolchains", join("llvm", join("prebuilt", join(hosts[j], join("bin", tool))))),
+      );
+      if (exists(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   const fromEnv = env("JOLT_CC");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
-    return fromEnv;
+    return { program: fromEnv, needsTargetFlag: false };
   }
-  return "cc";
+  if (targetSpec.isNative) {
+    return { program: "cc", needsTargetFlag: false };
+  }
+  if (targetSpec.osId === TARGET_OS_LINUX && targetSpec.archId === TARGET_ARCH_AARCH64) {
+    const cross = findInPath("aarch64-linux-gnu-gcc");
+    if (cross !== null) {
+      return { program: cross, needsTargetFlag: false };
+    }
+  }
+  if (
+    targetSpec.osId === TARGET_OS_WINDOWS &&
+    targetSpec.archId === TARGET_ARCH_X86_64 &&
+    !targetSpec.triple.includes("-msvc")
+  ) {
+    const mingw = findInPath("x86_64-w64-mingw32-gcc");
+    if (mingw !== null) {
+      return { program: mingw, needsTargetFlag: false };
+    }
+  }
+  if (targetSpec.osId === TARGET_OS_ANDROID) {
+    const ndkClang = findAndroidNdkClang(targetSpec);
+    if (ndkClang !== null) {
+      return { program: ndkClang, needsTargetFlag: false };
+    }
+  }
+  return { program: "cc", needsTargetFlag: true };
 }
 
 function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<string, string> {
@@ -25,10 +105,20 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.a`;
+    candidates.push(join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.a"))));
+    candidates.push(join("build", join("targets", join(targetSpec.triple, "libjolt_core.a"))));
     candidates.push(join(exeDir, tagged));
     candidates.push(join(join(exeDir, ".."), join("lib", join(targetSpec.triple, "libjolt_core.a"))));
     candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
     candidates.push(join("build", tagged));
+    for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+      if (exists(candidates[i])) {
+        return Ok(candidates[i].clone());
+      }
+    }
+    return Err(
+      `cannot locate target runtime \`libjolt_core.a\` for \`${targetSpec.triple}\` (pass \`--runtime-lib <path>\` or build \`build/targets/${targetSpec.triple}/libjolt_core.a\`)`,
+    );
   }
   candidates.push(join(exeDir, "libjolt_core.a"));
   candidates.push(join(join(exeDir, ".."), join("lib", "libjolt_core.a")));
@@ -76,6 +166,8 @@ export function resolveRuntimeBitcode(runtimeLib: string?, targetSpec: TargetSpe
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.bc`;
+    candidates.push(join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.bc"))));
+    candidates.push(join("build", join("targets", join(targetSpec.triple, "libjolt_core.bc"))));
     candidates.push(join(exeDir, tagged));
     candidates.push(join(join(exeDir, ".."), join("lib", join(targetSpec.triple, "libjolt_core.bc"))));
     candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
@@ -104,22 +196,42 @@ function addTargetLinkerArgs(
   targetSpec: TargetSpec,
   optimize: boolean,
   withRuntime: boolean,
+  shared: boolean,
+  needsTargetFlag: boolean,
 ): void {
-  if (!targetSpec.isNative && env("JOLT_CC") === null) {
+  if (needsTargetFlag) {
     cmd.arg(`--target=${targetSpec.triple}`);
   }
-  if (targetSpec.osId === TARGET_OS_MACOS) {
+  if (shared) {
+    cmd.arg("-shared");
+  }
+  if (targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS) {
     if (withRuntime) {
       cmd.args(["-lm", "-lpthread"]);
     } else {
       cmd.arg("-lm");
     }
-    cmd.arg("-Wl,-dead_strip");
+    if (!shared) {
+      cmd.arg("-Wl,-dead_strip");
+    }
   } else if (targetSpec.osId === TARGET_OS_WINDOWS) {
     if (withRuntime) {
-      cmd.args(["-lws2_32", "-lbcrypt", "-lm"]);
+      cmd.args(["-lws2_32", "-lbcrypt", "-lkernel32", "-lm"]);
     } else {
       cmd.arg("-lm");
+    }
+  } else if (targetSpec.osId === TARGET_OS_ANDROID) {
+    if (withRuntime) {
+      cmd.args(["-lm", "-ldl", "-llog"]);
+    } else {
+      cmd.arg("-lm");
+    }
+    if (!shared) {
+      if (optimize) {
+        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
+      } else {
+        cmd.arg("-Wl,--gc-sections");
+      }
     }
   } else {
     if (withRuntime) {
@@ -127,12 +239,47 @@ function addTargetLinkerArgs(
     } else {
       cmd.arg("-lm");
     }
-    if (optimize) {
-      cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
-    } else {
-      cmd.arg("-Wl,--gc-sections");
+    if (!shared) {
+      if (optimize) {
+        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
+      } else {
+        cmd.arg("-Wl,--gc-sections");
+      }
     }
   }
+}
+
+function runLinker(
+  objectPaths: string[],
+  runtimePath: string?,
+  outputPath: string,
+  optimize: boolean,
+  withRuntime: boolean,
+  shared: boolean,
+  extraArgs: string[],
+  targetSpec: TargetSpec,
+): Result<void, string> {
+  const chosen = selectLinker(targetSpec);
+  const cmd = new Command(chosen.program);
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
+  if (runtimePath !== null) {
+    cmd.arg(runtimePath);
+  }
+  addTargetLinkerArgs(cmd, targetSpec, optimize, withRuntime, shared, chosen.needsTargetFlag);
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    cmd.arg(extraArgs[i]);
+  }
+  cmd.args(["-o", outputPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`cannot run the linker \`${chosen.program}\`: ${out.error.message}`);
+  }
+  if (out.value.ok()) {
+    return Ok();
+  }
+  return Err(`the linker \`${chosen.program}\` failed:\n${out.value.stderr}`);
 }
 
 export function linkProgram(
@@ -147,25 +294,7 @@ export function linkProgram(
   if (!rtRes.ok) {
     return Err(rtRes.error);
   }
-  const cc = linkerProgram();
-  const cmd = new Command(cc);
-  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
-    cmd.arg(objectPaths[i]);
-  }
-  cmd.arg(rtRes.value);
-  addTargetLinkerArgs(cmd, targetSpec, optimize, true);
-  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
-    cmd.arg(extraArgs[i]);
-  }
-  cmd.args(["-o", outputPath]);
-  const out = cmd.output();
-  if (!out.ok) {
-    return Err(`cannot run the linker \`${cc}\`: ${out.error.message}`);
-  }
-  if (out.value.ok()) {
-    return Ok();
-  }
-  return Err(`the linker \`${cc}\` failed:\n${out.value.stderr}`);
+  return runLinker(objectPaths, rtRes.value, outputPath, optimize, true, false, extraArgs, targetSpec);
 }
 
 export function linkProgramInlinedCore(
@@ -175,24 +304,7 @@ export function linkProgramInlinedCore(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  const cc = linkerProgram();
-  const cmd = new Command(cc);
-  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
-    cmd.arg(objectPaths[i]);
-  }
-  addTargetLinkerArgs(cmd, targetSpec, optimize, true);
-  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
-    cmd.arg(extraArgs[i]);
-  }
-  cmd.args(["-o", outputPath]);
-  const out = cmd.output();
-  if (!out.ok) {
-    return Err(`cannot run the linker \`${cc}\`: ${out.error.message}`);
-  }
-  if (out.value.ok()) {
-    return Ok();
-  }
-  return Err(`the linker \`${cc}\` failed:\n${out.value.stderr}`);
+  return runLinker(objectPaths, null, outputPath, optimize, true, false, extraArgs, targetSpec);
 }
 
 export function linkFreestanding(
@@ -202,22 +314,48 @@ export function linkFreestanding(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  const cc = linkerProgram();
-  const cmd = new Command(cc);
+  return runLinker(objectPaths, null, outputPath, optimize, false, false, extraArgs, targetSpec);
+}
+
+export function linkSharedLibrary(
+  objectPaths: string[],
+  outputPath: string,
+  optimize: boolean,
+  extraArgs: string[],
+  runtimeLib: string?,
+  withRuntime: boolean,
+  inlinedCore: boolean,
+  targetSpec: TargetSpec,
+): Result<void, string> {
+  let rtPath: string? = null;
+  if (withRuntime && !inlinedCore) {
+    const rtRes = resolveRuntimeLib(runtimeLib, targetSpec);
+    if (!rtRes.ok) {
+      return Err(rtRes.error);
+    }
+    rtPath = rtRes.value;
+  }
+  return runLinker(objectPaths, rtPath, outputPath, optimize, withRuntime, true, extraArgs, targetSpec);
+}
+
+export function archiveStaticLibrary(
+  objectPaths: string[],
+  outputPath: string,
+): Result<void, string> {
+  removeFile(outputPath) catch {};
+  const arEnv = env("JOLT_AR");
+  const ar = arEnv !== null && arEnv.byteLength > 0 ? arEnv : "ar";
+  const cmd = new Command(ar);
+  cmd.args(["rcs", outputPath]);
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
     cmd.arg(objectPaths[i]);
   }
-  addTargetLinkerArgs(cmd, targetSpec, optimize, false);
-  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
-    cmd.arg(extraArgs[i]);
-  }
-  cmd.args(["-o", outputPath]);
   const out = cmd.output();
   if (!out.ok) {
-    return Err(`cannot run the linker \`${cc}\`: ${out.error.message}`);
+    return Err(`cannot run the archiver \`${ar}\`: ${out.error.message}`);
   }
   if (out.value.ok()) {
     return Ok();
   }
-  return Err(`the linker \`${cc}\` failed:\n${out.value.stderr}`);
+  return Err(`the archiver \`${ar}\` failed:\n${out.value.stderr}`);
 }

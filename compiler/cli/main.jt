@@ -5,20 +5,29 @@ import {
   readText,
   writeText,
 } from "std/fs";
-import { TextEncoder } from "std/io";
+import { TextEncoder, writeStderr, writeStdout } from "std/io";
 import { Atomic, Pointer, alloc, free } from "std/mem";
 import { args, env, exit } from "std/os";
 import { basename, ext, join } from "std/path";
-import { pid } from "std/process";
+import { Command, pid } from "std/process";
+import { jolt_target_os_id } from "std/sys/platform";
 import {
   BuildErrorKind,
   BuildOptions,
   buildBitcode,
   buildObject,
   buildProgram,
+  buildShared,
+  buildStatic,
   checkSourceWith,
   defaultBuildOptions,
 } from "../codegen/compile.jt";
+import {
+  TARGET_OS_WINDOWS,
+  defaultExeSuffix,
+  defaultSharedSuffix,
+  resolveTarget,
+} from "../codegen/target.jt";
 import { FormatErrorKind, formatSource } from "../fmt/format.jt";
 import { runLsp } from "../lsp/server.jt";
 import { isTestFile } from "../sema/pipeline.jt";
@@ -42,8 +51,8 @@ const USAGE =
   "       jolt install [--frozen]                install dependencies and update `jolt.lock`\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [--jobs <n>] [--no-cache] [<file>] [-o <program>]\n" +
-  "                                              build the program\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [<file>] [-o <output>]\n" +
+  "                                              build the program or library\n" +
   "       jolt test [path]...                    run the tests of each `*.test.jt` file\n" +
   "       jolt check [--runtime none] [<file>...]\n" +
   "                                              report the errors in each file\n" +
@@ -115,9 +124,17 @@ function fileStem(path: string): string {
 }
 
 function tempDir(): string {
-  const fromEnv = env("TMPDIR");
-  if (fromEnv !== null && fromEnv.byteLength > 0) {
-    return fromEnv;
+  const tmpdir = env("TMPDIR");
+  if (tmpdir !== null && tmpdir.byteLength > 0) {
+    return tmpdir;
+  }
+  const temp = env("TEMP");
+  if (temp !== null && temp.byteLength > 0) {
+    return temp;
+  }
+  const tmp = env("TMP");
+  if (tmp !== null && tmp.byteLength > 0) {
+    return tmp;
   }
   return "/tmp";
 }
@@ -226,6 +243,22 @@ function toCString(s: string): Pointer<u8> {
 }
 
 function execInherited(programPath: string, arguments: string[]): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const cmd = new Command(programPath);
+    cmd.args(arguments);
+    const out = cmd.output();
+    if (!out.ok) {
+      console.error(`error: cannot run \`${programPath}\`: ${out.error.message}`);
+      return 1;
+    }
+    if (out.value.stdout.byteLength > 0) {
+      writeStdout(out.value.stdout) catch {};
+    }
+    if (out.value.stderr.byteLength > 0) {
+      writeStderr(out.value.stderr) catch {};
+    }
+    return out.value.status as i32;
+  }
   const argc = (arguments.length as usize) + 1;
   const argv = unsafe alloc<Pointer<u8>>(argc + 1);
   const pathC = toCString(programPath);
@@ -285,7 +318,8 @@ function runProgram(path: string, arguments: string[], options: BuildOptions): i
     return 1;
   }
   const stem = fileStem(path);
-  const programPath = join(dir, stem.byteLength > 0 ? stem : "program");
+  const suffix = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ".exe" : "";
+  const programPath = join(dir, `${stem.byteLength > 0 ? stem : "program"}${suffix}`);
   const builtCode = buildTo(path, programPath, options);
   let exitCode = builtCode;
   if (builtCode === 0) {
@@ -407,10 +441,63 @@ function buildBitcodeCommand(path: string, bitcodeOpt: string?, options: BuildOp
   return 1;
 }
 
+function buildSharedCommand(path: string, outOpt: string?, options: BuildOptions): i32 {
+  const source = readSource(path);
+  if (source === null) {
+    return finish(1);
+  }
+  let outPath = "";
+  if (outOpt !== null) {
+    outPath = outOpt;
+  } else {
+    const targetRes = resolveTarget(options.target);
+    if (!targetRes.ok) {
+      console.error(`error: \`${path}\` could not be built: ${targetRes.error}`);
+      return 1;
+    }
+    const suffix = defaultSharedSuffix(targetRes.value);
+    const prefix = targetRes.value.osId === TARGET_OS_WINDOWS ? "" : "lib";
+    outPath = `${prefix}${fileStem(path)}${suffix}`;
+  }
+  const res = buildShared(source, outPath, options);
+  if (res.ok) {
+    return 0;
+  }
+  if (res.error.kind === BuildErrorKind.Rejected) {
+    const diags = res.error.diagnostics;
+    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
+      console.error(diags[i].render(source));
+    }
+    return finish(diags.length as usize);
+  }
+  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
+  return 1;
+}
+
+function buildStaticCommand(path: string, outOpt: string?, options: BuildOptions): i32 {
+  const outPath = outOpt !== null ? outOpt : `lib${fileStem(path)}.a`;
+  const source = readSource(path);
+  if (source === null) {
+    return finish(1);
+  }
+  const res = buildStatic(source, outPath, options);
+  if (res.ok) {
+    return 0;
+  }
+  if (res.error.kind === BuildErrorKind.Rejected) {
+    const diags = res.error.diagnostics;
+    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
+      console.error(diags[i].render(source));
+    }
+    return finish(diags.length as usize);
+  }
+  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
+  return 1;
+}
+
 function buildCommand(rest: string[]): i32 {
   let optimize = false;
-  let emitObj = false;
-  let emitBc = false;
+  let emitKind = "";
   let noCache = false;
   let jobs: u32 = 0;
   let runtime: RuntimeMode? = null;
@@ -441,14 +528,10 @@ function buildCommand(rest: string[]): i32 {
     } else if (arg === "--emit") {
       if (idx + 1 >= len) { return usage(); }
       const kind = rest[idx + 1];
-      if (kind === "obj") {
-        emitObj = true;
-        emitBc = false;
-      } else if (kind === "bc") {
-        emitBc = true;
-        emitObj = false;
+      if (kind === "obj" || kind === "bc" || kind === "shared" || kind === "static") {
+        emitKind = kind.clone();
       } else {
-        console.error(`error: \`--emit\` must be \`obj\` or \`bc\`, not \`${kind}\``);
+        console.error(`error: \`--emit\` must be \`obj\`, \`bc\`, \`shared\`, or \`static\`, not \`${kind}\``);
         return 2;
       }
       idx += 2;
@@ -517,13 +600,29 @@ function buildCommand(rest: string[]): i32 {
     noCache,
     jobs,
   };
-  if (emitObj) {
+  if (emitKind === "obj") {
     return buildObjectCommand(path, output, options);
   }
-  if (emitBc) {
+  if (emitKind === "bc") {
     return buildBitcodeCommand(path, output, options);
   }
-  const progPath = output !== null ? output : fileStem(path);
+  if (emitKind === "shared") {
+    return buildSharedCommand(path, output, options);
+  }
+  if (emitKind === "static") {
+    return buildStaticCommand(path, output, options);
+  }
+  let progPath = "";
+  if (output !== null) {
+    progPath = output;
+  } else {
+    const targetRes = resolveTarget(options.target);
+    if (!targetRes.ok) {
+      console.error(`error: \`${path}\` could not be built: ${targetRes.error}`);
+      return 1;
+    }
+    progPath = `${fileStem(path)}${defaultExeSuffix(targetRes.value)}`;
+  }
   return buildTo(path, progPath, options);
 }
 

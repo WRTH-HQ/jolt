@@ -24,7 +24,14 @@ import {
   storeCachedBuild,
 } from "./cache.jt";
 import { writeBitcode, writeObject, writeProgramObjects } from "./generator.jt";
-import { linkFreestanding, linkProgram, linkProgramInlinedCore, resolveRuntimeBitcode } from "./link.jt";
+import {
+  archiveStaticLibrary,
+  linkFreestanding,
+  linkProgram,
+  linkProgramInlinedCore,
+  linkSharedLibrary,
+  resolveRuntimeBitcode,
+} from "./link.jt";
 import { defaultJobCount } from "./parallel.jt";
 import { Program } from "./state.jt";
 import { cloneTargetSpec, resolveTarget } from "./target.jt";
@@ -74,8 +81,17 @@ const scratchBuilds = new Atomic<u32>(0);
 
 function scratchDirectory(): Result<string, string> {
   const n = scratchBuilds.add(1);
-  const baseEnv = env("TMPDIR");
-  const base = baseEnv !== null && baseEnv.byteLength > 0 ? baseEnv : "/tmp";
+  let base = "/tmp";
+  const tmpdir = env("TMPDIR");
+  const temp = env("TEMP");
+  const tmp = env("TMP");
+  if (tmpdir !== null && tmpdir.byteLength > 0) {
+    base = tmpdir;
+  } else if (temp !== null && temp.byteLength > 0) {
+    base = temp;
+  } else if (tmp !== null && tmp.byteLength > 0) {
+    base = tmp;
+  }
   const dir = join(base, `jolt-${pid() as i64}-${n}`);
   const made = createDir(dir);
   if (!made.ok) {
@@ -441,6 +457,91 @@ export function buildBitcode(
   const written = writeBitcode(prep.value, bitcodePath, options.optimize, targetRes.value);
   if (!written.ok) {
     return Err(failedError(written.error));
+  }
+  return Ok();
+}
+
+export function buildShared(
+  source: SourceFile,
+  outputPath: string,
+  options: BuildOptions,
+): Result<void, BuildError> {
+  const targetRes = resolveTarget(options.target);
+  if (!targetRes.ok) {
+    return Err(failedError(targetRes.error));
+  }
+  const targetSpec = targetRes.value;
+  const prep = prepareProgram(source, options.runtime, false);
+  if (!prep.ok) {
+    return Err(prep.error);
+  }
+  const dirRes = scratchDirectory();
+  if (!dirRes.ok) {
+    return Err(failedError(dirRes.error));
+  }
+  const dir = dirRes.value;
+  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
+    ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
+    : null;
+  const autoJobs = defaultJobCount();
+  const written = writeProgramObjects(
+    prep.value,
+    dir,
+    options.optimize,
+    coreBc,
+    cloneTargetSpec(targetSpec),
+    options.jobs,
+    autoJobs,
+  );
+  if (!written.ok) {
+    removeDirAll(dir);
+    return Err(failedError(written.error));
+  }
+  const linked = linkSharedLibrary(
+    written.value.objectPaths,
+    outputPath,
+    options.optimize,
+    options.linkArgs,
+    options.runtimeLib,
+    options.runtime !== RuntimeMode.None,
+    written.value.inlinedCore,
+    targetSpec,
+  );
+  removeDirAll(dir);
+  if (!linked.ok) {
+    return Err(failedError(linked.error));
+  }
+  return Ok();
+}
+
+export function buildStatic(
+  source: SourceFile,
+  outputPath: string,
+  options: BuildOptions,
+): Result<void, BuildError> {
+  const targetRes = resolveTarget(options.target);
+  if (!targetRes.ok) {
+    return Err(failedError(targetRes.error));
+  }
+  const prep = prepareProgram(source, options.runtime, false);
+  if (!prep.ok) {
+    return Err(prep.error);
+  }
+  const dirRes = scratchDirectory();
+  if (!dirRes.ok) {
+    return Err(failedError(dirRes.error));
+  }
+  const dir = dirRes.value;
+  const objPath = join(dir, "lib.o");
+  const written = writeObject(prep.value, objPath, options.optimize, targetRes.value);
+  if (!written.ok) {
+    removeDirAll(dir);
+    return Err(failedError(written.error));
+  }
+  const archived = archiveStaticLibrary([objPath], outputPath);
+  removeDirAll(dir);
+  if (!archived.ok) {
+    return Err(failedError(archived.error));
   }
   return Ok();
 }
