@@ -120,12 +120,19 @@ import {
   posixSetEnv,
   posixSetNonblocking,
   posixSetsockopt,
+  posixSignalGen,
+  posixSignalPipeClose,
+  posixSignalPipeDrain,
+  posixSignalPipeOpen,
+  posixSignalSubscribe,
+  posixSignalUnsubscribe,
   posixSocket,
   posixSpawnCommand,
   posixStat,
   posixUnlink,
   posixUnsetEnv,
   posixWriteFd,
+  SignalPipe,
 } from "std/sys/posix";
 import {
   ProcessRunResult,
@@ -196,6 +203,9 @@ import {
   winSetEnv,
   winSetNonblocking,
   winSetsockopt,
+  winSignalGen,
+  winSignalSubscribe,
+  winSignalUnsubscribe,
   winSocket,
   winSocketErrno,
   winSpawnCommand,
@@ -1103,4 +1113,50 @@ export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
     filled += got as usize;
   }
   return filled;
+}
+
+export { SignalPipe } from "std/sys/posix";
+
+export function platformSignalGen(kind: i32): u32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winSignalGen(kind);
+  }
+  return posixSignalGen(kind);
+}
+
+export function platformSignalSubscribe(kind: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    winSignalSubscribe(kind);
+    return;
+  }
+  posixSignalSubscribe(kind);
+}
+
+export function platformSignalUnsubscribe(kind: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    winSignalUnsubscribe(kind);
+    return;
+  }
+  posixSignalUnsubscribe(kind);
+}
+
+export function platformSignalPipeOpen(): SignalPipe {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return { slot: -1, readFd: -1, writeFd: -1 };
+  }
+  return posixSignalPipeOpen(platformONonblock());
+}
+
+export function platformSignalPipeDrain(readFd: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return;
+  }
+  posixSignalPipeDrain(readFd);
+}
+
+export function platformSignalPipeClose(slot: i32, readFd: i32, writeFd: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return;
+  }
+  posixSignalPipeClose(slot, readFd, writeFd);
 }

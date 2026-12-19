@@ -132,6 +132,8 @@ declare function TerminateProcess(hProcess: Pointer<u8>, uExitCode: u32): i32;
 @extern("C")
 declare function CloseHandle(hObject: Pointer<u8>): i32;
 @extern("C")
+declare function SetConsoleCtrlHandler(handlerRoutine: Pointer<u8>, add: i32): i32;
+@extern("C")
 declare function GetEnvironmentStringsA(): Pointer<u8>?;
 @extern("C")
 declare function FreeEnvironmentStringsA(lpszEnvironmentBlock: Pointer<u8>): i32;
@@ -1091,4 +1093,51 @@ export function winChildKill(procHandle: usize): i32 {
     return ok !== 0 ? 0 : -1;
   }
   return -1;
+}
+
+const WIN_SIG_REF_TOTAL: Atomic<u32> = new Atomic<u32>(0);
+const WIN_SIG_GEN_INT: Atomic<u32> = new Atomic<u32>(0);
+const WIN_SIG_GEN_TERM: Atomic<u32> = new Atomic<u32>(0);
+
+@extern("C")
+function joltWinCtrlHandler(ctrlType: u32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (ctrlType === 0 || ctrlType === 1) {
+      const _prev = WIN_SIG_GEN_INT.add(1);
+      return 1;
+    }
+    if (ctrlType === 2 || ctrlType === 5 || ctrlType === 6) {
+      const _prev = WIN_SIG_GEN_TERM.add(1);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+export function winSignalGen(kind: i32): u32 {
+  if (kind === 0) {
+    return WIN_SIG_GEN_INT.load();
+  }
+  if (kind === 1) {
+    return WIN_SIG_GEN_TERM.load();
+  }
+  return 0;
+}
+
+export function winSignalSubscribe(kind: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS && (kind === 0 || kind === 1)) {
+    const prev = WIN_SIG_REF_TOTAL.add(1);
+    if (prev === 0) {
+      const _ok = unsafe SetConsoleCtrlHandler(Pointer.fnOf(joltWinCtrlHandler), 1);
+    }
+  }
+}
+
+export function winSignalUnsubscribe(kind: i32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS && (kind === 0 || kind === 1)) {
+    const prev = WIN_SIG_REF_TOTAL.sub(1);
+    if (prev === 1) {
+      const _ok = unsafe SetConsoleCtrlHandler(Pointer.fnOf(joltWinCtrlHandler), 0);
+    }
+  }
 }

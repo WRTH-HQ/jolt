@@ -1,6 +1,7 @@
 import { Pointer } from "std/mem";
 import {
   O_RDONLY,
+  POLLIN,
   cstrBytes,
   exit as libcExit,
   getenv,
@@ -10,6 +11,7 @@ import {
   strlen,
 } from "std/sys/libc";
 import {
+  SignalPipe,
   TARGET_OS_LINUX,
   TARGET_OS_WINDOWS,
   jolt_target_os_id,
@@ -20,13 +22,21 @@ import {
   platformOs,
   platformReadFd,
   platformSetEnv,
+  platformSignalGen,
+  platformSignalPipeClose,
+  platformSignalPipeDrain,
+  platformSignalPipeOpen,
+  platformSignalSubscribe,
+  platformSignalUnsubscribe,
   platformTarget,
   platformUnsetEnv,
 } from "std/sys/platform";
+import { AbortController, AbortSignal, sleep } from "std/time";
 
 declare function jolt_console_stopping(): void;
 declare function jolt_args_count(): i32;
 declare function jolt_args_get(index: i32): string;
+declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
 function readLinuxProcCmdline(): string[] {
   if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
@@ -211,4 +221,229 @@ export function exit(code: number): void {
   jolt_console_stopping();
   const exitCode: i32 = code !== code ? 0 : (code as i32);
   unsafe libcExit(exitCode);
+}
+
+export type OsSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
+
+class SignalPipeGuard {
+  private slot: i32;
+  private readFd: i32;
+  private writeFd: i32;
+
+  constructor(slot: i32, readFd: i32, writeFd: i32) {
+    this.slot = slot;
+    this.readFd = readFd;
+    this.writeFd = writeFd;
+  }
+
+  [Symbol.dispose](): void {
+    platformSignalPipeClose(this.slot, this.readFd, this.writeFd);
+    this.slot = -1;
+    this.readFd = -1;
+    this.writeFd = -1;
+  }
+}
+
+async function waitSignalPipe(fd: i32): Promise<boolean> {
+  const _rev = await jolt_reactor_wait(fd, POLLIN, -1);
+  return true;
+}
+
+async function waitSignalPoll(): Promise<boolean> {
+  await sleep(10);
+  return true;
+}
+
+async function waitSignalCancel(stopSig: AbortSignal): Promise<boolean> {
+  await stopSig.untilAborted();
+  return false;
+}
+
+async function watchSignals(
+  watchInt: boolean,
+  watchTerm: boolean,
+  watchHup: boolean,
+  baseInt: u32,
+  baseTerm: u32,
+  baseHup: u32,
+  pipe: SignalPipe,
+  outCtrl: AbortController,
+  stopSig: AbortSignal,
+): Promise<void> {
+  const _guard = new SignalPipeGuard(pipe.slot, pipe.readFd, pipe.writeFd);
+  while (!stopSig.aborted) {
+    if (watchInt && platformSignalGen(0) !== baseInt) {
+      outCtrl.abort("SIGINT");
+      return;
+    }
+    if (watchTerm && platformSignalGen(1) !== baseTerm) {
+      outCtrl.abort("SIGTERM");
+      return;
+    }
+    if (watchHup && platformSignalGen(2) !== baseHup) {
+      outCtrl.abort("SIGHUP");
+      return;
+    }
+    if (pipe.readFd >= 0) {
+      const woke = await Promise.race([waitSignalPipe(pipe.readFd), waitSignalCancel(stopSig)]);
+      if (!woke) {
+        return;
+      }
+      platformSignalPipeDrain(pipe.readFd);
+    } else {
+      const woke = await Promise.race([waitSignalPoll(), waitSignalCancel(stopSig)]);
+      if (!woke) {
+        return;
+      }
+    }
+  }
+}
+
+async function waitAbortFired(sig: AbortSignal): Promise<boolean> {
+  await sig.untilAborted();
+  return true;
+}
+
+async function waitStopFired(sig: AbortSignal): Promise<boolean> {
+  await sig.untilAborted();
+  return false;
+}
+
+function parseSignalReason(reason: string?): OsSignal? {
+  if (reason === "SIGINT") {
+    return "SIGINT";
+  }
+  if (reason === "SIGTERM") {
+    return "SIGTERM";
+  }
+  if (reason === "SIGHUP") {
+    return "SIGHUP";
+  }
+  return null;
+}
+
+export class SignalListener {
+  public signal: AbortSignal;
+  private watchInt: boolean;
+  private watchTerm: boolean;
+  private watchHup: boolean;
+  private stopped: boolean = false;
+  private internalStopper: AbortController;
+  private loopTask: Promise<void>?;
+
+  constructor(
+    watchInt: boolean,
+    watchTerm: boolean,
+    watchHup: boolean,
+    signal: AbortSignal,
+    internalStopper: AbortController,
+    loopTask: Promise<void>,
+  ) {
+    this.watchInt = watchInt;
+    this.watchTerm = watchTerm;
+    this.watchHup = watchHup;
+    this.signal = signal;
+    this.internalStopper = internalStopper;
+    this.loopTask = loopTask;
+  }
+
+  received(): OsSignal? {
+    return parseSignalReason(this.signal.reason);
+  }
+
+  async wait(): Promise<OsSignal?> {
+    if (this.signal.aborted) {
+      return this.received();
+    }
+    const stopSig = this.internalStopper.signal;
+    if (stopSig.aborted) {
+      return null;
+    }
+    const fired = await Promise.race([
+      waitAbortFired(this.signal),
+      waitStopFired(stopSig),
+    ]);
+    if (fired) {
+      return this.received();
+    }
+    return null;
+  }
+
+  stop(): void {
+    if (this.stopped) {
+      return;
+    }
+    this.stopped = true;
+    if (this.watchInt) {
+      platformSignalUnsubscribe(0);
+    }
+    if (this.watchTerm) {
+      platformSignalUnsubscribe(1);
+    }
+    if (this.watchHup) {
+      platformSignalUnsubscribe(2);
+    }
+    this.internalStopper.abort("stopped");
+  }
+
+  async close(): Promise<void> {
+    this.stop();
+    const task = this.loopTask.take();
+    if (task !== null) {
+      await task;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.stop();
+  }
+}
+
+export function onSignal(signals: OsSignal[]): SignalListener {
+  let watchInt = false;
+  let watchTerm = false;
+  let watchHup = false;
+  for (let i: usize = 0; i < (signals.length as usize); i += 1) {
+    const s = signals[i];
+    if (s === "SIGINT") {
+      watchInt = true;
+    } else if (s === "SIGTERM") {
+      watchTerm = true;
+    } else if (s === "SIGHUP") {
+      watchHup = true;
+    }
+  }
+  const baseInt = platformSignalGen(0);
+  const baseTerm = platformSignalGen(1);
+  const baseHup = platformSignalGen(2);
+  const pipe = platformSignalPipeOpen();
+  if (watchInt) {
+    platformSignalSubscribe(0);
+  }
+  if (watchTerm) {
+    platformSignalSubscribe(1);
+  }
+  if (watchHup) {
+    platformSignalSubscribe(2);
+  }
+  const outCtrl = new AbortController();
+  const publicSig = outCtrl.signal;
+  const stopCtrl = new AbortController();
+  const loopStopSig = stopCtrl.signal;
+  const loopTask = watchSignals(
+    watchInt,
+    watchTerm,
+    watchHup,
+    baseInt,
+    baseTerm,
+    baseHup,
+    pipe,
+    outCtrl,
+    loopStopSig,
+  );
+  return new SignalListener(watchInt, watchTerm, watchHup, publicSig, stopCtrl, loopTask);
+}
+
+export function onShutdown(): SignalListener {
+  return onSignal(["SIGINT", "SIGTERM"]);
 }

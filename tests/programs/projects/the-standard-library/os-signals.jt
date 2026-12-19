@@ -1,0 +1,46 @@
+// projects #the-standard-library: `std/os` handles `SIGINT`, `SIGTERM`, and `SIGHUP` via `onShutdown` and `onSignal`
+import { OsSignal, onShutdown, onSignal } from "std/os";
+import { Command, pid } from "std/process";
+import { sleep } from "std/time";
+
+async function sendSelfSignal(flag: string): Promise<void> {
+  await sleep(15);
+  const cmd = new Command("kill");
+  cmd.args([flag, `${pid()}`]);
+  const _out = cmd.output();
+}
+
+async function main() {
+  const shutdown = onShutdown();
+  const hup = onSignal(["SIGHUP"]);
+  const unused = onShutdown();
+
+  const triggerHup = sendSelfSignal("-HUP");
+  const gotHup = await hup.wait();
+  await triggerHup;
+  // prints: SIGHUP true false
+  console.log(gotHup, hup.signal.aborted, shutdown.signal.aborted);
+
+  const triggerTerm = sendSelfSignal("-TERM");
+  const gotTerm = await shutdown.wait();
+  const gotTerm2 = await unused.wait();
+  await triggerTerm;
+  // prints: SIGTERM SIGTERM true SIGTERM
+  console.log(
+    gotTerm,
+    gotTerm2,
+    shutdown.signal.aborted,
+    shutdown.received(),
+  );
+
+  await hup.close();
+  await shutdown.close();
+  await unused.close();
+
+  const stopped = onShutdown();
+  stopped.stop();
+  const afterStop = await stopped.wait();
+  // prints: null
+  console.log(afterStop);
+  await stopped.close();
+}
