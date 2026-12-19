@@ -16,6 +16,7 @@ import {
   ANDROID_O_CREAT,
   ANDROID_O_NONBLOCK,
   ANDROID_O_TRUNC,
+  ANDROID_SC_NPROCESSORS_ONLN,
   ANDROID_SOL_SOCKET,
   ANDROID_SO_ERROR,
   ANDROID_SO_REUSEADDR,
@@ -40,6 +41,7 @@ import {
   DARWIN_O_CREAT,
   DARWIN_O_NONBLOCK,
   DARWIN_O_TRUNC,
+  DARWIN_SC_NPROCESSORS_ONLN,
   DARWIN_SOL_SOCKET,
   DARWIN_SO_ERROR,
   DARWIN_SO_REUSEADDR,
@@ -67,6 +69,7 @@ import {
   LINUX_O_CREAT,
   LINUX_O_NONBLOCK,
   LINUX_O_TRUNC,
+  LINUX_SC_NPROCESSORS_ONLN,
   LINUX_SOL_SOCKET,
   LINUX_SO_ERROR,
   LINUX_SO_REUSEADDR,
@@ -79,9 +82,15 @@ import {
 import {
   posixAccept,
   posixBind,
+  posixChildClosePipe,
+  posixChildKill,
+  posixChildRead,
+  posixChildWait,
+  posixChildWrite,
   posixClockMs,
   posixCloseFd,
   posixConnect,
+  posixCpuCount,
   posixCwd,
   posixDynOpen,
   posixDynSym,
@@ -105,15 +114,24 @@ import {
   posixRename,
   posixRmdir,
   posixRunCommand,
+  posixRunStatus,
   posixSend,
+  posixSetCwd,
+  posixSetEnv,
   posixSetNonblocking,
   posixSetsockopt,
   posixSocket,
+  posixSpawnCommand,
   posixStat,
   posixUnlink,
+  posixUnsetEnv,
   posixWriteFd,
 } from "std/sys/posix";
-import { ProcessRunResult } from "std/sys/target";
+import {
+  ProcessRunResult,
+  ProcessSpawnResult,
+  ProcessStatusResult,
+} from "std/sys/target";
 import {
   WIN_AF_INET6,
   WIN_CLOCK_MONOTONIC,
@@ -137,9 +155,15 @@ import {
   WIN_STAT_SIZE_OFFSET,
   winAccept,
   winBind,
+  winChildClosePipe,
+  winChildKill,
+  winChildRead,
+  winChildWait,
+  winChildWrite,
   winCloseFd,
   winCloseSocket,
   winConnect,
+  winCpuCount,
   winCwd,
   winDynOpen,
   winDynSym,
@@ -166,13 +190,18 @@ import {
   winRename,
   winRmdir,
   winRunCommand,
+  winRunStatus,
   winSend,
+  winSetCwd,
+  winSetEnv,
   winSetNonblocking,
   winSetsockopt,
   winSocket,
   winSocketErrno,
+  winSpawnCommand,
   winStat,
   winUnlink,
+  winUnsetEnv,
   winWriteFd,
 } from "std/sys/windows";
 
@@ -934,6 +963,43 @@ export function platformCwd(buf: Pointer<u8>, size: usize): Pointer<u8>? {
   return posixCwd(buf, size);
 }
 
+export function platformSetCwd(path: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winSetCwd(path);
+  }
+  return posixSetCwd(path);
+}
+
+export function platformSetEnv(name: Pointer<u8>, value: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winSetEnv(name, value);
+  }
+  return posixSetEnv(name, value);
+}
+
+export function platformUnsetEnv(name: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winUnsetEnv(name);
+  }
+  return posixUnsetEnv(name);
+}
+
+export function platformCpuCount(): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winCpuCount();
+  }
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return posixCpuCount(DARWIN_SC_NPROCESSORS_ONLN);
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
+    return posixCpuCount(ANDROID_SC_NPROCESSORS_ONLN);
+  }
+  return posixCpuCount(LINUX_SC_NPROCESSORS_ONLN);
+}
+
 export function platformRunCommand(
   programName: string,
   argList: string[],
@@ -945,6 +1011,68 @@ export function platformRunCommand(
     return winRunCommand(programName, argList, envKeys, envVals, workDir);
   }
   return posixRunCommand(programName, argList, envKeys, envVals, workDir, platformErrno);
+}
+
+export function platformRunStatus(
+  programName: string,
+  argList: string[],
+  envKeys: string[],
+  envVals: string[],
+  workDir: string?,
+): ProcessStatusResult {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winRunStatus(programName, argList, envKeys, envVals, workDir);
+  }
+  return posixRunStatus(programName, argList, envKeys, envVals, workDir, platformErrno);
+}
+
+export function platformSpawnCommand(
+  programName: string,
+  argList: string[],
+  envKeys: string[],
+  envVals: string[],
+  workDir: string?,
+): ProcessSpawnResult {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winSpawnCommand(programName, argList, envKeys, envVals, workDir);
+  }
+  return posixSpawnCommand(programName, argList, envKeys, envVals, workDir, platformErrno);
+}
+
+export function platformChildRead(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winChildRead(pipeHandle, buf, count);
+  }
+  return posixChildRead(pipeHandle, buf, count);
+}
+
+export function platformChildWrite(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winChildWrite(pipeHandle, buf, count);
+  }
+  return posixChildWrite(pipeHandle, buf, count);
+}
+
+export function platformChildClosePipe(pipeHandle: usize): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    winChildClosePipe(pipeHandle);
+    return;
+  }
+  posixChildClosePipe(pipeHandle);
+}
+
+export function platformChildWait(childPid: i32, procHandle: usize): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winChildWait(procHandle);
+  }
+  return posixChildWait(childPid, platformErrno);
+}
+
+export function platformChildKill(childPid: i32, procHandle: usize): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winChildKill(procHandle);
+  }
+  return posixChildKill(childPid);
 }
 
 export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {

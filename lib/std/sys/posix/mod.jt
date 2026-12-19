@@ -1,5 +1,11 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
-import { ProcessRunResult, TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
+import {
+  ProcessRunResult,
+  ProcessSpawnResult,
+  ProcessStatusResult,
+  TARGET_OS_WINDOWS,
+  jolt_target_os_id,
+} from "std/sys/target";
 
 declare function jolt_string_to_bytes(text: string): Bytes;
 declare function jolt_string_from_bytes(bytes: Bytes): string;
@@ -59,9 +65,15 @@ declare function execvp(file: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
 @extern("C")
 declare function waitpid(pid: i32, status: Pointer<i32>, options: i32): i32;
 @extern("C")
+declare function kill(pid: i32, sig: i32): i32;
+@extern("C")
 declare function chdir(path: Pointer<u8>): i32;
 @extern("C")
 declare function setenv(name: Pointer<u8>, value: Pointer<u8>, overwrite: i32): i32;
+@extern("C")
+declare function unsetenv(name: Pointer<u8>): i32;
+@extern("C")
+declare function sysconf(name: i32): i64;
 @extern("C")
 declare function fcntl(fd: i32, cmd: i32, arg: i32): i32;
 @extern("C")
@@ -616,4 +628,329 @@ export function posixRunCommand(
     };
   }
   return { ok: false, errCode: 0, errMessage: "unsupported", status: -1, stdout: "", stderr: "" };
+}
+
+export function posixSetEnv(name: Pointer<u8>, value: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe setenv(name, value, 1);
+  }
+  return -1;
+}
+
+export function posixUnsetEnv(name: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe unsetenv(name);
+  }
+  return -1;
+}
+
+export function posixSetCwd(path: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe chdir(path);
+  }
+  return -1;
+}
+
+export function posixCpuCount(scName: i32): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    const n = unsafe sysconf(scName);
+    if (n > 0) {
+      return n as i32;
+    }
+  }
+  return 1;
+}
+
+function decodeWaitStatus(wstatus: i32): i32 {
+  if ((wstatus & 0x7f) === 0) {
+    return (wstatus >> 8) & 0xff;
+  }
+  return 128 + (wstatus & 0x7f);
+}
+
+export function posixRunStatus(
+  programName: string,
+  argList: string[],
+  envKeys: string[],
+  envVals: string[],
+  workDir: string?,
+  getErr: () => i32,
+): ProcessStatusResult {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    let execPipe: Array<i32, 2> = [0, 0];
+    if (unsafe pipe(Pointer.of(execPipe[0])) !== 0) {
+      return { ok: false, errCode: getErr(), errMessage: "", status: -1 };
+    }
+    const cprog = cstr(programName);
+    const cargs: Bytes[] = [cprog];
+    for (let i: usize = 0; i < (argList.length as usize); i += 1) {
+      cargs.push(cstr(argList[i]));
+    }
+    const cEnvKeys: Bytes[] = [];
+    const cEnvVals: Bytes[] = [];
+    for (let i: usize = 0; i < (envKeys.length as usize); i += 1) {
+      cEnvKeys.push(cstr(envKeys[i]));
+      cEnvVals.push(cstr(envVals[i]));
+    }
+    const hasCwd = workDir !== null;
+    const cCwd = workDir !== null ? cstr(workDir) : cstr("");
+
+    const argvCount = cargs.length as usize;
+    const argvMem = unsafe malloc((argvCount + 1) * sizeOf<usize>());
+    if (argvMem === null) {
+      const _c0 = unsafe close(execPipe[0]);
+      const _c1 = unsafe close(execPipe[1]);
+      return { ok: false, errCode: 0, errMessage: "out of memory", status: -1 };
+    }
+    const argvPtr = unsafe argvMem.cast<Pointer<u8>>();
+    for (let i: usize = 0; i < argvCount; i += 1) {
+      unsafe argvPtr.add(i).write(cargs[i].pointer());
+    }
+    unsafe argvPtr.add(argvCount).write(Pointer.null<u8>());
+    const _cloexec = unsafe fcntl(execPipe[1], 2, 1);
+
+    const childPid = unsafe fork();
+    if (childPid < 0) {
+      const err = getErr();
+      unsafe free(argvMem);
+      const _c0 = unsafe close(execPipe[0]);
+      const _c1 = unsafe close(execPipe[1]);
+      return { ok: false, errCode: err, errMessage: "", status: -1 };
+    }
+    if (childPid === 0) {
+      const _c0 = unsafe close(execPipe[0]);
+      if (hasCwd) {
+        if (unsafe chdir(cCwd.pointer()) !== 0) {
+          let errCode = getErr();
+          posixWriteAll(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+          const _ce = unsafe close(execPipe[1]);
+          unsafe _exit(127);
+        }
+      }
+      for (let i: usize = 0; i < (cEnvKeys.length as usize); i += 1) {
+        const _s = unsafe setenv(cEnvKeys[i].pointer(), cEnvVals[i].pointer(), 1);
+      }
+      const _rc = unsafe execvp(cargs[0].pointer(), argvPtr);
+      let errCode = getErr();
+      posixWriteAll(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+      const _ce = unsafe close(execPipe[1]);
+      unsafe _exit(127);
+    }
+
+    unsafe free(argvMem);
+    const _c1 = unsafe close(execPipe[1]);
+    let execErr: i32 = 0;
+    const errRead = unsafe read(execPipe[0], unsafe Pointer.of(execErr).cast<u8>(), 4);
+    const _c0 = unsafe close(execPipe[0]);
+
+    let wstatus: i32 = 0;
+    while (true) {
+      const w = unsafe waitpid(childPid, Pointer.of(wstatus), 0);
+      if (w < 0 && getErr() === ERR_EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (errRead === 4 && execErr !== 0) {
+      return { ok: false, errCode: execErr, errMessage: "", status: -1 };
+    }
+    return { ok: true, errCode: 0, errMessage: "", status: decodeWaitStatus(wstatus) };
+  }
+  return { ok: false, errCode: 0, errMessage: "unsupported", status: -1 };
+}
+
+export function posixSpawnCommand(
+  programName: string,
+  argList: string[],
+  envKeys: string[],
+  envVals: string[],
+  workDir: string?,
+  getErr: () => i32,
+): ProcessSpawnResult {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    let inPipe: Array<i32, 2> = [0, 0];
+    let outPipe: Array<i32, 2> = [0, 0];
+    let errPipe: Array<i32, 2> = [0, 0];
+    let execPipe: Array<i32, 2> = [0, 0];
+    if (unsafe pipe(Pointer.of(inPipe[0])) !== 0) {
+      return { ok: false, errCode: getErr(), errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+    if (unsafe pipe(Pointer.of(outPipe[0])) !== 0) {
+      const err = getErr();
+      const _c0 = unsafe close(inPipe[0]);
+      const _c1 = unsafe close(inPipe[1]);
+      return { ok: false, errCode: err, errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+    if (unsafe pipe(Pointer.of(errPipe[0])) !== 0) {
+      const err = getErr();
+      const _c0 = unsafe close(inPipe[0]);
+      const _c1 = unsafe close(inPipe[1]);
+      const _c2 = unsafe close(outPipe[0]);
+      const _c3 = unsafe close(outPipe[1]);
+      return { ok: false, errCode: err, errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+    if (unsafe pipe(Pointer.of(execPipe[0])) !== 0) {
+      const err = getErr();
+      const _c0 = unsafe close(inPipe[0]);
+      const _c1 = unsafe close(inPipe[1]);
+      const _c2 = unsafe close(outPipe[0]);
+      const _c3 = unsafe close(outPipe[1]);
+      const _c4 = unsafe close(errPipe[0]);
+      const _c5 = unsafe close(errPipe[1]);
+      return { ok: false, errCode: err, errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+
+    const cprog = cstr(programName);
+    const cargs: Bytes[] = [cprog];
+    for (let i: usize = 0; i < (argList.length as usize); i += 1) {
+      cargs.push(cstr(argList[i]));
+    }
+    const cEnvKeys: Bytes[] = [];
+    const cEnvVals: Bytes[] = [];
+    for (let i: usize = 0; i < (envKeys.length as usize); i += 1) {
+      cEnvKeys.push(cstr(envKeys[i]));
+      cEnvVals.push(cstr(envVals[i]));
+    }
+    const hasCwd = workDir !== null;
+    const cCwd = workDir !== null ? cstr(workDir) : cstr("");
+
+    const argvCount = cargs.length as usize;
+    const argvMem = unsafe malloc((argvCount + 1) * sizeOf<usize>());
+    if (argvMem === null) {
+      const _c0 = unsafe close(inPipe[0]);
+      const _c1 = unsafe close(inPipe[1]);
+      const _c2 = unsafe close(outPipe[0]);
+      const _c3 = unsafe close(outPipe[1]);
+      const _c4 = unsafe close(errPipe[0]);
+      const _c5 = unsafe close(errPipe[1]);
+      const _c6 = unsafe close(execPipe[0]);
+      const _c7 = unsafe close(execPipe[1]);
+      return { ok: false, errCode: 0, errMessage: "out of memory", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+    const argvPtr = unsafe argvMem.cast<Pointer<u8>>();
+    for (let i: usize = 0; i < argvCount; i += 1) {
+      unsafe argvPtr.add(i).write(cargs[i].pointer());
+    }
+    unsafe argvPtr.add(argvCount).write(Pointer.null<u8>());
+    const _cloexec = unsafe fcntl(execPipe[1], 2, 1);
+
+    const childPid = unsafe fork();
+    if (childPid < 0) {
+      const err = getErr();
+      unsafe free(argvMem);
+      const _c0 = unsafe close(inPipe[0]);
+      const _c1 = unsafe close(inPipe[1]);
+      const _c2 = unsafe close(outPipe[0]);
+      const _c3 = unsafe close(outPipe[1]);
+      const _c4 = unsafe close(errPipe[0]);
+      const _c5 = unsafe close(errPipe[1]);
+      const _c6 = unsafe close(execPipe[0]);
+      const _c7 = unsafe close(execPipe[1]);
+      return { ok: false, errCode: err, errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+
+    if (childPid === 0) {
+      const _c0 = unsafe close(inPipe[1]);
+      const _c1 = unsafe close(outPipe[0]);
+      const _c2 = unsafe close(errPipe[0]);
+      const _c3 = unsafe close(execPipe[0]);
+      const _d0 = unsafe dup2(inPipe[0], 0);
+      const _d1 = unsafe dup2(outPipe[1], 1);
+      const _d2 = unsafe dup2(errPipe[1], 2);
+      const _c4 = unsafe close(inPipe[0]);
+      const _c5 = unsafe close(outPipe[1]);
+      const _c6 = unsafe close(errPipe[1]);
+      if (hasCwd) {
+        if (unsafe chdir(cCwd.pointer()) !== 0) {
+          let errCode = getErr();
+          posixWriteAll(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+          const _ce = unsafe close(execPipe[1]);
+          unsafe _exit(127);
+        }
+      }
+      for (let i: usize = 0; i < (cEnvKeys.length as usize); i += 1) {
+        const _s = unsafe setenv(cEnvKeys[i].pointer(), cEnvVals[i].pointer(), 1);
+      }
+      const _rc = unsafe execvp(cargs[0].pointer(), argvPtr);
+      let errCode = getErr();
+      posixWriteAll(execPipe[1], unsafe Pointer.of(errCode).cast<u8>(), 4);
+      const _ce = unsafe close(execPipe[1]);
+      unsafe _exit(127);
+    }
+
+    unsafe free(argvMem);
+    const _c0 = unsafe close(inPipe[0]);
+    const _c1 = unsafe close(outPipe[1]);
+    const _c2 = unsafe close(errPipe[1]);
+    const _c3 = unsafe close(execPipe[1]);
+
+    let execErr: i32 = 0;
+    const errRead = unsafe read(execPipe[0], unsafe Pointer.of(execErr).cast<u8>(), 4);
+    const _c4 = unsafe close(execPipe[0]);
+    if (errRead === 4 && execErr !== 0) {
+      const _c5 = unsafe close(inPipe[1]);
+      const _c6 = unsafe close(outPipe[0]);
+      const _c7 = unsafe close(errPipe[0]);
+      let wstatus: i32 = 0;
+      const _w = unsafe waitpid(childPid, Pointer.of(wstatus), 0);
+      return { ok: false, errCode: execErr, errMessage: "", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+    }
+
+    return {
+      ok: true,
+      errCode: 0,
+      errMessage: "",
+      pid: childPid,
+      handle: 0,
+      stdinHandle: (inPipe[1] as usize) + 1,
+      stdoutHandle: (outPipe[0] as usize) + 1,
+      stderrHandle: (errPipe[0] as usize) + 1,
+    };
+  }
+  return { ok: false, errCode: 0, errMessage: "unsupported", pid: -1, handle: 0, stdinHandle: 0, stdoutHandle: 0, stderrHandle: 0 };
+}
+
+export function posixChildRead(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS && pipeHandle > 0) {
+    return unsafe read((pipeHandle - 1) as i32, buf, count);
+  }
+  return -1;
+}
+
+export function posixChildWrite(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS && pipeHandle > 0) {
+    return unsafe write((pipeHandle - 1) as i32, buf, count);
+  }
+  return -1;
+}
+
+export function posixChildClosePipe(pipeHandle: usize): void {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS && pipeHandle > 0) {
+    const _c = unsafe close((pipeHandle - 1) as i32);
+  }
+}
+
+export function posixChildWait(childPid: i32, getErr: () => i32): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    let wstatus: i32 = 0;
+    while (true) {
+      const w = unsafe waitpid(childPid, Pointer.of(wstatus), 0);
+      if (w < 0) {
+        if (getErr() === ERR_EINTR) {
+          continue;
+        }
+        return -1;
+      }
+      break;
+    }
+    return decodeWaitStatus(wstatus);
+  }
+  return -1;
+}
+
+export function posixChildKill(childPid: i32): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe kill(childPid, 9);
+  }
+  return -1;
 }

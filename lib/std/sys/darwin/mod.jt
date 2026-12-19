@@ -29,6 +29,7 @@ export const DARWIN_STAT_MTIME_OFFSET: usize = 48;
 export const DARWIN_STAT_SIZE_OFFSET: usize = 96;
 export const DARWIN_ARM64_DIRENT_NAME_OFFSET: usize = 21;
 export const DARWIN_X86_64_DIRENT_NAME_OFFSET: usize = 8;
+export const DARWIN_SC_NPROCESSORS_ONLN: i32 = 58;
 
 export function darwinErrno(): i32 {
   if (

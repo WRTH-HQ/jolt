@@ -1,0 +1,57 @@
+// projects #the-standard-library: `std/os` env/dirs/cpuCount and `std/process` status/spawn/Child/setCwd
+import { cpuCount, env, homeDir, removeEnv, setEnv, tempDir } from "std/os";
+import { Command, ProcessError, cwd, setCwd } from "std/process";
+
+function main(): Result<void, ProcessError> {
+  const key = "JOLT_TEST_OS_ENV_KEY";
+  const okSet = setEnv(key, "hello-jolt");
+  const got = env(key) ?? "";
+  const okDel = removeEnv(key);
+  const after = env(key);
+  // prints: true hello-jolt true true
+  console.log(okSet, got, okDel, after === null);
+
+  const tmp = tempDir();
+  const cpus = cpuCount();
+  const home = homeDir();
+  // prints: true true true
+  console.log(tmp.byteLength > 0, cpus >= 1, home === null || home.byteLength > 0);
+
+  const origDir = try cwd();
+  try setCwd("/tmp");
+  const inTmp = try cwd();
+  try setCwd(origDir);
+  // prints: true
+  console.log(inTmp.includes("tmp"));
+
+  const okCmd = new Command("sh");
+  okCmd.args(["-c", "exit 0"]);
+  const st0 = try okCmd.status();
+
+  const failCmd = new Command("sh");
+  failCmd.args(["-c", "exit 7"]);
+  const st7 = try failCmd.status();
+  // prints: 0 7
+  console.log(st0, st7);
+
+  const catCmd = new Command("cat");
+  const child = try catCmd.spawn();
+  const hasPid = child.id() > 0;
+  try child.writeStdinText("piped-line\n");
+  child.closeStdin();
+  const out = try child.readStdoutAll();
+  const errOut = try child.readStderrAll();
+  const code = try child.wait();
+  // prints: true piped-line 0 0
+  console.log(hasPid, out.trim(), errOut.byteLength, code);
+
+  const sleepCmd = new Command("sleep");
+  sleepCmd.arg("30");
+  const sleeper = try sleepCmd.spawn();
+  try sleeper.kill();
+  const killCode = try sleeper.wait();
+  // prints: true
+  console.log(killCode !== 0);
+
+  return Ok();
+}

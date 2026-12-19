@@ -29,6 +29,7 @@ export const LINUX_AARCH64_STAT_MODE_OFFSET: usize = 16;
 export const LINUX_STAT_SIZE_OFFSET: usize = 48;
 export const LINUX_STAT_MTIME_OFFSET: usize = 88;
 export const LINUX_DIRENT_NAME_OFFSET: usize = 19;
+export const LINUX_SC_NPROCESSORS_ONLN: i32 = 84;
 
 export function linuxErrno(): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {

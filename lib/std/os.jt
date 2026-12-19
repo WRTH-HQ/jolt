@@ -11,13 +11,17 @@ import {
 } from "std/sys/libc";
 import {
   TARGET_OS_LINUX,
+  TARGET_OS_WINDOWS,
   jolt_target_os_id,
   platformArch,
   platformCloseFd,
+  platformCpuCount,
   platformOpen,
   platformOs,
   platformReadFd,
+  platformSetEnv,
   platformTarget,
+  platformUnsetEnv,
 } from "std/sys/platform";
 
 declare function jolt_console_stopping(): void;
@@ -76,6 +80,18 @@ function readCmdline(): string[] {
   return [];
 }
 
+function isValidEnvName(raw: Bytes): boolean {
+  if (raw.length === 0) {
+    return false;
+  }
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    if (raw[i] === 61 || raw[i] === 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function os(): string {
   return platformOs();
 }
@@ -106,14 +122,9 @@ export function program(): string {
 }
 
 export function env(name: string): string? {
-  if (name.byteLength === 0) {
-    return null;
-  }
   const raw = stringToBytes(name);
-  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
-    if (raw[i] === 61 || raw[i] === 0) {
-      return null;
-    }
+  if (!isValidEnvName(raw)) {
+    return null;
   }
   raw.push(0);
   const val = unsafe getenv(raw.pointer());
@@ -122,6 +133,78 @@ export function env(name: string): string? {
   }
   const len = unsafe strlen(val);
   return stringFromPtr(val, len);
+}
+
+export function setEnv(name: string, value: string): boolean {
+  const rawName = stringToBytes(name);
+  if (!isValidEnvName(rawName)) {
+    return false;
+  }
+  const rawVal = stringToBytes(value);
+  for (let i: usize = 0; i < (rawVal.length as usize); i += 1) {
+    if (rawVal[i] === 0) {
+      return false;
+    }
+  }
+  rawName.push(0);
+  rawVal.push(0);
+  return platformSetEnv(rawName.pointer(), rawVal.pointer()) === 0;
+}
+
+export function removeEnv(name: string): boolean {
+  const rawName = stringToBytes(name);
+  if (!isValidEnvName(rawName)) {
+    return false;
+  }
+  rawName.push(0);
+  return platformUnsetEnv(rawName.pointer()) === 0;
+}
+
+export function homeDir(): string? {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const profile = env("USERPROFILE");
+    if (profile !== null && profile.byteLength > 0) {
+      return profile;
+    }
+    const drive = env("HOMEDRIVE");
+    const homePath = env("HOMEPATH");
+    if (drive !== null && homePath !== null) {
+      return drive + homePath;
+    }
+    return env("HOME");
+  }
+  const home = env("HOME");
+  if (home !== null && home.byteLength > 0) {
+    return home;
+  }
+  return null;
+}
+
+export function tempDir(): string {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const t1 = env("TEMP");
+    if (t1 !== null && t1.byteLength > 0) {
+      return t1;
+    }
+    const t2 = env("TMP");
+    if (t2 !== null && t2.byteLength > 0) {
+      return t2;
+    }
+    const prof = env("USERPROFILE");
+    if (prof !== null && prof.byteLength > 0) {
+      return prof;
+    }
+    return "C:\\Windows\\Temp";
+  }
+  const t = env("TMPDIR");
+  if (t !== null && t.byteLength > 0) {
+    return t;
+  }
+  return "/tmp";
+}
+
+export function cpuCount(): number {
+  return platformCpuCount() as number;
 }
 
 export function exit(code: number): void {

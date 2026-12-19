@@ -26,6 +26,7 @@ export const ANDROID_AARCH64_STAT_MODE_OFFSET: usize = 16;
 export const ANDROID_STAT_SIZE_OFFSET: usize = 48;
 export const ANDROID_STAT_MTIME_OFFSET: usize = 88;
 export const ANDROID_DIRENT_NAME_OFFSET: usize = 19;
+export const ANDROID_SC_NPROCESSORS_ONLN: i32 = 97;
 
 export function androidErrno(): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
