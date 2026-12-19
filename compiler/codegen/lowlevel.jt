@@ -1178,7 +1178,7 @@ export function declareExportedExtern(mut g: CodegenState, prog: Program, fnId: 
     }
   }
 
-  const signature = cAbiFnType(g, prog, result, isStructResult, resultAbi, taken);
+  const signature = cAbiFnType(g, prog, result, isStructResult, resultAbi, taken, false);
   const name = fnNameText(prog, fnId);
   const exported = llvmAddFunction(g.module, name, signature);
   llvmSetLinkage(exported, Linkage.External);
