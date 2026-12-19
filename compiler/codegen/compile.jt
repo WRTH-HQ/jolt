@@ -533,12 +533,12 @@ export function buildStatic(
   }
   const dir = dirRes.value;
   const objPath = join(dir, "lib.o");
-  const written = writeObject(prep.value, objPath, options.optimize, targetRes.value);
+  const written = writeObject(prep.value, objPath, options.optimize, cloneTargetSpec(targetRes.value));
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));
   }
-  const archived = archiveStaticLibrary([objPath], outputPath);
+  const archived = archiveStaticLibrary([objPath], outputPath, targetRes.value);
   removeDirAll(dir);
   if (!archived.ok) {
     return Err(failedError(archived.error));

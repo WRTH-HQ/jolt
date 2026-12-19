@@ -349,11 +349,27 @@ export function linkSharedLibrary(
 export function archiveStaticLibrary(
   objectPaths: string[],
   outputPath: string,
+  targetSpec: TargetSpec,
 ): Result<void, string> {
   removeFile(outputPath) catch {};
   const arEnv = env("JOLT_AR");
-  const ar = arEnv !== null && arEnv.byteLength > 0 ? arEnv : "ar";
+  const isDarwin = targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS;
+  let ar = "ar";
+  let darwinFormat = false;
+  if (arEnv !== null && arEnv.byteLength > 0) {
+    ar = arEnv;
+  } else if (isDarwin && !targetSpec.isNative) {
+    const llvmAr18 = findInPath("llvm-ar-18");
+    const llvmAr = llvmAr18 !== null ? llvmAr18 : findInPath("llvm-ar");
+    if (llvmAr !== null) {
+      ar = llvmAr;
+      darwinFormat = true;
+    }
+  }
   const cmd = new Command(ar);
+  if (darwinFormat) {
+    cmd.arg("--format=darwin");
+  }
   cmd.args(["rcs", outputPath]);
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
     cmd.arg(objectPaths[i]);

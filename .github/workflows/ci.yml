@@ -121,7 +121,11 @@ jobs:
           mkdir -p cross-artifacts/macos-arm64 cross-artifacts/ios-sim-arm64 cross-artifacts/windows-x64
           for target in macos-arm64 ios-sim-arm64 windows-x64; do
             ./build/jolt build --release --runtime none --target "${target}" --emit obj lib/core/mod.jt -o "cross-artifacts/${target}/core.o"
-            ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+            if [ "${target}" = "macos-arm64" ] || [ "${target}" = "ios-sim-arm64" ]; then
+              llvm-ar-18 --format=darwin rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+            else
+              ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+            fi
             ./build/jolt build --release --target "${target}" --emit obj scripts/platform_smoke.jt -o "cross-artifacts/${target}/platform_smoke.o"
             ./build/jolt build --release --runtime none --target "${target}" --emit obj scripts/shared_lib_smoke.jt -o "cross-artifacts/${target}/shared_lib_smoke.o"
           done
