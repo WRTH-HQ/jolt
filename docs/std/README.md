@@ -29,7 +29,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Networking and time
 
 - [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, persistent `TlsStream`, and `tlsExchange` integrated with the native event reactor (`net` permission for dependencies).
-- [`std/http`](http.md) builds an async HTTP/1.1 and HTTPS `fetch` client and multi-core `serve` server on top of `std/net` (`net` permission for dependencies).
+- [`std/http`](http.md) builds an async HTTP/1.1 and HTTPS `fetch`/`fetchStream` client (with automatic gzip/deflate decoding and SSE parsing), concurrent `serve`/`HttpListener` servers, and RFC 6455 `WebSocket` support on top of `std/net` (`net` permission for dependencies).
 - [`std/time`](time.md) provides wall and monotonic clocks, UTC `DateTime` with ISO-8601 and HTTP date formatting, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
 
 ### Math, memory, randomness, and testing

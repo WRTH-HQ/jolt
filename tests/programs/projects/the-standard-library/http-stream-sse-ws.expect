@@ -1,0 +1,8 @@
+stream=true
+sse1=true
+sse2=true
+sseEof=true
+gzipFetch=true
+wsText=true
+wsBin=true
+allClosed=true

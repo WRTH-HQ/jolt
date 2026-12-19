@@ -1,0 +1,781 @@
+import { isValidUtf8Bytes } from "std/io/utf8";
+import { NetError, TcpListener, TcpStream, TlsStream } from "std/net";
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { AbortController, AbortSignal, timeout } from "std/time";
+import {
+  FetchOptions,
+  HttpError,
+  ParsedUrl,
+  Request,
+  Response,
+  ServeOptions,
+  SseEvent,
+  appendBytes,
+  buildRequestBytes,
+  findCrlf,
+  findHeaderEnd,
+  formatHexUsize,
+  formatResponseBytes,
+  isRedirectStatus,
+  parseHeaders,
+  parseHttpUrl,
+  parseRequest,
+  readHttpMessageBytes,
+  resolveRedirectUrl,
+  sliceBytes,
+  statusReason,
+  writeAllBytes,
+} from "std/http/types";
+import { WebSocket, computeWebSocketAccept } from "std/http/ws";
+
+function stripCrBeforeLf(data: Bytes): string {
+  const out: Bytes = [];
+  const len = data.length as usize;
+  for (let i: usize = 0; i < len; i += 1) {
+    if (data[i] === 13 && i + 1 < len && data[i + 1] === 10) {
+      continue;
+    }
+    out.push(data[i]);
+  }
+  if (!isValidUtf8Bytes(out)) {
+    return "";
+  }
+  return stringFromBytes(out);
+}
+
+function parseSseBlock(block: string): SseEvent? {
+  const lines = block.split("\n");
+  let eventName: string? = null;
+  let eventId: string? = null;
+  let retryMs: number? = null;
+  const dataParts: string[] = [];
+  let sawField = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    let line = lines[i];
+    if (line.endsWith("\r")) {
+      line = line.slice(line.start, line.prev(line.end));
+    }
+    if (line.byteLength === 0 || line.startsWith(":")) {
+      continue;
+    }
+    const colon = line.indexOf(":");
+    let field = line;
+    let value = "";
+    if (colon !== null) {
+      field = line.slice(line.start, colon);
+      value = line.slice(line.next(colon));
+      if (value.startsWith(" ")) {
+        value = value.slice(value.next(value.start));
+      }
+    }
+    if (field === "event") {
+      eventName = value;
+      sawField = true;
+    } else if (field === "data") {
+      dataParts.push(value);
+      sawField = true;
+    } else if (field === "id") {
+      eventId = value;
+      sawField = true;
+    } else if (field === "retry") {
+      const parsed = u32.parse(value.trim(), 10);
+      if (parsed !== null) {
+        retryMs = parsed as number;
+        sawField = true;
+      }
+    }
+  }
+
+  if (!sawField) {
+    return null;
+  }
+  let data = "";
+  for (let i = 0; i < dataParts.length; i += 1) {
+    if (i > 0) {
+      data = data + "\n" + dataParts[i];
+    } else {
+      data = dataParts[i];
+    }
+  }
+  return { event: eventName, data, id: eventId, retryMs };
+}
+
+export class ResponseStream {
+  public status: number;
+  public headers: Map<string, string>;
+  private tcp: TcpStream?;
+  private tls: TlsStream?;
+  private buf: Bytes;
+  private chunked: boolean;
+  private remainingLen: i64;
+  private eof: boolean = false;
+  private sseBuf: string = "";
+
+  constructor(
+    status: number,
+    own headers: Map<string, string>,
+    own tcp: TcpStream?,
+    own tls: TlsStream?,
+    own initialBuf: Bytes,
+    chunked: boolean,
+    remainingLen: i64,
+  ) {
+    this.status = status;
+    this.headers = headers;
+    this.tcp = tcp;
+    this.tls = tls;
+    this.buf = initialBuf;
+    this.chunked = chunked;
+    this.remainingLen = remainingLen;
+  }
+
+  header(name: string): string? {
+    return this.headers.get(name.toLowerCase());
+  }
+
+  private async readMore(): Promise<Result<boolean, HttpError>> {
+    if (this.tls !== null) {
+      const res = await this.tls.readBytes(8192);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      if (res.value.length === 0) {
+        return Ok(false);
+      }
+      appendBytes(this.buf, res.value);
+      return Ok(true);
+    }
+    if (this.tcp !== null) {
+      const res = await this.tcp.readBytes(8192);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      if (res.value.length === 0) {
+        return Ok(false);
+      }
+      appendBytes(this.buf, res.value);
+      return Ok(true);
+    }
+    return Ok(false);
+  }
+
+  async readChunk(): Promise<Result<Bytes?, HttpError>> {
+    if (this.eof) {
+      return Ok(null);
+    }
+
+    if (this.chunked) {
+      let crlf = findCrlf(this.buf, 0);
+      while (crlf < 0) {
+        const got = try await this.readMore();
+        if (!got) {
+          this.eof = true;
+          this.close();
+          return Ok(null);
+        }
+        crlf = findCrlf(this.buf, 0);
+      }
+      const sizeBytes = sliceBytes(this.buf, 0, crlf as usize);
+      const sizeText = stringFromBytes(sizeBytes).trim();
+      const semi = sizeText.indexOf(";");
+      const hexPart = semi !== null ? sizeText.slice(sizeText.start, semi).trim() : sizeText;
+      const chunkLen = u32.parse(hexPart, 16);
+      if (chunkLen === null) {
+        this.eof = true;
+        this.close();
+        return Err(new HttpError("protocol", "invalid HTTP chunk size"));
+      }
+      const dataStart = (crlf as usize) + 2;
+      if (chunkLen === 0) {
+        this.eof = true;
+        this.close();
+        return Ok(null);
+      }
+      const need = dataStart + (chunkLen as usize) + 2;
+      while ((this.buf.length as usize) < need) {
+        const got = try await this.readMore();
+        if (!got) {
+          break;
+        }
+      }
+      const avail = this.buf.length as usize;
+      const dataEnd = dataStart + (chunkLen as usize) <= avail ? dataStart + (chunkLen as usize) : avail;
+      const out = sliceBytes(this.buf, dataStart, dataEnd);
+      const nextPos = dataEnd + 2 <= avail ? dataEnd + 2 : avail;
+      this.buf = sliceBytes(this.buf, nextPos, avail);
+      return Ok(out);
+    }
+
+    if (this.remainingLen >= 0) {
+      if (this.remainingLen === 0) {
+        this.eof = true;
+        this.close();
+        return Ok(null);
+      }
+      if (this.buf.length === 0) {
+        const got = try await this.readMore();
+        if (!got) {
+          this.eof = true;
+          this.close();
+          return Ok(null);
+        }
+      }
+      const avail = this.buf.length as usize;
+      const take = (this.remainingLen as usize) < avail ? (this.remainingLen as usize) : avail;
+      const out = sliceBytes(this.buf, 0, take);
+      this.buf = sliceBytes(this.buf, take, avail);
+      this.remainingLen -= take as i64;
+      if (this.remainingLen === 0) {
+        this.eof = true;
+      }
+      return Ok(out);
+    }
+
+    if (this.buf.length === 0) {
+      const got = try await this.readMore();
+      if (!got) {
+        this.eof = true;
+        this.close();
+        return Ok(null);
+      }
+    }
+    const out = this.buf.clone();
+    this.buf = [];
+    return Ok(out);
+  }
+
+  async readEvent(): Promise<Result<SseEvent?, HttpError>> {
+    while (true) {
+      const sep = this.sseBuf.indexOf("\n\n");
+      if (sep !== null) {
+        const block = this.sseBuf.slice(this.sseBuf.start, sep);
+        const afterFirst = this.sseBuf.next(sep);
+        const afterSecond = this.sseBuf.next(afterFirst);
+        this.sseBuf = this.sseBuf.slice(afterSecond);
+        const parsed = parseSseBlock(block);
+        if (parsed !== null) {
+          return Ok(parsed);
+        }
+        continue;
+      }
+      const chunk = try await this.readChunk();
+      if (chunk === null) {
+        if (this.sseBuf.byteLength > 0) {
+          const tail = this.sseBuf.clone();
+          this.sseBuf = "";
+          const parsed = parseSseBlock(tail);
+          if (parsed !== null) {
+            return Ok(parsed);
+          }
+        }
+        return Ok(null);
+      }
+      this.sseBuf = this.sseBuf + stripCrBeforeLf(chunk);
+    }
+  }
+
+  close(): void {
+    this.eof = true;
+    const tcp = this.tcp.take();
+    if (tcp !== null) {
+      tcp.close();
+    }
+    const tls = this.tls.take();
+    if (tls !== null) {
+      tls.close();
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+async function openStreamSingle(
+  parsed: ParsedUrl,
+  method: string,
+  headers: Map<string, string>?,
+  bodyBytes: Bytes,
+  verifyCert: boolean,
+): Promise<Result<ResponseStream, HttpError>> {
+  const reqBytes = buildRequestBytes(method, parsed, headers, bodyBytes, false);
+  let tcp: TcpStream? = null;
+  let tls: TlsStream? = null;
+
+  if (parsed.tls) {
+    const s = await TlsStream.connect(parsed.host, parsed.port, verifyCert) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const w = await s.writeBytes(reqBytes);
+    if (!w.ok) {
+      s.close();
+      return Err(new HttpError("network", w.error.message));
+    }
+    tls = s;
+  } else {
+    const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const w = await writeAllBytes(s, reqBytes);
+    if (!w.ok) {
+      s.close();
+      return Err(new HttpError("network", w.error.message));
+    }
+    tcp = s;
+  }
+
+  const buf: Bytes = [];
+  let sep = findHeaderEnd(buf);
+  while (sep < 0) {
+    if (tls !== null) {
+      const r = await tls.readBytes(8192);
+      if (!r.ok) {
+        tls.close();
+        return Err(new HttpError("network", r.error.message));
+      }
+      if (r.value.length === 0) {
+        tls.close();
+        return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
+      }
+      appendBytes(buf, r.value);
+    } else if (tcp !== null) {
+      const r = await tcp.readBytes(8192);
+      if (!r.ok) {
+        tcp.close();
+        return Err(new HttpError("network", r.error.message));
+      }
+      if (r.value.length === 0) {
+        tcp.close();
+        return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
+      }
+      appendBytes(buf, r.value);
+    }
+    sep = findHeaderEnd(buf);
+  }
+
+  const headBytes = sliceBytes(buf, 0, sep as usize);
+  if (!isValidUtf8Bytes(headBytes)) {
+    if (tcp !== null) {
+      tcp.close();
+    }
+    if (tls !== null) {
+      tls.close();
+    }
+    return Err(new HttpError("protocol", "HTTP headers are not valid UTF-8"));
+  }
+  const head = stringFromBytes(headBytes);
+  const initialBody = sliceBytes(buf, (sep as usize) + 4, buf.length as usize);
+
+  const lines = head.split("\r\n");
+  if (lines.length === 0) {
+    return Err(new HttpError("protocol", "empty HTTP response"));
+  }
+  const statusParts = lines[0].split(" ");
+  if (statusParts.length < 2) {
+    return Err(new HttpError("protocol", "malformed HTTP status line"));
+  }
+  const parsedStatus = u32.parse(statusParts[1], 10);
+  if (parsedStatus === null) {
+    return Err(new HttpError("protocol", "invalid HTTP status code"));
+  }
+  const resHeaders = parseHeaders(lines, 1);
+  const transferEnc = resHeaders.get("transfer-encoding");
+  const chunked = transferEnc !== null && transferEnc.toLowerCase().includes("chunked");
+  let remainingLen: i64 = -1;
+  if (!chunked) {
+    const contentLenStr = resHeaders.get("content-length");
+    if (contentLenStr !== null) {
+      const parsedLen = u32.parse(contentLenStr.trim(), 10);
+      if (parsedLen !== null) {
+        remainingLen = parsedLen as i64;
+      }
+    }
+  }
+
+  return Ok(
+    new ResponseStream(
+      parsedStatus as number,
+      resHeaders,
+      tcp,
+      tls,
+      initialBody,
+      chunked,
+      remainingLen,
+    ),
+  );
+}
+
+async function openStreamWithRedirects(
+  initialUrl: string,
+  initialMethod: string,
+  headers: Map<string, string>?,
+  initialBody: Bytes,
+  verifyCert: boolean,
+  maxRedirects: number,
+): Promise<Result<ResponseStream, HttpError>> {
+  let currentUrl = initialUrl;
+  let method = initialMethod;
+  let body = initialBody;
+  let hops = 0;
+
+  while (true) {
+    const parsed = try parseHttpUrl(currentUrl);
+    const stream = try await openStreamSingle(parsed, method, headers, body, verifyCert);
+    if (!isRedirectStatus(stream.status)) {
+      return Ok(stream);
+    }
+    const location = stream.header("location");
+    if (location === null || maxRedirects <= 0) {
+      return Ok(stream);
+    }
+    stream.close();
+    if (hops >= maxRedirects) {
+      return Err(new HttpError("protocol", `too many redirects (limit ${maxRedirects})`));
+    }
+    currentUrl = resolveRedirectUrl(parsed, location);
+    if (
+      stream.status === 303 ||
+      ((stream.status === 301 || stream.status === 302) && method === "POST")
+    ) {
+      method = "GET";
+      body = [];
+    }
+    hops += 1;
+  }
+}
+
+export async function fetchStream(
+  url: string,
+  options: FetchOptions? = null,
+): Promise<Result<ResponseStream, HttpError>> {
+  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+  let bodyBytes: Bytes = [];
+  if (options !== null && options.bodyBytes !== null) {
+    bodyBytes = options.bodyBytes.clone();
+  } else if (options !== null && options.body !== null) {
+    bodyBytes = stringToBytes(options.body);
+  }
+  const verifyCert = !(options !== null && options.insecure === true);
+  let headers: Map<string, string>? = null;
+  if (options !== null && options.headers !== null) {
+    headers = options.headers.clone();
+  }
+  const maxRedirects = options !== null && options.maxRedirects !== null ? options.maxRedirects : 10;
+  const timeoutMs = options !== null ? options.timeoutMs : null;
+
+  if (timeoutMs !== null && timeoutMs > 0) {
+    return await timeout(
+      timeoutMs,
+      openStreamWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects),
+    ) catch (_) {
+      return Err(new HttpError("timeout", `request timed out after ${timeoutMs}ms`));
+    };
+  }
+  return await openStreamWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
+}
+
+export class HttpExchange {
+  public req: Request;
+  private stream: TcpStream?;
+  private leftover: Bytes;
+  private headersSent: boolean = false;
+  private chunked: boolean = false;
+  private ended: boolean = false;
+
+  constructor(own req: Request, own stream: TcpStream, own leftover: Bytes) {
+    this.req = req;
+    this.stream = stream;
+    this.leftover = leftover;
+  }
+
+  private async writeRaw(data: Bytes): Promise<Result<void, HttpError>> {
+    if (this.stream === null) {
+      return Err(new HttpError("other", "response stream is closed"));
+    }
+    const res = await writeAllBytes(this.stream, data);
+    if (!res.ok) {
+      return Err(new HttpError("network", res.error.message));
+    }
+    return Ok();
+  }
+
+  async send(response: Response): Promise<Result<void, HttpError>> {
+    if (this.headersSent) {
+      return Err(new HttpError("protocol", "response headers already sent"));
+    }
+    this.headersSent = true;
+    this.ended = true;
+    const raw = formatResponseBytes(response, false);
+    const res = await this.writeRaw(raw);
+    this.close();
+    return res;
+  }
+
+  async writeHead(
+    status: number,
+    headers: Map<string, string>? = null,
+  ): Promise<Result<void, HttpError>> {
+    if (this.headersSent) {
+      return Err(new HttpError("protocol", "response headers already sent"));
+    }
+    let out = "HTTP/1.1 " + `${status}` + " " + statusReason(status) + "\r\n";
+    let hasContentLength = false;
+    let hasTransferEncoding = false;
+    let hasConnection = false;
+    if (headers !== null) {
+      for (const [k, v] of headers) {
+        const lower = k.toLowerCase();
+        if (lower === "content-length") {
+          hasContentLength = true;
+        } else if (lower === "transfer-encoding") {
+          hasTransferEncoding = true;
+        } else if (lower === "connection") {
+          hasConnection = true;
+        }
+        out = out + k + ": " + v + "\r\n";
+      }
+    }
+    if (!hasContentLength && !hasTransferEncoding) {
+      out = out + "Transfer-Encoding: chunked\r\n";
+      this.chunked = true;
+    } else if (hasTransferEncoding) {
+      this.chunked = true;
+    }
+    if (!hasConnection) {
+      out = out + "Connection: close\r\n";
+    }
+    out = out + "\r\n";
+    this.headersSent = true;
+    return await this.writeRaw(stringToBytes(out));
+  }
+
+  async writeBytes(data: Bytes): Promise<Result<void, HttpError>> {
+    if (this.ended) {
+      return Err(new HttpError("protocol", "response stream has already ended"));
+    }
+    if (!this.headersSent) {
+      try await this.writeHead(200, null);
+    }
+    if (data.length === 0) {
+      return Ok();
+    }
+    if (this.chunked) {
+      const prefix = formatHexUsize(data.length as usize) + "\r\n";
+      const frame = stringToBytes(prefix);
+      appendBytes(frame, data);
+      frame.push(13);
+      frame.push(10);
+      return await this.writeRaw(frame);
+    }
+    return await this.writeRaw(data);
+  }
+
+  async write(text: string): Promise<Result<void, HttpError>> {
+    return await this.writeBytes(stringToBytes(text));
+  }
+
+  async startSse(extraHeaders: Map<string, string>? = null): Promise<Result<void, HttpError>> {
+    const headers = new Map<string, string>();
+    headers.set("content-type", "text/event-stream; charset=utf-8");
+    headers.set("cache-control", "no-cache");
+    if (extraHeaders !== null) {
+      for (const [k, v] of extraHeaders) {
+        headers.set(k.toLowerCase(), v);
+      }
+    }
+    return await this.writeHead(200, headers);
+  }
+
+  async sendEvent(event: SseEvent): Promise<Result<void, HttpError>> {
+    if (!this.headersSent) {
+      try await this.startSse(null);
+    }
+    let out = "";
+    if (event.id !== null) {
+      out = out + "id: " + event.id + "\n";
+    }
+    if (event.event !== null) {
+      out = out + "event: " + event.event + "\n";
+    }
+    if (event.retryMs !== null) {
+      out = out + "retry: " + `${Math.floor(event.retryMs) as i64}` + "\n";
+    }
+    const lines = event.data.split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      out = out + "data: " + lines[i] + "\n";
+    }
+    out = out + "\n";
+    return await this.write(out);
+  }
+
+  async end(): Promise<Result<void, HttpError>> {
+    if (this.ended) {
+      return Ok();
+    }
+    if (!this.headersSent) {
+      try await this.writeHead(200, null);
+    }
+    this.ended = true;
+    let res: Result<void, HttpError> = Ok();
+    if (this.chunked) {
+      res = await this.writeRaw(stringToBytes("0\r\n\r\n"));
+    }
+    this.close();
+    return res;
+  }
+
+  async upgradeWebSocket(): Promise<Result<WebSocket, HttpError>> {
+    if (this.headersSent || this.ended) {
+      return Err(new HttpError("protocol", "cannot upgrade after headers have been sent"));
+    }
+    const upgradeHdr = this.req.header("upgrade");
+    if (upgradeHdr === null || upgradeHdr.toLowerCase() !== "websocket") {
+      return Err(new HttpError("protocol", "missing Upgrade: websocket header"));
+    }
+    const key = this.req.header("sec-websocket-key");
+    if (key === null || key.trim().byteLength === 0) {
+      return Err(new HttpError("protocol", "missing Sec-WebSocket-Key header"));
+    }
+    const accept = computeWebSocketAccept(key);
+    const resp =
+      "HTTP/1.1 101 Switching Protocols\r\n" +
+      "Upgrade: websocket\r\n" +
+      "Connection: Upgrade\r\n" +
+      "Sec-WebSocket-Accept: " +
+      accept +
+      "\r\n\r\n";
+    this.headersSent = true;
+    this.ended = true;
+    try await this.writeRaw(stringToBytes(resp));
+    const tcp = this.stream.take();
+    if (tcp === null) {
+      return Err(new HttpError("other", "response stream is closed"));
+    }
+    const extra = this.leftover.clone();
+    this.leftover = [];
+    return Ok(WebSocket.fromAccepted(tcp, extra));
+  }
+
+  close(): void {
+    this.ended = true;
+    const tcp = this.stream.take();
+    if (tcp !== null) {
+      tcp.close();
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+async function waitListenerAccept(task: Promise<Result<TcpStream, NetError>>): Promise<TcpStream?> {
+  const conn = await task catch (_) {
+    return null;
+  };
+  return conn;
+}
+
+async function waitListenerStop(signal: AbortSignal): Promise<TcpStream?> {
+  await signal.untilAborted();
+  return null;
+}
+
+async function readIncomingExchange(
+  conn: TcpStream,
+  signal: AbortSignal,
+  ch: Channel<HttpExchange>,
+): Promise<void> {
+  const msgRes = await readHttpMessageBytes(conn, [], false, signal);
+  if (!msgRes.ok) {
+    conn.close();
+    return;
+  }
+  const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
+  const leftover = msgRes.value.leftover;
+  if (parsed === null) {
+    const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+    conn.close();
+    return;
+  }
+  const exchange = new HttpExchange(parsed.request, conn, leftover);
+  await ch.send(exchange);
+}
+
+async function runHttpListener(
+  listener: TcpListener,
+  signal: AbortSignal,
+  ch: Channel<HttpExchange>,
+): Promise<void> {
+  const group = new TaskGroup();
+  const readStopper = new AbortController();
+  while (!signal.aborted) {
+    const conn = await Promise.race([
+      waitListenerAccept(listener.accept()),
+      waitListenerStop(signal),
+    ]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(readIncomingExchange(conn, readStopper.signal, ch.clone()));
+  }
+  readStopper.abort("closed");
+  ch.close();
+  await group.join();
+  listener.close();
+}
+
+export class HttpListener {
+  public port: number;
+  private stopper: AbortController;
+  private exchanges: Channel<HttpExchange>;
+  private loopTask: Promise<void>?;
+
+  constructor(
+    port: number,
+    own stopper: AbortController,
+    own exchanges: Channel<HttpExchange>,
+    own loopTask: Promise<void>,
+  ) {
+    this.port = port;
+    this.stopper = stopper;
+    this.exchanges = exchanges;
+    this.loopTask = loopTask;
+  }
+
+  static async bind(options: ServeOptions): Promise<Result<HttpListener, HttpError>> {
+    const host = options.host ?? "127.0.0.1";
+    const listener = await TcpListener.bind(host, options.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const boundPort = listener.localPort();
+    const stopper = new AbortController();
+    const internalSignal = stopper.signal;
+    const ch = new Channel<HttpExchange>(64);
+    const loopTask = runHttpListener(listener, internalSignal, ch.clone());
+    return Ok(new HttpListener(boundPort, stopper, ch, loopTask));
+  }
+
+  incoming(): Channel<HttpExchange> {
+    return this.exchanges.clone();
+  }
+
+  async accept(): Promise<HttpExchange?> {
+    return await this.exchanges.receive();
+  }
+
+  async close(): Promise<void> {
+    this.stopper.abort("closed");
+    this.exchanges.close();
+    const task = this.loopTask.take();
+    if (task !== null) {
+      await task;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.stopper.abort("disposed");
+    this.exchanges.close();
+  }
+}
