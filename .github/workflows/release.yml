@@ -27,7 +27,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -59,7 +59,7 @@ jobs:
             target: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-tag.outputs.tag }}
           fetch-depth: 0
@@ -76,6 +76,13 @@ jobs:
           brew install llvm@18 openssl@3
           echo "$(brew --prefix llvm@18)/bin" >> "${GITHUB_PATH}"
 
+      - name: Cache bootstrap seed compiler (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: /tmp/jolt-seed
+          key: jolt-seed-b28321b-v1
+
       - name: Fetch bootstrap compiler from previous release
         id: bootstrap
         env:
@@ -88,6 +95,9 @@ jobs:
           if [ -n "${PREV_TAG}" ] && gh release download "${PREV_TAG}" --pattern "jolt-${PREV_TAG}-${TARGET}.tar.gz" --dir /tmp/jolt-bootstrap 2>/dev/null; then
             tar -xzf "/tmp/jolt-bootstrap/jolt-${PREV_TAG}-${TARGET}.tar.gz" -C /tmp/jolt-bootstrap
             echo "jolt=/tmp/jolt-bootstrap/bin/jolt" >> "${GITHUB_OUTPUT}"
+            echo "found=true" >> "${GITHUB_OUTPUT}"
+          elif [ "${RUNNER_OS}" = "Linux" ] && [ -x /tmp/jolt-seed/bin/jolt ]; then
+            echo "jolt=/tmp/jolt-seed/bin/jolt" >> "${GITHUB_OUTPUT}"
             echo "found=true" >> "${GITHUB_OUTPUT}"
           else
             echo "found=false" >> "${GITHUB_OUTPUT}"
