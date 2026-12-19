@@ -392,15 +392,19 @@ jobs:
         run: |
           STAGE="dist/jolt-${TAG}-windows-x86_64"
           mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          LLVM_LIBS="$(llvm-config --link-shared --libs 2>/dev/null || llvm-config --libs)"
+          echo "Using LLVM_LIBS=${LLVM_LIBS}"
           gcc cross-compilers/windows-x86_64/jolt.o cross-compilers/windows-x86_64/libjolt_core.a \
-            $(llvm-config --ldflags) -lLLVM -lws2_32 -lbcrypt -lkernel32 -lm \
+            $(llvm-config --ldflags) ${LLVM_LIBS} -lws2_32 -lbcrypt -lkernel32 -lm \
             -o "${STAGE}/bin/jolt.exe"
 
           # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe beside it in bin/.
+          ldd "${STAGE}/bin/jolt.exe"
           ldd "${STAGE}/bin/jolt.exe" | awk '/=> \/ucrt64\// { print $3 }' | while read -r dll; do
             cp -L "${dll}" "${STAGE}/bin/$(basename "${dll}")"
           done
           ls -lh "${STAGE}/bin"
+          echo "MSYS_UCRT_BIN=$(cygpath -w /ucrt64/bin)" >> "${GITHUB_ENV}"
 
           cp cross-compilers/windows-x86_64/libjolt_core.a cross-compilers/windows-x86_64/libjolt_core.bc "${STAGE}/lib/"
           cp -R lib/std "${STAGE}/lib/std"
@@ -429,7 +433,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
           Set-Content -Path (Join-Path $smokeDir "hello.jt") -Value 'function main(): void { console.log("standalone-windows-x64-ok"); }'
           Push-Location $smokeDir
-          $env:PATH = "C:\msys64\ucrt64\bin;$savedPath"
+          $env:PATH = "$env:MSYS_UCRT_BIN;$savedPath"
           $out = & $joltExe run hello.jt
           Pop-Location
           Write-Host "Windows run output: $out"
