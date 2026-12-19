@@ -41,7 +41,7 @@ import { addCommand, initCommand, installCommand, removeCommand, removeDirTree }
 @extern("C") declare function _exit(code: i32): void;
 @extern("C") declare function fflush(stream: Pointer<u8>): i32;
 
-const VERSION = "0.8.1";
+const VERSION = "0.8.2";
 
 const USAGE =
   "usage: jolt init [<name>]                     create a new `jolt.json` project\n" +

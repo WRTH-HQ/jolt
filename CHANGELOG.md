@@ -3,6 +3,22 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.2
+
+Standalone bundled-LLVM releases for Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`) now build, pass native verification (`--version`, `check`, `run`, `build --release`), and publish cleanly with `SHA256SUMS` on GitHub Releases. The compiler now guards unknown LLVM enum attributes (`kindId === 0`, such as `nocapture` removed in LLVM 21+) directly in `compiler/codegen/llvm.jt`, prefers `gcc` over MSVC `clang` on native Windows, and sets an 8 MB default stack on MinGW Windows executables.
+
+fix:
+- increase mingw stack size and prefer gcc linker (f262db0)
+- skip unknown llvm enum attributes on llvm 21+ (e9a6e42)
+
+ci:
+- fix ldd bin/../lib rpath match in linux packaging (6207c6e)
+- use llvm-config shared libs and ucrt64 path on windows (333829b)
+- add llvm 19+ debuginfo compat shim for windows build (2998546)
+- allow reusing cross artifacts and capture windows gdb backtrace (80c696b)
+- dump llvm module on windows verify crash (b7404cc)
+- clean up release workflow and skip already-published tags (b6e618e)
+
 ## v0.8.1
 
 Prebuilt standalone Jolt toolchains are now published on GitHub Releases for Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`) with LLVM bundled directly inside each archive, so users can install and run `jolt` with zero separate LLVM installation. The self-hosted compiler now builds cleanly across Linux, macOS, and native Win32 (using `GetModuleFileNameA`, `CreateThread`, `_read`/`_write`, and Windows path/linker resolution) and locates its bundled `libjolt_core` and `lib/std/` automatically when invoked via `PATH`. One-line installers (`scripts/install.sh` for Linux/macOS and `scripts/install.ps1` for Windows PowerShell) download, verify SHA-256 checksums, extract into `~/.jolt`, and configure `PATH` automatically.

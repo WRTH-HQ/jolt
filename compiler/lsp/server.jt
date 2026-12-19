@@ -31,7 +31,7 @@ import {
   workspaceSymbols,
 } from "./analysis.jt";
 
-const SERVER_VERSION: string = "0.8.1";
+const SERVER_VERSION: string = "0.8.2";
 
 class Document {
   path: string;
