@@ -1,0 +1,36 @@
+// projects #the-standard-library: `std/time` provides UTC `DateTime`, RFC 3339 / ISO-8601 parsing and formatting, and HTTP dates
+import { DateTime, DateTimeError, daysInMonth, isLeapYear } from "std/time";
+
+function main(): Result<void, DateTimeError> {
+  // prints: true false true 29 28
+  console.log(isLeapYear(2024), isLeapYear(2100), isLeapYear(2000), daysInMonth(2024, 2), daysInMonth(2025, 2));
+
+  const epoch = DateTime.fromUnixMs(0);
+  // prints: 1970-01-01T00:00:00Z 4 Thu, 01 Jan 1970 00:00:00 GMT
+  console.log(epoch.toIso(), epoch.weekday(), epoch.toHttpDate());
+
+  const dt = try DateTime.parseIso("2026-12-19T22:27:05.450+02:00");
+  // prints: 2026-12-19T20:27:05.450Z Sat, 19 Dec 2026 20:27:05 GMT
+  console.log(dt.toIso(), dt.toHttpDate());
+
+  const roundTrip = DateTime.fromUnixMs(dt.toUnixMs());
+  // prints: 2026-12-19T20:27:05.450Z
+  console.log(roundTrip.toIsoMillis());
+
+  const shifted = dt.addSeconds(55);
+  // prints: 2026-12-19T20:28:00.450Z
+  console.log(shifted.toIso());
+
+  const dateOnly = try DateTime.parseIso("2024-02-29");
+  // prints: 2024-02-29T00:00:00Z
+  console.log(dateOnly.toIso());
+
+  const badLeap = DateTime.parseIso("2025-02-29");
+  // prints: false
+  console.log(badLeap.ok);
+
+  const now = DateTime.now();
+  // prints: true
+  console.log(now.year >= 2024);
+  return Ok();
+}

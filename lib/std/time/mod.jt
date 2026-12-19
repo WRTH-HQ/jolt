@@ -1,5 +1,6 @@
 export { AbortController, AbortSignal } from "std/time/abort";
 export { monotonicMs, nowMs } from "std/time/clock";
+export { DateTime, DateTimeError, daysInMonth, isLeapYear } from "std/time/datetime";
 
 declare function jolt_time_sleep(milliseconds: number): Promise<void>;
 
