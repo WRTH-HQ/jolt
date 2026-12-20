@@ -8,6 +8,7 @@ import {
   POLLIN,
   POLLOUT,
   SOCK_STREAM,
+  bytesAppendPtr,
   bytesFromPtr,
   cstrBytes,
   errnoMessage,
@@ -390,6 +391,89 @@ export class TcpStream {
       return false;
     }
     return platformSetTcpNoDelay(this.fd, enabled);
+  }
+
+  tryReadInto(mut dst: Bytes, maxBytes: usize): Result<isize, NetError> {
+    if (this.fd < 0) {
+      return Err(new NetError("other", "stream is closed"));
+    }
+    let cap = maxBytes;
+    if (cap === 0) {
+      return Ok(0);
+    }
+    if (cap > 16384) {
+      cap = 16384;
+    }
+    const ptr = unsafe malloc(cap);
+    if (ptr === null) {
+      return Err(new NetError("other", "out of memory"));
+    }
+    while (true) {
+      const n = platformRecv(this.fd, ptr, cap, 0);
+      if (n > 0) {
+        bytesAppendPtr(dst, ptr, n as usize);
+        unsafe free(ptr);
+        return Ok(n);
+      }
+      if (n === 0) {
+        unsafe free(ptr);
+        return Ok(0);
+      }
+      const err = platformSocketErrno();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      if (err === platformErrEagain()) {
+        unsafe free(ptr);
+        return Ok(-1);
+      }
+      unsafe free(ptr);
+      return Err(netErrorFromErrno(err));
+    }
+  }
+
+  tryWriteBytes(data: Bytes): Result<usize, NetError> {
+    if (this.fd < 0) {
+      return Err(new NetError("other", "stream is closed"));
+    }
+    const len = data.length as usize;
+    if (len === 0) {
+      return Ok(0);
+    }
+    let written: usize = 0;
+    const flags = platformMsgNosignal();
+    while (written < len) {
+      const n = platformSend(this.fd, unsafe data.pointer().add(written), len - written, flags);
+      if (n > 0) {
+        written += n as usize;
+        continue;
+      }
+      if (n === 0) {
+        break;
+      }
+      const err = platformSocketErrno();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      if (err === platformErrEagain()) {
+        break;
+      }
+      if (err === ERR_EPIPE) {
+        return Err(new NetError("reset", errnoMessage(err)));
+      }
+      return Err(netErrorFromErrno(err));
+    }
+    return Ok(written);
+  }
+
+  waitReadable(): Promise<i32> {
+    return jolt_reactor_wait(this.fd, POLLIN, this.readTimeoutMs);
+  }
+
+  detachFd(): i32 {
+    const fd = this.fd;
+    this.fd = -1;
+    return fd;
   }
 
   async read(maxBytes: number): Promise<Result<string, NetError>> {

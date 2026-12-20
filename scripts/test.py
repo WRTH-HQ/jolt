@@ -395,6 +395,32 @@ async function main(): Promise<Result<void, HttpError>> {{
         p = run([JOLT, "run", prog], env={"JOLT_CHECK_MEMORY": "1"})
         assert p.returncode == 0, p.stderr.decode()
         assert p.stdout.decode().strip() == 'false 200 {"tls":"ok","path":"/secure"}'
+
+        native_prog = os.path.join(tmp, "native_tls.jt")
+        open(native_prog, "w").write(f'''import {{ HttpClient, HttpError, Response, fetch, serve }} from "std/http";
+async function main(): Promise<Result<void, HttpError>> {{
+  const server = try await serve(
+    {{ host: "127.0.0.1", port: 0, tls: {{ cert: "{cert}", key: "{key}" }} }},
+    (req) => Response.text(`tls:${{req.method}}:${{req.path}}`),
+  );
+  const base = `https://127.0.0.1:${{server.port}}`;
+  const c2 = try await HttpClient.connect(base, {{ insecure: true }});
+  const proto2 = c2.protocol();
+  const rs = try await Promise.all([c2.fetch("/a"), c2.fetch("/b")]);
+  await c2.close();
+  const c1 = try await HttpClient.connect(base, {{ insecure: true, protocol: "http1" }});
+  const proto1 = c1.protocol();
+  const r1 = try await c1.fetch("/one");
+  await c1.close();
+  const f = try await fetch(`${{base}}/fetch`, {{ insecure: true }});
+  await server.close();
+  console.log(proto2, rs[0].body, rs[1].body, proto1, r1.body, f.body);
+  return Ok();
+}}
+''')
+        p2 = run([JOLT, "run", native_prog], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p2.returncode == 0, p2.stderr.decode()
+        assert p2.stdout.decode().strip() == "http/2 tls:GET:/a tls:GET:/b http/1.1 tls:GET:/one tls:GET:/fetch"
     finally:
         if srv:
             srv.kill()

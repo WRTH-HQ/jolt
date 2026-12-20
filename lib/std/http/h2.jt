@@ -829,11 +829,24 @@ async function readHttp1ClientResponse(
       }
       chunk = r.value;
     } else if (tcp !== null) {
-      const r = await tcp.readBytes(8192);
-      if (!r.ok) {
-        return Err(new HttpError("network", r.error.message));
+      while (true) {
+        const fast = tcp.tryReadInto(buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          sep = findHeaderEnd(buf);
+          break;
+        }
+        if (fast.value === 0) {
+          return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
+        }
+        const ready = await tcp.waitReadable();
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
       }
-      chunk = r.value;
+      continue;
     }
     if (chunk.length === 0) {
       return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
@@ -848,9 +861,7 @@ async function readHttp1ClientResponse(
   }
   const head = stringFromBytes(headBytes);
   let bodyBuf = sliceBytes(buf, (sep as usize) + 4, buf.length as usize);
-  while (buf.length > 0) {
-    const _ = buf.pop();
-  }
+  consumeBytes(buf, buf.length as usize);
 
   const lines = head.split("\r\n");
   if (lines.length === 0) {
@@ -1645,8 +1656,23 @@ async function runH2AsyncHandler(
   await outCh.send(new H2ServerReply(streamId, res));
 }
 
+async function writeH2ServerRaw(
+  tcp: TcpStream?,
+  tls: TlsStream?,
+  data: Bytes,
+): Promise<Result<void, HttpError>> {
+  if (tls !== null) {
+    return await writeH2RawTls(tls, data);
+  }
+  if (tcp !== null) {
+    return await writeH2RawTcp(tcp, data);
+  }
+  return Err(new HttpError("other", "HTTP/2 stream is closed"));
+}
+
 export async function handleH2ServerConnection(
-  conn: TcpStream,
+  tcp: TcpStream?,
+  tls: TlsStream?,
   initial: Bytes,
   signal: AbortSignal,
   handler: (req: Request) => Response,
@@ -1659,7 +1685,7 @@ export async function handleH2ServerConnection(
 
   const init = encodeServerSettings();
   appendBytes(init, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
-  const initRes = await writeH2RawTcp(conn, init);
+  const initRes = await writeH2ServerRaw(tcp, tls, init);
   if (!initRes.ok) {
     return;
   }
@@ -1669,20 +1695,41 @@ export async function handleH2ServerConnection(
     let frame = tryPopH2Frame(buf);
     while (frame === null) {
       if (outBatch.length > 0) {
-        const fw = await writeH2RawTcp(conn, outBatch);
+        const fw = await writeH2ServerRaw(tcp, tls, outBatch);
         consumeBytes(outBatch, outBatch.length as usize);
         if (!fw.ok) {
           return;
         }
       }
-      const ev = await Promise.race([
-        waitH2Chunk(conn.readBytes(16384)),
-        waitH2Abort(signal),
-      ]);
-      if (ev.kind === "abort" || ev.chunk === null) {
+      if (tcp !== null) {
+        const fast = tcp.tryReadInto(buf, 16384);
+        if (!fast.ok || fast.value === 0) {
+          return;
+        }
+        if (fast.value > 0) {
+          frame = tryPopH2Frame(buf);
+          continue;
+        }
+        const ev = await Promise.race([
+          waitH2Chunk(tcp.readBytes(16384)),
+          waitH2Abort(signal),
+        ]);
+        if (ev.kind === "abort" || ev.chunk === null) {
+          return;
+        }
+        appendBytes(buf, ev.chunk);
+      } else if (tls !== null) {
+        const ev = await Promise.race([
+          waitH2Chunk(tls.readBytes(16384)),
+          waitH2Abort(signal),
+        ]);
+        if (ev.kind === "abort" || ev.chunk === null) {
+          return;
+        }
+        appendBytes(buf, ev.chunk);
+      } else {
         return;
       }
-      appendBytes(buf, ev.chunk);
       frame = tryPopH2Frame(buf);
     }
 
@@ -1751,7 +1798,7 @@ export async function handleH2ServerConnection(
         continuationStreamId = frame.streamId;
       }
       if ((outBatch.length as usize) >= 16384) {
-        const fw = await writeH2RawTcp(conn, outBatch);
+        const fw = await writeH2ServerRaw(tcp, tls, outBatch);
         consumeBytes(outBatch, outBatch.length as usize);
         if (!fw.ok) {
           return;
@@ -1812,7 +1859,7 @@ export async function handleH2ServerConnection(
         }
       }
       if ((outBatch.length as usize) >= 16384) {
-        const fw = await writeH2RawTcp(conn, outBatch);
+        const fw = await writeH2ServerRaw(tcp, tls, outBatch);
         consumeBytes(outBatch, outBatch.length as usize);
         if (!fw.ok) {
           return;
@@ -1822,12 +1869,13 @@ export async function handleH2ServerConnection(
     }
   }
   if (outBatch.length > 0) {
-    const _fw = await writeH2RawTcp(conn, outBatch);
+    const _fw = await writeH2ServerRaw(tcp, tls, outBatch);
   }
 }
 
 export async function handleH2ServerConnectionAsync(
-  conn: TcpStream,
+  tcp: TcpStream?,
+  tls: TlsStream?,
   initial: Bytes,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
@@ -1843,7 +1891,7 @@ export async function handleH2ServerConnectionAsync(
 
   const init = encodeServerSettings();
   appendBytes(init, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
-  const initRes = await writeH2RawTcp(conn, init);
+  const initRes = await writeH2ServerRaw(tcp, tls, init);
   if (!initRes.ok) {
     return;
   }
@@ -1862,24 +1910,41 @@ export async function handleH2ServerConnectionAsync(
     let frame = tryPopH2Frame(buf);
     if (frame === null) {
       if (outBatch.length > 0) {
-        const fw = await writeH2RawTcp(conn, outBatch);
+        const fw = await writeH2ServerRaw(tcp, tls, outBatch);
         consumeBytes(outBatch, outBatch.length as usize);
         if (!fw.ok) {
           break;
         }
       }
       let ev: H2ServerEvent = { kind: "abort", chunk: null, reply: null };
-      if (activeHandlers > 0) {
-        ev = await Promise.race([
-          waitH2Chunk(conn.readBytes(16384)),
-          waitH2Reply(replyCh.clone()),
-          waitH2Abort(signal),
-        ]);
+      if (tcp !== null) {
+        if (activeHandlers > 0) {
+          ev = await Promise.race([
+            waitH2Chunk(tcp.readBytes(16384)),
+            waitH2Reply(replyCh.clone()),
+            waitH2Abort(signal),
+          ]);
+        } else {
+          ev = await Promise.race([
+            waitH2Chunk(tcp.readBytes(16384)),
+            waitH2Abort(signal),
+          ]);
+        }
+      } else if (tls !== null) {
+        if (activeHandlers > 0) {
+          ev = await Promise.race([
+            waitH2Chunk(tls.readBytes(16384)),
+            waitH2Reply(replyCh.clone()),
+            waitH2Abort(signal),
+          ]);
+        } else {
+          ev = await Promise.race([
+            waitH2Chunk(tls.readBytes(16384)),
+            waitH2Abort(signal),
+          ]);
+        }
       } else {
-        ev = await Promise.race([
-          waitH2Chunk(conn.readBytes(16384)),
-          waitH2Abort(signal),
-        ]);
+        break;
       }
 
       if (ev.kind === "abort") {

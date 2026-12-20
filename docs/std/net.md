@@ -8,6 +8,7 @@ import {
   NetError,
   TcpListener,
   TcpStream,
+  TlsListener,
   TlsStream,
   UdpSocket,
   tlsExchange,
@@ -17,7 +18,7 @@ import {
 
 `std/net` provides non-blocking TCP sockets, UDP sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
 
-Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled.
+Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, `TlsListener`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled.
 
 ## `TcpListener`
 
@@ -35,9 +36,11 @@ For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, Ne
 
 Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number): Promise<Result<UdpSocket, NetError>>` and inspect the bound port with `localPort(): number`. Send datagrams asynchronously using `send(text: string, host: string, port: number)` or `sendBytes(data: Bytes, host: string, port: number)`, and receive them with `recv(maxBytes = 65535): Promise<Result<Datagram, NetError>>` (configurable with `setReadTimeout(ms)`). Each `Datagram` holds `data: Bytes`, `host: string`, `port: number`, and `text(): string`.
 
-## `TlsStream` and `tlsExchange`
+## `TlsListener`, `TlsStream`, and `tlsExchange`
 
-Open a persistent client TLS session with `TlsStream.connect(host: string, port: number, verifyCert = true): Promise<Result<TlsStream, NetError>>`, or negotiate application-layer protocols such as HTTP/2 via `TlsStream.connectAlpn(host, port, ["h2", "http/1.1"], verifyCert)` and inspect the server's chosen protocol with `protocol(): string`. Exchange multiple messages over the same encrypted connection via `read(maxBytes)`, `readBytes(maxBytes)`, `write(data)`, `writeBytes(data)`, and `close()`. Keep `verifyCert` set to `true` in production so certificates and hostnames are verified against system trust roots.
+Bind a non-blocking TLS server with `TlsListener.bind(host: string, port: number, certPath: string, keyPath: string, alpnProtos: string[]? = null): Promise<Result<TlsListener, NetError>>` using PEM certificate chain and private key files. Call `accept(): Promise<Result<TlsStream, NetError>>` to accept encrypted connections asynchronously with optional ALPN protocol negotiation (for example `["h2", "http/1.1"]`), inspect the bound port with `localPort()`, and release the socket and TLS context with `close()`.
+
+Open a persistent non-blocking client TLS session with `TlsStream.connect(host: string, port: number, verifyCert = true): Promise<Result<TlsStream, NetError>>`, or negotiate application-layer protocols such as HTTP/2 via `TlsStream.connectAlpn(host, port, ["h2", "http/1.1"], verifyCert)` and inspect the negotiated protocol with `protocol(): string`. Exchange multiple messages over the same encrypted connection via `read(maxBytes)`, `readBytes(maxBytes)`, `write(data)`, `writeBytes(data)`, and `close()`. Keep `verifyCert` set to `true` in production so certificates and hostnames are verified against system trust roots.
 
 For one-shot request/response exchanges, `tlsExchange(host, port, request, verifyCert)` and `tlsExchangeBytes(host, port, request, verifyCert)` connect, transmit, read to EOF, and close in one call.
 

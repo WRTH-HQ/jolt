@@ -1,6 +1,12 @@
+import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { NetError, TcpListener, TcpStream, TlsStream } from "std/net";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import {
+  bytesAppendPtr,
+  stringFromBytes,
+  stringFromPtr,
+  stringToBytes,
+} from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
   FetchOptions,
@@ -29,90 +35,109 @@ import {
 } from "std/http/types";
 import { WebSocket, computeWebSocketAccept } from "std/http/ws";
 
-function stripCrBeforeLf(data: Bytes): string {
-  const len = data.length as usize;
-  let hasCrLf = false;
-  for (let i: usize = 0; i + 1 < len; i += 1) {
-    if (data[i] === 13 && data[i + 1] === 10) {
-      hasCrLf = true;
-      break;
-    }
+function bytesEqLit(ptr: Pointer<u8>, len: usize, lit: string): boolean {
+  const lb = stringToBytes(lit);
+  if ((lb.length as usize) !== len) {
+    return false;
   }
-  if (!hasCrLf) {
-    if (!isValidUtf8Bytes(data)) {
-      return "";
-    }
-    return stringFromBytes(data);
-  }
-  const out: Bytes = [];
+  const lp = lb.pointer();
   for (let i: usize = 0; i < len; i += 1) {
-    if (data[i] === 13 && i + 1 < len && data[i + 1] === 10) {
-      continue;
+    const a = unsafe ptr.add(i).read();
+    const b = unsafe lp.add(i).read();
+    if (a !== b) {
+      return false;
     }
-    out.push(data[i]);
   }
-  if (!isValidUtf8Bytes(out)) {
-    return "";
-  }
-  return stringFromBytes(out);
+  return true;
 }
 
-function parseSseBlock(block: string): SseEvent? {
-  const lines = block.split("\n");
+function parseSseBlockBytes(buf: Bytes, start: usize, end: usize): SseEvent? {
+  const base = buf.pointer();
   let eventName: string? = null;
   let eventId: string? = null;
   let retryMs: number? = null;
-  const dataParts: string[] = [];
+  let data: string = "";
+  let dataCount: usize = 0;
   let sawField = false;
 
-  for (let i = 0; i < lines.length; i += 1) {
-    let line = lines[i];
-    if (line.endsWith("\r")) {
-      line = line.slice(line.start, line.prev(line.end));
+  let pos = start;
+  while (pos < end) {
+    let lineEnd = pos;
+    while (lineEnd < end && (unsafe base.add(lineEnd).read()) !== 10) {
+      lineEnd += 1;
     }
-    if (line.byteLength === 0 || line.startsWith(":")) {
-      continue;
+    let effEnd = lineEnd;
+    if (effEnd > pos && (unsafe base.add(effEnd - 1).read()) === 13) {
+      effEnd -= 1;
     }
-    const colon = line.indexOf(":");
-    let field = line;
-    let value = "";
-    if (colon !== null) {
-      field = line.slice(line.start, colon);
-      value = line.slice(line.next(colon));
-      if (value.startsWith(" ")) {
-        value = value.slice(value.next(value.start));
+    const lineLen = effEnd - pos;
+    if (lineLen > 0 && (unsafe base.add(pos).read()) !== 58) {
+      let colon = pos;
+      while (colon < effEnd && (unsafe base.add(colon).read()) !== 58) {
+        colon += 1;
       }
-    }
-    if (field === "event") {
-      eventName = value;
-      sawField = true;
-    } else if (field === "data") {
-      dataParts.push(value);
-      sawField = true;
-    } else if (field === "id") {
-      eventId = value;
-      sawField = true;
-    } else if (field === "retry") {
-      const parsed = u32.parse(value.trim(), 10);
-      if (parsed !== null) {
-        retryMs = parsed as number;
+      const fieldLen = colon - pos;
+      let valStart = colon < effEnd ? colon + 1 : effEnd;
+      if (valStart < effEnd && (unsafe base.add(valStart).read()) === 32) {
+        valStart += 1;
+      }
+      const valLen = effEnd - valStart;
+      const fPtr = unsafe base.add(pos);
+      const vPtr = unsafe base.add(valStart);
+      if (fieldLen === 4 && (unsafe fPtr.read()) === 100 && bytesEqLit(fPtr, 4, "data")) {
+        const piece = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
+        if (dataCount === 0) {
+          data = piece;
+        } else {
+          data = data + "\n" + piece;
+        }
+        dataCount += 1;
         sawField = true;
+      } else if (fieldLen === 5 && (unsafe fPtr.read()) === 101 && bytesEqLit(fPtr, 5, "event")) {
+        eventName = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
+        sawField = true;
+      } else if (fieldLen === 2 && (unsafe fPtr.read()) === 105 && bytesEqLit(fPtr, 2, "id")) {
+        eventId = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
+        sawField = true;
+      } else if (fieldLen === 5 && (unsafe fPtr.read()) === 114 && bytesEqLit(fPtr, 5, "retry")) {
+        const parsed = u32.parse((valLen > 0 ? stringFromPtr(vPtr, valLen) : "").trim(), 10);
+        if (parsed !== null) {
+          retryMs = parsed as number;
+          sawField = true;
+        }
       }
     }
+    pos = lineEnd < end ? lineEnd + 1 : end;
   }
 
   if (!sawField) {
     return null;
   }
-  let data = "";
-  for (let i = 0; i < dataParts.length; i += 1) {
-    if (i > 0) {
-      data = data + "\n" + dataParts[i];
-    } else {
-      data = dataParts[i];
+  return { event: eventName, data, id: eventId, retryMs };
+}
+
+function findSseSep(buf: Bytes, start: usize): i64 {
+  const len = buf.length as usize;
+  if (start + 2 > len) {
+    return -1;
+  }
+  const ptr = buf.pointer();
+  for (let i = start; i + 1 < len; i += 1) {
+    const b0 = unsafe ptr.add(i).read();
+    if (b0 === 10 && (unsafe ptr.add(i + 1).read()) === 10) {
+      return i as i64;
+    }
+    if (
+      b0 === 13 &&
+      i + 3 < len &&
+      (unsafe ptr.add(i + 1).read()) === 10 &&
+      (unsafe ptr.add(i + 2).read()) === 13 &&
+      (unsafe ptr.add(i + 3).read()) === 10
+    ) {
+      return i as i64;
     }
   }
-  return { event: eventName, data, id: eventId, retryMs };
+  return -1;
 }
 
 export class ResponseStream {
@@ -125,7 +150,8 @@ export class ResponseStream {
   private chunked: boolean;
   private remainingLen: i64;
   private eof: boolean = false;
-  private sseBuf: string = "";
+  private sseBytes: Bytes = [];
+  private sseOff: usize = 0;
 
   constructor(
     status: number,
@@ -174,17 +200,114 @@ export class ResponseStream {
       return Ok(true);
     }
     if (this.tcp !== null) {
-      const res = await this.tcp.readBytes(16384);
-      if (!res.ok) {
-        return Err(new HttpError("network", res.error.message));
+      while (true) {
+        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          return Ok(true);
+        }
+        if (fast.value === 0) {
+          return Ok(false);
+        }
+        const ready = await this.tcp.waitReadable();
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
       }
-      if (res.value.length === 0) {
-        return Ok(false);
-      }
-      appendBytes(this.buf, res.value);
-      return Ok(true);
     }
     return Ok(false);
+  }
+
+  private parseHexLine(start: usize, end: usize): i64 {
+    const ptr = this.buf.pointer();
+    let i = start;
+    while (i < end && ((unsafe ptr.add(i).read()) === 32 || (unsafe ptr.add(i).read()) === 9)) {
+      i += 1;
+    }
+    let val: usize = 0;
+    let digits: usize = 0;
+    while (i < end) {
+      const c = unsafe ptr.add(i).read();
+      if (c === 59 || c === 32 || c === 9) {
+        break;
+      }
+      let d: usize = 16;
+      if (c >= 48 && c <= 57) {
+        d = (c - 48) as usize;
+      } else if (c >= 97 && c <= 102) {
+        d = (c - 87) as usize;
+      } else if (c >= 65 && c <= 70) {
+        d = (c - 55) as usize;
+      } else {
+        return -1;
+      }
+      val = (val << 4) | d;
+      digits += 1;
+      i += 1;
+    }
+    return digits > 0 ? (val as i64) : -1;
+  }
+
+  private async readChunkToSse(): Promise<Result<boolean, HttpError>> {
+    if (this.eof) {
+      return Ok(false);
+    }
+    if (this.chunked) {
+      let crlf = findCrlf(this.buf, this.bufOffset);
+      while (crlf < 0) {
+        const got = try await this.readMore();
+        if (!got) {
+          this.eof = true;
+          this.close();
+          return Ok(false);
+        }
+        crlf = findCrlf(this.buf, this.bufOffset);
+      }
+      const chunkLen = this.parseHexLine(this.bufOffset, crlf as usize);
+      if (chunkLen < 0) {
+        this.eof = true;
+        this.close();
+        return Err(new HttpError("protocol", "invalid HTTP chunk size"));
+      }
+      let startPos = (crlf as usize) + 2;
+      if (chunkLen === 0) {
+        this.eof = true;
+        this.close();
+        return Ok(false);
+      }
+      let need = startPos + (chunkLen as usize) + 2;
+      while ((this.buf.length as usize) < need) {
+        const beforeOff = this.bufOffset;
+        const got = try await this.readMore();
+        if (this.bufOffset !== beforeOff) {
+          const delta = beforeOff - this.bufOffset;
+          startPos -= delta;
+          need -= delta;
+        }
+        if (!got) {
+          break;
+        }
+      }
+      const avail = this.buf.length as usize;
+      const dataEnd = startPos + (chunkLen as usize) <= avail ? startPos + (chunkLen as usize) : avail;
+      if (dataEnd > startPos) {
+        bytesAppendPtr(this.sseBytes, unsafe this.buf.pointer().add(startPos), dataEnd - startPos);
+      }
+      this.bufOffset = dataEnd + 2 <= avail ? dataEnd + 2 : avail;
+      if (this.bufOffset >= avail) {
+        consumeBytes(this.buf, avail);
+        this.bufOffset = 0;
+      }
+      return Ok(true);
+    }
+    const chunk = try await this.readChunk();
+    if (chunk === null) {
+      return Ok(false);
+    }
+    appendBytes(this.sseBytes, chunk);
+    return Ok(true);
   }
 
   async readChunk(): Promise<Result<Bytes?, HttpError>> {
@@ -203,12 +326,8 @@ export class ResponseStream {
         }
         crlf = findCrlf(this.buf, this.bufOffset);
       }
-      const sizeBytes = sliceBytes(this.buf, this.bufOffset, crlf as usize);
-      const sizeText = stringFromBytes(sizeBytes).trim();
-      const semi = sizeText.indexOf(";");
-      const hexPart = semi !== null ? sizeText.slice(sizeText.start, semi).trim() : sizeText;
-      const chunkLen = u32.parse(hexPart, 16);
-      if (chunkLen === null) {
+      const chunkLen = this.parseHexLine(this.bufOffset, crlf as usize);
+      if (chunkLen < 0) {
         this.eof = true;
         this.close();
         return Err(new HttpError("protocol", "invalid HTTP chunk size"));
@@ -290,31 +409,38 @@ export class ResponseStream {
 
   async readEvent(): Promise<Result<SseEvent?, HttpError>> {
     while (true) {
-      const sep = this.sseBuf.indexOf("\n\n");
-      if (sep !== null) {
-        const block = this.sseBuf.slice(this.sseBuf.start, sep);
-        const afterFirst = this.sseBuf.next(sep);
-        const afterSecond = this.sseBuf.next(afterFirst);
-        this.sseBuf = this.sseBuf.slice(afterSecond);
-        const parsed = parseSseBlock(block);
+      const sep = findSseSep(this.sseBytes, this.sseOff);
+      if (sep >= 0) {
+        const sepPos = sep as usize;
+        const parsed = parseSseBlockBytes(this.sseBytes, this.sseOff, sepPos);
+        const step: usize = (unsafe this.sseBytes.pointer().add(sepPos).read()) === 13 ? 4 : 2;
+        this.sseOff = sepPos + step;
+        const total = this.sseBytes.length as usize;
+        if (this.sseOff >= total) {
+          consumeBytes(this.sseBytes, total);
+          this.sseOff = 0;
+        } else if (this.sseOff >= 4096) {
+          consumeBytes(this.sseBytes, this.sseOff);
+          this.sseOff = 0;
+        }
         if (parsed !== null) {
           return Ok(parsed);
         }
         continue;
       }
-      const chunk = try await this.readChunk();
-      if (chunk === null) {
-        if (this.sseBuf.byteLength > 0) {
-          const tail = this.sseBuf.clone();
-          this.sseBuf = "";
-          const parsed = parseSseBlock(tail);
+      const got = try await this.readChunkToSse();
+      if (!got) {
+        const total = this.sseBytes.length as usize;
+        if (this.sseOff < total) {
+          const parsed = parseSseBlockBytes(this.sseBytes, this.sseOff, total);
+          consumeBytes(this.sseBytes, total);
+          this.sseOff = 0;
           if (parsed !== null) {
             return Ok(parsed);
           }
         }
         return Ok(null);
       }
-      this.sseBuf = this.sseBuf + stripCrBeforeLf(chunk);
     }
   }
 
@@ -536,7 +662,18 @@ export class HttpContext {
     if (this.stream === null) {
       return Err(new HttpError("other", "response stream is closed"));
     }
-    const res = await writeAllBytes(this.stream, data);
+    const total = data.length as usize;
+    if (total === 0) {
+      return Ok();
+    }
+    const fast = this.stream.tryWriteBytes(data);
+    if (!fast.ok) {
+      return Err(new HttpError("network", fast.error.message));
+    }
+    if (fast.value >= total) {
+      return Ok();
+    }
+    const res = await writeAllBytes(this.stream, sliceBytes(data, fast.value, total));
     if (!res.ok) {
       return Err(new HttpError("network", res.error.message));
     }
@@ -631,6 +768,9 @@ export class HttpContext {
   }
 
   async sendEvent(event: SseEvent): Promise<Result<void, HttpError>> {
+    if (this.ended) {
+      return Err(new HttpError("protocol", "response stream has already ended"));
+    }
     if (!this.headersSent) {
       try await this.startSse(null);
     }
@@ -653,7 +793,35 @@ export class HttpContext {
       }
       out = out + "\n";
     }
-    return await this.write(out);
+    const payload = stringToBytes(out);
+    if (payload.length === 0) {
+      return Ok();
+    }
+    let wire: Bytes = [];
+    if (this.chunked) {
+      wire = stringToBytes(formatHexUsize(payload.length as usize) + "\r\n");
+      appendBytes(wire, payload);
+      wire.push(13);
+      wire.push(10);
+    } else {
+      wire = payload;
+    }
+    if (this.stream === null) {
+      return Err(new HttpError("other", "response stream is closed"));
+    }
+    const total = wire.length as usize;
+    const fast = this.stream.tryWriteBytes(wire);
+    if (!fast.ok) {
+      return Err(new HttpError("network", fast.error.message));
+    }
+    if (fast.value >= total) {
+      return Ok();
+    }
+    const res = await writeAllBytes(this.stream, sliceBytes(wire, fast.value, total));
+    if (!res.ok) {
+      return Err(new HttpError("network", res.error.message));
+    }
+    return Ok();
   }
 
   async end(): Promise<Result<void, HttpError>> {

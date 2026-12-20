@@ -1,12 +1,15 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, tcpConnectBlockingFd } from "std/net/tcp";
+import { NetError, TcpListener, TcpStream } from "std/net/tcp";
 import {
+  POLLIN,
+  POLLOUT,
   bytesFromPtr,
   calloc,
   cstrBytes,
   free,
   malloc,
+  memcpy,
   stringFromBytes,
   stringToBytes,
 } from "std/sys/libc";
@@ -17,10 +20,21 @@ import {
   platformTlsLibNames,
 } from "std/sys/platform";
 
+declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+
 const SSL_VERIFY_NONE: i32 = 0;
 const SSL_VERIFY_PEER: i32 = 1;
+const SSL_FILETYPE_PEM: i32 = 1;
+const SSL_CTRL_MODE: i32 = 33;
 const SSL_CTRL_SET_TLSEXT_HOSTNAME: i32 = 55;
+const SSL_MODE_NONBLOCK_WRITE: i64 = 3;
 const TLSEXT_NAMETYPE_HOST_NAME: i64 = 0;
+const SSL_ERROR_WANT_READ: i32 = 2;
+const SSL_ERROR_WANT_WRITE: i32 = 3;
+const SSL_ERROR_ZERO_RETURN: i32 = 6;
+const OPENSSL_NPN_NEGOTIATED: i32 = 1;
+const SSL_TLSEXT_ERR_OK: i32 = 0;
+const SSL_TLSEXT_ERR_NOACK: i32 = 3;
 
 @layout("C")
 type OpenSsl = {
@@ -29,25 +43,77 @@ type OpenSsl = {
   pad1: u16;
   pad2: u32;
   tlsClientMethod: Pointer<u8>;
+  tlsServerMethod: Pointer<u8>;
   ctxNew: Pointer<u8>;
   ctxFree: Pointer<u8>;
+  ctxUpRef: Pointer<u8>;
   ctxSetDefaultVerifyPaths: Pointer<u8>;
   ctxSetVerify: Pointer<u8>;
+  ctxUseCertChainFile: Pointer<u8>;
+  ctxUsePrivateKeyFile: Pointer<u8>;
+  ctxCheckPrivateKey: Pointer<u8>;
+  ctxSetAlpnProtos: Pointer<u8>;
+  ctxSetAlpnSelectCb: Pointer<u8>;
+  selectNextProto: Pointer<u8>;
   sslNew: Pointer<u8>;
   sslFree: Pointer<u8>;
   sslSetFd: Pointer<u8>;
   sslCtrl: Pointer<u8>;
   sslSet1Host: Pointer<u8>;
   sslConnect: Pointer<u8>;
+  sslAccept: Pointer<u8>;
   sslRead: Pointer<u8>;
   sslWrite: Pointer<u8>;
+  sslGetError: Pointer<u8>;
   sslShutdown: Pointer<u8>;
-  ctxSetAlpnProtos: Pointer<u8>;
   sslGet0AlpnSelected: Pointer<u8>;
+};
+
+@layout("C")
+type AlpnSelectCfg = {
+  selectFn: Pointer<u8>;
+  wire: Pointer<u8>;
+  wireLen: u32;
+  pad0: u32;
+};
+
+@layout("C")
+type TlsSession = {
+  lock: u32;
+  fd: i32;
+  ctxAddr: usize;
+  sslAddr: usize;
 };
 
 const OPENSSL_STATE: Atomic<u32> = new Atomic<u32>(0);
 const OPENSSL_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+@extern("C")
+function tlsAlpnSelectCb(
+  _ssl: Pointer<u8>,
+  out: Pointer<Pointer<u8>>,
+  outlen: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  inLen: u32,
+  arg: Pointer<u8>,
+): i32 {
+  if (arg.isNull()) {
+    return SSL_TLSEXT_ERR_NOACK;
+  }
+  const cfg = unsafe arg.cast<AlpnSelectCfg>().read();
+  if (cfg.selectFn.isNull() || cfg.wire.isNull() || cfg.wireLen === 0) {
+    return SSL_TLSEXT_ERR_NOACK;
+  }
+  const rc = unsafe cfg.selectFn.call<i32>(
+    out,
+    outlen,
+    cfg.wire,
+    cfg.wireLen,
+    inPtr,
+    inLen,
+  );
+  return rc === OPENSSL_NPN_NEGOTIATED ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_NOACK;
+}
 
 function symOrNull(lib: Pointer<u8>, name: string): Pointer<u8> {
   const cname = cstrBytes(name);
@@ -80,20 +146,29 @@ function getOpenSsl(): Pointer<OpenSsl> {
     }
     if (handle !== null && !ssl.isNull()) {
       const m = symOrNull(handle, "TLS_client_method");
+      const sm = symOrNull(handle, "TLS_server_method");
       const cn = symOrNull(handle, "SSL_CTX_new");
       const cf = symOrNull(handle, "SSL_CTX_free");
+      const ur = symOrNull(handle, "SSL_CTX_up_ref");
       const dv = symOrNull(handle, "SSL_CTX_set_default_verify_paths");
       const sv = symOrNull(handle, "SSL_CTX_set_verify");
+      const certFile = symOrNull(handle, "SSL_CTX_use_certificate_chain_file");
+      const keyFile = symOrNull(handle, "SSL_CTX_use_PrivateKey_file");
+      const chkKey = symOrNull(handle, "SSL_CTX_check_private_key");
+      const alpnSet = symOrNull(handle, "SSL_CTX_set_alpn_protos");
+      const alpnSelCb = symOrNull(handle, "SSL_CTX_set_alpn_select_cb");
+      const selNext = symOrNull(handle, "SSL_select_next_proto");
       const sn = symOrNull(handle, "SSL_new");
       const sf = symOrNull(handle, "SSL_free");
       const sfd = symOrNull(handle, "SSL_set_fd");
       const ctrl = symOrNull(handle, "SSL_ctrl");
       const s1h = symOrNull(handle, "SSL_set1_host");
       const conn = symOrNull(handle, "SSL_connect");
+      const acc = symOrNull(handle, "SSL_accept");
       const rd = symOrNull(handle, "SSL_read");
       const wr = symOrNull(handle, "SSL_write");
+      const ge = symOrNull(handle, "SSL_get_error");
       const sd = symOrNull(handle, "SSL_shutdown");
-      const alpnSet = symOrNull(handle, "SSL_CTX_set_alpn_protos");
       const alpnGet = symOrNull(handle, "SSL_get0_alpn_selected");
       if (
         !m.isNull() &&
@@ -108,6 +183,7 @@ function getOpenSsl(): Pointer<OpenSsl> {
         !conn.isNull() &&
         !rd.isNull() &&
         !wr.isNull() &&
+        !ge.isNull() &&
         !sd.isNull()
       ) {
         unsafe ssl.write({
@@ -116,20 +192,29 @@ function getOpenSsl(): Pointer<OpenSsl> {
           pad1: 0,
           pad2: 0,
           tlsClientMethod: m,
+          tlsServerMethod: sm,
           ctxNew: cn,
           ctxFree: cf,
+          ctxUpRef: ur,
           ctxSetDefaultVerifyPaths: dv,
           ctxSetVerify: sv,
+          ctxUseCertChainFile: certFile,
+          ctxUsePrivateKeyFile: keyFile,
+          ctxCheckPrivateKey: chkKey,
+          ctxSetAlpnProtos: alpnSet,
+          ctxSetAlpnSelectCb: alpnSelCb,
+          selectNextProto: selNext,
           sslNew: sn,
           sslFree: sf,
           sslSetFd: sfd,
           sslCtrl: ctrl,
           sslSet1Host: s1h,
           sslConnect: conn,
+          sslAccept: acc,
           sslRead: rd,
           sslWrite: wr,
+          sslGetError: ge,
           sslShutdown: sd,
-          ctxSetAlpnProtos: alpnSet,
           sslGet0AlpnSelected: alpnGet,
         });
       }
@@ -141,13 +226,6 @@ function getOpenSsl(): Pointer<OpenSsl> {
   while (OPENSSL_STATE.load() !== 2) {}
   return unsafe Pointer.fromAddress<OpenSsl>(OPENSSL_PTR.load());
 }
-
-type TlsHandles = {
-  fd: i32;
-  ctxAddr: usize;
-  sslAddr: usize;
-  alpn: string;
-};
 
 function encodeAlpnProtos(protos: string[]): Bytes {
   const out: Bytes = [];
@@ -163,146 +241,43 @@ function encodeAlpnProtos(protos: string[]): Bytes {
   return out;
 }
 
-function tlsOpenHandlesBlocking(
-  host: string,
-  port: number,
-  verifyCert: boolean,
-  alpnWire: Bytes,
-): Result<TlsHandles, string> {
-  const libPtr = getOpenSsl();
-  if (libPtr.isNull()) {
-    return Err("TLS library (libssl) not found on this system");
+function readSelectedAlpn(lib: OpenSsl, ssl: Pointer<u8>): string {
+  if (lib.sslGet0AlpnSelected.isNull()) {
+    return "";
   }
-  const lib = unsafe libPtr.read();
-  if (lib.ok === 0) {
-    return Err("TLS library (libssl) not found on this system");
-  }
-  const hostBytes = stringToBytes(host);
-  for (let i: usize = 0; i < (hostBytes.length as usize); i += 1) {
-    if (hostBytes[i] === 0) {
-      return Err("hostname contains NUL byte");
-    }
-  }
-  hostBytes.push(0);
-  const portNum = Math.floor(port) as i32;
-  const fdRes = tcpConnectBlockingFd(host, portNum);
-  if (!fdRes.ok) {
-    return Err(fdRes.error.message);
-  }
-  const fd = fdRes.value;
-
-  const method = unsafe lib.tlsClientMethod.call<Pointer<u8>>();
-  if (method.isNull()) {
-    const _c = platformCloseSocket(fd);
-    return Err("failed to initialize TLS client method");
-  }
-  const ctx = unsafe lib.ctxNew.call<Pointer<u8>>(method);
-  if (ctx.isNull()) {
-    const _c = platformCloseSocket(fd);
-    return Err("failed to create TLS context");
-  }
-  if (verifyCert) {
-    const _dv = unsafe lib.ctxSetDefaultVerifyPaths.call<i32>(ctx);
-    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_PEER, Pointer.null<u8>());
-  } else {
-    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_NONE, Pointer.null<u8>());
-  }
-  if (alpnWire.length > 0 && !lib.ctxSetAlpnProtos.isNull()) {
-    const _ap = unsafe lib.ctxSetAlpnProtos.call<i32>(
-      ctx,
-      alpnWire.pointer(),
-      alpnWire.length as u32,
-    );
-  }
-  const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
-  if (ssl.isNull()) {
-    unsafe lib.ctxFree.call<void>(ctx);
-    const _c = platformCloseSocket(fd);
-    return Err("failed to create TLS session");
-  }
-  if ((unsafe lib.sslSetFd.call<i32>(ssl, fd)) !== 1) {
-    const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
-    unsafe lib.sslFree.call<void>(ssl);
-    unsafe lib.ctxFree.call<void>(ctx);
-    const _c = platformCloseSocket(fd);
-    return Err("failed to attach socket to TLS session");
-  }
-  const _ctrl = unsafe lib.sslCtrl.call<i64>(
+  let protoPtr = Pointer.null<u8>();
+  let protoLen: u32 = 0;
+  unsafe lib.sslGet0AlpnSelected.call<void>(
     ssl,
-    SSL_CTRL_SET_TLSEXT_HOSTNAME,
-    TLSEXT_NAMETYPE_HOST_NAME,
-    hostBytes.pointer(),
+    Pointer.of(protoPtr),
+    Pointer.of(protoLen),
   );
-  if (verifyCert && !lib.sslSet1Host.isNull()) {
-    const _sh = unsafe lib.sslSet1Host.call<i32>(ssl, hostBytes.pointer());
-  }
-  if ((unsafe lib.sslConnect.call<i32>(ssl)) !== 1) {
-    const _sd = unsafe lib.sslShutdown.call<i32>(ssl);
-    unsafe lib.sslFree.call<void>(ssl);
-    unsafe lib.ctxFree.call<void>(ctx);
-    const _c = platformCloseSocket(fd);
-    return Err(`TLS handshake failed with ${host}:${portNum}`);
-  }
-  let selectedAlpn = "";
-  if (!lib.sslGet0AlpnSelected.isNull()) {
-    let protoPtr = Pointer.null<u8>();
-    let protoLen: u32 = 0;
-    unsafe lib.sslGet0AlpnSelected.call<void>(
-      ssl,
-      Pointer.of(protoPtr),
-      Pointer.of(protoLen),
-    );
-    if (!protoPtr.isNull() && protoLen > 0) {
-      const protoBytes = bytesFromPtr(protoPtr, protoLen as usize);
-      if (isValidUtf8Bytes(protoBytes)) {
-        selectedAlpn = stringFromBytes(protoBytes);
-      }
+  if (!protoPtr.isNull() && protoLen > 0) {
+    const protoBytes = bytesFromPtr(protoPtr, protoLen as usize);
+    if (isValidUtf8Bytes(protoBytes)) {
+      return stringFromBytes(protoBytes);
     }
   }
-  return Ok({ fd, ctxAddr: ctx.address(), sslAddr: ssl.address(), alpn: selectedAlpn });
+  return "";
 }
 
-function tlsWriteBlocking(sslAddr: usize, data: Bytes): Result<number, string> {
-  const libPtr = getOpenSsl();
-  if (libPtr.isNull() || sslAddr === 0) {
-    return Err("TLS stream is closed");
-  }
-  const lib = unsafe libPtr.read();
-  const ssl = unsafe Pointer.fromAddress<u8>(sslAddr);
-  const reqLen = data.length as usize;
-  let sent: usize = 0;
-  while (sent < reqLen) {
-    const rem = reqLen - sent;
-    const chunk: i32 = rem > 2147483647 ? 2147483647 : rem as i32;
-    const n = unsafe lib.sslWrite.call<i32>(ssl, data.pointer().add(sent), chunk);
-    if (n <= 0) {
-      return Err("TLS write failed");
-    }
-    sent += n as usize;
-  }
-  return Ok(sent as number);
+function sessionLock(sess: Pointer<TlsSession>): void {
+  const lk = unsafe sess.cast<Atomic<u32>>();
+  while (!(unsafe lk[0].compareExchange(0, 1))) {}
 }
 
-function tlsReadBlocking(sslAddr: usize, maxBytes: usize): Result<Bytes, string> {
-  const libPtr = getOpenSsl();
-  if (libPtr.isNull() || sslAddr === 0) {
-    return Err("TLS stream is closed");
+function sessionUnlock(sess: Pointer<TlsSession>): void {
+  const lk = unsafe sess.cast<Atomic<u32>>();
+  unsafe lk[0].store(0);
+}
+
+function allocSession(fd: i32, ctxAddr: usize, sslAddr: usize): usize {
+  const raw = unsafe calloc(1, sizeOf<TlsSession>());
+  if (raw === null) {
+    return 0;
   }
-  const lib = unsafe libPtr.read();
-  const ssl = unsafe Pointer.fromAddress<u8>(sslAddr);
-  const want: usize = maxBytes === 0 ? 1 : (maxBytes > 65536 ? 65536 : maxBytes);
-  const readBuf = unsafe malloc(want);
-  if (readBuf === null) {
-    return Err("out of memory");
-  }
-  const n = unsafe lib.sslRead.call<i32>(ssl, readBuf, want as i32);
-  if (n > 0) {
-    const out = bytesFromPtr(readBuf, n as usize);
-    unsafe free(readBuf);
-    return Ok(out);
-  }
-  unsafe free(readBuf);
-  return Ok([]);
+  unsafe raw.cast<TlsSession>().write({ lock: 0, fd, ctxAddr, sslAddr });
+  return raw.address();
 }
 
 function tlsCloseHandles(fd: i32, ctxAddr: usize, sslAddr: usize): void {
@@ -325,138 +300,317 @@ function tlsCloseHandles(fd: i32, ctxAddr: usize, sslAddr: usize): void {
   }
 }
 
+function tryReadOnceSync(
+  sessAddr: usize,
+  want: usize,
+  outStatus: Pointer<i32>,
+  outFd: Pointer<i32>,
+): Bytes {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull() || sessAddr === 0) {
+    unsafe outStatus.write(0);
+    return [];
+  }
+  const lib = unsafe libPtr.read();
+  const sess = unsafe Pointer.fromAddress<TlsSession>(sessAddr);
+  let cap = want;
+  if (cap > 16384) {
+    cap = 16384;
+  }
+  const buf = unsafe malloc(cap);
+  if (buf === null) {
+    unsafe outStatus.write(0);
+    return [];
+  }
+  sessionLock(sess);
+  const sv = unsafe sess.read();
+  if (sv.sslAddr === 0 || sv.fd < 0) {
+    sessionUnlock(sess);
+    unsafe free(buf);
+    unsafe outStatus.write(0);
+    return [];
+  }
+  const ssl = unsafe Pointer.fromAddress<u8>(sv.sslAddr);
+  const n = unsafe lib.sslRead.call<i32>(ssl, buf, cap as i32);
+  if (n > 0) {
+    sessionUnlock(sess);
+    const out = bytesFromPtr(buf, n as usize);
+    unsafe free(buf);
+    unsafe outStatus.write(1);
+    return out;
+  }
+  const err = unsafe lib.sslGetError.call<i32>(ssl, n);
+  const fd = sv.fd;
+  sessionUnlock(sess);
+  unsafe free(buf);
+  unsafe outFd.write(fd);
+  if (err === SSL_ERROR_WANT_READ) {
+    unsafe outStatus.write(SSL_ERROR_WANT_READ);
+  } else if (err === SSL_ERROR_WANT_WRITE) {
+    unsafe outStatus.write(SSL_ERROR_WANT_WRITE);
+  } else if (err === SSL_ERROR_ZERO_RETURN || n === 0) {
+    unsafe outStatus.write(0);
+  } else {
+    unsafe outStatus.write(0);
+  }
+  return [];
+}
+
+async function tlsReadSession(
+  sessAddr: usize,
+  maxBytes: number,
+): Promise<Result<Bytes, NetError>> {
+  const want: usize = maxBytes <= 0 ? 0 : (Math.floor(maxBytes) as usize);
+  if (want === 0 || sessAddr === 0) {
+    return Ok([]);
+  }
+  while (true) {
+    let status: i32 = 0;
+    let fd: i32 = -1;
+    const chunk = tryReadOnceSync(sessAddr, want, Pointer.of(status), Pointer.of(fd));
+    if (status === 1) {
+      return Ok(chunk);
+    }
+    if (status === SSL_ERROR_WANT_READ && fd >= 0) {
+      const _w = await jolt_reactor_wait(fd, POLLIN, -1);
+      continue;
+    }
+    if (status === SSL_ERROR_WANT_WRITE && fd >= 0) {
+      const _w = await jolt_reactor_wait(fd, POLLOUT, -1);
+      continue;
+    }
+    return Ok([]);
+  }
+}
+
+async function tlsReadSessionString(
+  sessAddr: usize,
+  maxBytes: number,
+): Promise<Result<string, NetError>> {
+  const raw = try await tlsReadSession(sessAddr, maxBytes);
+  if (raw.length === 0) {
+    return Ok("");
+  }
+  if (!isValidUtf8Bytes(raw)) {
+    return Err(new NetError("other", "TLS stream bytes are not valid UTF-8"));
+  }
+  return Ok(stringFromBytes(raw));
+}
+
+async function tlsWriteSession(
+  sessAddr: usize,
+  data: Bytes,
+): Promise<Result<number, NetError>> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull() || sessAddr === 0) {
+    return Err(new NetError("other", "TLS stream is closed"));
+  }
+  const lib = unsafe libPtr.read();
+  const sess = unsafe Pointer.fromAddress<TlsSession>(sessAddr);
+  const reqLen = data.length as usize;
+  if (reqLen === 0) {
+    return Ok(0);
+  }
+  let sent: usize = 0;
+  while (sent < reqLen) {
+    sessionLock(sess);
+    const sv = unsafe sess.read();
+    if (sv.sslAddr === 0 || sv.fd < 0) {
+      sessionUnlock(sess);
+      return Err(new NetError("other", "TLS stream is closed"));
+    }
+    const ssl = unsafe Pointer.fromAddress<u8>(sv.sslAddr);
+    const fd = sv.fd;
+    const rem = reqLen - sent;
+    const chunk: i32 = rem > 2147483647 ? 2147483647 : rem as i32;
+    const n = unsafe lib.sslWrite.call<i32>(ssl, data.pointer().add(sent), chunk);
+    if (n > 0) {
+      sessionUnlock(sess);
+      sent += n as usize;
+      continue;
+    }
+    const err = unsafe lib.sslGetError.call<i32>(ssl, n);
+    sessionUnlock(sess);
+    if (err === SSL_ERROR_WANT_WRITE) {
+      const _w = await jolt_reactor_wait(fd, POLLOUT, -1);
+      continue;
+    }
+    if (err === SSL_ERROR_WANT_READ) {
+      const _w = await jolt_reactor_wait(fd, POLLIN, -1);
+      continue;
+    }
+    return Err(new NetError("other", "TLS write failed"));
+  }
+  return Ok(sent as number);
+}
+
+async function tlsConnectNonblocking(
+  host: string,
+  port: number,
+  verifyCert: boolean,
+  alpnWire: Bytes,
+): Promise<Result<TlsStream, NetError>> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull()) {
+    return Err(new NetError("other", "TLS library (libssl) not found on this system"));
+  }
+  const lib = unsafe libPtr.read();
+  if (lib.ok === 0) {
+    return Err(new NetError("other", "TLS library (libssl) not found on this system"));
+  }
+  const hostBytes = stringToBytes(host);
+  for (let i: usize = 0; i < (hostBytes.length as usize); i += 1) {
+    if (hostBytes[i] === 0) {
+      return Err(new NetError("other", "hostname contains NUL byte"));
+    }
+  }
+  hostBytes.push(0);
+
+  const tcp = try await TcpStream.connect(host, port);
+  const fd = tcp.detachFd();
+
+  const method = unsafe lib.tlsClientMethod.call<Pointer<u8>>();
+  if (method.isNull()) {
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to initialize TLS client method"));
+  }
+  const ctx = unsafe lib.ctxNew.call<Pointer<u8>>(method);
+  if (ctx.isNull()) {
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to create TLS context"));
+  }
+  if (verifyCert) {
+    const _dv = unsafe lib.ctxSetDefaultVerifyPaths.call<i32>(ctx);
+    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_PEER, Pointer.null<u8>());
+  } else {
+    unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_NONE, Pointer.null<u8>());
+  }
+  if (alpnWire.length > 0 && !lib.ctxSetAlpnProtos.isNull()) {
+    const _ap = unsafe lib.ctxSetAlpnProtos.call<i32>(
+      ctx,
+      alpnWire.pointer(),
+      alpnWire.length as u32,
+    );
+  }
+  const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
+  if (ssl.isNull()) {
+    unsafe lib.ctxFree.call<void>(ctx);
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to create TLS session"));
+  }
+  if ((unsafe lib.sslSetFd.call<i32>(ssl, fd)) !== 1) {
+    unsafe lib.sslFree.call<void>(ssl);
+    unsafe lib.ctxFree.call<void>(ctx);
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to attach socket to TLS session"));
+  }
+  const _mode = unsafe lib.sslCtrl.call<i64>(
+    ssl,
+    SSL_CTRL_MODE,
+    SSL_MODE_NONBLOCK_WRITE,
+    Pointer.null<u8>(),
+  );
+  const _sni = unsafe lib.sslCtrl.call<i64>(
+    ssl,
+    SSL_CTRL_SET_TLSEXT_HOSTNAME,
+    TLSEXT_NAMETYPE_HOST_NAME,
+    hostBytes.pointer(),
+  );
+  if (verifyCert && !lib.sslSet1Host.isNull()) {
+    const _sh = unsafe lib.sslSet1Host.call<i32>(ssl, hostBytes.pointer());
+  }
+
+  while (true) {
+    const rc = unsafe lib.sslConnect.call<i32>(ssl);
+    if (rc === 1) {
+      break;
+    }
+    const err = unsafe lib.sslGetError.call<i32>(ssl, rc);
+    if (err === SSL_ERROR_WANT_READ) {
+      const _w = await jolt_reactor_wait(fd, POLLIN, -1);
+      continue;
+    }
+    if (err === SSL_ERROR_WANT_WRITE) {
+      const _w = await jolt_reactor_wait(fd, POLLOUT, -1);
+      continue;
+    }
+    tlsCloseHandles(fd, ctx.address(), ssl.address());
+    return Err(new NetError("other", `TLS handshake failed with ${host}:${Math.floor(port) as i32}`));
+  }
+
+  const alpn = readSelectedAlpn(lib, ssl);
+  const sessAddr = allocSession(fd, ctx.address(), ssl.address());
+  if (sessAddr === 0) {
+    tlsCloseHandles(fd, ctx.address(), ssl.address());
+    return Err(new NetError("other", "out of memory"));
+  }
+  return Ok(new TlsStream(sessAddr, alpn));
+}
+
 export class TlsStream {
-  private fd: i32;
-  private ctxAddr: usize;
-  private sslAddr: usize;
+  private sessAddr: usize;
   private alpnProto: string;
 
-  constructor(fd: i32, ctxAddr: usize, sslAddr: usize, alpnProto: string) {
-    this.fd = fd;
-    this.ctxAddr = ctxAddr;
-    this.sslAddr = sslAddr;
+  constructor(sessAddr: usize, alpnProto: string) {
+    this.sessAddr = sessAddr;
     this.alpnProto = alpnProto;
   }
 
-  static async connect(
+  static connect(
     host: string,
     port: number,
     verifyCert: boolean = true,
   ): Promise<Result<TlsStream, NetError>> {
-    const h = host.clone();
-    const emptyAlpn: Bytes = [];
-    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert, emptyAlpn));
-    if (!res.ok) {
-      return Err(new NetError("other", res.error));
-    }
-    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr, res.value.alpn));
+    return tlsConnectNonblocking(host, port, verifyCert, []);
   }
 
-  static async connectAlpn(
+  static connectAlpn(
     host: string,
     port: number,
     protos: string[],
     verifyCert: boolean = true,
   ): Promise<Result<TlsStream, NetError>> {
-    const h = host.clone();
-    const wire = encodeAlpnProtos(protos);
-    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert, wire));
-    if (!res.ok) {
-      return Err(new NetError("other", res.error));
-    }
-    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr, res.value.alpn));
+    return tlsConnectNonblocking(host, port, verifyCert, encodeAlpnProtos(protos));
   }
 
   protocol(): string {
     return this.alpnProto.clone();
   }
 
-  async readBytes(maxBytes: number = 8192): Promise<Result<Bytes, NetError>> {
-    if (this.sslAddr === 0) {
-      return Err(new NetError("other", "TLS stream is closed"));
-    }
-    const want: usize = maxBytes <= 0 ? 0 : (Math.floor(maxBytes) as usize);
-    if (want === 0) {
-      return Ok([]);
-    }
-    const addr = this.sslAddr;
-    const res = await spawn(() => tlsReadBlocking(addr, want));
-    if (!res.ok) {
-      return Err(new NetError("other", res.error));
-    }
-    return Ok(res.value);
+  readBytes(maxBytes: number = 8192): Promise<Result<Bytes, NetError>> {
+    return tlsReadSession(this.sessAddr, maxBytes);
   }
 
-  async read(maxBytes: number = 8192): Promise<Result<string, NetError>> {
-    const raw = try await this.readBytes(maxBytes);
-    if (raw.length === 0) {
-      return Ok("");
-    }
-    if (!isValidUtf8Bytes(raw)) {
-      return Err(new NetError("other", "TLS stream bytes are not valid UTF-8"));
-    }
-    return Ok(stringFromBytes(raw));
+  read(maxBytes: number = 8192): Promise<Result<string, NetError>> {
+    return tlsReadSessionString(this.sessAddr, maxBytes);
   }
 
-  async writeBytes(data: Bytes): Promise<Result<number, NetError>> {
-    if (this.sslAddr === 0) {
-      return Err(new NetError("other", "TLS stream is closed"));
-    }
-    const addr = this.sslAddr;
-    const copy = data.clone();
-    const res = await spawn(() => tlsWriteBlocking(addr, copy));
-    if (!res.ok) {
-      return Err(new NetError("other", res.error));
-    }
-    return Ok(res.value);
+  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+    return tlsWriteSession(this.sessAddr, data.clone());
   }
 
-  async write(data: string): Promise<Result<number, NetError>> {
-    return await this.writeBytes(stringToBytes(data));
+  write(data: string): Promise<Result<number, NetError>> {
+    return tlsWriteSession(this.sessAddr, stringToBytes(data));
   }
 
   close(): void {
-    if (this.sslAddr !== 0 || this.ctxAddr !== 0 || this.fd >= 0) {
-      const fd = this.fd;
-      const ctx = this.ctxAddr;
-      const ssl = this.sslAddr;
-      this.fd = -1;
-      this.ctxAddr = 0;
-      this.sslAddr = 0;
-      tlsCloseHandles(fd, ctx, ssl);
+    const addr = this.sessAddr;
+    if (addr === 0) {
+      return;
     }
+    this.sessAddr = 0;
+    const sess = unsafe Pointer.fromAddress<TlsSession>(addr);
+    sessionLock(sess);
+    const sv = unsafe sess.read();
+    unsafe sess.write({ lock: 1, fd: -1, ctxAddr: 0, sslAddr: 0 });
+    sessionUnlock(sess);
+    tlsCloseHandles(sv.fd, sv.ctxAddr, sv.sslAddr);
+    unsafe free(sess.cast<u8>());
   }
 
   [Symbol.dispose](): void {
     this.close();
   }
-}
-
-function tlsExchangeBytesBlocking(
-  host: string,
-  port: number,
-  reqBytes: Bytes,
-  verifyCert: boolean,
-): Result<Bytes, string> {
-  const opened = try tlsOpenHandlesBlocking(host, port, verifyCert, []);
-  const wrote = tlsWriteBlocking(opened.sslAddr, reqBytes);
-  if (!wrote.ok) {
-    tlsCloseHandles(opened.fd, opened.ctxAddr, opened.sslAddr);
-    return Err(wrote.error);
-  }
-  const resp: Bytes = [];
-  while (true) {
-    const chunkRes = tlsReadBlocking(opened.sslAddr, 8192);
-    if (!chunkRes.ok || chunkRes.value.length === 0) {
-      break;
-    }
-    const chunk = chunkRes.value;
-    for (let i: usize = 0; i < (chunk.length as usize); i += 1) {
-      resp.push(chunk[i]);
-    }
-  }
-  tlsCloseHandles(opened.fd, opened.ctxAddr, opened.sslAddr);
-  return Ok(resp);
 }
 
 export async function tlsExchangeBytes(
@@ -465,9 +619,27 @@ export async function tlsExchangeBytes(
   request: Bytes,
   verifyCert: boolean,
 ): Promise<Result<Bytes, string>> {
-  const h = host.clone();
-  const r = request.clone();
-  return await spawn(() => tlsExchangeBytesBlocking(h, port, r, verifyCert));
+  const stream = await TlsStream.connect(host, port, verifyCert) catch (err) {
+    return Err(err.message);
+  };
+  const wrote = await stream.writeBytes(request);
+  if (!wrote.ok) {
+    stream.close();
+    return Err(wrote.error.message);
+  }
+  const resp: Bytes = [];
+  while (true) {
+    const chunkRes = await stream.readBytes(16384);
+    if (!chunkRes.ok || chunkRes.value.length === 0) {
+      break;
+    }
+    const chunk = chunkRes.value;
+    for (let i: usize = 0; i < (chunk.length as usize); i += 1) {
+      resp.push(chunk[i]);
+    }
+  }
+  stream.close();
+  return Ok(resp);
 }
 
 export async function tlsExchange(
@@ -481,4 +653,235 @@ export async function tlsExchange(
     return Err("HTTPS response bytes are not valid UTF-8");
   }
   return Ok(stringFromBytes(raw));
+}
+
+type ServerCtxResult = {
+  ctxAddr: usize;
+  alpnCfgAddr: usize;
+};
+
+function tlsCreateServerCtx(
+  certPath: string,
+  keyPath: string,
+  alpnWire: Bytes,
+): Result<ServerCtxResult, string> {
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull()) {
+    return Err("TLS library (libssl) not found on this system");
+  }
+  const lib = unsafe libPtr.read();
+  if (
+    lib.ok === 0 ||
+    lib.tlsServerMethod.isNull() ||
+    lib.ctxUseCertChainFile.isNull() ||
+    lib.ctxUsePrivateKeyFile.isNull() ||
+    lib.ctxCheckPrivateKey.isNull() ||
+    lib.sslAccept.isNull()
+  ) {
+    return Err("server-side TLS symbols are unavailable in libssl");
+  }
+  const method = unsafe lib.tlsServerMethod.call<Pointer<u8>>();
+  if (method.isNull()) {
+    return Err("failed to initialize TLS server method");
+  }
+  const ctx = unsafe lib.ctxNew.call<Pointer<u8>>(method);
+  if (ctx.isNull()) {
+    return Err("failed to create TLS server context");
+  }
+  const cCert = cstrBytes(certPath);
+  if ((unsafe lib.ctxUseCertChainFile.call<i32>(ctx, cCert.pointer())) !== 1) {
+    unsafe lib.ctxFree.call<void>(ctx);
+    return Err(`failed to load TLS certificate file: ${certPath}`);
+  }
+  const cKey = cstrBytes(keyPath);
+  if ((unsafe lib.ctxUsePrivateKeyFile.call<i32>(ctx, cKey.pointer(), SSL_FILETYPE_PEM)) !== 1) {
+    unsafe lib.ctxFree.call<void>(ctx);
+    return Err(`failed to load TLS private key file: ${keyPath}`);
+  }
+  if ((unsafe lib.ctxCheckPrivateKey.call<i32>(ctx)) !== 1) {
+    unsafe lib.ctxFree.call<void>(ctx);
+    return Err("TLS private key does not match certificate");
+  }
+
+  let alpnCfgAddr: usize = 0;
+  if (
+    alpnWire.length > 0 &&
+    !lib.ctxSetAlpnSelectCb.isNull() &&
+    !lib.selectNextProto.isNull()
+  ) {
+    const cfgRaw = unsafe calloc(1, sizeOf<AlpnSelectCfg>());
+    const wireRaw = unsafe malloc(alpnWire.length as usize);
+    if (cfgRaw !== null && wireRaw !== null) {
+      const _c = unsafe memcpy(wireRaw, alpnWire.pointer(), alpnWire.length as usize);
+      unsafe cfgRaw.cast<AlpnSelectCfg>().write({
+        selectFn: lib.selectNextProto,
+        wire: wireRaw,
+        wireLen: alpnWire.length as u32,
+        pad0: 0,
+      });
+      unsafe lib.ctxSetAlpnSelectCb.call<void>(
+        ctx,
+        Pointer.fnOf(tlsAlpnSelectCb),
+        cfgRaw,
+      );
+      alpnCfgAddr = cfgRaw.address();
+    } else {
+      if (cfgRaw !== null) {
+        unsafe free(cfgRaw);
+      }
+      if (wireRaw !== null) {
+        unsafe free(wireRaw);
+      }
+    }
+  }
+  return Ok({ ctxAddr: ctx.address(), alpnCfgAddr });
+}
+
+function tlsFreeServerCtx(ctxAddr: usize, alpnCfgAddr: usize): void {
+  const libPtr = getOpenSsl();
+  if (!libPtr.isNull() && ctxAddr !== 0) {
+    const lib = unsafe libPtr.read();
+    if (lib.ok !== 0) {
+      unsafe lib.ctxFree.call<void>(unsafe Pointer.fromAddress<u8>(ctxAddr));
+    }
+  }
+  if (alpnCfgAddr !== 0) {
+    const cfgPtr = unsafe Pointer.fromAddress<AlpnSelectCfg>(alpnCfgAddr);
+    const cfg = unsafe cfgPtr.read();
+    if (!cfg.wire.isNull()) {
+      unsafe free(cfg.wire);
+    }
+    unsafe free(cfgPtr.cast<u8>());
+  }
+}
+
+async function tlsAcceptSession(
+  tcpTask: Promise<Result<TcpStream, NetError>>,
+  ctxAddr: usize,
+): Promise<Result<TlsStream, NetError>> {
+  const tcp = try await tcpTask;
+  const fd = tcp.detachFd();
+  if (ctxAddr === 0) {
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "TLS listener is closed"));
+  }
+  const libPtr = getOpenSsl();
+  if (libPtr.isNull()) {
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "TLS library unavailable"));
+  }
+  const lib = unsafe libPtr.read();
+  if (lib.ok === 0 || lib.sslAccept.isNull()) {
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "TLS server support unavailable"));
+  }
+  const ctx = unsafe Pointer.fromAddress<u8>(ctxAddr);
+  let ownedCtxAddr: usize = 0;
+  if (!lib.ctxUpRef.isNull()) {
+    if ((unsafe lib.ctxUpRef.call<i32>(ctx)) === 1) {
+      ownedCtxAddr = ctxAddr;
+    }
+  }
+  const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
+  if (ssl.isNull()) {
+    if (ownedCtxAddr !== 0) {
+      unsafe lib.ctxFree.call<void>(ctx);
+    }
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to create server TLS session"));
+  }
+  if ((unsafe lib.sslSetFd.call<i32>(ssl, fd)) !== 1) {
+    unsafe lib.sslFree.call<void>(ssl);
+    if (ownedCtxAddr !== 0) {
+      unsafe lib.ctxFree.call<void>(ctx);
+    }
+    const _c = platformCloseSocket(fd);
+    return Err(new NetError("other", "failed to attach accepted socket to TLS session"));
+  }
+  const _mode = unsafe lib.sslCtrl.call<i64>(
+    ssl,
+    SSL_CTRL_MODE,
+    SSL_MODE_NONBLOCK_WRITE,
+    Pointer.null<u8>(),
+  );
+
+  while (true) {
+    const rc = unsafe lib.sslAccept.call<i32>(ssl);
+    if (rc === 1) {
+      break;
+    }
+    const err = unsafe lib.sslGetError.call<i32>(ssl, rc);
+    if (err === SSL_ERROR_WANT_READ) {
+      const _w = await jolt_reactor_wait(fd, POLLIN, -1);
+      continue;
+    }
+    if (err === SSL_ERROR_WANT_WRITE) {
+      const _w = await jolt_reactor_wait(fd, POLLOUT, -1);
+      continue;
+    }
+    tlsCloseHandles(fd, ownedCtxAddr, ssl.address());
+    return Err(new NetError("other", "TLS server handshake failed"));
+  }
+
+  const alpn = readSelectedAlpn(lib, ssl);
+  const sessAddr = allocSession(fd, ownedCtxAddr, ssl.address());
+  if (sessAddr === 0) {
+    tlsCloseHandles(fd, ownedCtxAddr, ssl.address());
+    return Err(new NetError("other", "out of memory"));
+  }
+  return Ok(new TlsStream(sessAddr, alpn));
+}
+
+export class TlsListener {
+  private tcp: TcpListener;
+  private ctxAddr: usize;
+  private alpnCfgAddr: usize;
+
+  constructor(own tcp: TcpListener, ctxAddr: usize, alpnCfgAddr: usize) {
+    this.tcp = tcp;
+    this.ctxAddr = ctxAddr;
+    this.alpnCfgAddr = alpnCfgAddr;
+  }
+
+  static async bind(
+    host: string,
+    port: number,
+    certPath: string,
+    keyPath: string,
+    alpnProtos: string[]? = null,
+  ): Promise<Result<TlsListener, NetError>> {
+    const wire: Bytes = alpnProtos !== null ? encodeAlpnProtos(alpnProtos) : [];
+    const ctxRes = tlsCreateServerCtx(certPath, keyPath, wire);
+    if (!ctxRes.ok) {
+      return Err(new NetError("other", ctxRes.error));
+    }
+    const tcp = await TcpListener.bind(host, port) catch (err) {
+      tlsFreeServerCtx(ctxRes.value.ctxAddr, ctxRes.value.alpnCfgAddr);
+      return Err(err);
+    };
+    return Ok(new TlsListener(tcp, ctxRes.value.ctxAddr, ctxRes.value.alpnCfgAddr));
+  }
+
+  localPort(): number {
+    return this.tcp.localPort();
+  }
+
+  accept(): Promise<Result<TlsStream, NetError>> {
+    return tlsAcceptSession(this.tcp.accept(), this.ctxAddr);
+  }
+
+  close(): void {
+    this.tcp.close();
+    if (this.ctxAddr !== 0 || this.alpnCfgAddr !== 0) {
+      const ctx = this.ctxAddr;
+      const alpn = this.alpnCfgAddr;
+      this.ctxAddr = 0;
+      this.alpnCfgAddr = 0;
+      tlsFreeServerCtx(ctx, alpn);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
 }

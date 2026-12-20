@@ -15,6 +15,7 @@ import {
   ResponseStream,
   ServeOptions,
   SseEvent,
+  TlsConfig,
   WebSocket,
   WsMessage,
   WsOptions,
@@ -28,7 +29,7 @@ import {
 } from "std/http";
 ```
 
-`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 (`h2c`) server, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 server (both cleartext `h2c` and native TLS with ALPN `"h2"`), and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
 All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
@@ -62,7 +63,7 @@ On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex co
 
 Use `encodeUrl(value: string): string` and `decodeUrl(value: string): string` for RFC 3986 percent-encoding, and `parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
 
-## Serving HTTP with `serve` and `serveAsync`
+## Serving HTTP and HTTPS with `serve` and `serveAsync`
 
 ```ts
 declare function serve(
@@ -76,7 +77,7 @@ declare function serveAsync(
 ): Promise<Result<HttpServer, HttpError>>;
 ```
 
-Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an ephemeral port) and automatically accept HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) connections on the same port. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels — on HTTP/2 connections, `serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
+Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, `port: number`, and optional `tls: TlsConfig?` with PEM `{ cert, key }` file paths; pass `port: 0` to let the OS choose an ephemeral port). Without `tls`, the server accepts HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) on the same port. With `tls`, it terminates TLS via `TlsListener` and negotiates `"h2"` or `"http/1.1"` automatically via ALPN. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels — on HTTP/2 connections, `serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
 
 The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 

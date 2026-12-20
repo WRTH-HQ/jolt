@@ -347,7 +347,7 @@ export class WebSocket {
 
   private async readMore(): Promise<Result<boolean, HttpError>> {
     if (this.tls !== null) {
-      const res = await this.tls.readBytes(8192);
+      const res = await this.tls.readBytes(16384);
       if (!res.ok) {
         return Err(new HttpError("network", res.error.message));
       }
@@ -358,15 +358,22 @@ export class WebSocket {
       return Ok(true);
     }
     if (this.tcp !== null) {
-      const res = await this.tcp.readBytes(8192);
-      if (!res.ok) {
-        return Err(new HttpError("network", res.error.message));
+      while (true) {
+        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          return Ok(true);
+        }
+        if (fast.value === 0) {
+          return Ok(false);
+        }
+        const ready = await this.tcp.waitReadable();
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
       }
-      if (res.value.length === 0) {
-        return Ok(false);
-      }
-      appendBytes(this.buf, res.value);
-      return Ok(true);
     }
     return Ok(false);
   }
@@ -380,7 +387,18 @@ export class WebSocket {
       return Ok();
     }
     if (this.tcp !== null) {
-      const res = await writeAllBytes(this.tcp, data);
+      const total = data.length as usize;
+      if (total === 0) {
+        return Ok();
+      }
+      const fast = this.tcp.tryWriteBytes(data);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(data, fast.value, total));
       if (!res.ok) {
         return Err(new HttpError("network", res.error.message));
       }
@@ -391,18 +409,54 @@ export class WebSocket {
 
   private async ensureBytes(need: usize): Promise<Result<boolean, HttpError>> {
     while ((this.buf.length as usize) < need) {
-      const got = try await this.readMore();
-      if (!got) {
-        return Ok(false);
+      if (this.tcp !== null) {
+        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          continue;
+        }
+        if (fast.value === 0) {
+          return Ok(false);
+        }
+        const ready = await this.tcp.waitReadable();
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
+      } else {
+        const got = try await this.readMore();
+        if (!got) {
+          return Ok(false);
+        }
       }
     }
     return Ok(true);
   }
 
   private async readFrame(): Promise<Result<DecodedFrame?, HttpError>> {
-    const hasHead = try await this.ensureBytes(2);
-    if (!hasHead) {
-      return Ok(null);
+    while ((this.buf.length as usize) < 2) {
+      if (this.tcp !== null) {
+        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          continue;
+        }
+        if (fast.value === 0) {
+          return Ok(null);
+        }
+        const ready = await this.tcp.waitReadable();
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
+      } else {
+        const got = try await this.readMore();
+        if (!got) {
+          return Ok(null);
+        }
+      }
     }
     const b0 = this.buf[0];
     const b1 = this.buf[1];
@@ -413,16 +467,20 @@ export class WebSocket {
     let pos: usize = 2;
 
     if (payloadLen === 126) {
-      const ok16 = try await this.ensureBytes(pos + 2);
-      if (!ok16) {
-        return Err(new HttpError("protocol", "truncated WebSocket frame length"));
+      if ((this.buf.length as usize) < pos + 2) {
+        const ok16 = try await this.ensureBytes(pos + 2);
+        if (!ok16) {
+          return Err(new HttpError("protocol", "truncated WebSocket frame length"));
+        }
       }
       payloadLen = ((this.buf[pos] as usize) << 8) | (this.buf[pos + 1] as usize);
       pos += 2;
     } else if (payloadLen === 127) {
-      const ok64 = try await this.ensureBytes(pos + 8);
-      if (!ok64) {
-        return Err(new HttpError("protocol", "truncated WebSocket 64-bit frame length"));
+      if ((this.buf.length as usize) < pos + 8) {
+        const ok64 = try await this.ensureBytes(pos + 8);
+        if (!ok64) {
+          return Err(new HttpError("protocol", "truncated WebSocket 64-bit frame length"));
+        }
       }
       let len64: u64 = 0;
       for (let i: usize = 0; i < 8; i += 1) {
@@ -441,18 +499,22 @@ export class WebSocket {
 
     let maskOffset: usize = 0;
     if (masked) {
-      const okMask = try await this.ensureBytes(pos + 4);
-      if (!okMask) {
-        return Err(new HttpError("protocol", "truncated WebSocket mask key"));
+      if ((this.buf.length as usize) < pos + 4) {
+        const okMask = try await this.ensureBytes(pos + 4);
+        if (!okMask) {
+          return Err(new HttpError("protocol", "truncated WebSocket mask key"));
+        }
       }
       maskOffset = pos;
       pos += 4;
     }
 
     const totalNeed = pos + payloadLen;
-    const okPayload = try await this.ensureBytes(totalNeed);
-    if (!okPayload) {
-      return Err(new HttpError("protocol", "truncated WebSocket frame payload"));
+    if ((this.buf.length as usize) < totalNeed) {
+      const okPayload = try await this.ensureBytes(totalNeed);
+      if (!okPayload) {
+        return Err(new HttpError("protocol", "truncated WebSocket frame payload"));
+      }
     }
 
     const payload = bytesAlloc(payloadLen);
@@ -474,6 +536,21 @@ export class WebSocket {
       return Err(new HttpError("other", "WebSocket is closed"));
     }
     const frame = encodeWsFrame(1, stringToBytes(text), this.isClient);
+    if (this.tcp !== null) {
+      const total = frame.length as usize;
+      const fast = this.tcp.tryWriteBytes(frame);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(frame, fast.value, total));
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
     return await this.writeRaw(frame);
   }
 
@@ -482,6 +559,21 @@ export class WebSocket {
       return Err(new HttpError("other", "WebSocket is closed"));
     }
     const frame = encodeWsFrame(2, data, this.isClient);
+    if (this.tcp !== null) {
+      const total = frame.length as usize;
+      const fast = this.tcp.tryWriteBytes(frame);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(frame, fast.value, total));
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
     return await this.writeRaw(frame);
   }
 
