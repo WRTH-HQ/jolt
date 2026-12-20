@@ -31,6 +31,7 @@ import {
   DARWIN_SO_REUSEADDR,
   darwinCondTimedWaitRelNs,
   darwinErrno,
+  darwinPollerAddPersistent,
   darwinPollerAddWake,
   darwinPollerCreate,
   darwinPollerDelFd,
@@ -609,9 +610,12 @@ export function sysPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
 }
 
 export function sysPollerSupportsPersistent(): boolean {
+  const os = unsafe jolt_target_os_id();
   return (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+    os === TARGET_OS_LINUX ||
+    os === TARGET_OS_ANDROID ||
+    os === TARGET_OS_MACOS ||
+    os === TARGET_OS_IOS
   );
 }
 
@@ -619,11 +623,12 @@ export function sysPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
   if (pollerFd < 0 || fd < 0) {
     return false;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
+  const os = unsafe jolt_target_os_id();
+  if (os === TARGET_OS_LINUX || os === TARGET_OS_ANDROID) {
     return epollPollerAddPersistent(pollerFd, fd);
+  }
+  if (os === TARGET_OS_MACOS || os === TARGET_OS_IOS) {
+    return darwinPollerAddPersistent(pollerFd, fd);
   }
   return false;
 }
