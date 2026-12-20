@@ -1338,6 +1338,7 @@ export function writeProgramObjects(
   targetSpec: TargetSpec,
   requestedJobs: u32,
   autoJobs: u32,
+  cacheDir: string?,
 ): Result<EmittedObjects, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1420,14 +1421,22 @@ export function writeProgramObjects(
   } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= 128) {
     cguCount = autoJobs as usize;
   }
-  if (cguCount > 8) {
-    cguCount = 8;
+  if (cguCount > 16) {
+    cguCount = 16;
   }
 
   if (cguCount > 1) {
     llvmDisposeTargetData(targetData);
     llvmDisposeTargetMachine(machine);
-    const splitRes = emitParallelCgus(mod, dir, optimize, programHasTasks, targetSpec, cguCount);
+    const splitRes = emitParallelCgus(
+      mod,
+      dir,
+      optimize,
+      programHasTasks,
+      targetSpec,
+      cguCount,
+      cacheDir,
+    );
     llvmModuleDispose(mod);
     llvmContextDispose(ctx);
     if (!splitRes.ok) {

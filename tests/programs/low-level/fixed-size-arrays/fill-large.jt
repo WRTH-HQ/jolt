@@ -1,0 +1,26 @@
+// low-level #fixed-size-arrays: large in-place Array.fill with memset and non-byte fills
+function main() {
+  let z: Array<u8, 16384> = Array.fill(0);
+  let b: Array<u8, 4096> = Array.fill(0x5a);
+  let u: Array<u64, 1024> = Array.fill(0);
+  let n: Array<i32, 64> = Array.fill(42);
+  let sumZ: u64 = 0;
+  for (let i: usize = 0; i < 16384; i += 1) {
+    sumZ += z[i] as u64;
+  }
+  let sumB: u64 = 0;
+  for (let i: usize = 0; i < 4096; i += 1) {
+    sumB += b[i] as u64;
+  }
+  let sumU: u64 = 0;
+  for (let i: usize = 0; i < 1024; i += 1) {
+    sumU += u[i];
+  }
+  let sumN: i64 = 0;
+  for (let i: usize = 0; i < 64; i += 1) {
+    sumN += n[i] as i64;
+  }
+  z = Array.fill(7);
+  // prints: 0 368640 0 2688 7 7
+  console.log(`${sumZ} ${sumB} ${sumU} ${sumN} ${z[0]} ${z[16383]}`);
+}

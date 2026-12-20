@@ -378,6 +378,7 @@ export function buildProgram(
     cloneTargetSpec(targetSpec),
     options.jobs,
     autoJobs,
+    cacheDir,
   );
   if (!written.ok) {
     removeDirAll(dir);
@@ -488,6 +489,7 @@ export function buildShared(
     cloneTargetSpec(targetSpec),
     options.jobs,
     autoJobs,
+    cacheDirectory(options.noCache),
   );
   if (!written.ok) {
     removeDirAll(dir);

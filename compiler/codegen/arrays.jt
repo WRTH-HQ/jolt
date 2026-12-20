@@ -1943,30 +1943,52 @@ export function fixedArrayLiteral(
   return llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty), place, "fixed");
 }
 
-export function fixedArrayFill(
+export function fixedArrayFillInto(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
   id: ExprId,
   args: Argument[],
-): LlvmValue {
+  dest: LlvmValue,
+): void {
   const ty = prog.types.of(id);
   const fixedId = ty.id;
   const elemTy = prog.types.fixedArrays.element(fixedId);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
   const len = prog.types.fixedArrays.length(fixedId);
-  const place = g.room(prog.types, ty.clone());
   const initial = eng.value(g, prog, args[0].value);
   if (len === 0) {
     eng.release(g, prog, initial, elemTy);
-    return llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty), place, "filled");
+    return;
+  }
+  const count = llvmConstInt(g.sizeType, len as u64, false);
+  const isByteElem =
+    elemTy.kind === TypeKind.Boolean ||
+    (elemTy.kind === TypeKind.Integer &&
+      (integerFromId(elemTy.id) === Integer.U8 || integerFromId(elemTy.id) === Integer.I8));
+  if (isByteElem) {
+    const byteVal = llvmBuildZExtOrBitCast(
+      g.builder,
+      initial,
+      llvmInt8Type(g.context),
+      "fill_byte",
+    );
+    llvmBuildMemSet(g.builder, dest, byteVal, count, 1);
+    return;
+  }
+  const held = eng.isHeld(g, prog, elemTy.clone());
+  if (!held && isConstZero(initial)) {
+    const elemSz = elementSize(g, prog, elemTy.clone());
+    const totalBytes = llvmBuildMul(g.builder, count, elemSz, "total_bytes");
+    const align = llvmAbiAlignmentOfType(g.target, elemLlvm);
+    llvmBuildMemSet(g.builder, dest, llvmConstNull(llvmInt8Type(g.context)), totalBytes, align);
+    return;
   }
   const fn = g.currentFunction();
   const header = llvmAppendBasicBlock(g.context, fn, "fill.head");
   const body = llvmAppendBasicBlock(g.context, fn, "fill.body");
   const done = llvmAppendBasicBlock(g.context, fn, "fill.done");
   const counter = g.roomOf(g.sizeType);
-  const count = llvmConstInt(g.sizeType, len as u64, false);
   llvmBuildStore(g.builder, llvmConstNull(g.sizeType), counter);
   llvmBuildBr(g.builder, header);
 
@@ -1976,16 +1998,33 @@ export function fixedArrayFill(
   llvmBuildCondBr(g.builder, more, body, done);
 
   llvmPositionAtEnd(g.builder, body);
-  eng.retain(g, prog, initial, elemTy.clone());
-  const copyVal = copied(g, prog, eng, initial, elemTy.clone());
-  const slot = llvmBuildGEP2(g.builder, elemLlvm, place, [index], "slot");
+  let copyVal = initial;
+  if (held) {
+    eng.retain(g, prog, initial, elemTy.clone());
+    copyVal = copied(g, prog, eng, initial, elemTy.clone());
+  }
+  const slot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, dest, [index], "slot");
   llvmBuildStore(g.builder, copyVal, slot);
   const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, counter);
   llvmBuildBr(g.builder, header);
 
   llvmPositionAtEnd(g.builder, done);
-  eng.release(g, prog, initial, elemTy);
+  if (held) {
+    eng.release(g, prog, initial, elemTy);
+  }
+}
+
+export function fixedArrayFill(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  args: Argument[],
+): LlvmValue {
+  const ty = prog.types.of(id);
+  const place = g.room(prog.types, ty.clone());
+  fixedArrayFillInto(g, prog, eng, id, args, place);
   return llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty), place, "filled");
 }
 
