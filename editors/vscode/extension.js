@@ -272,6 +272,14 @@ async function activate(context) {
       },
     }),
     vscode.languages.registerRenameProvider("jolt", {
+      async prepareRename(doc, pos) {
+        const res = await client.request("textDocument/prepareRename", {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        if (!res || !res.range) return undefined;
+        return { range: toVscodeRange(res.range), placeholder: res.placeholder || "" };
+      },
       async provideRenameEdits(doc, pos, newName) {
         const res = await client.request("textDocument/rename", {
           textDocument: { uri: doc.uri.toString() },
@@ -365,6 +373,68 @@ async function activate(context) {
       },
       ".",
       "/"
+    ),
+    vscode.languages.registerSignatureHelpProvider(
+      "jolt",
+      {
+        async provideSignatureHelp(doc, pos) {
+          const res = await client.request("textDocument/signatureHelp", {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: pos.line, character: pos.character },
+          });
+          if (!res || !Array.isArray(res.signatures) || res.signatures.length === 0) {
+            return undefined;
+          }
+          const help = new vscode.SignatureHelp();
+          help.activeSignature = res.activeSignature || 0;
+          help.activeParameter = res.activeParameter || 0;
+          help.signatures = res.signatures.map((s) => {
+            const info = new vscode.SignatureInformation(s.label);
+            info.parameters = (s.parameters || []).map(
+              (p) => new vscode.ParameterInformation(p.label)
+            );
+            return info;
+          });
+          return help;
+        },
+      },
+      "(",
+      ","
+    ),
+    vscode.languages.registerInlayHintsProvider("jolt", {
+      async provideInlayHints(doc, range) {
+        const res = await client.request("textDocument/inlayHint", {
+          textDocument: { uri: doc.uri.toString() },
+          range: {
+            start: { line: range.start.line, character: range.start.character },
+            end: { line: range.end.line, character: range.end.character },
+          },
+        });
+        if (!Array.isArray(res)) return [];
+        return res.map((h) => {
+          const pos = new vscode.Position(h.position.line, h.position.character);
+          const hint = new vscode.InlayHint(pos, h.label, vscode.InlayHintKind.Type);
+          hint.paddingLeft = Boolean(h.paddingLeft);
+          hint.paddingRight = Boolean(h.paddingRight);
+          return hint;
+        });
+      },
+    }),
+    vscode.languages.registerDocumentSemanticTokensProvider(
+      "jolt",
+      {
+        async provideDocumentSemanticTokens(doc) {
+          const res = await client.request("textDocument/semanticTokens/full", {
+            textDocument: { uri: doc.uri.toString() },
+          });
+          if (!res || !Array.isArray(res.data)) return undefined;
+          return new vscode.SemanticTokens(new Uint32Array(res.data));
+        },
+      },
+      new vscode.SemanticTokensLegend(
+        ["function", "class", "interface", "enum", "type", "variable", "parameter"],
+        []
+      )
     )
   );
 }
