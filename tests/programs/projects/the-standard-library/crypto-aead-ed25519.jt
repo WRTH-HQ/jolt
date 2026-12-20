@@ -1,12 +1,8 @@
 // projects #the-standard-library: `std/crypto` provides AES-256-GCM authenticated encryption and Ed25519 signatures
 import {
+  AesGcm,
   CryptoError,
-  aes256GcmDecrypt,
-  aes256GcmEncrypt,
-  ed25519KeyPair,
-  ed25519PublicKey,
-  ed25519Sign,
-  ed25519Verify,
+  Ed25519,
   fromHex,
   randomBytes,
   toHex,
@@ -18,19 +14,19 @@ function main(): Result<void, CryptoError> {
   const nonce = randomBytes(12);
   const aad = stringToBytes("meta");
   const plain = stringToBytes("authenticated payload");
-  const sealed = try aes256GcmEncrypt(key, nonce, plain, aad);
-  const opened = try aes256GcmDecrypt(key, nonce, sealed, aad);
-  const wrongAad = aes256GcmDecrypt(key, nonce, sealed, stringToBytes("bad"));
-  const badKey = aes256GcmEncrypt(randomBytes(16), nonce, plain, null);
+  const sealed = try AesGcm.encrypt(key, nonce, plain, aad);
+  const opened = try AesGcm.decrypt(key, nonce, sealed, aad);
+  const wrongAad = AesGcm.decrypt(key, nonce, sealed, stringToBytes("bad"));
+  const badKey = AesGcm.encrypt(randomBytes(16), nonce, plain, null);
 
   // prints: authenticated payload true false false
   console.log(stringFromBytes(opened), sealed.length === plain.length + 16, wrongAad.ok, badKey.ok);
 
   const seed = try fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
-  const pub = try ed25519PublicKey(seed);
+  const pub = try Ed25519.publicKey(seed);
   const empty: Bytes = [];
-  const sig = try ed25519Sign(seed, empty);
-  const verified = try ed25519Verify(pub, empty, sig);
+  const sig = try Ed25519.sign(seed, empty);
+  const verified = try Ed25519.verify(pub, empty, sig);
 
   // prints: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a true true
   console.log(
@@ -39,11 +35,11 @@ function main(): Result<void, CryptoError> {
     verified,
   );
 
-  const kp = try ed25519KeyPair();
+  const kp = try Ed25519.generate();
   const msg = stringToBytes("signed message");
-  const s2 = try ed25519Sign(kp.privateKey, msg);
-  const ok2 = try ed25519Verify(kp.publicKey, msg, s2);
-  const bad2 = try ed25519Verify(kp.publicKey, stringToBytes("tampered"), s2);
+  const s2 = try Ed25519.sign(kp.privateKey, msg);
+  const ok2 = try Ed25519.verify(kp.publicKey, msg, s2);
+  const bad2 = try Ed25519.verify(kp.publicKey, stringToBytes("tampered"), s2);
 
   // prints: 32 32 64 true false
   console.log(kp.publicKey.length, kp.privateKey.length, s2.length, ok2, bad2);

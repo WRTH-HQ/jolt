@@ -4,14 +4,10 @@
 
 ```ts
 import {
+  AesGcm,
   CryptoError,
+  Ed25519,
   Ed25519KeyPair,
-  aes256GcmDecrypt,
-  aes256GcmEncrypt,
-  ed25519KeyPair,
-  ed25519PublicKey,
-  ed25519Sign,
-  ed25519Verify,
   fromBase64,
   fromBase64Url,
   fromHex,
@@ -43,15 +39,15 @@ For keyed message authentication codes, `hmacSha256(key: string, data: string): 
 
 When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
-## Authenticated encryption (`AES-256-GCM`)
+## Authenticated encryption (`AesGcm`)
 
-Encrypt payloads with `aes256GcmEncrypt(key: Bytes, nonce: Bytes, plaintext: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`, using a 32-byte key and a unique 12-byte nonce per message. The returned `Bytes` buffer appends the 16-byte GCM authentication tag to the ciphertext.
+Encrypt payloads with `AesGcm.encrypt(key: Bytes, nonce: Bytes, plaintext: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`, using a 32-byte key and a unique 12-byte nonce per message. The returned `Bytes` buffer appends the 16-byte GCM authentication tag to the ciphertext.
 
-Decrypt and verify with `aes256GcmDecrypt(key: Bytes, nonce: Bytes, ciphertextAndTag: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`. Any modification to the ciphertext, authentication tag, or associated data (`aad`) returns `Err` instead of unauthenticated plaintext.
+Decrypt and verify with `AesGcm.decrypt(key: Bytes, nonce: Bytes, ciphertextAndTag: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`. Any modification to the ciphertext, authentication tag, or associated data (`aad`) returns `Err` instead of unauthenticated plaintext.
 
 ## Digital signatures (`Ed25519`)
 
-Generate a fresh 32-byte raw key pair with `ed25519KeyPair(): Result<Ed25519KeyPair, CryptoError>` (`{ publicKey: Bytes, privateKey: Bytes }`), or derive the 32-byte public key from an existing 32-byte private seed with `ed25519PublicKey(privateKey: Bytes)`. Sign arbitrary byte payloads with `ed25519Sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError>` (producing a 64-byte RFC 8032 signature) and verify them with `ed25519Verify(publicKey: Bytes, message: Bytes, signature: Bytes): Result<boolean, CryptoError>`.
+Generate a fresh 32-byte raw key pair with `Ed25519.generate(): Result<Ed25519KeyPair, CryptoError>` (`{ publicKey: Bytes, privateKey: Bytes }`), or derive the 32-byte public key from an existing 32-byte private seed with `Ed25519.publicKey(privateKey: Bytes)`. Sign arbitrary byte payloads with `Ed25519.sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError>` (producing a 64-byte RFC 8032 signature) and verify them with `Ed25519.verify(publicKey: Bytes, message: Bytes, signature: Bytes): Result<boolean, CryptoError>`.
 
 ## Cryptographic randomness and UUIDs
 
@@ -67,12 +63,9 @@ Generate a fresh 32-byte raw key pair with `ed25519KeyPair(): Result<Ed25519KeyP
 
 ```ts
 import {
+  AesGcm,
   CryptoError,
-  aes256GcmDecrypt,
-  aes256GcmEncrypt,
-  ed25519KeyPair,
-  ed25519Sign,
-  ed25519Verify,
+  Ed25519,
   fromBase64Url,
   hmacSha256,
   randomBytes,
@@ -94,12 +87,12 @@ function main(): Result<void, CryptoError> {
 
   const key = randomBytes(32);
   const nonce = randomBytes(12);
-  const sealed = try aes256GcmEncrypt(key, nonce, TextEncoder.encode("secret"), null);
-  const opened = try aes256GcmDecrypt(key, nonce, sealed, null);
+  const sealed = try AesGcm.encrypt(key, nonce, TextEncoder.encode("secret"), null);
+  const opened = try AesGcm.decrypt(key, nonce, sealed, null);
 
-  const kp = try ed25519KeyPair();
-  const edSig = try ed25519Sign(kp.privateKey, opened);
-  const edOk = try ed25519Verify(kp.publicKey, opened, edSig);
+  const kp = try Ed25519.generate();
+  const edSig = try Ed25519.sign(kp.privateKey, opened);
+  const edOk = try Ed25519.verify(kp.publicKey, opened, edSig);
 
   const encoded = toBase64Url(randomBytes(24));
   const decoded = try fromBase64Url(encoded);

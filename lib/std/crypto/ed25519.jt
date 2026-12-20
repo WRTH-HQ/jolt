@@ -11,166 +11,168 @@ export type Ed25519KeyPair = {
   privateKey: Bytes;
 };
 
-export function ed25519PublicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
-  if (privateKey.length !== 32) {
-    return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
-  }
-  const ncPtr = getNativeCrypto();
-  if (ncPtr.isNull()) {
-    return Err(new CryptoError("native crypto library (libcrypto) not found"));
-  }
-  const nc = unsafe ncPtr.read();
-  if (
-    nc.ok === 0 ||
-    nc.pkeyNewRawPriv.isNull() ||
-    nc.pkeyGetRawPub.isNull() ||
-    nc.pkeyFree.isNull()
-  ) {
-    return Err(new CryptoError("Ed25519 symbols unavailable in libcrypto"));
-  }
-  const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
-    EVP_PKEY_ED25519,
-    Pointer.null<u8>(),
-    privateKey.pointer(),
-    32 as usize,
-  );
-  if (pkey.isNull()) {
-    return Err(new CryptoError("failed to initialize Ed25519 private key"));
-  }
-  const pub = bytesAlloc(32);
-  let pubLen: usize = 32;
-  const rc = unsafe nc.pkeyGetRawPub.call<i32>(pkey, pub.pointer(), Pointer.of(pubLen));
-  unsafe nc.pkeyFree.call<void>(pkey);
-  if (rc !== 1 || pubLen !== 32) {
-    return Err(new CryptoError("failed to derive Ed25519 public key"));
-  }
-  return Ok(pub);
-}
-
-export function ed25519KeyPair(): Result<Ed25519KeyPair, CryptoError> {
-  const priv = randomBytes(32);
-  const pub = try ed25519PublicKey(priv);
-  return Ok({ publicKey: pub, privateKey: priv });
-}
-
-export function ed25519Sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
-  if (privateKey.length !== 32) {
-    return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
-  }
-  const ncPtr = getNativeCrypto();
-  if (ncPtr.isNull()) {
-    return Err(new CryptoError("native crypto library (libcrypto) not found"));
-  }
-  const nc = unsafe ncPtr.read();
-  if (
-    nc.ok === 0 ||
-    nc.pkeyNewRawPriv.isNull() ||
-    nc.pkeyFree.isNull() ||
-    nc.mdCtxNew.isNull() ||
-    nc.mdCtxFree.isNull() ||
-    nc.digestSignInit.isNull() ||
-    nc.digestSign.isNull()
-  ) {
-    return Err(new CryptoError("Ed25519 signing symbols unavailable in libcrypto"));
-  }
-  const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
-    EVP_PKEY_ED25519,
-    Pointer.null<u8>(),
-    privateKey.pointer(),
-    32 as usize,
-  );
-  if (pkey.isNull()) {
-    return Err(new CryptoError("failed to initialize Ed25519 private key"));
-  }
-  const ctx = unsafe nc.mdCtxNew.call<Pointer<u8>>();
-  if (ctx.isNull()) {
+export class Ed25519 {
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
+    }
+    const ncPtr = getNativeCrypto();
+    if (ncPtr.isNull()) {
+      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+    }
+    const nc = unsafe ncPtr.read();
+    if (
+      nc.ok === 0 ||
+      nc.pkeyNewRawPriv.isNull() ||
+      nc.pkeyGetRawPub.isNull() ||
+      nc.pkeyFree.isNull()
+    ) {
+      return Err(new CryptoError("Ed25519 symbols unavailable in libcrypto"));
+    }
+    const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
+      EVP_PKEY_ED25519,
+      Pointer.null<u8>(),
+      privateKey.pointer(),
+      32 as usize,
+    );
+    if (pkey.isNull()) {
+      return Err(new CryptoError("failed to initialize Ed25519 private key"));
+    }
+    const pub = bytesAlloc(32);
+    let pubLen: usize = 32;
+    const rc = unsafe nc.pkeyGetRawPub.call<i32>(pkey, pub.pointer(), Pointer.of(pubLen));
     unsafe nc.pkeyFree.call<void>(pkey);
-    return Err(new CryptoError("failed to allocate Ed25519 signing context"));
+    if (rc !== 1 || pubLen !== 32) {
+      return Err(new CryptoError("failed to derive Ed25519 public key"));
+    }
+    return Ok(pub);
   }
-  const nullPtr = Pointer.null<u8>();
-  if ((unsafe nc.digestSignInit.call<i32>(ctx, nullPtr, nullPtr, nullPtr, pkey)) !== 1) {
+
+  static generate(): Result<Ed25519KeyPair, CryptoError> {
+    const priv = randomBytes(32);
+    const pub = try Ed25519.publicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
+    }
+    const ncPtr = getNativeCrypto();
+    if (ncPtr.isNull()) {
+      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+    }
+    const nc = unsafe ncPtr.read();
+    if (
+      nc.ok === 0 ||
+      nc.pkeyNewRawPriv.isNull() ||
+      nc.pkeyFree.isNull() ||
+      nc.mdCtxNew.isNull() ||
+      nc.mdCtxFree.isNull() ||
+      nc.digestSignInit.isNull() ||
+      nc.digestSign.isNull()
+    ) {
+      return Err(new CryptoError("Ed25519 signing symbols unavailable in libcrypto"));
+    }
+    const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
+      EVP_PKEY_ED25519,
+      Pointer.null<u8>(),
+      privateKey.pointer(),
+      32 as usize,
+    );
+    if (pkey.isNull()) {
+      return Err(new CryptoError("failed to initialize Ed25519 private key"));
+    }
+    const ctx = unsafe nc.mdCtxNew.call<Pointer<u8>>();
+    if (ctx.isNull()) {
+      unsafe nc.pkeyFree.call<void>(pkey);
+      return Err(new CryptoError("failed to allocate Ed25519 signing context"));
+    }
+    const nullPtr = Pointer.null<u8>();
+    if ((unsafe nc.digestSignInit.call<i32>(ctx, nullPtr, nullPtr, nullPtr, pkey)) !== 1) {
+      unsafe nc.mdCtxFree.call<void>(ctx);
+      unsafe nc.pkeyFree.call<void>(pkey);
+      return Err(new CryptoError("Ed25519 sign init failed"));
+    }
+    const sig = bytesAlloc(64);
+    let sigLen: usize = 64;
+    let dummy: u8 = 0;
+    const msgLen = message.length as usize;
+    const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
+    const rc = unsafe nc.digestSign.call<i32>(
+      ctx,
+      sig.pointer(),
+      Pointer.of(sigLen),
+      msgPtr,
+      msgLen,
+    );
     unsafe nc.mdCtxFree.call<void>(ctx);
     unsafe nc.pkeyFree.call<void>(pkey);
-    return Err(new CryptoError("Ed25519 sign init failed"));
+    if (rc !== 1 || sigLen !== 64) {
+      return Err(new CryptoError("Ed25519 signing failed"));
+    }
+    return Ok(sig);
   }
-  const sig = bytesAlloc(64);
-  let sigLen: usize = 64;
-  let dummy: u8 = 0;
-  const msgLen = message.length as usize;
-  const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
-  const rc = unsafe nc.digestSign.call<i32>(
-    ctx,
-    sig.pointer(),
-    Pointer.of(sigLen),
-    msgPtr,
-    msgLen,
-  );
-  unsafe nc.mdCtxFree.call<void>(ctx);
-  unsafe nc.pkeyFree.call<void>(pkey);
-  if (rc !== 1 || sigLen !== 64) {
-    return Err(new CryptoError("Ed25519 signing failed"));
-  }
-  return Ok(sig);
-}
 
-export function ed25519Verify(
-  publicKey: Bytes,
-  message: Bytes,
-  signature: Bytes,
-): Result<boolean, CryptoError> {
-  if (publicKey.length !== 32) {
-    return Err(new CryptoError("Ed25519 public key must be 32 bytes"));
-  }
-  if (signature.length !== 64) {
-    return Err(new CryptoError("Ed25519 signature must be 64 bytes"));
-  }
-  const ncPtr = getNativeCrypto();
-  if (ncPtr.isNull()) {
-    return Err(new CryptoError("native crypto library (libcrypto) not found"));
-  }
-  const nc = unsafe ncPtr.read();
-  if (
-    nc.ok === 0 ||
-    nc.pkeyNewRawPub.isNull() ||
-    nc.pkeyFree.isNull() ||
-    nc.mdCtxNew.isNull() ||
-    nc.mdCtxFree.isNull() ||
-    nc.digestVerifyInit.isNull() ||
-    nc.digestVerify.isNull()
-  ) {
-    return Err(new CryptoError("Ed25519 verify symbols unavailable in libcrypto"));
-  }
-  const pkey = unsafe nc.pkeyNewRawPub.call<Pointer<u8>>(
-    EVP_PKEY_ED25519,
-    Pointer.null<u8>(),
-    publicKey.pointer(),
-    32 as usize,
-  );
-  if (pkey.isNull()) {
-    return Err(new CryptoError("failed to initialize Ed25519 public key"));
-  }
-  const ctx = unsafe nc.mdCtxNew.call<Pointer<u8>>();
-  if (ctx.isNull()) {
-    unsafe nc.pkeyFree.call<void>(pkey);
-    return Err(new CryptoError("failed to allocate Ed25519 verify context"));
-  }
-  const nullPtr = Pointer.null<u8>();
-  if ((unsafe nc.digestVerifyInit.call<i32>(ctx, nullPtr, nullPtr, nullPtr, pkey)) !== 1) {
+  static verify(
+    publicKey: Bytes,
+    message: Bytes,
+    signature: Bytes,
+  ): Result<boolean, CryptoError> {
+    if (publicKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 public key must be 32 bytes"));
+    }
+    if (signature.length !== 64) {
+      return Err(new CryptoError("Ed25519 signature must be 64 bytes"));
+    }
+    const ncPtr = getNativeCrypto();
+    if (ncPtr.isNull()) {
+      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+    }
+    const nc = unsafe ncPtr.read();
+    if (
+      nc.ok === 0 ||
+      nc.pkeyNewRawPub.isNull() ||
+      nc.pkeyFree.isNull() ||
+      nc.mdCtxNew.isNull() ||
+      nc.mdCtxFree.isNull() ||
+      nc.digestVerifyInit.isNull() ||
+      nc.digestVerify.isNull()
+    ) {
+      return Err(new CryptoError("Ed25519 verify symbols unavailable in libcrypto"));
+    }
+    const pkey = unsafe nc.pkeyNewRawPub.call<Pointer<u8>>(
+      EVP_PKEY_ED25519,
+      Pointer.null<u8>(),
+      publicKey.pointer(),
+      32 as usize,
+    );
+    if (pkey.isNull()) {
+      return Err(new CryptoError("failed to initialize Ed25519 public key"));
+    }
+    const ctx = unsafe nc.mdCtxNew.call<Pointer<u8>>();
+    if (ctx.isNull()) {
+      unsafe nc.pkeyFree.call<void>(pkey);
+      return Err(new CryptoError("failed to allocate Ed25519 verify context"));
+    }
+    const nullPtr = Pointer.null<u8>();
+    if ((unsafe nc.digestVerifyInit.call<i32>(ctx, nullPtr, nullPtr, nullPtr, pkey)) !== 1) {
+      unsafe nc.mdCtxFree.call<void>(ctx);
+      unsafe nc.pkeyFree.call<void>(pkey);
+      return Err(new CryptoError("Ed25519 verify init failed"));
+    }
+    let dummy: u8 = 0;
+    const msgLen = message.length as usize;
+    const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
+    const rc = unsafe nc.digestVerify.call<i32>(
+      ctx,
+      signature.pointer(),
+      64 as usize,
+      msgPtr,
+      msgLen,
+    );
     unsafe nc.mdCtxFree.call<void>(ctx);
     unsafe nc.pkeyFree.call<void>(pkey);
-    return Err(new CryptoError("Ed25519 verify init failed"));
+    return Ok(rc === 1);
   }
-  let dummy: u8 = 0;
-  const msgLen = message.length as usize;
-  const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
-  const rc = unsafe nc.digestVerify.call<i32>(
-    ctx,
-    signature.pointer(),
-    64 as usize,
-    msgPtr,
-    msgLen,
-  );
-  unsafe nc.mdCtxFree.call<void>(ctx);
-  unsafe nc.pkeyFree.call<void>(pkey);
-  return Ok(rc === 1);
 }
