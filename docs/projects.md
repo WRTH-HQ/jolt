@@ -1,7 +1,6 @@
-# Projects, modules and tools
+[← Chapter 7: Low-Level](low-level.md) · [Contents](README.md) · [`std` Reference →](std/README.md)
 
-Status: partly built. [The roadmap](roadmap.md#where-the-work-stands) says
-which parts.
+# Projects, modules and tools
 
 One tool, `jolt`, builds, runs, tests and formats. There is no separate
 bundler, test runner, linter configuration or type-check step to set up.
@@ -68,22 +67,20 @@ code goes deeper, and none of them reads further.
 all Jolt code looks the same.
 
 ```ts
-// before
 import {readText} from "std/fs"
 function total(items:Item[],tax:number):number{
   let sum=0
   for(const item of items){sum+=item.price*(item.count)}
-  return sum*(1+tax)   // with tax
+  return sum*(1+tax)
 }
 
-// after
 import { readText } from "std/fs";
 function total(items: Item[], tax: number): number {
   let sum = 0;
   for (const item of items) {
     sum += item.price * item.count;
   }
-  return sum * (1 + tax); // with tax
+  return sum * (1 + tax);
 }
 ```
 
@@ -172,7 +169,7 @@ import { Server } from "http";
 ```ts
 function buildCrcTable(): u32[256] { ... }
 
-const CRC_TABLE = buildCrcTable();      // computed while compiling, free at run time
+const CRC_TABLE = buildCrcTable();
 ```
 
 A module-level `const` is read-only all the way down. `CRC_TABLE[0] = 1` and
@@ -224,8 +221,8 @@ call from written pieces, with `+` or `${}`, or chosen from them with `? :`:
 ```ts
 console.log("%d items", count);    // error: `%d` is written as it is
 console.log("%" + "d items", count); // error: the same text, joined
-console.log(`${count} items`);     // fine
-console.log("100%", count);        // fine: `%` and a quote is none of them
+console.log(`${count} items`);
+console.log("100%", count);
 ```
 
 `console.error` writes the same line to the program's error output. The
@@ -264,7 +261,7 @@ the system for it.
 import { args, program, env, exit } from "std/os";
 
 function main() {
-  const given = args();           // what was written after the program's name
+  const given = args();
   console.log(given.length, given.at(0) ?? "no argument", program());
   const home = env("HOME") ?? "/";
   if (given.length === 0) {
@@ -360,10 +357,10 @@ FAIL rejects text
 | ----------------- | ------------------------------------------------------------------ |
 | built in          | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `isolate`, `StringPos`, `View` |
 | `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle`                |
-| `std/crypto`      | `sha256`, `hmacSha256`, `randomBytes`, hex and base64              |
+| `std/crypto`      | `Sha256`, `Sha512`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
 | `std/fs`          | Files and directories                                              |
 | `std/http`        | Async HTTP/1.1 `fetch`, `serve`, `Request`, `Response`             |
-| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `TextEncoder`, `TextDecoder` |
+| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `Utf8`        |
 | `std/json`        | Parse into and print from typed values                             |
 | `std/math`        | `wrap`, `clamp`, `safe` arithmetic helpers                         |
 | `std/mem`         | `Pointer`, `Arena`, `Atomic`, `volatile`, allocators, `asm` (`unsafe` packages only) |
@@ -425,8 +422,8 @@ A file can be built into the executable with an import, using TypeScript's
 import-attribute syntax. Go does the same with `go:embed`.
 
 ```ts
-import schema from "./schema.sql" with { type: "text" };     // string
-import logo from "./logo.png" with { type: "bytes" };        // u8[N]
+import schema from "./schema.sql" with { type: "text" };
+import logo from "./logo.png" with { type: "bytes" };
 ```
 
 The program then ships as one file with nothing to install beside it.

@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { decodeStringLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
 import { Span, decodeUtf8Lossy, makeSpan } from "../../syntax/source.jt";
@@ -62,7 +62,7 @@ type NamedAsmInput = {
 };
 
 function isCAbiString(text: string): boolean {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   let start: usize = 0;
   let end = bytes.length as usize;
   while (start < end && (bytes[start] === 34 || bytes[start] === 39)) {
@@ -148,12 +148,6 @@ export function requireUnsafe(mut c: TypeState, body: Body, span: Span, what: st
   );
   d.setHelp("wrap this in `unsafe` or an `unsafe { ... }` block");
   c.diagnostics.push(d);
-}
-
-export function checkExternCall(mut c: TypeState, body: Body, span: Span, fnId: FunctionId): void {
-  if (c.externFunctions.has(fnId)) {
-    requireUnsafe(c, body, span, "calling an `@extern(\"C\")` function");
-  }
 }
 
 function isCAbiTypeSeen(c: TypeState, ty: Ty, allowVoid: boolean, mut seen: Set<u32>): boolean {
@@ -1667,7 +1661,7 @@ function decodeStringExpr(tree: Tree, expr: ExprId): string? {
 }
 
 function rewriteAsmTemplate(raw: string, placeholders: Map<string, usize>): Result<string, string> {
-  const bytes = TextEncoder.encode(raw);
+  const bytes = Utf8.encode(raw);
   const len = bytes.length as usize;
   const out: u8[] = [];
   let i: usize = 0;
@@ -1704,7 +1698,7 @@ function rewriteAsmTemplate(raw: string, placeholders: Map<string, usize>): Resu
             return Err(name);
           }
           out.push(36);
-          const idxBytes = TextEncoder.encode(`${idx}`);
+          const idxBytes = Utf8.encode(`${idx}`);
           for (let k: usize = 0; k < (idxBytes.length as usize); k += 1) {
             out.push(idxBytes[k]);
           }

@@ -1,5 +1,5 @@
 import { isDir, readDir, readText } from "std/fs";
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { dirname, join } from "std/path";
 import { errorNameText } from "../syntax/diagnostic.jt";
 import { parse } from "../syntax/parser.jt";
@@ -432,7 +432,7 @@ function memberCompletions(analysis: Analysis, dotOffset: u32): Json[]? {
 }
 
 export function completions(text: string, analysis: Analysis?, offset: u32): Json[] {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const prefixLen = (offset as usize) < (bytes.length as usize) ? (offset as usize) : (bytes.length as usize);
 
   if (isStdImportContext(bytes, prefixLen)) {

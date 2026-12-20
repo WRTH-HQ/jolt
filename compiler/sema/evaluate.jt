@@ -30,6 +30,7 @@ import {
 } from "../syntax/tree.jt";
 import { Builtin, DefKind, Names, VariableId, builtinFromId } from "./names.jt";
 import { EnumValueKind, Types } from "./types/tables.jt";
+import { typeLayout } from "./types/lowlevel.jt";
 import {
   IntLiteral,
   Integer,
@@ -675,121 +676,6 @@ function assignSteps(
     return Ok(slot);
   }
   return Err(stoppedNotBuilt(span, "assigning to this target"));
-}
-
-type TypeLayout = {
-  size: u64;
-  align: u64;
-};
-
-function alignUp(offset: u64, align: u64): u64 {
-  if (align <= 1) {
-    return offset;
-  }
-  const rem = offset % align;
-  if (rem === 0) {
-    return offset;
-  }
-  return offset + (align - rem);
-}
-
-function typeLayout(types: Types, ty: Ty): TypeLayout {
-  switch (ty.kind) {
-    case TypeKind.Boolean:
-    case TypeKind.Null:
-      return { size: 1, align: 1 };
-    case TypeKind.F32:
-    case TypeKind.StringSet:
-      return { size: 4, align: 4 };
-    case TypeKind.Number:
-    case TypeKind.StringPos:
-    case TypeKind.Array:
-    case TypeKind.Promise:
-    case TypeKind.Channel:
-    case TypeKind.Shared:
-    case TypeKind.Weak:
-    case TypeKind.TaskGroup:
-    case TypeKind.Pointer:
-      return { size: 8, align: 8 };
-    case TypeKind.Atomic:
-      return typeLayout(types, types.atomics[ty.id as usize].clone());
-    case TypeKind.Arena:
-      return { size: 32, align: 8 };
-    case TypeKind.Integer: {
-      const bytes = (integerBits(integerFromId(ty.id)) as u64).div(8);
-      return { size: bytes, align: bytes };
-    }
-    case TypeKind.String:
-      return { size: 24, align: 8 };
-    case TypeKind.View:
-    case TypeKind.Function:
-      return { size: 16, align: 8 };
-    case TypeKind.Enum:
-      return typeLayout(types, types.enums.keptAs(ty.id));
-    case TypeKind.Optional: {
-      const inner = types.optionals.inner(ty.id);
-      if (inner.kind === TypeKind.String) {
-        return { size: 24, align: 8 };
-      }
-      if (inner.kind === TypeKind.Pointer) {
-        return { size: 8, align: 8 };
-      }
-      if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
-        return { size: 8, align: 8 };
-      }
-      const sub = typeLayout(types, inner);
-      const align: u64 = sub.align > 1 ? sub.align : 1;
-      const offset = alignUp(1, align);
-      return { size: alignUp(offset + sub.size, align), align };
-    }
-    case TypeKind.Union: {
-      let maxSize: u64 = 0;
-      const members = types.unions.members(ty.id);
-      for (let i: usize = 0; i < (members.length as usize); i += 1) {
-        const sub = typeLayout(types, members[i]);
-        if (sub.size > maxSize) {
-          maxSize = sub.size;
-        }
-      }
-      const divCeil: u64 = maxSize === 0 ? 0 : (maxSize - 1).div(8) + 1;
-      const words: u64 = divCeil > 1 ? divCeil : 1;
-      return { size: 8 + words * 8, align: 8 };
-    }
-    case TypeKind.Object: {
-      if (types.interfaces.hasMethods(ty.id)) {
-        return { size: 16, align: 8 };
-      }
-      const layout = types.objects.layout(ty.id);
-      let offset: u64 = 0;
-      let naturalAlign: u64 = 1;
-      const fields = types.objects.fields(ty.id);
-      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const sub = typeLayout(types, fields[i].ty);
-        if (layout.packed) {
-          offset += sub.size;
-        } else {
-          offset = alignUp(offset, sub.align);
-          offset += sub.size;
-          if (sub.align > naturalAlign) {
-            naturalAlign = sub.align;
-          }
-        }
-      }
-      const align: u64 =
-        layout.hasAlign && (layout.align as u64) > naturalAlign
-          ? (layout.align as u64)
-          : naturalAlign;
-      return { size: alignUp(offset, align), align };
-    }
-    case TypeKind.FixedArray: {
-      const sub = typeLayout(types, types.fixedArrays.element(ty.id));
-      return { size: sub.size * (types.fixedArrays.length(ty.id) as u64), align: sub.align };
-    }
-    case TypeKind.Void:
-    case TypeKind.Error:
-    case TypeKind.Undecided:
-      return { size: 0, align: 1 };
-  }
 }
 
 class Evaluator {

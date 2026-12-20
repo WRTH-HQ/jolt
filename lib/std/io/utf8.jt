@@ -60,13 +60,11 @@ export function isValidUtf8Bytes(bytes: Bytes): boolean {
   return true;
 }
 
-export class TextEncoder {
+export class Utf8 {
   static encode(text: string): Bytes {
     return stringToBytes(text);
   }
-}
 
-export class TextDecoder {
   static decode(bytes: Bytes): Result<string, Utf8Error> {
     if (!isValidUtf8Bytes(bytes)) {
       return Err(new Utf8Error("invalid UTF-8 sequence"));

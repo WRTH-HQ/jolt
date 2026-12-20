@@ -1,0 +1,631 @@
+import { gunzip, inflate, unzlib } from "std/compress";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import { NetError, TlsListener, TlsStream } from "std/net";
+import { TcpBind, TcpConn } from "std/net/tcp";
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { AbortController, AbortSignal, timeout } from "std/time";
+import {
+  HttpClient,
+  HttpClientOptions,
+  h2FetchOverTls,
+  handleH2ServerConnection,
+  handleH2ServerConnectionAsync,
+  hasFullH2Preface,
+  isH2PrefacePrefix,
+} from "std/http/h2";
+import {
+  FetchOptions,
+  HttpError,
+  ParsedUrl,
+  Request,
+  Response,
+  ServeOptions,
+  SseEvent,
+  TlsConfig,
+  Url,
+  appendBytes,
+  buildRequestBytes,
+  decodeUtf8OrEmpty,
+  findHeaderEnd,
+  formatResponseBytes,
+  isRedirectStatus,
+  parseHeaders,
+  parseHttpUrl,
+  parseRequest,
+  readHttpMessageBytes,
+  readHttpMessageTlsBytes,
+  readStreamChunk,
+  readTlsChunk,
+  resolveRedirectUrl,
+  responseRequestsClose,
+  sliceBytes,
+  tryDecodeChunkedBytes,
+  writeAllBytes,
+} from "std/http/types";
+import {
+  HttpContext,
+  HttpListener,
+  ResponseStream,
+  fetchStream,
+} from "std/http/stream";
+import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
+
+export {
+  FetchOptions,
+  HttpClient,
+  HttpClientOptions,
+  HttpContext,
+  HttpError,
+  HttpListener,
+  Request,
+  Response,
+  ResponseStream,
+  ServeOptions,
+  SseEvent,
+  TlsConfig,
+  Url,
+  WebSocket,
+  WsMessage,
+  WsOptions,
+  fetchStream,
+};
+
+function decodeContentEncoding(
+  headers: Map<string, string>,
+  bodyBytes: Bytes,
+): Result<Bytes, HttpError> {
+  if (bodyBytes.length === 0) {
+    return Ok(bodyBytes);
+  }
+  const enc = headers.get("content-encoding");
+  if (enc === null) {
+    return Ok(bodyBytes);
+  }
+  const lower = enc.trim().toLowerCase();
+  if (lower === "" || lower === "identity") {
+    return Ok(bodyBytes);
+  }
+  if (lower === "gzip" || lower === "x-gzip") {
+    const out = gunzip(bodyBytes);
+    if (!out.ok) {
+      return Err(new HttpError("protocol", `failed to decode gzip response: ${out.error.message}`));
+    }
+    return Ok(out.value);
+  }
+  if (lower === "deflate") {
+    const zOut = unzlib(bodyBytes);
+    if (zOut.ok) {
+      return Ok(zOut.value);
+    }
+    const rawOut = inflate(bodyBytes);
+    if (rawOut.ok) {
+      return Ok(rawOut.value);
+    }
+    return Err(
+      new HttpError("protocol", `failed to decode deflate response: ${zOut.error.message}`),
+    );
+  }
+  return Ok(bodyBytes);
+}
+
+function parseResponseMessage(head: string, rawBody: Bytes): Result<Response, HttpError> {
+  const lines = head.split("\r\n");
+  if (lines.length === 0) {
+    return Err(new HttpError("protocol", "empty HTTP response"));
+  }
+  const statusParts = lines[0].split(" ");
+  if (statusParts.length < 2) {
+    return Err(new HttpError("protocol", "malformed HTTP status line"));
+  }
+  const parsedStatus = u32.parse(statusParts[1], 10);
+  if (parsedStatus === null) {
+    return Err(new HttpError("protocol", "invalid HTTP status code"));
+  }
+  const headers = parseHeaders(lines, 1);
+  const bodyBytes = try decodeContentEncoding(headers, rawBody);
+  return Ok(new Response(parsedStatus as number, headers, decodeUtf8OrEmpty(bodyBytes), bodyBytes));
+}
+
+async function fetchSingle(
+  parsed: ParsedUrl,
+  method: string,
+  headers: Map<string, string>?,
+  bodyBytes: Bytes,
+  verifyCert: boolean,
+): Promise<Result<Response, HttpError>> {
+  if (parsed.tls) {
+    const tls = await TlsStream.connectAlpn(
+      parsed.host,
+      parsed.port,
+      ["h2", "http/1.1"],
+      verifyCert,
+    ) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    if (tls.protocol() === "h2") {
+      const h2Res = await h2FetchOverTls(tls, parsed, method, headers, bodyBytes);
+      tls.close();
+      return h2Res;
+    }
+    const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
+    const wrote = await tls.writeBytes(rawBytes);
+    if (!wrote.ok) {
+      tls.close();
+      return Err(new HttpError("network", wrote.error.message));
+    }
+    const payload: Bytes = [];
+    while (true) {
+      const chunkRes = await tls.readBytes(8192);
+      if (!chunkRes.ok || chunkRes.value.length === 0) {
+        break;
+      }
+      appendBytes(payload, chunkRes.value);
+    }
+    tls.close();
+    const sep = findHeaderEnd(payload);
+    if (sep < 0) {
+      return Err(new HttpError("protocol", "malformed HTTPS response"));
+    }
+    const headBytes = sliceBytes(payload, 0, sep as usize);
+    if (!isValidUtf8Bytes(headBytes)) {
+      return Err(new HttpError("protocol", "HTTPS response headers are not valid UTF-8"));
+    }
+    const head = stringFromBytes(headBytes);
+    let resBody = sliceBytes(payload, (sep as usize) + 4, payload.length as usize);
+    const resHeaders = parseHeaders(head.split("\r\n"), 1);
+    const transferEnc = resHeaders.get("transfer-encoding");
+    if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
+      const decoded = tryDecodeChunkedBytes(resBody);
+      resBody = decoded.body;
+    }
+    return parseResponseMessage(head, resBody);
+  }
+
+  const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
+  const stream = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+
+  const sent = await writeAllBytes(stream, rawBytes);
+  if (!sent.ok) {
+    return Err(new HttpError("network", sent.error.message));
+  }
+
+  const msg = try await readHttpMessageBytes(stream, [], true, null);
+  return parseResponseMessage(msg.head, msg.bodyBytes);
+}
+
+async function fetchWithRedirects(
+  initialUrl: string,
+  initialMethod: string,
+  headers: Map<string, string>?,
+  initialBody: Bytes,
+  verifyCert: boolean,
+  maxRedirects: number,
+): Promise<Result<Response, HttpError>> {
+  let currentUrl = initialUrl;
+  let method = initialMethod;
+  let body = initialBody;
+  let hops = 0;
+
+  while (true) {
+    const parsed = try parseHttpUrl(currentUrl);
+    const res = try await fetchSingle(parsed, method, headers, body, verifyCert);
+    if (!isRedirectStatus(res.status)) {
+      return Ok(res);
+    }
+    const location = res.header("location");
+    if (location === null || maxRedirects <= 0) {
+      return Ok(res);
+    }
+    if (hops >= maxRedirects) {
+      return Err(new HttpError("protocol", `too many redirects (limit ${maxRedirects})`));
+    }
+    currentUrl = resolveRedirectUrl(parsed, location);
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET";
+      body = [];
+    }
+    hops += 1;
+  }
+}
+
+export async function fetch(
+  url: string,
+  options: FetchOptions? = null,
+): Promise<Result<Response, HttpError>> {
+  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+  let bodyBytes: Bytes = [];
+  if (options !== null && options.bodyBytes !== null) {
+    bodyBytes = options.bodyBytes.clone();
+  } else if (options !== null && options.body !== null) {
+    bodyBytes = stringToBytes(options.body);
+  }
+  const verifyCert = !(options !== null && options.insecure === true);
+  let headers: Map<string, string>? = null;
+  if (options !== null && options.headers !== null) {
+    headers = options.headers.clone();
+  }
+  const maxRedirects = options !== null && options.maxRedirects !== null ? options.maxRedirects : 10;
+  const timeoutMs = options !== null ? options.timeoutMs : null;
+
+  if (timeoutMs !== null && timeoutMs > 0) {
+    const raced = await timeout(
+      timeoutMs,
+      fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects),
+    );
+    if (!raced.ok) {
+      return Err(new HttpError("timeout", `request timed out after ${timeoutMs}ms`));
+    }
+    return raced.value;
+  }
+  return await fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
+}
+
+async function peekConnectionStart(
+  conn: TcpConn,
+  signal: AbortSignal,
+): Promise<Bytes?> {
+  const buf: Bytes = [];
+  while (!signal.aborted) {
+    const chunkRes = await readStreamChunk(conn, signal);
+    if (!chunkRes.ok || chunkRes.value.length === 0) {
+      return null;
+    }
+    appendBytes(buf, chunkRes.value);
+    if (!isH2PrefacePrefix(buf) || hasFullH2Preface(buf)) {
+      return buf;
+    }
+  }
+  return null;
+}
+
+async function handleConnection(
+  conn: TcpConn,
+  signal: AbortSignal,
+  handler: (req: Request) => Response,
+): Promise<void> {
+  const first = await peekConnectionStart(conn, signal);
+  if (first === null) {
+    return;
+  }
+  if (hasFullH2Preface(first)) {
+    await handleH2ServerConnection(conn, null, first, signal, handler);
+    return;
+  }
+  let leftover: Bytes = first;
+  while (!signal.aborted) {
+    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
+    if (!msgRes.ok) {
+      return;
+    }
+    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
+    leftover = msgRes.value.leftover;
+    if (parsed === null) {
+      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+      return;
+    }
+    const res = handler(parsed.request);
+    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
+    if (!written.ok || !keepAlive) {
+      return;
+    }
+  }
+}
+
+async function handleConnectionAsync(
+  conn: TcpConn,
+  signal: AbortSignal,
+  handler: (req: Request) => Promise<Response>,
+): Promise<void> {
+  const first = await peekConnectionStart(conn, signal);
+  if (first === null) {
+    return;
+  }
+  if (hasFullH2Preface(first)) {
+    await handleH2ServerConnectionAsync(conn, null, first, signal, handler);
+    return;
+  }
+  let leftover: Bytes = first;
+  while (!signal.aborted) {
+    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
+    if (!msgRes.ok) {
+      return;
+    }
+    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
+    leftover = msgRes.value.leftover;
+    if (parsed === null) {
+      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+      return;
+    }
+    const res = await handler(parsed.request);
+    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
+    if (!written.ok || !keepAlive) {
+      return;
+    }
+  }
+}
+
+async function peekTlsConnectionStart(
+  conn: TlsStream,
+  signal: AbortSignal,
+): Promise<Bytes?> {
+  const buf: Bytes = [];
+  while (!signal.aborted) {
+    const chunkRes = await readTlsChunk(conn, signal);
+    if (!chunkRes.ok || chunkRes.value.length === 0) {
+      return null;
+    }
+    appendBytes(buf, chunkRes.value);
+    if (!isH2PrefacePrefix(buf) || hasFullH2Preface(buf)) {
+      return buf;
+    }
+  }
+  return null;
+}
+
+async function handleTlsConnection(
+  conn: TlsStream,
+  signal: AbortSignal,
+  handler: (req: Request) => Response,
+): Promise<void> {
+  const first = await peekTlsConnectionStart(conn, signal);
+  if (first === null) {
+    conn.close();
+    return;
+  }
+  if (conn.protocol() === "h2" || hasFullH2Preface(first)) {
+    if (hasFullH2Preface(first)) {
+      await handleH2ServerConnection(null, conn, first, signal, handler);
+    }
+    conn.close();
+    return;
+  }
+  let leftover: Bytes = first;
+  while (!signal.aborted) {
+    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
+    if (!msgRes.ok) {
+      break;
+    }
+    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
+    leftover = msgRes.value.leftover;
+    if (parsed === null) {
+      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      break;
+    }
+    const res = handler(parsed.request);
+    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
+    if (!written.ok || !keepAlive) {
+      break;
+    }
+  }
+  conn.close();
+}
+
+async function handleTlsConnectionAsync(
+  conn: TlsStream,
+  signal: AbortSignal,
+  handler: (req: Request) => Promise<Response>,
+): Promise<void> {
+  const first = await peekTlsConnectionStart(conn, signal);
+  if (first === null) {
+    conn.close();
+    return;
+  }
+  if (conn.protocol() === "h2" || hasFullH2Preface(first)) {
+    if (hasFullH2Preface(first)) {
+      await handleH2ServerConnectionAsync(null, conn, first, signal, handler);
+    }
+    conn.close();
+    return;
+  }
+  let leftover: Bytes = first;
+  while (!signal.aborted) {
+    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
+    if (!msgRes.ok) {
+      break;
+    }
+    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
+    leftover = msgRes.value.leftover;
+    if (parsed === null) {
+      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      break;
+    }
+    const res = await handler(parsed.request);
+    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
+    if (!written.ok || !keepAlive) {
+      break;
+    }
+  }
+  conn.close();
+}
+
+async function waitAccept(task: Promise<Result<TcpConn, NetError>>): Promise<TcpConn?> {
+  const conn = await task catch (_) {
+    return null;
+  };
+  return conn;
+}
+
+async function waitTlsAccept(task: Promise<Result<TlsStream, NetError>>): Promise<TlsStream?> {
+  const conn = await task catch (_) {
+    return null;
+  };
+  return conn;
+}
+
+async function waitStop(signal: AbortSignal): Promise<TcpConn?> {
+  await signal.untilAborted();
+  return null;
+}
+
+async function waitTlsStop(signal: AbortSignal): Promise<TlsStream?> {
+  await signal.untilAborted();
+  return null;
+}
+
+async function runServer(
+  listener: TcpBind,
+  signal: AbortSignal,
+  handler: (req: Request) => Response,
+): Promise<void> {
+  const group = new TaskGroup();
+  const connStopper = new AbortController();
+  while (!signal.aborted) {
+    const conn = await Promise.race([waitAccept(listener.accept()), waitStop(signal)]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(handleConnection(conn, connStopper.signal, handler.clone()));
+  }
+  connStopper.abort("closed");
+  await group.join();
+  listener.close();
+}
+
+async function runServerAsync(
+  listener: TcpBind,
+  signal: AbortSignal,
+  handler: (req: Request) => Promise<Response>,
+): Promise<void> {
+  const group = new TaskGroup();
+  const connStopper = new AbortController();
+  while (!signal.aborted) {
+    const conn = await Promise.race([waitAccept(listener.accept()), waitStop(signal)]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(handleConnectionAsync(conn, connStopper.signal, handler.clone()));
+  }
+  connStopper.abort("closed");
+  await group.join();
+  listener.close();
+}
+
+async function runTlsServer(
+  listener: TlsListener,
+  signal: AbortSignal,
+  handler: (req: Request) => Response,
+): Promise<void> {
+  const group = new TaskGroup();
+  const connStopper = new AbortController();
+  while (!signal.aborted) {
+    const conn = await Promise.race([waitTlsAccept(listener.accept()), waitTlsStop(signal)]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(handleTlsConnection(conn, connStopper.signal, handler.clone()));
+  }
+  connStopper.abort("closed");
+  await group.join();
+  listener.close();
+}
+
+async function runTlsServerAsync(
+  listener: TlsListener,
+  signal: AbortSignal,
+  handler: (req: Request) => Promise<Response>,
+): Promise<void> {
+  const group = new TaskGroup();
+  const connStopper = new AbortController();
+  while (!signal.aborted) {
+    const conn = await Promise.race([waitTlsAccept(listener.accept()), waitTlsStop(signal)]);
+    if (conn === null || signal.aborted) {
+      break;
+    }
+    group.add(handleTlsConnectionAsync(conn, connStopper.signal, handler.clone()));
+  }
+  connStopper.abort("closed");
+  await group.join();
+  listener.close();
+}
+
+export class HttpServer {
+  public port: number;
+  private stopper: AbortController;
+  private loopTask: Promise<void>?;
+
+  constructor(port: number, stopper: AbortController, loopTask: Promise<void>) {
+    this.port = port;
+    this.stopper = stopper;
+    this.loopTask = loopTask;
+  }
+
+  async close(): Promise<void> {
+    this.stopper.abort("closed");
+    const task = this.loopTask.take();
+    if (task !== null) {
+      await task;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.stopper.abort("disposed");
+  }
+}
+
+export async function serve(
+  options: ServeOptions,
+  handler: (req: Request) => Response,
+): Promise<Result<HttpServer, HttpError>> {
+  const host = options.host ?? "127.0.0.1";
+  if (options.tls !== null) {
+    const listener = await TlsListener.bind(
+      host,
+      options.port,
+      options.tls.cert,
+      options.tls.key,
+      ["h2", "http/1.1"],
+    ) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const boundPort = listener.localPort();
+    const stopper = new AbortController();
+    const signal = stopper.signal;
+    const loopTask = runTlsServer(listener, signal, handler);
+    return Ok(new HttpServer(boundPort, stopper, loopTask));
+  }
+  const listener = await TcpBind.bind(host, options.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+  const boundPort = listener.localPort();
+  const stopper = new AbortController();
+  const signal = stopper.signal;
+  const loopTask = runServer(listener, signal, handler);
+  return Ok(new HttpServer(boundPort, stopper, loopTask));
+}
+
+export async function serveAsync(
+  options: ServeOptions,
+  handler: (req: Request) => Promise<Response>,
+): Promise<Result<HttpServer, HttpError>> {
+  const host = options.host ?? "127.0.0.1";
+  if (options.tls !== null) {
+    const listener = await TlsListener.bind(
+      host,
+      options.port,
+      options.tls.cert,
+      options.tls.key,
+      ["h2", "http/1.1"],
+    ) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const boundPort = listener.localPort();
+    const stopper = new AbortController();
+    const signal = stopper.signal;
+    const loopTask = runTlsServerAsync(listener, signal, handler);
+    return Ok(new HttpServer(boundPort, stopper, loopTask));
+  }
+  const listener = await TcpBind.bind(host, options.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+  const boundPort = listener.localPort();
+  const stopper = new AbortController();
+  const signal = stopper.signal;
+  const loopTask = runServerAsync(listener, signal, handler);
+  return Ok(new HttpServer(boundPort, stopper, loopTask));
+}

@@ -1333,39 +1333,6 @@ export function countInUnion(
   llvmPositionAtEnd(g.builder, after);
 }
 
-export function endInUnion(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  val: LlvmValue,
-  unionTy: Ty,
-): void {
-  const fn = g.currentFunction();
-  const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const tag = heldTag(g, prog, val);
-  const start = llvmGetInsertBlock(g.builder);
-  const members = prog.types.unions.members(unionTy.id);
-  const cases: SwitchCase[] = [];
-  for (let i: usize = 0; i < (members.length as usize); i += 1) {
-    const member = members[i].clone();
-    if (!eng.holdsCounted(g, prog, member.clone()) && !prog.types.hasCleanup(member.clone())) {
-      continue;
-    }
-    const block = llvmAppendBasicBlock(g.context, fn, "holds");
-    cases.push({ value: tagValue(g, prog, unionTy.clone(), member.clone()), block });
-    llvmPositionAtEnd(g.builder, block);
-    const inside = outOfUnion(g, prog, val, member.clone());
-    eng.endValue(g, prog, inside, member);
-    llvmBuildBr(g.builder, after);
-  }
-  llvmPositionAtEnd(g.builder, start);
-  const sw = llvmBuildSwitch(g.builder, tag, after, cases.length as u32);
-  for (let i: usize = 0; i < (cases.length as usize); i += 1) {
-    llvmAddCase(sw, cases[i].value, cases[i].block);
-  }
-  llvmPositionAtEnd(g.builder, after);
-}
-
 // types #union-types
 export function unionsEqual(
   mut g: CodegenState,

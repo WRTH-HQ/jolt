@@ -1,17 +1,31 @@
 import { Pointer } from "std/mem";
 import {
   ERR_EACCES,
+  ERR_EINTR,
   ERR_ENOENT,
   ERR_EPERM,
+  cstrBytes,
   errnoMessage,
   errnoValue,
+  free,
+  malloc,
+  stringFromBytes,
   stringFromPtr,
+  stringToBytes,
   strlen,
 } from "std/sys/libc";
 import {
+  platformChildClosePipe,
+  platformChildKill,
+  platformChildRead,
+  platformChildWait,
+  platformChildWrite,
   platformCwd,
   platformPid,
   platformRunCommand,
+  platformRunStatus,
+  platformSetCwd,
+  platformSpawnCommand,
 } from "std/sys/platform";
 
 export class ProcessError {
@@ -41,6 +55,187 @@ export class Output {
 
   ok(): boolean {
     return this.status === 0;
+  }
+}
+
+function readPipeChunk(pipeHandle: usize, maxBytes: number): Result<Bytes, ProcessError> {
+  const out: Bytes = [];
+  if (pipeHandle === 0 || maxBytes <= 0) {
+    return Ok(out);
+  }
+  const want: usize = (maxBytes as usize) < 8192 ? (maxBytes as usize) : 8192;
+  const chunk = unsafe malloc(want);
+  if (chunk === null) {
+    return Err(new ProcessError("other", "out of memory"));
+  }
+  while (true) {
+    const n = platformChildRead(pipeHandle, chunk, want);
+    if (n < 0) {
+      const err = errnoValue();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      unsafe free(chunk);
+      return Err(procErrorFromErrno(err, ""));
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      out.push(unsafe chunk[i]);
+    }
+    unsafe free(chunk);
+    return Ok(out);
+  }
+}
+
+function readPipeAll(pipeHandle: usize): Result<string, ProcessError> {
+  const out: Bytes = [];
+  if (pipeHandle === 0) {
+    return Ok("");
+  }
+  const chunk = unsafe malloc(4096);
+  if (chunk === null) {
+    return Err(new ProcessError("other", "out of memory"));
+  }
+  while (true) {
+    const n = platformChildRead(pipeHandle, chunk, 4096);
+    if (n < 0) {
+      const err = errnoValue();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      unsafe free(chunk);
+      return Err(procErrorFromErrno(err, ""));
+    }
+    if (n === 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      out.push(unsafe chunk[i]);
+    }
+  }
+  unsafe free(chunk);
+  return Ok(stringFromBytes(out));
+}
+
+export class Child {
+  private childPid: i32;
+  private procHandle: usize;
+  private stdinHandle: usize;
+  private stdoutHandle: usize;
+  private stderrHandle: usize;
+  private waited: boolean = false;
+  private cachedStatus: number = -1;
+
+  constructor(
+    childPid: i32,
+    procHandle: usize,
+    stdinHandle: usize,
+    stdoutHandle: usize,
+    stderrHandle: usize,
+  ) {
+    this.childPid = childPid;
+    this.procHandle = procHandle;
+    this.stdinHandle = stdinHandle;
+    this.stdoutHandle = stdoutHandle;
+    this.stderrHandle = stderrHandle;
+  }
+
+  id(): number {
+    return this.childPid as number;
+  }
+
+  writeStdin(data: Bytes): Result<void, ProcessError> {
+    if (this.stdinHandle === 0) {
+      return Err(new ProcessError("other", "child stdin is closed"));
+    }
+    let offset: usize = 0;
+    const total = data.length as usize;
+    while (offset < total) {
+      const n = platformChildWrite(
+        this.stdinHandle,
+        unsafe data.pointer().add(offset),
+        total - offset,
+      );
+      if (n < 0) {
+        const err = errnoValue();
+        if (err === ERR_EINTR) {
+          continue;
+        }
+        return Err(procErrorFromErrno(err, ""));
+      }
+      if (n === 0) {
+        return Err(new ProcessError("other", "failed writing to child stdin"));
+      }
+      offset += n as usize;
+    }
+    return Ok();
+  }
+
+  writeStdinText(text: string): Result<void, ProcessError> {
+    return this.writeStdin(stringToBytes(text));
+  }
+
+  closeStdin(): void {
+    if (this.stdinHandle !== 0) {
+      platformChildClosePipe(this.stdinHandle);
+      this.stdinHandle = 0;
+    }
+  }
+
+  readStdout(maxBytes: number): Result<Bytes, ProcessError> {
+    return readPipeChunk(this.stdoutHandle, maxBytes);
+  }
+
+  readStderr(maxBytes: number): Result<Bytes, ProcessError> {
+    return readPipeChunk(this.stderrHandle, maxBytes);
+  }
+
+  readStdoutAll(): Result<string, ProcessError> {
+    return readPipeAll(this.stdoutHandle);
+  }
+
+  readStderrAll(): Result<string, ProcessError> {
+    return readPipeAll(this.stderrHandle);
+  }
+
+  wait(): Result<number, ProcessError> {
+    if (this.waited) {
+      return Ok(this.cachedStatus);
+    }
+    const code = platformChildWait(this.childPid, this.procHandle);
+    this.waited = true;
+    this.procHandle = 0;
+    if (code < 0) {
+      return Err(procErrorFromErrno(errnoValue(), "failed waiting for child process"));
+    }
+    this.cachedStatus = code as number;
+    return Ok(this.cachedStatus);
+  }
+
+  kill(): Result<void, ProcessError> {
+    if (this.waited) {
+      return Ok();
+    }
+    if (platformChildKill(this.childPid, this.procHandle) !== 0) {
+      return Err(procErrorFromErrno(errnoValue(), "failed terminating child process"));
+    }
+    return Ok();
+  }
+
+  [Symbol.dispose](): void {
+    this.closeStdin();
+    if (this.stdoutHandle !== 0) {
+      platformChildClosePipe(this.stdoutHandle);
+      this.stdoutHandle = 0;
+    }
+    if (this.stderrHandle !== 0) {
+      platformChildClosePipe(this.stderrHandle);
+      this.stderrHandle = 0;
+    }
+    if (!this.waited) {
+      const _code = platformChildWait(this.childPid, this.procHandle);
+      this.waited = true;
+      this.procHandle = 0;
+    }
   }
 }
 
@@ -88,6 +283,34 @@ export class Command {
     return Ok(new Output(res.status as number, res.stdout, res.stderr));
   }
 
+  status(): Result<number, ProcessError> {
+    const res = platformRunStatus(
+      this.programName,
+      this.argList,
+      this.envKeys,
+      this.envVals,
+      this.workDir,
+    );
+    if (!res.ok) {
+      return Err(procErrorFromErrno(res.errCode, res.errMessage));
+    }
+    return Ok(res.status as number);
+  }
+
+  spawn(): Result<Child, ProcessError> {
+    const res = platformSpawnCommand(
+      this.programName,
+      this.argList,
+      this.envKeys,
+      this.envVals,
+      this.workDir,
+    );
+    if (!res.ok) {
+      return Err(procErrorFromErrno(res.errCode, res.errMessage));
+    }
+    return Ok(new Child(res.pid, res.handle, res.stdinHandle, res.stdoutHandle, res.stderrHandle));
+  }
+
   [Symbol.dispose](): void {}
 }
 
@@ -105,6 +328,14 @@ export function cwd(): Result<string, ProcessError> {
   }
   const len = unsafe strlen(res);
   return Ok(stringFromPtr(res, len));
+}
+
+export function setCwd(dir: string): Result<void, ProcessError> {
+  const cdir = cstrBytes(dir);
+  if (platformSetCwd(cdir.pointer()) !== 0) {
+    return Err(procErrorFromErrno(errnoValue(), ""));
+  }
+  return Ok();
 }
 
 export function pid(): number {

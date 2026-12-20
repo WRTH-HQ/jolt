@@ -1,0 +1,486 @@
+import { Hex, Sha256 } from "std/crypto";
+import {
+  createDir,
+  exists,
+  isDir,
+  readBytes,
+  readDir,
+  readText,
+  removeFile,
+} from "std/fs";
+import { parseValue } from "std/json";
+import { arch, env, os } from "std/os";
+import { basename, dirname, join } from "std/path";
+import { Command, pid } from "std/process";
+import { jolt_target_os_id } from "std/sys/platform";
+import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
+import { resolveExecutablePath } from "../syntax/sysroot.jt";
+import { removeDirTree } from "./package.jt";
+
+const UPGRADE_REPO = "rink3y/jolt";
+
+function useAnsiColor(): boolean {
+  const noColor = env("NO_COLOR");
+  if (noColor !== null && noColor.byteLength > 0) {
+    return false;
+  }
+  const term = env("TERM");
+  if (term !== null && term === "dumb") {
+    return false;
+  }
+  return true;
+}
+
+function resolveInstallPrefix(): string {
+  const exe = resolveExecutablePath();
+  if (exe.byteLength > 0) {
+    const exeDir = dirname(exe);
+    if (basename(exeDir) === "bin") {
+      const parent = dirname(exeDir);
+      if (parent.byteLength > 0 && parent !== ".") {
+        return parent;
+      }
+    }
+  }
+  const fromInstall = env("JOLT_INSTALL");
+  if (fromInstall !== null && fromInstall.byteLength > 0) {
+    return fromInstall;
+  }
+  const fromHome = env("JOLT_HOME");
+  if (fromHome !== null && fromHome.byteLength > 0) {
+    return fromHome;
+  }
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const profile = env("USERPROFILE");
+    if (profile !== null && profile.byteLength > 0) {
+      return join(profile, ".jolt");
+    }
+    return ".jolt";
+  }
+  const home = env("HOME");
+  if (home !== null && home.byteLength > 0) {
+    return join(home, ".jolt");
+  }
+  return ".jolt";
+}
+
+function detectReleaseTarget(): string? {
+  const hostOs = os();
+  const hostArch = arch();
+  if (hostOs === "linux" && hostArch === "x86_64") {
+    return "linux-x86_64";
+  }
+  if (hostOs === "linux" && hostArch === "aarch64") {
+    return "linux-arm64";
+  }
+  if (hostOs === "macos" && hostArch === "aarch64") {
+    return "macos-arm64";
+  }
+  if (hostOs === "windows" && hostArch === "x86_64") {
+    return "windows-x86_64";
+  }
+  return null;
+}
+
+function normalizeTag(raw: string): string {
+  if (raw.startsWith("v")) {
+    return raw;
+  }
+  return `v${raw}`;
+}
+
+function upgradeTempDir(): string {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const temp = env("TEMP");
+    if (temp !== null && temp.byteLength > 0) {
+      return join(temp, `jolt-upgrade-${pid()}`);
+    }
+    const tmp = env("TMP");
+    if (tmp !== null && tmp.byteLength > 0) {
+      return join(tmp, `jolt-upgrade-${pid()}`);
+    }
+    return `jolt-upgrade-${pid()}`;
+  }
+  const tmpdir = env("TMPDIR");
+  if (tmpdir !== null && tmpdir.byteLength > 0) {
+    return join(tmpdir, `jolt-upgrade-${pid()}`);
+  }
+  return `/tmp/jolt-upgrade-${pid()}`;
+}
+
+function escapePsSingle(s: string): string {
+  return s.split("'").join("''");
+}
+
+function fetchTextUrl(url: string): Result<string, string> {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const cmd = new Command("powershell");
+    const script =
+      `$ProgressPreference = 'SilentlyContinue'; ` +
+      `(Invoke-WebRequest -Uri '${escapePsSingle(url)}' -Headers @{ 'User-Agent' = 'jolt-cli' } -UseBasicParsing).Content`;
+    cmd.args(["-NoProfile", "-Command", script]);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(`failed to invoke PowerShell: ${out.error.message}`);
+    }
+    if (!out.value.ok()) {
+      return Err(out.value.stderr.trim());
+    }
+    return Ok(out.value.stdout);
+  }
+  const cmd = new Command("curl");
+  cmd.args(["-fsSL", "-H", "User-Agent: jolt-cli", url]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`failed to invoke curl: ${out.error.message}`);
+  }
+  if (!out.value.ok()) {
+    return Err(out.value.stderr.trim());
+  }
+  return Ok(out.value.stdout);
+}
+
+function downloadFileUrl(url: string, destPath: string): Result<void, string> {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const cmd = new Command("powershell");
+    const script =
+      `$ProgressPreference = 'SilentlyContinue'; ` +
+      `Invoke-WebRequest -Uri '${escapePsSingle(url)}' -OutFile '${escapePsSingle(destPath)}' -UseBasicParsing`;
+    cmd.args(["-NoProfile", "-Command", script]);
+    const out = cmd.output();
+    if (!out.ok) {
+      return Err(`failed to invoke PowerShell: ${out.error.message}`);
+    }
+    if (!out.value.ok()) {
+      return Err(out.value.stderr.trim());
+    }
+    return Ok();
+  }
+  const cmd = new Command("curl");
+  cmd.args(["-fsSL", url, "-o", destPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`failed to invoke curl: ${out.error.message}`);
+  }
+  if (!out.value.ok()) {
+    return Err(out.value.stderr.trim());
+  }
+  return Ok();
+}
+
+function resolveLatestTag(): Result<string, string> {
+  const api = `https://api.github.com/repos/${UPGRADE_REPO}/releases/latest`;
+  const body = fetchTextUrl(api);
+  if (!body.ok) {
+    return Err(`failed to query latest release: ${body.error}`);
+  }
+  const parsed = parseValue(body.value);
+  if (!parsed.ok) {
+    return Err(`invalid GitHub release response: ${parsed.error.message}`);
+  }
+  const tagVal = parsed.value.get("tag_name");
+  if (tagVal === null) {
+    return Err("GitHub release response is missing `tag_name`");
+  }
+  const tag = tagVal.asString();
+  if (tag === null || tag.byteLength === 0) {
+    return Err("GitHub release `tag_name` is empty");
+  }
+  return Ok(tag);
+}
+
+function findExpectedChecksum(sumsText: string, archiveName: string): string? {
+  const lines = sumsText.split("\n");
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const line = lines[i].trim();
+    if (line.byteLength === 0) {
+      continue;
+    }
+    const parts = line.split(" ");
+    let hash = "";
+    let file = "";
+    for (let j: usize = 0; j < (parts.length as usize); j += 1) {
+      const part = parts[j].trim();
+      if (part.byteLength === 0) {
+        continue;
+      }
+      if (hash.byteLength === 0) {
+        hash = part;
+      } else {
+        file = part;
+      }
+    }
+    if (file === archiveName || file === `*${archiveName}`) {
+      return hash.toLowerCase();
+    }
+  }
+  return null;
+}
+
+function verifyArchiveSha256(
+  archivePath: string,
+  archiveName: string,
+  sumsText: string,
+): Result<void, string> {
+  const expected = findExpectedChecksum(sumsText, archiveName);
+  if (expected === null) {
+    return Err(`checksum entry for \`${archiveName}\` not found in SHA256SUMS`);
+  }
+  const data = readBytes(archivePath);
+  if (!data.ok) {
+    return Err(`could not read downloaded archive: ${data.error.message}`);
+  }
+  const actual = Hex.encode(Sha256.bytes(data.value)).toLowerCase();
+  if (actual !== expected) {
+    return Err(
+      `checksum mismatch for \`${archiveName}\` (expected ${expected}, got ${actual})`,
+    );
+  }
+  return Ok();
+}
+
+function applyArchivePosix(archivePath: string, prefix: string): Result<
+  void,
+  string,
+> {
+  const stdDir = join(join(prefix, "lib"), "std");
+  if (isDir(stdDir)) {
+    removeDirTree(stdDir);
+  }
+  const binPath = join(join(prefix, "bin"), "jolt");
+  if (exists(binPath)) {
+    removeFile(binPath) catch {};
+  }
+  createDir(prefix) catch {};
+  const tarCmd = new Command("tar");
+  tarCmd.args(["-xzf", archivePath, "-C", prefix]);
+  const tarOut = tarCmd.output();
+  if (!tarOut.ok) {
+    return Err(`failed to run tar: ${tarOut.error.message}`);
+  }
+  if (!tarOut.value.ok()) {
+    return Err(`tar extraction failed: ${tarOut.value.stderr.trim()}`);
+  }
+  const chmodCmd = new Command("chmod");
+  chmodCmd.args(["+x", binPath]);
+  const _ch = chmodCmd.output();
+  return Ok();
+}
+
+function applyArchiveWindows(
+  archivePath: string,
+  prefix: string,
+  tmpDir: string,
+): Result<void, string> {
+  const stageDir = join(tmpDir, "stage");
+  const script =
+    `$ErrorActionPreference = 'Stop'; ` +
+    `$stage = '${escapePsSingle(stageDir)}'; ` +
+    `$prefix = '${escapePsSingle(prefix)}'; ` +
+    `New-Item -ItemType Directory -Force -Path $stage | Out-Null; ` +
+    `Expand-Archive -Path '${escapePsSingle(archivePath)}' -DestinationPath $stage -Force; ` +
+    `New-Item -ItemType Directory -Force -Path (Join-Path $prefix 'bin') | Out-Null; ` +
+    `$binDir = Join-Path $prefix 'bin'; ` +
+    `Get-ChildItem -Path $binDir -Filter '*.old' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue; ` +
+    `Get-ChildItem -Path (Join-Path $stage 'bin') -File | ForEach-Object { ` +
+    `  $dst = Join-Path $binDir $_.Name; ` +
+    `  if (Test-Path $dst) { Move-Item -Path $dst -Destination ($dst + '.old') -Force }; ` +
+    `  Copy-Item -Path $_.FullName -Destination $dst -Force ` +
+    `}; ` +
+    `$stdDir = Join-Path $prefix 'lib\\std'; ` +
+    `if (Test-Path $stdDir) { Remove-Item -Recurse -Force $stdDir }; ` +
+    `New-Item -ItemType Directory -Force -Path (Join-Path $prefix 'lib') | Out-Null; ` +
+    `Copy-Item -Path (Join-Path $stage 'lib\\*') -Destination (Join-Path $prefix 'lib') -Recurse -Force; ` +
+    `foreach ($extra in @('LICENSE', 'README.md')) { ` +
+    `  $src = Join-Path $stage $extra; ` +
+    `  if (Test-Path $src) { Copy-Item -Path $src -Destination (Join-Path $prefix $extra) -Force } ` +
+    `}`;
+  const cmd = new Command("powershell");
+  cmd.args(["-NoProfile", "-Command", script]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`failed to invoke PowerShell: ${out.error.message}`);
+  }
+  if (!out.value.ok()) {
+    return Err(out.value.stderr.trim());
+  }
+  return Ok();
+}
+
+export function cleanupStaleUpgradeBinary(): void {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return;
+  }
+  const exe = resolveExecutablePath();
+  if (exe.byteLength === 0) {
+    return;
+  }
+  const binDir = dirname(exe);
+  const entries = readDir(binDir);
+  if (!entries.ok) {
+    return;
+  }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const name = entries.value[i];
+    if (name.endsWith(".exe.old") || name.endsWith(".dll.old")) {
+      removeFile(join(binDir, name)) catch {};
+    }
+  }
+}
+
+function upgradeUsage(): i32 {
+  console.error(
+    "usage: jolt upgrade [--version <tag>] [--force] [--dry-run]\n" +
+      "  --version <tag>   upgrade or pin to a specific release tag (e.g. v0.8.3)\n" +
+      "  --force           reinstall even if already on the target version\n" +
+      "  --dry-run         print resolved version, target, and URL without modifying files",
+  );
+  return 2;
+}
+
+export function upgradeCommand(argv: string[], currentVersion: string): i32 {
+  let requestedVersion = "";
+  let force = false;
+  let dryRun = false;
+
+  let i: usize = 0;
+  while (i < (argv.length as usize)) {
+    const arg = argv[i];
+    if (arg === "--version") {
+      if (i + 1 >= (argv.length as usize)) {
+        console.error("error: `--version` requires a tag");
+        return 2;
+      }
+      requestedVersion = normalizeTag(argv[i + 1]);
+      i += 2;
+    } else if (arg === "--force") {
+      force = true;
+      i += 1;
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+      i += 1;
+    } else if (arg === "-h" || arg === "--help") {
+      return upgradeUsage();
+    } else {
+      console.error(`error: unknown option \`${arg}\``);
+      return upgradeUsage();
+    }
+  }
+
+  const target = detectReleaseTarget();
+  if (target === null) {
+    console.error(
+      `error: no prebuilt Jolt release archive for ${os()}/${arch()}`,
+    );
+    return 1;
+  }
+
+  const color = useAnsiColor();
+  const cReset = color ? "\x1b[0m" : "";
+  const cBold = color ? "\x1b[1m" : "";
+  const cDim = color ? "\x1b[2m" : "";
+  const cYellow = color ? "\x1b[1;33m" : "";
+  const cGreen = color ? "\x1b[1;32m" : "";
+  const cRed = color ? "\x1b[1;31m" : "";
+
+  const prefix = resolveInstallPrefix();
+  const currentTag = normalizeTag(currentVersion);
+  let targetTag = requestedVersion;
+  if (targetTag.byteLength === 0) {
+    if (dryRun) {
+      targetTag = "latest";
+    } else {
+      const latest = resolveLatestTag();
+      if (!latest.ok) {
+        console.error(`${cRed}✗ error:${cReset} ${latest.error}`);
+        return 1;
+      }
+      targetTag = latest.value;
+    }
+  }
+
+  const isWin = unsafe jolt_target_os_id() === TARGET_OS_WINDOWS;
+  const archiveExt = isWin ? "zip" : "tar.gz";
+  const archiveName = `jolt-${targetTag}-${target}.${archiveExt}`;
+  const baseUrl = `https://github.com/${UPGRADE_REPO}/releases/download/${targetTag}`;
+  const archiveUrl = `${baseUrl}/${archiveName}`;
+  const sumsUrl = `${baseUrl}/SHA256SUMS`;
+
+  if (dryRun) {
+    console.log(
+      `${cYellow}⚡ Jolt upgrade${cReset} ${cDim}(${target})${cReset}`,
+    );
+    console.log(`  ${cDim}current${cReset}      ${currentTag}`);
+    console.log(`  ${cDim}target${cReset}       ${targetTag}`);
+    console.log(`  ${cDim}install dir${cReset}  ${prefix}`);
+    console.log(`  ${cDim}archive url${cReset}  ${archiveUrl}`);
+    return 0;
+  }
+
+  if (targetTag === currentTag && !force) {
+    console.log(
+      `${cGreen}✓${cReset} Already on Jolt ${cBold}${currentVersion}${cReset} ${cDim}(${target})${cReset}`,
+    );
+    return 0;
+  }
+
+  console.log(
+    `${cYellow}⚡ Jolt${cReset} ${cBold}${currentTag} -> ${targetTag}${cReset}  ${cDim}(${target})${cReset}`,
+  );
+
+  const tmpDir = upgradeTempDir();
+  const mk = createDir(tmpDir);
+  if (!mk.ok) {
+    console.error(
+      `${cRed}✗ error:${cReset} could not create temp directory: ${mk.error.message}`,
+    );
+    return 1;
+  }
+
+  const archivePath = join(tmpDir, archiveName);
+  console.log(`  ${cDim}downloading${cReset}  ${archiveName}`);
+  const dl = downloadFileUrl(archiveUrl, archivePath);
+  if (!dl.ok) {
+    removeDirTree(tmpDir);
+    console.error(`${cRed}✗ error:${cReset} download failed: ${dl.error}`);
+    return 1;
+  }
+
+  const sums = fetchTextUrl(sumsUrl);
+  if (sums.ok) {
+    const verified = verifyArchiveSha256(archivePath, archiveName, sums.value);
+    if (!verified.ok) {
+      removeDirTree(tmpDir);
+      console.error(`${cRed}✗ error:${cReset} ${verified.error}`);
+      return 1;
+    }
+    console.log(
+      `  ${cGreen}✓${cReset} verified   ${cDim}SHA-256 checksum${cReset}`,
+    );
+  }
+
+  const installed = isWin
+    ? applyArchiveWindows(archivePath, prefix, tmpDir)
+    : applyArchivePosix(archivePath, prefix);
+  removeDirTree(tmpDir);
+
+  if (!installed.ok) {
+    console.error(
+      `${cRed}✗ error:${cReset} install failed: ${installed.error}`,
+    );
+    return 1;
+  }
+  console.log(`  ${cGreen}✓${cReset} extracted  ${cDim}${prefix}${cReset}`);
+
+  const newBin = join(join(prefix, "bin"), isWin ? "jolt.exe" : "jolt");
+  const verCmd = new Command(newBin);
+  verCmd.arg("--version");
+  const verOut = verCmd.output();
+  const installedVer = verOut.ok && verOut.value.ok()
+    ? verOut.value.stdout.trim()
+    : `jolt ${targetTag}`;
+  console.log(
+    `\n${cGreen}✓${cReset} Upgraded to ${cBold}${installedVer}${cReset}!`,
+  );
+  return 0;
+}

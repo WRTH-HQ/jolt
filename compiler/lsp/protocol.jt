@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
 import { cwd } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
@@ -86,7 +86,7 @@ function readLineStdin(): string? {
 }
 
 function writeAllStdout(text: string): void {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const len = bytes.length as usize;
   if (len === 0) { return; }
   const buf = unsafe alloc<u8>(len);
@@ -140,7 +140,7 @@ export function writeLspMessage(message: Json): void {
 }
 
 export function offsetToPosition(text: string, offset: u32): LspPos {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const len = bytes.length as usize;
   const target = (offset as usize) < len ? (offset as usize) : len;
   let line: u32 = 0;
@@ -166,7 +166,7 @@ export function offsetToPosition(text: string, offset: u32): LspPos {
 }
 
 export function positionToOffset(text: string, targetLine: u32, targetCol: u32): u32 {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const len = bytes.length as usize;
   let line: u32 = 0;
   let i: usize = 0;
@@ -217,7 +217,7 @@ function hexUpper(n: u8): u8 {
 }
 
 function percentDecode(input: string): string {
-  const bytes = TextEncoder.encode(input);
+  const bytes = Utf8.encode(input);
   const len = bytes.length as usize;
   const out: u8[] = [];
   let i: usize = 0;
@@ -256,9 +256,9 @@ export function pathToUri(path: string): string {
     }
   }
   const normalized = abs.replaceAll("\\", "/");
-  const bytes = TextEncoder.encode(normalized);
+  const bytes = Utf8.encode(normalized);
   const out: u8[] = [];
-  const prefix = TextEncoder.encode("file://");
+  const prefix = Utf8.encode("file://");
   for (let i: usize = 0; i < (prefix.length as usize); i += 1) {
     out.push(prefix[i]);
   }

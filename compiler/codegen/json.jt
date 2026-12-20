@@ -67,9 +67,7 @@ import {
 } from "./llvm.jt";
 import { CodegenEngine, CodegenState, Program } from "./state.jt";
 import { expectBool, stringConstant } from "./values.jt";
-import { outcomeObject } from "./objects.jt";
-
-const ARRAY_ELEMENTS_OFFSET: u64 = 48;
+import { outcomeObject, pushToArray } from "./objects.jt";
 
 function signedMinBits(intTy: Integer): u64 {
   switch (intTy) {
@@ -167,83 +165,6 @@ function stringEqualsLiteral(
 ): LlvmValue {
   const constant = stringConstant(g, literal);
   return eng.stringEqualInline(g, prog, val, constant);
-}
-
-function pushToArray(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  arrayPlace: LlvmValue,
-  ty: Ty,
-  val: LlvmValue,
-): void {
-  const arrayId = ty.id;
-  const elemTy = prog.types.arrays.element(arrayId);
-  const ptrTy = g.ptrType();
-  const headerTy = llvmStructType(g.context, [g.sizeType, g.sizeType, g.sizeType], false);
-  const fn = g.currentFunction();
-  const block = llvmBuildLoad2(g.builder, ptrTy, arrayPlace, "array");
-  const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
-  const check = llvmAppendBasicBlock(g.context, fn, "push.check");
-  const fast = llvmAppendBasicBlock(g.context, fn, "push.fast");
-  const slow = llvmAppendBasicBlock(g.context, fn, "push.slow");
-  const done = llvmAppendBasicBlock(g.context, fn, "push.done");
-  llvmBuildCondBr(g.builder, nonNull, check, slow);
-
-  llvmPositionAtEnd(g.builder, check);
-  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
-  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (llvmIsInstruction(count)) {
-    g.tagArrayHeader(count);
-  }
-  const unique = llvmBuildICmp(
-    g.builder,
-    IntPredicate.Eq,
-    count,
-    llvmConstInt(g.sizeType, 1, false),
-    "unique",
-  );
-  const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
-  const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (llvmIsInstruction(len)) {
-    g.tagArrayHeader(len);
-  }
-  const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
-  const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (llvmIsInstruction(cap)) {
-    g.tagArrayHeader(cap);
-  }
-  const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
-  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
-  llvmBuildCondBr(g.builder, fastOk, fast, slow);
-
-  llvmPositionAtEnd(g.builder, fast);
-  const nextLen = llvmBuildAdd(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
-  const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
-  g.tagArrayHeader(lenStore);
-  const elems = llvmBuildInBoundsGEP2(
-    g.builder,
-    llvmInt8Type(g.context),
-    block,
-    [llvmConstInt(g.sizeType, ARRAY_ELEMENTS_OFFSET, false)],
-    "elements",
-  );
-  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-  const fastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [len], "slot");
-  llvmBuildBr(g.builder, done);
-
-  llvmPositionAtEnd(g.builder, slow);
-  const elemSize = eng.elementSize(g, prog, elemTy);
-  const dropped = eng.runOf(g, prog, arrayId, false);
-  const held = eng.runOf(g, prog, arrayId, true);
-  const slowSlot = g.call(g.runtime.arrayGrow, [arrayPlace, elemSize, dropped, held], "array");
-  llvmBuildBr(g.builder, done);
-
-  llvmPositionAtEnd(g.builder, done);
-  const at = llvmBuildPhi(g.builder, ptrTy, "at");
-  llvmAddIncoming(at, [fastSlot, slowSlot], [fast, slow]);
-  const store = llvmBuildStore(g.builder, val, at);
-  g.tagData(store);
 }
 
 export function jsonCalled(

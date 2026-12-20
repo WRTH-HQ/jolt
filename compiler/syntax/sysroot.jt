@@ -1,5 +1,5 @@
 import { exists, isDir, readDir, readText } from "std/fs";
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Pointer } from "std/mem";
 import { env, program } from "std/os";
 import { dirname, join } from "std/path";
@@ -42,7 +42,7 @@ export function resolveExecutablePath(): string {
       for (let i: usize = 0; i < (n as usize); i += 1) {
         bytes.push(buf[i]);
       }
-      const decoded = TextDecoder.decode(bytes);
+      const decoded = Utf8.decode(bytes);
       if (decoded.ok && decoded.value.byteLength > 0) {
         return decoded.value;
       }
@@ -105,7 +105,7 @@ export function locateStdDir(): string? {
 }
 
 function extractStdDeps(source: string): string[] {
-  const bytes = TextEncoder.encode(source);
+  const bytes = Utf8.encode(source);
   const len = bytes.length as usize;
   const deps: string[] = [];
   const seen = new Set<string>();
@@ -160,7 +160,7 @@ function extractStdDeps(source: string): string[] {
           for (let k = start; k < j; k += 1) {
             slice.push(bytes[k]);
           }
-          const decoded = TextDecoder.decode(slice);
+          const decoded = Utf8.decode(slice);
           if (decoded.ok && !seen.has(decoded.value)) {
             seen.add(decoded.value.clone());
             deps.push(decoded.value);

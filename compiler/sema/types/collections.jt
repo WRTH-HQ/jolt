@@ -366,21 +366,6 @@ export function arrayWritten(
   return tyError();
 }
 
-export function arrayLiteral(
-  mut c: TypeState,
-  tree: Tree,
-  names: Names,
-  flows: Flows,
-  eng: TypeEngine,
-  mut body: Body,
-  id: ExprId,
-  elements: Argument[],
-  hasExpected: boolean,
-  expected: Ty,
-): Ty {
-  return arrayWritten(c, tree, names, flows, eng, body, id, elements, hasExpected, expected);
-}
-
 function indexedOn(
   mut c: TypeState,
   tree: Tree,
@@ -1921,24 +1906,6 @@ export function arrayFillCalled(
   return tyFixedArray(target);
 }
 
-export function arrayStaticCall(
-  mut c: TypeState,
-  tree: Tree,
-  names: Names,
-  flows: Flows,
-  eng: TypeEngine,
-  mut body: Body,
-  id: ExprId,
-  hasExpected: boolean,
-  expected: Ty,
-): Ty? {
-  return arrayFillCalled(c, tree, names, flows, eng, body, id, hasExpected, expected);
-}
-
-export function fixedArrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty {
-  return arrayMember(c, tree, ty, name);
-}
-
 function expectWholePosition(
   mut c: TypeState,
   tree: Tree,
@@ -2649,22 +2616,6 @@ export function lazyView(
   return lazy;
 }
 
-export function lazyFilter(
-  mut c: TypeState,
-  tree: Tree,
-  names: Names,
-  flows: Flows,
-  eng: TypeEngine,
-  mut body: Body,
-  id: ExprId,
-  callee: ExprId,
-  object: ExprId,
-  name: Name,
-  args: Argument[],
-): Ty {
-  return lazyView(c, tree, names, flows, eng, body, id, callee, object, name, args);
-}
-
 export function lazyViewGoneThrough(
   mut c: TypeState,
   tree: Tree,
@@ -2673,21 +2624,6 @@ export function lazyViewGoneThrough(
   iterable: ExprId,
 ): void {
   goneThrough(c, tree, names, body, iterable, iterable);
-}
-
-export function lazyLoop(
-  mut c: TypeState,
-  tree: Tree,
-  names: Names,
-  body: Body,
-  iterable: ExprId,
-): void {
-  lazyViewGoneThrough(c, tree, names, body, iterable);
-}
-
-export function lazyMember(mut c: TypeState, tree: Tree, name: Name): Ty {
-  const text = tree.text(name.symbol);
-  return notOfLazyView(c, name.span, `\`${text}\``);
 }
 
 export function lazyMethodCall(

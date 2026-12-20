@@ -23,3 +23,21 @@ export type ProcessRunResult = {
   stdout: string;
   stderr: string;
 };
+
+export type ProcessStatusResult = {
+  ok: boolean;
+  errCode: i32;
+  errMessage: string;
+  status: i32;
+};
+
+export type ProcessSpawnResult = {
+  ok: boolean;
+  errCode: i32;
+  errMessage: string;
+  pid: i32;
+  handle: usize;
+  stdinHandle: usize;
+  stdoutHandle: usize;
+  stderrHandle: usize;
+};

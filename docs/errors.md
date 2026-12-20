@@ -1,9 +1,6 @@
-# Errors in Jolt
+[← Chapter 4: Ownership](ownership.md) · [Contents](README.md) · [Chapter 6: Concurrency →](concurrency.md)
 
-Status: design sketch. The compiler builds `Result`, `Ok`, `Err`, `try`,
-`catch` with a value, a block or an arrow, `panic` and a `main` that
-returns a `Result`: see
-[where the work stands](roadmap.md#where-the-work-stands).
+# Errors in Jolt
 
 Jolt has no exceptions. A function that can fail says so in its return type
 with `Result<T, E>`, and the caller deals with it using one of two words:
@@ -131,12 +128,16 @@ handled it.
 
 ### The same forms cover the other cases
 
-```ts
-// "This cannot fail here." Stops the program with your message if it does.
-const config = readConfig(path) catch panic("config was validated at startup");
+Stop the program with a message when a failure is impossible:
 
-// "I do not care if this fails."
-fs.remove(tempPath) catch {};
+```ts
+const config = readConfig(path) catch panic("config was validated at startup");
+```
+
+Ignore a failure explicitly with an empty block:
+
+```ts
+removeFile(tempPath) catch {};
 ```
 
 ### Telling errors apart
@@ -217,8 +218,8 @@ is left, including the early return that `try` makes.
 ```ts
 function copy(from: string, to: string): Result<void, IoError> {
   const src = try File.open(from);
-  const dst = try File.create(to);     // on failure, `src` is closed
-  try dst.write(try src.readAll());    // on failure, both are closed
+  const dst = try File.create(to);
+  try dst.write(try src.readAll());
   return Ok();
 }
 ```

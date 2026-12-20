@@ -1,8 +1,3 @@
-// Runs a non-blocking async loopback TCP echo server and connects a client concurrently.
-// Both sockets close automatically via `[Symbol.dispose]()` when leaving scope.
-//
-//   jolt run examples/tcp_echo.jt
-
 import { NetError, TcpListener, TcpStream } from "std/net";
 
 async function serveOne(listener: TcpListener): Promise<

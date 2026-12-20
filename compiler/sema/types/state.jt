@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Diagnostic, ErrorName, notBuiltDiagnostic } from "../../syntax/diagnostic.jt";
 import { libraryMember } from "../../syntax/library.jt";
 import { Span, decodeUtf8Lossy, makeSpan } from "../../syntax/source.jt";
@@ -629,7 +629,7 @@ export type ClosureChanged = {
 };
 
 export function quotedString(text: string): string {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const out: u8[] = [];
   out.push(34);
   for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
@@ -671,7 +671,7 @@ function isAsciiConsonant(b: u8): boolean {
 }
 
 export function withArticle(text: string): string {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const len = bytes.length as usize;
   let article = "a";
   if (len > 0) {

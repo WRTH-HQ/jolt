@@ -6,7 +6,7 @@
 set -euo pipefail
 
 git log --reverse --format='%H %s' | while read -r commit subject; do
-  if [[ ! $subject =~ ^chore\(release\):\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+  if [[ ! $subject =~ ^chore\(release\):\ (v[0-9]+\.[0-9]+\.[0-9]+)(\ \(#[0-9]+\))?$ ]]; then
     continue
   fi
   tag=${BASH_REMATCH[1]}

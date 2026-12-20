@@ -171,12 +171,45 @@ def test_conformance():
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def test_syntax():
+    syntax_dir = os.path.join(ROOT, "tests", "syntax")
+    files = []
+    for dp, _, fns in os.walk(syntax_dir):
+        for fn in sorted(fns):
+            if fn.endswith(".jt"):
+                files.append(os.path.join(dp, fn))
+    files.sort()
+    assert files, "no syntax tests found"
+    tmpdir = tempfile.mkdtemp(prefix="jolt-syntax-")
+    try:
+        failures = []
+        for idx, path in enumerate(files):
+            rel = os.path.relpath(path, ROOT)
+            text = open(path, "r", encoding="utf-8").read()
+            expect_error = any(line.strip().startswith("// error:") for line in text.splitlines())
+            copy_path = os.path.join(tmpdir, f"{idx}_{os.path.basename(path)}")
+            shutil.copyfile(path, copy_path)
+            p = run([JOLT, "fmt", copy_path])
+            if expect_error and p.returncode == 0:
+                failures.append(f"{rel}: expected syntax error, but formatted cleanly")
+            elif not expect_error and p.returncode != 0:
+                err = p.stderr.decode(errors="replace").strip().splitlines()
+                failures.append(f"{rel}: {err[0] if err else 'failed'}")
+        if failures:
+            raise AssertionError(f"{len(failures)}/{len(files)} syntax tests failed:\n" + "\n".join(failures[:10]))
+        print(f"  {len(files)}/{len(files)} syntax tests passed")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def test_doc_samples():
     docs = [os.path.join(ROOT, "README.md")]
     docs_dir = os.path.join(ROOT, "docs")
-    for name in sorted(os.listdir(docs_dir)):
-        if name.endswith(".md"):
-            docs.append(os.path.join(docs_dir, name))
+    for dp, _, fns in os.walk(docs_dir):
+        for name in sorted(fns):
+            if name.endswith(".md"):
+                docs.append(os.path.join(dp, name))
+    docs.sort()
     tmpdir = tempfile.mkdtemp(prefix="jolt-docs-")
     try:
         sample_files = []
@@ -203,13 +236,22 @@ def test_doc_samples():
                         current.append("")
         assert sample_files, "no code samples found"
         failures = []
+        checked_std = 0
         for label, fname in sample_files:
             p = run([JOLT, "fmt", fname])
             if p.returncode != 0:
                 failures.append(f"{label}: {p.stderr.decode(errors='replace').strip()}")
+                continue
+            if label.startswith("docs/std/"):
+                src = open(fname, "r", encoding="utf-8").read()
+                if "function main(" in src:
+                    checked_std += 1
+                    c = run([JOLT, "check", fname])
+                    if c.returncode != 0:
+                        failures.append(f"{label} (jolt check): {c.stderr.decode(errors='replace').strip()}")
         if failures:
             raise AssertionError(f"{len(failures)}/{len(sample_files)} doc samples failed:\n" + "\n".join(failures[:10]))
-        print(f"  {len(sample_files)} doc samples parsed and formatted")
+        print(f"  {len(sample_files)} doc samples parsed and formatted ({checked_std} std examples typechecked)")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -353,6 +395,32 @@ async function main(): Promise<Result<void, HttpError>> {{
         p = run([JOLT, "run", prog], env={"JOLT_CHECK_MEMORY": "1"})
         assert p.returncode == 0, p.stderr.decode()
         assert p.stdout.decode().strip() == 'false 200 {"tls":"ok","path":"/secure"}'
+
+        native_prog = os.path.join(tmp, "native_tls.jt")
+        open(native_prog, "w").write(f'''import {{ HttpClient, HttpError, Response, fetch, serve }} from "std/http";
+async function main(): Promise<Result<void, HttpError>> {{
+  const server = try await serve(
+    {{ host: "127.0.0.1", port: 0, tls: {{ cert: "{cert}", key: "{key}" }} }},
+    (req) => Response.text(`tls:${{req.method}}:${{req.path}}`),
+  );
+  const base = `https://127.0.0.1:${{server.port}}`;
+  const c2 = try await HttpClient.connect(base, {{ insecure: true }});
+  const proto2 = c2.protocol();
+  const rs = try await Promise.all([c2.fetch("/a"), c2.fetch("/b")]);
+  await c2.close();
+  const c1 = try await HttpClient.connect(base, {{ insecure: true, protocol: "http1" }});
+  const proto1 = c1.protocol();
+  const r1 = try await c1.fetch("/one");
+  await c1.close();
+  const f = try await fetch(`${{base}}/fetch`, {{ insecure: true }});
+  await server.close();
+  console.log(proto2, rs[0].body, rs[1].body, proto1, r1.body, f.body);
+  return Ok();
+}}
+''')
+        p2 = run([JOLT, "run", native_prog], env={"JOLT_CHECK_MEMORY": "1"})
+        assert p2.returncode == 0, p2.stderr.decode()
+        assert p2.stdout.decode().strip() == "http/2 tls:GET:/a tls:GET:/b http/1.1 tls:GET:/one tls:GET:/fetch"
     finally:
         if srv:
             srv.kill()
@@ -792,6 +860,7 @@ async function main() {
 
 def main():
     suites = [
+        ("Syntax (tests/syntax)", test_syntax),
         ("Conformance (tests/programs + JOLT_CHECK_MEMORY)", test_conformance),
         ("Documentation Code Samples (README + docs/)", test_doc_samples),
         ("Freestanding runtime:none", test_freestanding),

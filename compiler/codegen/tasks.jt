@@ -105,7 +105,7 @@ import {
   spawnedKey,
 } from "./state.jt";
 import { isCount } from "./values.jt";
-import { outcomeObject } from "./objects.jt";
+import { outcomeObject, pushToArray } from "./objects.jt";
 
 const KEPT_AT: u64 = 16;
 const EVERY: u64 = 0;
@@ -911,24 +911,6 @@ function defineSpawned(
   taskEnd(g, prog, eng);
 }
 
-function pushToArray(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  arrayPlace: LlvmValue,
-  arrayTy: Ty,
-  val: LlvmValue,
-): void {
-  const arrayId = arrayTy.id;
-  const elemTy = prog.types.arrays.element(arrayId);
-  const elemSize = eng.elementSize(g, prog, elemTy);
-  const dropped = eng.runOf(g, prog, arrayId, false);
-  const held = eng.runOf(g, prog, arrayId, true);
-  const slot = g.call(g.runtime.arrayGrow, [arrayPlace, elemSize, dropped, held], "array");
-  const store = llvmBuildStore(g.builder, val, slot);
-  g.tagData(store);
-}
-
 export function waitedTogether(
   mut g: CodegenState,
   prog: Program,
@@ -1375,16 +1357,104 @@ export function channelMethod(
     const place = g.room(prog.types, prog.types.channels.sent(channelId));
     llvmBuildStore(g.builder, sent, place);
     given = someResult(g.call(g.runtime.channelSend, [handle, place], "sending"));
+  } else if (method === "sendNow") {
+    const sent = eng.value(g, prog, args[0].value);
+    const place = g.room(prog.types, prog.types.channels.sent(channelId));
+    llvmBuildStore(g.builder, sent, place);
+    const status = g.call(g.runtime.channelSendNow, [handle, place], "send_now");
+    given = someResult(channelNowResult(
+      g,
+      prog,
+      eng,
+      status,
+      prog.types.of(id),
+      false,
+      Pointer.null<u8>(),
+      "full",
+    ));
   } else if (method === "receive") {
     const recvTy = prog.types.channels.received(channelId);
     const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, recvTy));
     const sizeVal = llvmConstInt(g.sizeType, size, false);
     given = someResult(g.call(g.runtime.channelReceive, [handle, sizeVal], "receiving"));
+  } else if (method === "receiveNow") {
+    const sentTy = prog.types.channels.sent(channelId);
+    const out = g.room(prog.types, sentTy);
+    const status = g.call(g.runtime.channelReceiveNow, [handle, out], "recv_now");
+    given = someResult(channelNowResult(
+      g,
+      prog,
+      eng,
+      status,
+      prog.types.of(id),
+      true,
+      out,
+      "empty",
+    ));
   } else if (method === "close") {
     g.call(g.runtime.channelClose, [handle], "");
   }
   eng.release(g, prog, handle, ty);
   return given;
+}
+
+function channelNowResult(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  statusByte: LlvmValue,
+  resultTy: Ty,
+  hasOkVal: boolean,
+  okPtr: LlvmValue,
+  nonClosedErr: string,
+): LlvmValue {
+  const outcome = prog.types.outcomes.of(resultTy.clone());
+  if (outcome === null) {
+    return llvmConstNull(g.llvmType(prog.types, resultTy));
+  }
+  const byteTy = llvmInt8Type(g.context);
+  const i32Ty = llvmInt32Type(g.context);
+  const fn = g.currentFunction();
+  const okBlock = llvmAppendBasicBlock(g.context, fn, "chan_now_ok");
+  const errBlock = llvmAppendBasicBlock(g.context, fn, "chan_now_err");
+  const after = llvmAppendBasicBlock(g.context, fn, "chan_now_after");
+  const resultPlace = g.room(prog.types, resultTy.clone());
+  const isOk = llvmBuildICmp(g.builder, IntPredicate.Eq, statusByte, llvmConstNull(byteTy), "now_ok");
+  llvmBuildCondBr(g.builder, isOk, okBlock, errBlock);
+
+  llvmPositionAtEnd(g.builder, okBlock);
+  const okVal = hasOkVal
+    ? llvmBuildLoad2(g.builder, g.llvmType(prog.types, outcome.value.clone()), okPtr, "val")
+    : Pointer.null<u8>();
+  const okObj = outcomeObject(g, prog, outcome.ok.clone(), true, hasOkVal, okVal);
+  const okUnion = eng.widen(g, prog, okObj, outcome.ok, resultTy.clone());
+  llvmBuildStore(g.builder, okUnion, resultPlace);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, errBlock);
+  const isClosed = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    statusByte,
+    llvmConstInt(byteTy, 2, false),
+    "is_closed",
+  );
+  const closedNum = prog.types.stringSets.number("closed") ?? 0;
+  const otherNum = prog.types.stringSets.number(nonClosedErr) ?? 0;
+  const errTag = llvmBuildSelect(
+    g.builder,
+    isClosed,
+    llvmConstInt(i32Ty, closedNum as u64, false),
+    llvmConstInt(i32Ty, otherNum as u64, false),
+    "err_tag",
+  );
+  const errObj = outcomeObject(g, prog, outcome.err.clone(), false, true, errTag);
+  const errUnion = eng.widen(g, prog, errObj, outcome.err, resultTy.clone());
+  llvmBuildStore(g.builder, errUnion, resultPlace);
+  llvmBuildBr(g.builder, after);
+
+  llvmPositionAtEnd(g.builder, after);
+  return llvmBuildLoad2(g.builder, g.llvmType(prog.types, resultTy), resultPlace, "chan_now_res");
 }
 
 function beginInternalHelper(mut g: CodegenState, name: string, fnTy: LlvmType): LlvmValue {

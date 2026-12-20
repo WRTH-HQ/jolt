@@ -1,4 +1,4 @@
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
 
 export type LlvmContext = Pointer<u8>;
@@ -1487,13 +1487,13 @@ function toBool(v: boolean): i32 {
 }
 
 function cstrBytes(text: string): Bytes {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   bytes.push(0);
   return bytes;
 }
 
 export function toCString(text: string): Pointer<u8> {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const len = bytes.length;
   const buf = unsafe alloc<u8>(len + 1);
   let i: usize = 0;
@@ -1523,7 +1523,7 @@ function fromCString(ptr: Pointer<u8>): string {
     bytes.push(b);
     i += 1;
   }
-  return TextDecoder.decode(bytes) catch "";
+  return Utf8.decode(bytes) catch "";
 }
 
 function fromCStringLen(ptr: Pointer<u8>, len: usize): string {
@@ -1536,7 +1536,7 @@ function fromCStringLen(ptr: Pointer<u8>, len: usize): string {
     bytes.push(unsafe ptr.add(i).read());
     i += 1;
   }
-  return TextDecoder.decode(bytes) catch "";
+  return Utf8.decode(bytes) catch "";
 }
 
 function takeLlvmMessage(ptr: Pointer<u8>): string {

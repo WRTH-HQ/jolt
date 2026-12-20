@@ -6,21 +6,10 @@ import { Flow, FlowCall, PassedArg, ToKind, ToTarget } from "../flowGraph.jt";
 import { ByKind, Done, FlowSource, Flows, doneLabel } from "../flow.jt";
 import { Types } from "../types/tables.jt";
 import { Modes, containsVar } from "./modes.jt";
+import { flowSourcesEquals } from "./borrows.jt";
 
 function toTargetEquals(a: ToTarget, b: ToTarget): boolean {
   return a.kind === b.kind && a.owner === b.owner && a.index === b.index;
-}
-
-function flowSourcesEquals(a: FlowSource[], b: FlowSource[]): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  for (let i: usize = 0; i < (a.length as usize); i += 1) {
-    if (a[i].exact !== b[i].exact || !pathEquals(a[i].path, b[i].path)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function inside(inner: FlowSource[], outer: FlowSource[]): boolean {

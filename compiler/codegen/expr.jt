@@ -1901,16 +1901,6 @@ export function arguments(
   return passed.values.clone();
 }
 
-export function argumentsPassed(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  params: Ty[],
-  args: Argument[],
-): Passed {
-  return argumentsFor(g, prog, eng, false, NO_ID, params, args, false, false);
-}
-
 export function argumentsFor(
   mut g: CodegenState,
   prog: Program,

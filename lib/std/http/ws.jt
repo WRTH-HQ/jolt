@@ -1,0 +1,682 @@
+import { Base64, randomBytes } from "std/crypto";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import { wrap } from "std/math";
+import { Atomic, Pointer } from "std/mem";
+import { TlsStream } from "std/net";
+import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
+import { bytesAlloc, malloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { platformFillRandom } from "std/sys/platform";
+import {
+  HttpError,
+  appendBytes,
+  consumeBytes,
+  findHeaderEnd,
+  parseHeaders,
+  parseWsUrl,
+  sliceBytes,
+  writeAllBytes,
+} from "std/http/types";
+
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+export type WsMessage = {
+  kind: "text" | "binary";
+  text: string;
+  data: Bytes;
+};
+
+function rotl32(x: u32, n: u32): u32 {
+  return (x << n) | (x >> (32 - n));
+}
+
+function sha1Bytes(input: Bytes): Bytes {
+  let h0: u32 = 0x67452301;
+  let h1: u32 = 0xefcdab89;
+  let h2: u32 = 0x98badcfe;
+  let h3: u32 = 0x10325476;
+  let h4: u32 = 0xc3d2e1f0;
+
+  const padded = input.clone();
+  const bitLen: u64 = (input.length as u64) * 8;
+  padded.push(0x80);
+  while ((padded.length as usize) % 64 !== 56) {
+    padded.push(0);
+  }
+  padded.push(((bitLen >> 56) & 0xff) as u8);
+  padded.push(((bitLen >> 48) & 0xff) as u8);
+  padded.push(((bitLen >> 40) & 0xff) as u8);
+  padded.push(((bitLen >> 32) & 0xff) as u8);
+  padded.push(((bitLen >> 24) & 0xff) as u8);
+  padded.push(((bitLen >> 16) & 0xff) as u8);
+  padded.push(((bitLen >> 8) & 0xff) as u8);
+  padded.push((bitLen & 0xff) as u8);
+
+  let w: Array<u32, 80> = Array.fill(0);
+  const total = padded.length as usize;
+  let offset: usize = 0;
+  while (offset < total) {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const p = offset + i * 4;
+      const b0 = padded[p] as u32;
+      const b1 = padded[p + 1] as u32;
+      const b2 = padded[p + 2] as u32;
+      const b3 = padded[p + 3] as u32;
+      w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    }
+    for (let i: usize = 16; i < 80; i += 1) {
+      w[i] = rotl32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+
+    for (let i: usize = 0; i < 80; i += 1) {
+      let f: u32 = 0;
+      let k: u32 = 0;
+      if (i < 20) {
+        f = (b & c) | (~b & d);
+        k = 0x5a827999;
+      } else if (i < 40) {
+        f = b ^ c ^ d;
+        k = 0x6ed9eba1;
+      } else if (i < 60) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8f1bbcdc;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xca62c1d6;
+      }
+      const t = wrap.add(wrap.add(wrap.add(rotl32(a, 5), f), wrap.add(e, k)), w[i]);
+      e = d;
+      d = c;
+      c = rotl32(b, 30);
+      b = a;
+      a = t;
+    }
+
+    h0 = wrap.add(h0, a);
+    h1 = wrap.add(h1, b);
+    h2 = wrap.add(h2, c);
+    h3 = wrap.add(h3, d);
+    h4 = wrap.add(h4, e);
+    offset += 64;
+  }
+
+  const out: Bytes = [];
+  const words: Array<u32, 5> = [h0, h1, h2, h3, h4];
+  for (let i: usize = 0; i < 5; i += 1) {
+    const v = words[i];
+    out.push(((v >> 24) & 0xff) as u8);
+    out.push(((v >> 16) & 0xff) as u8);
+    out.push(((v >> 8) & 0xff) as u8);
+    out.push((v & 0xff) as u8);
+  }
+  return out;
+}
+
+export function computeWebSocketAccept(clientKey: string): string {
+  const combined = stringToBytes(clientKey.trim() + WS_GUID);
+  return Base64.encode(sha1Bytes(combined));
+}
+
+const WS_MASK_LOCK: Atomic<u32> = new Atomic<u32>(0);
+const WS_MASK_BUF: Atomic<usize> = new Atomic<usize>(0);
+const WS_MASK_POS: Atomic<usize> = new Atomic<usize>(256);
+
+function nextWsMaskU32(): u32 {
+  while (!WS_MASK_LOCK.compareExchange(0, 1)) {}
+  let bufAddr = WS_MASK_BUF.load();
+  if (bufAddr === 0) {
+    const p = unsafe malloc(256);
+    if (p === null) {
+      WS_MASK_LOCK.store(0);
+      return 0x12345678;
+    }
+    bufAddr = p.address();
+    WS_MASK_BUF.store(bufAddr);
+  }
+  const bufPtr = unsafe Pointer.fromAddress<u8>(bufAddr);
+  let pos = WS_MASK_POS.load();
+  if (pos + 4 > 256) {
+    const _n = platformFillRandom(bufPtr, 256);
+    pos = 0;
+  }
+  const key = unsafe bufPtr.add(pos).cast<u32>().read();
+  WS_MASK_POS.store(pos + 4);
+  WS_MASK_LOCK.store(0);
+  return key;
+}
+
+function xorMaskPtr(dst: Pointer<u8>, src: Pointer<u8>, len: usize, maskU32: u32): void {
+  let i: usize = 0;
+  unsafe {
+    while (i + 4 <= len) {
+      const w = src.add(i).cast<u32>().read();
+      dst.add(i).cast<u32>().write(w ^ maskU32);
+      i += 4;
+    }
+    const m0 = (maskU32 & 0xff) as u8;
+    const m1 = ((maskU32 >> 8) & 0xff) as u8;
+    const m2 = ((maskU32 >> 16) & 0xff) as u8;
+    const m3 = ((maskU32 >> 24) & 0xff) as u8;
+    while (i < len) {
+      const r = i & 3;
+      const mb = r === 0 ? m0 : r === 1 ? m1 : r === 2 ? m2 : m3;
+      dst.add(i).write(src.add(i).read() ^ mb);
+      i += 1;
+    }
+  }
+}
+
+function encodeWsFrame(opcode: u8, payload: Bytes, mask: boolean): Bytes {
+  const len = payload.length as usize;
+  const hdrLen: usize = len <= 125 ? 2 : len <= 65535 ? 4 : 10;
+  const maskLen: usize = mask ? 4 : 0;
+  const out = bytesAlloc(hdrLen + maskLen + len);
+  const dst = out.pointer();
+  const maskBit: u8 = mask ? 0x80 : 0x00;
+
+  unsafe {
+    dst.add(0).write((0x80 | (opcode & 0x0f)) as u8);
+    if (len <= 125) {
+      dst.add(1).write(maskBit | (len as u8));
+    } else if (len <= 65535) {
+      dst.add(1).write(maskBit | 126);
+      dst.add(2).write(((len >> 8) & 0xff) as u8);
+      dst.add(3).write((len & 0xff) as u8);
+    } else {
+      dst.add(1).write(maskBit | 127);
+      const len64 = len as u64;
+      dst.add(2).write(((len64 >> 56) & 0xff) as u8);
+      dst.add(3).write(((len64 >> 48) & 0xff) as u8);
+      dst.add(4).write(((len64 >> 40) & 0xff) as u8);
+      dst.add(5).write(((len64 >> 32) & 0xff) as u8);
+      dst.add(6).write(((len64 >> 24) & 0xff) as u8);
+      dst.add(7).write(((len64 >> 16) & 0xff) as u8);
+      dst.add(8).write(((len64 >> 8) & 0xff) as u8);
+      dst.add(9).write((len64 & 0xff) as u8);
+    }
+
+    if (mask) {
+      const maskU32 = nextWsMaskU32();
+      dst.add(hdrLen).cast<u32>().write(maskU32);
+      if (len > 0) {
+        xorMaskPtr(dst.add(hdrLen + 4), payload.pointer(), len, maskU32);
+      }
+    } else if (len > 0) {
+      const _c = memcpy(dst.add(hdrLen), payload.pointer(), len);
+    }
+  }
+  return out;
+}
+
+export type WsOptions = {
+  headers: Map<string, string>?;
+  insecure: boolean?;
+};
+
+type DecodedFrame = {
+  fin: boolean;
+  opcode: u8;
+  payload: Bytes;
+};
+
+export class WebSocket {
+  private tcp: TcpConn?;
+  private tls: TlsStream?;
+  private isClient: boolean;
+  private buf: Bytes;
+  public closed: boolean = false;
+  public closeCode: u16 = 0;
+
+  constructor(
+    own tcp: TcpConn?,
+    own tls: TlsStream?,
+    isClient: boolean,
+    own initialBuf: Bytes,
+  ) {
+    this.tcp = tcp;
+    this.tls = tls;
+    this.isClient = isClient;
+    this.buf = initialBuf;
+  }
+
+  static fromAccepted(own tcp: TcpConn, own leftover: Bytes): WebSocket {
+    return new WebSocket(tcp, null, false, leftover);
+  }
+
+  static async connect(
+    url: string,
+    options: WsOptions? = null,
+  ): Promise<Result<WebSocket, HttpError>> {
+    const insecure = options !== null && options.insecure === true;
+    let headers: Map<string, string>? = null;
+    if (options !== null && options.headers !== null) {
+      headers = options.headers.clone();
+    }
+    const parsed = try parseWsUrl(url);
+    const key = Base64.encode(randomBytes(16));
+    const expectedAccept = computeWebSocketAccept(key);
+
+    let req = "GET " + parsed.target + " HTTP/1.1\r\n";
+    req = req + "Host: " + parsed.hostHeader + "\r\n";
+    req = req + "Upgrade: websocket\r\n";
+    req = req + "Connection: Upgrade\r\n";
+    req = req + "Sec-WebSocket-Key: " + key + "\r\n";
+    req = req + "Sec-WebSocket-Version: 13\r\n";
+    if (headers !== null) {
+      for (const [k, v] of headers) {
+        const lower = k.toLowerCase();
+        if (
+          lower !== "host" &&
+          lower !== "upgrade" &&
+          lower !== "connection" &&
+          lower !== "sec-websocket-key" &&
+          lower !== "sec-websocket-version"
+        ) {
+          req = req + k + ": " + v + "\r\n";
+        }
+      }
+    }
+    req = req + "\r\n";
+    const reqBytes = stringToBytes(req);
+
+    let tcp: TcpConn? = null;
+    let tls: TlsStream? = null;
+    if (parsed.tls) {
+      const s = await TlsStream.connect(parsed.host, parsed.port, !insecure) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const w = await s.writeBytes(reqBytes);
+      if (!w.ok) {
+        s.close();
+        return Err(new HttpError("network", w.error.message));
+      }
+      tls = s;
+    } else {
+      const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const w = await writeAllBytes(s, reqBytes);
+      if (!w.ok) {
+        s.close();
+        return Err(new HttpError("network", w.error.message));
+      }
+      tcp = s;
+    }
+
+    const ws = new WebSocket(tcp, tls, true, []);
+    let sep = findHeaderEnd(ws.buf);
+    while (sep < 0) {
+      const got = try await ws.readMore();
+      if (!got) {
+        ws.closeNow();
+        return Err(new HttpError("protocol", "connection closed during WebSocket handshake"));
+      }
+      sep = findHeaderEnd(ws.buf);
+    }
+
+    const headBytes = sliceBytes(ws.buf, 0, sep as usize);
+    if (!isValidUtf8Bytes(headBytes)) {
+      ws.closeNow();
+      return Err(new HttpError("protocol", "WebSocket handshake headers are not valid UTF-8"));
+    }
+    const head = stringFromBytes(headBytes);
+    ws.buf = sliceBytes(ws.buf, (sep as usize) + 4, ws.buf.length as usize);
+
+    const lines = head.split("\r\n");
+    if (lines.length === 0) {
+      ws.closeNow();
+      return Err(new HttpError("protocol", "empty WebSocket handshake response"));
+    }
+    const statusParts = lines[0].split(" ");
+    if (statusParts.length < 2 || statusParts[1] !== "101") {
+      ws.closeNow();
+      return Err(new HttpError("protocol", `WebSocket upgrade failed: ${lines[0]}`));
+    }
+    const resHeaders = parseHeaders(lines, 1);
+    const accept = resHeaders.get("sec-websocket-accept");
+    if (accept === null || accept.trim() !== expectedAccept) {
+      ws.closeNow();
+      return Err(new HttpError("protocol", "invalid Sec-WebSocket-Accept header"));
+    }
+    return Ok(ws);
+  }
+
+  private async readMore(): Promise<Result<boolean, HttpError>> {
+    if (this.tls !== null) {
+      const res = await this.tls.readBytes(16384);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      if (res.value.length === 0) {
+        return Ok(false);
+      }
+      appendBytes(this.buf, res.value);
+      return Ok(true);
+    }
+    if (this.tcp !== null) {
+      while (true) {
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          return Ok(true);
+        }
+        if (fast.value === 0) {
+          return Ok(false);
+        }
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
+      }
+    }
+    return Ok(false);
+  }
+
+  private async writeRaw(data: Bytes): Promise<Result<void, HttpError>> {
+    if (this.tls !== null) {
+      const res = await this.tls.writeBytes(data);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+    if (this.tcp !== null) {
+      const total = data.length as usize;
+      if (total === 0) {
+        return Ok();
+      }
+      const fast = tcpWriteNow(this.tcp.fd, data);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(data, fast.value, total));
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+    return Err(new HttpError("other", "WebSocket is closed"));
+  }
+
+  private async ensureBytes(need: usize): Promise<Result<boolean, HttpError>> {
+    while ((this.buf.length as usize) < need) {
+      if (this.tcp !== null) {
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          continue;
+        }
+        if (fast.value === 0) {
+          return Ok(false);
+        }
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
+      } else {
+        const got = try await this.readMore();
+        if (!got) {
+          return Ok(false);
+        }
+      }
+    }
+    return Ok(true);
+  }
+
+  private async readFrame(): Promise<Result<DecodedFrame?, HttpError>> {
+    while ((this.buf.length as usize) < 2) {
+      if (this.tcp !== null) {
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
+        }
+        if (fast.value > 0) {
+          continue;
+        }
+        if (fast.value === 0) {
+          return Ok(null);
+        }
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
+        if (ready === 0) {
+          return Err(new HttpError("timeout", "read timed out"));
+        }
+      } else {
+        const got = try await this.readMore();
+        if (!got) {
+          return Ok(null);
+        }
+      }
+    }
+    const b0 = this.buf[0];
+    const b1 = this.buf[1];
+    const fin = (b0 & 0x80) !== 0;
+    const opcode = (b0 & 0x0f) as u8;
+    const masked = (b1 & 0x80) !== 0;
+    let payloadLen: usize = (b1 & 0x7f) as usize;
+    let pos: usize = 2;
+
+    if (payloadLen === 126) {
+      if ((this.buf.length as usize) < pos + 2) {
+        const ok16 = try await this.ensureBytes(pos + 2);
+        if (!ok16) {
+          return Err(new HttpError("protocol", "truncated WebSocket frame length"));
+        }
+      }
+      payloadLen = ((this.buf[pos] as usize) << 8) | (this.buf[pos + 1] as usize);
+      pos += 2;
+    } else if (payloadLen === 127) {
+      if ((this.buf.length as usize) < pos + 8) {
+        const ok64 = try await this.ensureBytes(pos + 8);
+        if (!ok64) {
+          return Err(new HttpError("protocol", "truncated WebSocket 64-bit frame length"));
+        }
+      }
+      let len64: u64 = 0;
+      for (let i: usize = 0; i < 8; i += 1) {
+        len64 = (len64 << 8) | (this.buf[pos + i] as u64);
+      }
+      if ((len64 >> 63) !== 0) {
+        return Err(new HttpError("protocol", "invalid WebSocket 64-bit length"));
+      }
+      payloadLen = len64 as usize;
+      pos += 8;
+    }
+
+    if (!this.isClient && !masked) {
+      return Err(new HttpError("protocol", "client WebSocket frame must be masked"));
+    }
+
+    let maskOffset: usize = 0;
+    if (masked) {
+      if ((this.buf.length as usize) < pos + 4) {
+        const okMask = try await this.ensureBytes(pos + 4);
+        if (!okMask) {
+          return Err(new HttpError("protocol", "truncated WebSocket mask key"));
+        }
+      }
+      maskOffset = pos;
+      pos += 4;
+    }
+
+    const totalNeed = pos + payloadLen;
+    if ((this.buf.length as usize) < totalNeed) {
+      const okPayload = try await this.ensureBytes(totalNeed);
+      if (!okPayload) {
+        return Err(new HttpError("protocol", "truncated WebSocket frame payload"));
+      }
+    }
+
+    const payload = bytesAlloc(payloadLen);
+    if (payloadLen > 0) {
+      if (masked) {
+        const maskU32 = unsafe this.buf.pointer().add(maskOffset).cast<u32>().read();
+        xorMaskPtr(payload.pointer(), unsafe this.buf.pointer().add(pos), payloadLen, maskU32);
+      } else {
+        const _c = unsafe memcpy(payload.pointer(), this.buf.pointer().add(pos), payloadLen);
+      }
+    }
+
+    consumeBytes(this.buf, totalNeed);
+    return Ok({ fin, opcode, payload });
+  }
+
+  async sendText(text: string): Promise<Result<void, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "WebSocket is closed"));
+    }
+    const frame = encodeWsFrame(1, stringToBytes(text), this.isClient);
+    if (this.tcp !== null) {
+      const total = frame.length as usize;
+      const fast = tcpWriteNow(this.tcp.fd, frame);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(frame, fast.value, total));
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+    return await this.writeRaw(frame);
+  }
+
+  async sendBytes(data: Bytes): Promise<Result<void, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "WebSocket is closed"));
+    }
+    const frame = encodeWsFrame(2, data, this.isClient);
+    if (this.tcp !== null) {
+      const total = frame.length as usize;
+      const fast = tcpWriteNow(this.tcp.fd, frame);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const res = await writeAllBytes(this.tcp, sliceBytes(frame, fast.value, total));
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+    return await this.writeRaw(frame);
+  }
+
+  async ping(payload: Bytes? = null): Promise<Result<void, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "WebSocket is closed"));
+    }
+    const body: Bytes = payload !== null ? payload.clone() : [];
+    const frame = encodeWsFrame(9, body, this.isClient);
+    return await this.writeRaw(frame);
+  }
+
+  async receive(): Promise<Result<WsMessage?, HttpError>> {
+    if (this.closed) {
+      return Ok(null);
+    }
+    let assembled: Bytes = [];
+    let msgKind: u8 = 0;
+
+    while (true) {
+      const frame = try await this.readFrame();
+      if (frame === null) {
+        this.closed = true;
+        this.closeNow();
+        return Ok(null);
+      }
+
+      if (frame.opcode === 9) {
+        const pong = encodeWsFrame(10, frame.payload, this.isClient);
+        const _ = await this.writeRaw(pong);
+        continue;
+      }
+      if (frame.opcode === 10) {
+        continue;
+      }
+      if (frame.opcode === 8) {
+        if (frame.payload.length >= 2) {
+          this.closeCode = (((frame.payload[0] as u16) << 8) | (frame.payload[1] as u16));
+        } else {
+          this.closeCode = 1005;
+        }
+        if (!this.closed) {
+          const reply = encodeWsFrame(8, frame.payload, this.isClient);
+          const _ = await this.writeRaw(reply);
+          this.closed = true;
+        }
+        this.closeNow();
+        return Ok(null);
+      }
+
+      if (frame.opcode === 1 || frame.opcode === 2) {
+        msgKind = frame.opcode;
+        assembled = frame.payload.clone();
+      } else if (frame.opcode === 0) {
+        if (msgKind === 0) {
+          return Err(new HttpError("protocol", "unexpected WebSocket continuation frame"));
+        }
+        appendBytes(assembled, frame.payload);
+      } else {
+        return Err(new HttpError("protocol", `unsupported WebSocket opcode ${frame.opcode}`));
+      }
+
+      if (frame.fin) {
+        if (msgKind === 1) {
+          if (!isValidUtf8Bytes(assembled)) {
+            return Err(new HttpError("protocol", "WebSocket text frame is not valid UTF-8"));
+          }
+          const text = stringFromBytes(assembled);
+          return Ok({ kind: "text", text, data: assembled });
+        }
+        return Ok({ kind: "binary", text: "", data: assembled });
+      }
+    }
+  }
+
+  async close(code: u16 = 1000, reason: string? = null): Promise<void> {
+    if (!this.closed) {
+      this.closed = true;
+      this.closeCode = code;
+      const payload: Bytes = [((code >> 8) & 0xff) as u8, (code & 0xff) as u8];
+      if (reason !== null && reason.byteLength > 0) {
+        appendBytes(payload, stringToBytes(reason));
+      }
+      const frame = encodeWsFrame(8, payload, this.isClient);
+      const _ = await this.writeRaw(frame);
+    }
+    this.closeNow();
+  }
+
+  private closeNow(): void {
+    const tcp = this.tcp.take();
+    if (tcp !== null) {
+      tcp.close();
+    }
+    const tls = this.tls.take();
+    if (tls !== null) {
+      tls.close();
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.closed = true;
+    this.closeNow();
+  }
+}

@@ -1,8 +1,6 @@
-# Objects, interfaces, classes and generics
+[← Chapter 2: Types](types.md) · [Contents](README.md) · [Chapter 4: Ownership →](ownership.md)
 
-Status: object types, the objects written for them, their fields, `===` and
-printing are checked and compiled. Everything from interfaces with methods on is a
-design sketch. See [where the work stands](roadmap.md#where-the-work-stands).
+# Objects, interfaces, classes and generics
 
 ## Objects
 
@@ -19,7 +17,7 @@ interface User {
 }
 
 const p: Point = { x: 1, y: 2 };
-const u: User = { name: "ada", age: 36, id: 1 };   // nickname is null
+const u: User = { name: "ada", age: 36, id: 1 };
 ```
 
 - **Fixed fields.** An object has exactly the fields its type lists. Every
@@ -73,9 +71,9 @@ The format is Jolt's own, and a version of Jolt does not change it.
 type User = { name: string; age: number; nickname: string? };
 
 const user: User = { name: "ada", age: 36 };
-console.log(user);              // { name: "ada", age: 36, nickname: null }
-console.log("user", user, 1);   // user { name: "ada", age: 36, nickname: null } 1
-console.log([1, 2, 3], ["a"]);  // [1, 2, 3] ["a"]
+console.log(user);
+console.log("user", user, 1);
+console.log([1, 2, 3], ["a"]);
 ```
 
 - **A string printed on its own is its text.** Inside another value it is
@@ -125,9 +123,9 @@ function label(x: { name: string }): string {
   return x.name.toUpperCase();
 }
 
-label(u);                                   // ok: User has `name`
+label(u);
 const small: { name: string } = u;          // error: would drop fields
-const fixed: { name: string } = { name: u.name };   // ok
+const fixed: { name: string } = { name: u.name };
 ```
 
 - The field types must match exactly. A `{ kind: string }` parameter does
@@ -170,8 +168,8 @@ function describe(s: Shape): string {
   return `area ${s.area().toFixed(2)}`;
 }
 
-describe(new Circle(2));     // compiled for Circle: direct call, no allocation
-describe(new Square(3));     // compiled for Square
+describe(new Circle(2));
+describe(new Square(3));
 ```
 
 To store a mix of classes behind one interface, put them in a `Box`. Each
@@ -251,7 +249,7 @@ class Counter {
   private count = 0;
 
   get value(): number { return this.count; }
-  bump(): void { this.count += 1; }           // changes `this`: inferred `mut this`
+  bump(): void { this.count += 1; }
 }
 
 const c = new Counter();
@@ -276,7 +274,7 @@ class TempFile {
 function work(): void {
   const tmp = new TempFile("/tmp/scratch");
   fill(tmp.path);
-}                          // tmp disposed here, on every exit path
+}
 ```
 
 Where a cleanup runs:
@@ -326,7 +324,7 @@ offers to rewrite them.
 ```ts
 const a: Point = { x: 1, y: 2 };
 const b: Point = { x: 1, y: 2 };
-a === b;                   // true: same contents
+a === b;
 ```
 
 - **Objects** are equal when every field is equal. **Arrays** are equal when
@@ -371,7 +369,7 @@ class Stack<T> {
   pop(): T? { return this.items.pop(); }
 }
 
-const s = new Stack<i32>();    // stores raw i32 values, no boxing
+const s = new Stack<i32>();
 ```
 
 - **Compiled per type.** `Stack<i32>` and `Stack<User>` are separate compiled
@@ -417,7 +415,7 @@ function largest<T extends Comparable>(first: T, second: T): boolean {
   return first > second;
 }
 
-largest(3, 7);              // fine: numbers are put in order
+largest(3, 7);
 largest(ann, ben);          // error: a `User` is no number and no string
 new Map<() => void, number>();   // error: the key of a `Map` extends `Hashable`
 ```

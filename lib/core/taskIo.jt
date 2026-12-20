@@ -24,10 +24,12 @@ import {
   sysMutexLock,
   sysMutexUnlock,
   sysPollFallback,
+  sysPollerAddPersistent,
   sysPollerAddWake,
   sysPollerCreate,
   sysPollerDelFd,
   sysPollerSetFd,
+  sysPollerSupportsPersistent,
   sysPollerWait,
   sysSpawnDetached,
   sysWakeDrain,
@@ -38,24 +40,36 @@ import {
   KIND_IO,
   RUN_ENDED,
   STATE_DONE,
+  STATE_GOING,
   TASK_CODE,
   TaskHeader,
   alignUp16,
   finishedInLocked,
+  finishedToWorkerLocked,
+  hasReadyWorkLocked,
   jolt_task_free,
   jolt_task_room,
   monotonicNs,
+  registerIoWakeFn,
   runtimeTask,
+  schedBusyInc,
   schedIoPendingDecLocked,
   schedIoPendingIncLocked,
+  schedIoPendingSub,
   schedulerLock,
   schedulerUnlock,
   taskHeaderPtr,
   taskValuePtr,
+  workerPushLocalWake,
 } from "./taskCore.jt";
 
 const IO_KIND_REACTOR: u8 = 0;
 const IO_KIND_BLOCKING: u8 = 1;
+
+const FD_REG_BIT: u8 = 1;
+const FD_RDY_IN: u8 = 2;
+const FD_RDY_OUT: u8 = 4;
+const FD_RDY_ERR: u8 = 8;
 
 @layout("C")
 type PollFd = {
@@ -109,15 +123,21 @@ type ReactorState = {
   pendingLen: usize;
   pendingCap: usize;
   inFlight: usize;
+  inFlightWaiters: usize;
+  fdState: Pointer<u8>;
+  fdStateCap: usize;
   wakeRead: i32;
   wakeWrite: i32;
   pollerFd: i32;
-  pad0: i32;
+  persistent: i32;
 };
 
 const REACTOR_STATE: Atomic<u32> = new Atomic<u32>(0);
 const REACTOR_PTR: Atomic<usize> = new Atomic<usize>(0);
+const REACTOR_PENDING_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const WAKE_PENDING: Atomic<u32> = new Atomic<u32>(0);
+const POLL_DRIVER_OWNER: Atomic<u32> = new Atomic<u32>(0);
+const POLL_DRIVER_SLEEPING: Atomic<u32> = new Atomic<u32>(0);
 
 function ioMetaPtr(task: Pointer<u8>): Pointer<IoMeta> {
   const offset = (unsafe taskHeaderPtr(task).read()).due as usize;
@@ -208,6 +228,18 @@ export function newDoneTaskPtr(dropValueFn: Pointer<u8>, value: Pointer<u8>): Po
   return task;
 }
 
+export function newDoneTaskI32(value: i32): Pointer<u8> {
+  const task = allocIoTask(4, Pointer.null<u8>(), IO_KIND_REACTOR, Pointer.null<BlockingSlot>());
+  unsafe {
+    taskValuePtr(task).cast<i32>().write(value);
+    const h = taskHeaderPtr(task);
+    let hv = h.read();
+    hv.state = STATE_DONE;
+    h.write(hv);
+  }
+  return task;
+}
+
 export function newDoneTaskString(value: JoltString): Pointer<u8> {
   const task = allocIoTask(sizeOf<JoltString>(), dropStringOptFn(), IO_KIND_REACTOR, Pointer.null<BlockingSlot>());
   unsafe {
@@ -228,6 +260,14 @@ function reactorCond(r: Pointer<ReactorState>): Pointer<u8> {
   return unsafe r.cast<u8>().sub(REACTOR_SYNC_SIZE - 64);
 }
 
+@extern("C")
+export function reactorWakeIfSleeping(): void {
+  if (POLL_DRIVER_SLEEPING.load() !== 0 && REACTOR_STATE.load() === 2) {
+    const r = unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
+    wakeReactor(r);
+  }
+}
+
 function getReactor(): Pointer<ReactorState> {
   if (REACTOR_STATE.load() === 2) {
     return unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
@@ -246,6 +286,7 @@ function getReactor(): Pointer<ReactorState> {
     if (pollerFd >= 0 && !sysPollerAddWake(pollerFd, wakeR)) {
       pollerFd = -1;
     }
+    const usePersistent: i32 = pollerFd >= 0 && sysPollerSupportsPersistent() ? 1 : 0;
     sysMutexInit(raw);
     sysCondInit(unsafe raw.add(64));
     unsafe {
@@ -253,11 +294,16 @@ function getReactor(): Pointer<ReactorState> {
       rv.wakeRead = wakeR;
       rv.wakeWrite = wakeW;
       rv.pollerFd = pollerFd;
+      rv.persistent = usePersistent;
       r.write(rv);
     }
     REACTOR_PTR.store(r.address());
     REACTOR_STATE.store(2);
-    sysSpawnDetached(unsafe Pointer.fnOf(reactorThreadMain), unsafe r.cast<u8>(), 0);
+    if (usePersistent !== 0) {
+      registerIoWakeFn(unsafe Pointer.fnOf(reactorWakeIfSleeping));
+    } else {
+      sysSpawnDetached(unsafe Pointer.fnOf(reactorThreadMain), unsafe r.cast<u8>(), 0);
+    }
     return r;
   }
   while (REACTOR_STATE.load() !== 2) {}
@@ -284,17 +330,47 @@ function wakeReactor(r: Pointer<ReactorState>): void {
   if (WAKE_PENDING.exchange(1) !== 0) {
     return;
   }
-  reactorLock(r);
   const fd = (unsafe r.read()).wakeWrite;
-  reactorUnlock(r);
   if (fd >= 0) {
     sysWakeSignal(fd);
+  }
+}
+
+function ensureFdStateLocked(r: Pointer<ReactorState>, fd: i32): Pointer<u8> {
+  const idx = fd as usize;
+  unsafe {
+    let rv = r.read();
+    if (idx >= rv.fdStateCap) {
+      let nextCap: usize = rv.fdStateCap === 0 ? 256 : rv.fdStateCap * 2;
+      while (nextCap <= idx) {
+        nextCap = nextCap * 2;
+      }
+      const nextPtr = rawAllocZeroed(nextCap);
+      if (!rv.fdState.isNull()) {
+        memcpy(nextPtr, rv.fdState, rv.fdStateCap);
+        free(rv.fdState);
+      }
+      rv.fdState = nextPtr;
+      rv.fdStateCap = nextCap;
+      r.write(rv);
+    }
+    return rv.fdState.add(idx);
   }
 }
 
 function syncFdRegistrationLocked(r: Pointer<ReactorState>, fd: i32): void {
   const rv = unsafe r.read();
   if (rv.pollerFd < 0 || fd < 0) {
+    return;
+  }
+  if (rv.persistent !== 0) {
+    const slot = ensureFdStateLocked(r, fd);
+    const st = unsafe slot.read();
+    if ((st & FD_REG_BIT) === 0) {
+      if (sysPollerAddPersistent(rv.pollerFd, fd)) {
+        unsafe slot.write(st | FD_REG_BIT);
+      }
+    }
     return;
   }
   let mask: i16 = 0;
@@ -325,6 +401,7 @@ function pendingPushLocked(r: Pointer<ReactorState>, entry: PendingIo): void {
     rv.pending.add(rv.pendingLen).write(entry);
     rv.pendingLen += 1;
     r.write(rv);
+    REACTOR_PENDING_COUNT.store(rv.pendingLen);
   }
 }
 
@@ -337,6 +414,7 @@ function pendingSwapRemoveLocked(r: Pointer<ReactorState>, idx: usize): PendingI
       rv.pending.add(idx).write(rv.pending.add(rv.pendingLen).read());
     }
     r.write(rv);
+    REACTOR_PENDING_COUNT.store(rv.pendingLen);
     return removed;
   }
 }
@@ -353,6 +431,252 @@ function computeTimeoutMs(hasNearest: boolean, nearestRem: u64): i32 {
     return 2147483647;
   }
   return ms as i32;
+}
+
+export function reactorIsDirectDriver(): boolean {
+  return REACTOR_STATE.load() === 2 && (unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load()).read()).persistent !== 0;
+}
+
+export function reactorHasPending(): boolean {
+  return REACTOR_PENDING_COUNT.load() > 0;
+}
+
+function completeMatchedLocked(
+  r: Pointer<ReactorState>,
+  wid: isize,
+  evFds: Pointer<i32>,
+  evRevents: Pointer<i16>,
+  n: usize,
+  nowAfter: u64,
+  outDirect: Pointer<Pointer<u8>>,
+): usize {
+  let woke: usize = 0;
+  let localWaiters: Array<usize, 64> = Array.fill(0);
+  let localWaitersLen: usize = 0;
+
+  // Record edge-triggered readiness bits on every reported fd so events arriving without a waiter are not lost.
+  for (let i: usize = 0; i < n; i += 1) {
+    const fd = unsafe evFds.add(i).read();
+    const rev = unsafe evRevents.add(i).read();
+    if (fd >= 0 && rev !== 0) {
+      const slot = ensureFdStateLocked(r, fd);
+      let st = unsafe slot.read();
+      if ((rev & POLLIN) !== 0) { st = st | FD_RDY_IN; }
+      if ((rev & POLLOUT) !== 0) { st = st | FD_RDY_OUT; }
+      if ((rev & (POLLERR | POLLHUP | POLLNVAL)) !== 0) { st = st | FD_RDY_ERR; }
+      unsafe slot.write(st);
+    }
+  }
+
+  let idx: usize = 0;
+  while (true) {
+    const cur = unsafe r.read();
+    if (idx >= cur.pendingLen) {
+      break;
+    }
+    const e = unsafe cur.pending.add(idx).read();
+    const timedOut = e.hasDeadline !== 0 && e.deadlineNs <= nowAfter;
+    let matched = timedOut;
+    if (!matched && e.fd >= 0) {
+      const slot = ensureFdStateLocked(r, e.fd);
+      const st = unsafe slot.read();
+      const wantIn = (e.events & POLLIN) !== 0;
+      const wantOut = (e.events & POLLOUT) !== 0;
+      const hitErr = (st & FD_RDY_ERR) !== 0;
+      const hitIn = wantIn && (st & FD_RDY_IN) !== 0;
+      const hitOut = wantOut && (st & FD_RDY_OUT) !== 0;
+      if (hitErr || hitIn || hitOut) {
+        matched = true;
+        let nextSt = st;
+        if (hitIn) { nextSt = nextSt & ((~FD_RDY_IN) as u8); }
+        if (hitOut) { nextSt = nextSt & ((~FD_RDY_OUT) as u8); }
+        if (hitErr) { nextSt = nextSt & ((~FD_RDY_ERR) as u8); }
+        unsafe slot.write(nextSt);
+      }
+    }
+    if (!matched) {
+      idx += 1;
+      continue;
+    }
+    const entry = pendingSwapRemoveLocked(r, idx);
+    unsafe {
+      let rv2 = r.read();
+      rv2.inFlight = entry.task.address();
+      r.write(rv2);
+    }
+    reactorUnlock(r);
+
+    const valPtr = taskValuePtr(entry.task);
+    const done = unsafe entry.tryCompleteFn.call<u8>(
+      entry.ctx,
+      valPtr,
+      timedOut ? 1 as u8 : 0 as u8,
+    );
+    if (done !== 0) {
+      woke += 1;
+      schedulerLock();
+      const waiter = finishedToWorkerLocked(entry.task, wid);
+      schedulerUnlock();
+      if (!waiter.isNull()) {
+        if (localWaitersLen < 64) {
+          localWaiters[localWaitersLen] = waiter.address();
+          localWaitersLen += 1;
+        } else {
+          workerPushLocalWake(wid as usize, waiter);
+        }
+      }
+      reactorLock(r);
+      unsafe {
+        let rv3 = r.read();
+        rv3.inFlight = 0;
+        const hasWaiters = rv3.inFlightWaiters > 0;
+        r.write(rv3);
+        if (hasWaiters) {
+          reactorBroadcast(r);
+        }
+      }
+    } else {
+      reactorLock(r);
+      pendingPushLocked(r, entry);
+      unsafe {
+        let rv4 = r.read();
+        rv4.inFlight = 0;
+        const hasWaiters = rv4.inFlightWaiters > 0;
+        r.write(rv4);
+        if (hasWaiters) {
+          reactorBroadcast(r);
+        }
+      }
+      idx += 1;
+    }
+  }
+  reactorUnlock(r);
+
+  if (localWaitersLen > 0) {
+    const first = unsafe Pointer.fromAddress<u8>(localWaiters[0]);
+    if (!outDirect.isNull()) {
+      schedBusyInc();
+      unsafe {
+        taskHeaderPtr(first).cast<Atomic<u8>>().add(1)[0].store(0);
+        outDirect.write(first);
+      }
+    } else {
+      workerPushLocalWake(wid as usize, first);
+    }
+    for (let i: usize = 1; i < localWaitersLen; i += 1) {
+      workerPushLocalWake(wid as usize, unsafe Pointer.fromAddress<u8>(localWaiters[i]));
+    }
+  }
+  if (woke > 0) {
+    schedIoPendingSub(woke);
+  }
+  return woke;
+}
+
+export function reactorPollOnce(
+  wid: usize,
+  maxWaitMs: i32,
+  until: Pointer<u8>,
+  outDirect: Pointer<Pointer<u8>>,
+): i32 {
+  if (REACTOR_STATE.load() !== 2) {
+    return -1;
+  }
+  const r = unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
+  const rv0 = unsafe r.read();
+  if (rv0.persistent === 0 || rv0.pollerFd < 0) {
+    return -1;
+  }
+  if (!POLL_DRIVER_OWNER.compareExchange(0, 1)) {
+    return -1;
+  }
+
+  const pollerFd = rv0.pollerFd;
+  const wakeRead = rv0.wakeRead;
+  let evFds: Array<i32, 64> = Array.fill(0);
+  let evRevents: Array<i16, 64> = Array.fill(0);
+
+  let effTimeoutMs = maxWaitMs;
+  if (effTimeoutMs !== 0) {
+    reactorLock(r);
+    const rv = unsafe r.read();
+    let hasNearest = false;
+    let nearestRem: u64 = 0;
+    let nowBefore: u64 = 0;
+    for (let i: usize = 0; i < rv.pendingLen; i += 1) {
+      const e = unsafe rv.pending.add(i).read();
+      if (e.hasDeadline !== 0) {
+        if (nowBefore === 0) {
+          nowBefore = monotonicNs();
+        }
+        const rem: u64 = e.deadlineNs > nowBefore ? e.deadlineNs - nowBefore : 0;
+        if (!hasNearest || rem < nearestRem) {
+          hasNearest = true;
+          nearestRem = rem;
+        }
+      }
+    }
+    reactorUnlock(r);
+
+    if (hasNearest) {
+      const ioMs = computeTimeoutMs(true, nearestRem);
+      if (effTimeoutMs < 0 || ioMs < effTimeoutMs) {
+        effTimeoutMs = ioMs;
+      }
+    }
+
+    POLL_DRIVER_SLEEPING.store(1);
+    schedulerLock();
+    const stopEarly =
+      (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) ||
+      hasReadyWorkLocked() ||
+      REACTOR_PENDING_COUNT.load() === 0;
+    schedulerUnlock();
+    if (stopEarly) {
+      POLL_DRIVER_SLEEPING.store(0);
+      POLL_DRIVER_OWNER.store(0);
+      return 0;
+    }
+  }
+
+  const n = sysPollerWait(pollerFd, Pointer.of(evFds[0]), Pointer.of(evRevents[0]), 64, effTimeoutMs);
+  if (effTimeoutMs !== 0) {
+    POLL_DRIVER_SLEEPING.store(0);
+  }
+
+  let readyCount: usize = 0;
+  if (n > 0) {
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const fd = evFds[i];
+      const rev = evRevents[i];
+      if (fd === wakeRead) {
+        sysWakeDrain(wakeRead);
+        WAKE_PENDING.store(0);
+      } else if (rev !== 0) {
+        evFds[readyCount] = fd;
+        evRevents[readyCount] = rev;
+        readyCount += 1;
+      }
+    }
+  }
+
+  let woke: usize = 0;
+  if (readyCount > 0 || effTimeoutMs !== 0) {
+    const nowAfter = effTimeoutMs !== 0 ? monotonicNs() : 0;
+    reactorLock(r);
+    woke = completeMatchedLocked(
+      r,
+      wid as isize,
+      Pointer.of(evFds[0]),
+      Pointer.of(evRevents[0]),
+      readyCount,
+      nowAfter,
+      outDirect,
+    );
+  }
+
+  POLL_DRIVER_OWNER.store(0);
+  return woke > 0 ? 1 : 0;
 }
 
 @extern("C")
@@ -510,9 +834,12 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
         unsafe {
           let rv3 = r.read();
           rv3.inFlight = 0;
+          const hasWaiters = rv3.inFlightWaiters > 0;
           r.write(rv3);
+          if (hasWaiters) {
+            reactorBroadcast(r);
+          }
         }
-        reactorBroadcast(r);
         reactorUnlock(r);
       } else {
         for (let j: usize = 0; j < readyLen; j += 1) {
@@ -528,9 +855,12 @@ export function reactorThreadMain(arg: Pointer<u8>): Pointer<u8> {
         unsafe {
           let rv4 = r.read();
           rv4.inFlight = 0;
+          const hasWaiters = rv4.inFlightWaiters > 0;
           r.write(rv4);
+          if (hasWaiters) {
+            reactorBroadcast(r);
+          }
         }
-        reactorBroadcast(r);
         reactorUnlock(r);
       }
     }
@@ -567,8 +897,11 @@ export function submitFdOp(
     ctx,
   });
   syncFdRegistrationLocked(r, fd);
+  const persistent = (unsafe r.read()).persistent;
   reactorUnlock(r);
-  wakeReactor(r);
+  if (persistent === 0 || (hasDeadline !== 0 && POLL_DRIVER_SLEEPING.load() !== 0)) {
+    wakeReactor(r);
+  }
   return task;
 }
 
@@ -584,7 +917,76 @@ export function reactorWaitComplete(
 }
 
 @extern("C")
+export function jolt_reactor_forget_fd(fd: i32): void {
+  if (fd < 0 || REACTOR_STATE.load() !== 2) {
+    return;
+  }
+  const r = unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
+  reactorLock(r);
+  const rv = unsafe r.read();
+  if (rv.persistent !== 0) {
+    if ((fd as usize) < rv.fdStateCap) {
+      unsafe rv.fdState.add(fd as usize).write(0);
+    }
+    sysPollerDelFd(rv.pollerFd, fd);
+  }
+  reactorUnlock(r);
+}
+
+@extern("C")
 export function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Pointer<u8> {
+  const r = getReactor();
+  const persistent = (unsafe r.read()).persistent;
+  if (persistent !== 0 && fd >= 0) {
+    reactorLock(r);
+    const rv = unsafe r.read();
+    const slot = ensureFdStateLocked(r, fd);
+    let st = unsafe slot.read();
+    if ((st & FD_REG_BIT) === 0) {
+      if (sysPollerAddPersistent(rv.pollerFd, fd)) {
+        st = st | FD_REG_BIT;
+        unsafe slot.write(st);
+      }
+    }
+    const wantIn = (events & POLLIN) !== 0;
+    const wantOut = (events & POLLOUT) !== 0;
+    const hitErr = (st & FD_RDY_ERR) !== 0;
+    const hitIn = wantIn && (st & FD_RDY_IN) !== 0;
+    const hitOut = wantOut && (st & FD_RDY_OUT) !== 0;
+    if (hitErr || hitIn || hitOut) {
+      if (hitIn) { st = st & ((~FD_RDY_IN) as u8); }
+      if (hitOut) { st = st & ((~FD_RDY_OUT) as u8); }
+      if (hitErr) { st = st & ((~FD_RDY_ERR) as u8); }
+      unsafe slot.write(st);
+      reactorUnlock(r);
+      return newDoneTaskI32(1);
+    }
+    let hasDeadline: u8 = 0;
+    let deadlineNs: u64 = 0;
+    if (timeoutMs >= 0) {
+      hasDeadline = 1;
+      deadlineNs = monotonicNs() + (timeoutMs as u64) * 1_000_000;
+    }
+    const task = allocIoTask(4, Pointer.null<u8>(), IO_KIND_REACTOR, Pointer.null<BlockingSlot>());
+    schedIoPendingIncLocked();
+    pendingPushLocked(r, {
+      task,
+      fd,
+      events,
+      hasDeadline,
+      pad0: 0,
+      deadlineNs,
+      tryCompleteFn: unsafe Pointer.fnOf(reactorWaitComplete),
+      dropCtxFn: Pointer.null<u8>(),
+      ctx: Pointer.null<u8>(),
+    });
+    reactorUnlock(r);
+    if (hasDeadline !== 0 && POLL_DRIVER_SLEEPING.load() !== 0) {
+      wakeReactor(r);
+    }
+    return task;
+  }
+
   let hasDeadline: u8 = 0;
   let deadlineNs: u64 = 0;
   if (timeoutMs >= 0) {
@@ -731,7 +1133,17 @@ export function ioReleaseTask(task: Pointer<u8>): void {
           break;
         }
         if (rv.inFlight === task.address()) {
+          unsafe {
+            let rvW = r.read();
+            rvW.inFlightWaiters += 1;
+            r.write(rvW);
+          }
           reactorWait(r);
+          unsafe {
+            let rvW2 = r.read();
+            rvW2.inFlightWaiters -= 1;
+            r.write(rvW2);
+          }
           continue;
         }
         break;

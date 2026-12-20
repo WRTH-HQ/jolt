@@ -205,6 +205,8 @@ export type Runtime = {
   channelClosed: LlvmValue;
   channelSend: LlvmValue;
   channelReceive: LlvmValue;
+  channelSendNow: LlvmValue;
+  channelReceiveNow: LlvmValue;
   channelClose: LlvmValue;
   sharedNew: LlvmValue;
   sharedInside: LlvmValue;
@@ -322,17 +324,6 @@ export function lentTemporary(place: LlvmValue, ty: Ty): Lent {
   };
 }
 
-export function lentMoved(place: LlvmValue, ty: Ty): Lent {
-  return {
-    hasTemporary: false,
-    tempPlace: Pointer.null<u8>(),
-    tempTy: tyVoid(),
-    hasMoved: true,
-    movedPlace: place,
-    movedTy: { kind: ty.kind, id: ty.id, extra: ty.extra },
-  };
-}
-
 export type TaskState = {
   id: LlvmValue;
   handle: LlvmValue;
@@ -421,12 +412,6 @@ export type FieldSlot = {
 export type LentPlace = {
   place: LlvmValue;
   lent: Lent;
-};
-
-export type KeptPlace = {
-  place: LlvmValue;
-  ty: Ty;
-  temporary: boolean;
 };
 
 export type ElementInfo = {
@@ -588,6 +573,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     channelClosed: declareFn(mod, "jolt_channel_closed", byte, [ptr]),
     channelSend: declareFn(mod, "jolt_channel_send", ptr, [ptr, ptr]),
     channelReceive: declareFn(mod, "jolt_channel_receive", ptr, [ptr, sizeTy]),
+    channelSendNow: declareFn(mod, "jolt_channel_send_now", byte, [ptr, ptr]),
+    channelReceiveNow: declareFn(mod, "jolt_channel_receive_now", byte, [ptr, ptr]),
     channelClose: declareFn(mod, "jolt_channel_close", nothing, [ptr]),
     sharedNew: declareFn(mod, "jolt_shared_new", ptr, [sizeTy, ptr]),
     sharedInside: declareFn(mod, "jolt_shared_inside", ptr, [ptr]),

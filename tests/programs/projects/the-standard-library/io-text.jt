@@ -1,17 +1,17 @@
-// projects #the-standard-library: `std/io` provides `TextEncoder`, `TextDecoder`, and stdout writing
-import { TextDecoder, TextEncoder, writeStdout } from "std/io";
+// projects #the-standard-library: `std/io` provides `Utf8` encoding/decoding and stdout writing
+import { Utf8, writeStdout } from "std/io";
 
 function main() {
-  const bytes = TextEncoder.encode("hello jolt");
+  const bytes = Utf8.encode("hello jolt");
   // prints: 10 104 116
   console.log(bytes.length, bytes[0], bytes[9]);
 
-  const decoded = TextDecoder.decode(bytes);
+  const decoded = Utf8.decode(bytes);
   // prints: true hello jolt
   console.log(decoded.ok, decoded.ok ? decoded.value : "");
 
   const bad: Bytes = [0xff, 0xfe];
-  const invalid = TextDecoder.decode(bad);
+  const invalid = Utf8.decode(bad);
   // prints: false true
   console.log(invalid.ok, !invalid.ok ? invalid.error.message.byteLength > 0 : false);
 

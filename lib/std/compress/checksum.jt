@@ -1,0 +1,38 @@
+const CRC32_NIBBLE: Array<u32, 16> = [
+  0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
+  0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+  0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
+  0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c,
+];
+
+export function crc32(data: Bytes): u32 {
+  let crc: u32 = 0xffffffff;
+  const len = data.length as usize;
+  for (let i: usize = 0; i < len; i += 1) {
+    const b = data[i] as u32;
+    crc = CRC32_NIBBLE[((crc ^ b) & 0x0f) as usize] ^ (crc >> 4);
+    crc = CRC32_NIBBLE[((crc ^ (b >> 4)) & 0x0f) as usize] ^ (crc >> 4);
+  }
+  return crc ^ 0xffffffff;
+}
+
+export function adler32(data: Bytes): u32 {
+  let s1: u32 = 1;
+  let s2: u32 = 0;
+  const len = data.length as usize;
+  let pos: usize = 0;
+  while (pos < len) {
+    let chunkEnd = pos + 5552;
+    if (chunkEnd > len) {
+      chunkEnd = len;
+    }
+    while (pos < chunkEnd) {
+      s1 += data[pos] as u32;
+      s2 += s1;
+      pos += 1;
+    }
+    s1 = s1 % 65521;
+    s2 = s2 % 65521;
+  }
+  return (s2 << 16) | s1;
+}

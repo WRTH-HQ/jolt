@@ -29,6 +29,8 @@ export const DARWIN_EVFILT_WRITE: i16 = -2;
 export const DARWIN_EV_ADD: u16 = 1;
 export const DARWIN_EV_DELETE: u16 = 2;
 export const DARWIN_EV_ENABLE: u16 = 4;
+export const DARWIN_EV_CLEAR: u16 = 32;
+export const DARWIN_EV_RECEIPT: u16 = 64;
 export const DARWIN_EV_EOF: u16 = 32768;
 export const DARWIN_EV_ERROR: u16 = 16384;
 
@@ -125,6 +127,55 @@ export function darwinPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
       0,
       Pointer.null<u8>(),
     )) >= 0;
+  }
+  return false;
+}
+
+export function darwinPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    const fl = DARWIN_EV_ADD | DARWIN_EV_ENABLE | DARWIN_EV_CLEAR | DARWIN_EV_RECEIPT;
+    let ch: Array<Kevent64, 2> = [
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_READ,
+        flags: fl,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+      {
+        ident: fd as usize,
+        filter: DARWIN_EVFILT_WRITE,
+        flags: fl,
+        fflags: 0,
+        data: 0,
+        udata: Pointer.null<u8>(),
+      },
+    ];
+    let out: Array<Kevent64, 2> = [
+      { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: Pointer.null<u8>() },
+      { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: Pointer.null<u8>() },
+    ];
+    const n = unsafe kevent(
+      pollerFd,
+      Pointer.of(ch[0]).cast<u8>(),
+      2,
+      Pointer.of(out[0]).cast<u8>(),
+      2,
+      Pointer.null<u8>(),
+    );
+    if (n <= 0) {
+      return false;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      if (out[i].data === 0) {
+        return true;
+      }
+    }
+    return false;
   }
   return false;
 }

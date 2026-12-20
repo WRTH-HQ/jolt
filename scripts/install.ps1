@@ -15,6 +15,31 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = "rink3y/jolt"
 $Target = "windows-x86_64"
+$UseColor = -not [bool]$env:NO_COLOR
+
+function Format-PrettyPath([string]$PathValue) {
+  if ($env:USERPROFILE -and $PathValue.StartsWith($env:USERPROFILE, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return "~" + $PathValue.Substring($env:USERPROFILE.Length)
+  }
+  return $PathValue
+}
+
+function Write-Tone([string]$Text, [string]$Color = "Gray", [switch]$NoNewline) {
+  if ($UseColor) {
+    if ($NoNewline) { Write-Host $Text -ForegroundColor $Color -NoNewline }
+    else { Write-Host $Text -ForegroundColor $Color }
+  } else {
+    if ($NoNewline) { Write-Host $Text -NoNewline }
+    else { Write-Host $Text }
+  }
+}
+
+function Write-StepOk([string]$Label, [string]$Detail) {
+  Write-Host "  " -NoNewline
+  Write-Tone "✓" "Green" -NoNewline
+  Write-Host (" {0,-10} " -f $Label) -NoNewline
+  Write-Tone $Detail "DarkGray"
+}
 
 if (-not $Version) {
   if ($DryRun) {
@@ -28,16 +53,22 @@ if (-not $Version) {
   }
 }
 
+if ($Version -ne "latest" -and -not $Version.StartsWith("v")) {
+  $Version = "v$Version"
+}
+
 $Archive = "jolt-$Version-$Target.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $ArchiveUrl = "$BaseUrl/$Archive"
 $SumsUrl = "$BaseUrl/SHA256SUMS"
+$PrettyDir = Format-PrettyPath $Dir
 
 if ($DryRun) {
-  Write-Host "target:      $Target"
-  Write-Host "version:     $Version"
-  Write-Host "install dir: $Dir"
-  Write-Host "archive url: $ArchiveUrl"
+  Write-Tone "⚡ Jolt" "Yellow" -NoNewline
+  Write-Host " $Version " -NoNewline
+  Write-Tone "($Target)" "DarkGray"
+  Write-Host "  install dir  $PrettyDir"
+  Write-Host "  archive url  $ArchiveUrl"
   exit 0
 }
 
@@ -48,7 +79,15 @@ try {
   $ArchivePath = Join-Path $TmpDir $Archive
   $SumsPath = Join-Path $TmpDir "SHA256SUMS"
 
-  Write-Host "Downloading Jolt $Version ($Target)..."
+  Write-Host ""
+  Write-Tone "⚡ Jolt" "Yellow" -NoNewline
+  Write-Host " $Version  " -NoNewline
+  Write-Tone "($Target)" "DarkGray"
+  Write-Host ""
+  Write-Host "  " -NoNewline
+  Write-Tone "downloading  " "DarkGray" -NoNewline
+  Write-Host $Archive
+
   Invoke-WebRequest -Uri $ArchiveUrl -OutFile $ArchivePath -UseBasicParsing
 
   try {
@@ -60,10 +99,25 @@ try {
       if ($actual -ne $expected) {
         throw "Checksum mismatch for $Archive (expected $expected, got $actual)"
       }
+      Write-StepOk "verified" "SHA-256 checksum"
     }
   } catch {
     if ($_.Exception.Message -like "Checksum mismatch*") {
       throw
+    }
+  }
+
+  $BinDir = Join-Path $Dir "bin"
+  $JoltExe = Join-Path $BinDir "jolt.exe"
+  $OldExe = "$JoltExe.old"
+  if (Test-Path $OldExe) {
+    Remove-Item -Force $OldExe -ErrorAction SilentlyContinue
+  }
+  if (Test-Path $JoltExe) {
+    try {
+      Move-Item -Path $JoltExe -Destination $OldExe -Force
+    } catch {
+      Remove-Item -Force $JoltExe -ErrorAction SilentlyContinue
     }
   }
 
@@ -73,13 +127,19 @@ try {
   }
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
   Expand-Archive -Path $ArchivePath -DestinationPath $Dir -Force
+  Write-StepOk "extracted" $PrettyDir
 
-  $BinDir = Join-Path $Dir "bin"
-  $JoltExe = Join-Path $BinDir "jolt.exe"
   $InstalledVer = (& $JoltExe --version 2>$null)
   if (-not $InstalledVer) { $InstalledVer = "jolt $Version" }
-  Write-Host "Installed $InstalledVer to $Dir"
+  if (Test-Path $OldExe) {
+    Remove-Item -Force $OldExe -ErrorAction SilentlyContinue
+  }
 
+  Write-Host ""
+  Write-Tone "✓" "Green" -NoNewline
+  Write-Host " $InstalledVer was installed successfully!"
+
+  $PrettyBin = Format-PrettyPath $BinDir
   if (-not $NoModifyPath) {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $userPath) { $userPath = "" }
@@ -88,20 +148,28 @@ try {
       $newPath = if ($userPath) { "$BinDir;$userPath" } else { $BinDir }
       [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
       Write-Host ""
-      Write-Host "Added $BinDir to your user PATH."
-      Write-Host "Restart your terminal, or run 'jolt --help' in this window."
+      Write-Host "  Added $PrettyBin to your user PATH."
+      Write-Host ""
+      Write-Host "  To get started, restart your terminal or run:"
+    } else {
+      Write-Host ""
+      Write-Host "  To get started, run:"
     }
     if (($env:PATH -split ";") -notcontains $BinDir) {
       $env:PATH = "$BinDir;$env:PATH"
     }
   } else {
     Write-Host ""
-    Write-Host "Add Jolt to your PATH:"
-    Write-Host "  `$env:PATH = `"$BinDir;`$env:PATH`""
+    Write-Host "  Add Jolt to your PATH:"
+    Write-Host ""
+    Write-Tone "    `$env:PATH = `"$BinDir;`$env:PATH`"" "Cyan"
+    Write-Host ""
+    Write-Host "  To get started, run:"
   }
 
   Write-Host ""
-  Write-Host "Run 'jolt --help' to get started."
+  Write-Tone "    jolt --help" "Cyan"
+  Write-Host ""
 } finally {
   Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
 }

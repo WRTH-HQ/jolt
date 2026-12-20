@@ -1,8 +1,6 @@
-# Low-level programming in Jolt
+[← Chapter 6: Concurrency](concurrency.md) · [Contents](README.md) · [Chapter 8: Projects & Modules →](projects.md)
 
-Status: built. Fixed-size arrays, views, overflow math, layout attributes,
-automatic heap boxing, `unsafe`, `@extern("C")`, `Pointer<T>`, and
-`"runtime": "none"` are implemented.
+# Low-level programming in Jolt
 
 System software needs control over memory layout, exact integer behaviour,
 and a way to talk to C and the operating system. This document covers those
@@ -19,8 +17,8 @@ const zeros: Array<u8, 16> = Array.fill(0);
 const grid: Array<Array<number, 3>, 3> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
 type Packet = {
-  header: Array<u8, 4>; // 4 bytes, inside the Packet
-  payload: u8[];        // growable, on the heap
+  header: Array<u8, 4>;
+  payload: u8[];
 };
 ```
 
@@ -44,15 +42,15 @@ array where it is, and copies nothing. `clone()` makes a separate array
 of it. See [a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
 
 ```ts
-const sum = checksum(packet.slice(4, 20));    // no copy: a view of sixteen bytes
+const sum = checksum(packet.slice(4, 20));
 ```
 
 `view` gives a window by positions as they are, and is the same kind of
 value: a `View<T>`. With `mut` in front it can change the original:
 
 ```ts
-const header = mut buffer.view(0, 4);         // mut View<u8>
-header[0] = 0x7f;                             // writes into `buffer`
+const header = mut buffer.view(0, 4);
+header[0] = 0x7f;
 ```
 
 - A view has a length, indexing, `for...of` and `view` (a smaller window). It
@@ -122,13 +120,13 @@ By default the compiler is free to reorder fields to save space. Attributes
 fix the layout when it must match hardware, a file format or C.
 
 ```ts
-@layout("C")                      // fields in order, C alignment rules
+@layout("C")
 type Timespec = { seconds: i64; nanos: i64 };
 
-@packed                           // no padding between fields
+@packed
 type Header = { kind: u8; length: u32 };
 
-@align(64)                        // start on a cache-line boundary
+@align(64)
 type Counter = { value: u64 };
 ```
 
@@ -156,10 +154,8 @@ because their size is not fixed statically, and the compiler boxes them
 automatically without any wrapper type:
 
 ```ts
-// A recursive type: optional and array self-references are boxed on the heap.
 type Tree = { value: number; left: Tree?; right: Tree? };
 
-// A list of different classes behind one interface.
 const shapes: Shape[] = [new Circle(1), new Square(2)];
 ```
 

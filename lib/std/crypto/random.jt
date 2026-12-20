@@ -1,6 +1,44 @@
-import { Pointer } from "std/mem";
-import { bytesFromPtr, free, malloc } from "std/sys/libc";
+import { Atomic, Pointer } from "std/mem";
+import { bytesAlloc, malloc, stringFromPtr } from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";
+
+const UUID_BATCH_BYTES: usize = 2048;
+const UUID_LOCK: Atomic<u32> = new Atomic<u32>(0);
+const UUID_BUF: Atomic<usize> = new Atomic<usize>(0);
+const UUID_POS: Atomic<usize> = new Atomic<usize>(UUID_BATCH_BYTES);
+
+const HEX_DIGITS: Array<u8, 16> = [
+  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102,
+];
+
+function fillUuidBytes(dst: Pointer<u8>): void {
+  while (!UUID_LOCK.compareExchange(0, 1)) {}
+  let bufAddr = UUID_BUF.load();
+  if (bufAddr === 0) {
+    const p = unsafe malloc(UUID_BATCH_BYTES);
+    if (p === null) {
+      UUID_LOCK.store(0);
+      const _n = platformFillRandom(dst, 16);
+      return;
+    }
+    bufAddr = p.address();
+    UUID_BUF.store(bufAddr);
+  }
+  const bufPtr = unsafe Pointer.fromAddress<u8>(bufAddr);
+  let pos = UUID_POS.load();
+  if (pos + 16 > UUID_BATCH_BYTES) {
+    const _n = platformFillRandom(bufPtr, UUID_BATCH_BYTES);
+    pos = 0;
+  }
+  unsafe {
+    dst.cast<u64>().write(bufPtr.add(pos).cast<u64>().read());
+    dst.add(8).cast<u64>().write(bufPtr.add(pos + 8).cast<u64>().read());
+    bufPtr.add(pos).cast<u64>().write(0);
+    bufPtr.add(pos + 8).cast<u64>().write(0);
+  }
+  UUID_POS.store(pos + 16);
+  UUID_LOCK.store(0);
+}
 
 export function randomBytes(count: number): Bytes {
   if (count !== count || count <= 0) {
@@ -10,12 +48,33 @@ export function randomBytes(count: number): Bytes {
   if (n === 0) {
     return [];
   }
-  const buf = unsafe malloc(n);
-  if (buf === null) {
-    return [];
+  const out = bytesAlloc(n);
+  const filled = platformFillRandom(out.pointer(), n);
+  if (filled < n) {
+    unsafe {
+      for (let i: usize = filled; i < n; i += 1) {
+        out.pointer().add(i).write(0);
+      }
+    }
   }
-  const filled = platformFillRandom(buf, n);
-  const out = bytesFromPtr(buf, filled);
-  unsafe free(buf);
   return out;
+}
+
+export function uuid(): string {
+  let raw: Array<u8, 16> = Array.fill(0);
+  fillUuidBytes(Pointer.of(raw[0]));
+  raw[6] = ((raw[6] & 0x0f) | 0x40) as u8;
+  raw[8] = ((raw[8] & 0x3f) | 0x80) as u8;
+  let out: Array<u8, 36> = Array.fill(45);
+  let p: usize = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    if (i === 4 || i === 6 || i === 8 || i === 10) {
+      p += 1;
+    }
+    const b = raw[i];
+    out[p] = HEX_DIGITS[((b >> 4) & 0x0f) as usize];
+    out[p + 1] = HEX_DIGITS[(b & 0x0f) as usize];
+    p += 2;
+  }
+  return stringFromPtr(Pointer.of(out[0]), 36);
 }

@@ -1,5 +1,11 @@
+import { Pointer } from "std/mem";
 import { jolt_args_count, jolt_args_get, jolt_args_init } from "./args.jt";
-import { jolt_array_length } from "./array.jt";
+import {
+  jolt_array_length,
+  jolt_bytes_alloc,
+  jolt_bytes_append_ptr,
+  jolt_bytes_consume,
+} from "./array.jt";
 import { jolt_bug, jolt_isolate_run } from "./bug.jt";
 import { jolt_console_begin, jolt_console_stopping, jolt_test_start } from "./console.jt";
 import { jolt_hash_integer } from "./hash.jt";
@@ -13,7 +19,7 @@ import { jolt_string_includes } from "./stringMethod.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import { jolt_channel_closed } from "./taskChannel.jt";
-import { jolt_reactor_wait } from "./taskIo.jt";
+import { jolt_reactor_forget_fd, jolt_reactor_wait } from "./taskIo.jt";
 
 function keepCoreModules(): usize {
   const _a = jolt_hash_integer(0);
@@ -30,11 +36,15 @@ function keepCoreModules(): usize {
       jolt_args_init(0, s);
       jolt_args_get(0, s.cast<JoltString>());
       const _len = jolt_array_length(s);
+      const _ba = jolt_bytes_alloc(0);
+      jolt_bytes_append_ptr(s.cast<Pointer<u8>>(), s, 0);
+      jolt_bytes_consume(s.cast<Pointer<u8>>(), 0);
       const _sh = jolt_shared_new(8, s);
       const _eq = jolt_string_equal(s, 0, s, 0);
       const _inc = jolt_string_includes(s, 0, s, 0);
       const _ch = jolt_channel_closed(s);
       const _rw = jolt_reactor_wait(0, 0, 0);
+      jolt_reactor_forget_fd(0);
       jolt_task_release(s);
       jolt_test_start(s, 0);
       jolt_bug(s, 0);

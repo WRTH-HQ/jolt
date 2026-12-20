@@ -1,7 +1,6 @@
-# Names, variables, functions and operators
+[← Getting Started](getting-started.md) · [Contents](README.md) · [Chapter 2: Types →](types.md)
 
-Status: checked by the compiler for `number`, `boolean` and `string`. See
-[where the work stands](roadmap.md#where-the-work-stands).
+# Names, variables, functions and operators
 
 The everyday parts of Jolt are the everyday parts of TypeScript. This page
 lists the rules the compiler holds them to.
@@ -42,9 +41,9 @@ function main() {
 ```ts
 function main() {
   console.log(total);         // error: `total` is used before it is declared
-  const total = add(1, 2);    // ok: `add` is a function, declared below
+  const total = add(1, 2);
   {
-    const total = "inner";    // ok: this block's own `total`
+    const total = "inner";
     console.log(total);
   }
   const total = 3;            // error: `total` is declared twice
@@ -81,7 +80,7 @@ const limit = 10;
 limit = 20;                   // error: `limit` is a constant
 
 let count = 0;
-count = count + 1;            // ok
+count = count + 1;
 count += 1;
 count++;
 count = "many";               // error: expected a `number`, found a `string`
@@ -95,7 +94,7 @@ if (count > 1) {
 } else {
   label = "one";
 }
-console.log(label);           // ok: both branches give it a value
+console.log(label);
 
 let size: number;
 if (count > 1) {
@@ -130,9 +129,9 @@ console.log(size);            // error: `size` may have no value here
     return (to - from) + unit;
   }
 
-  span(2);              // "1px"
-  span(2, 10);          // "8px"
-  span(2, null, "em");  // "1em"
+  span(2);
+  span(2, 10);
+  span(2, null, "em");
   ```
 
 - **A default that is a number, a string, `true` or `false` gives the
@@ -143,7 +142,7 @@ console.log(size);            // error: `size` may have no value here
   function that returns nothing.
 
 ```ts
-function double(n: number) {              // returns a number
+function double(n: number) {
   return n * 2;
 }
 
@@ -158,7 +157,7 @@ function sign(n: number): number {
 }                                         // error: the end can be reached without a `return`
 
 function log(text: string): void {
-  return console.log(text);               // ok: both return nothing
+  return console.log(text);
 }
 
 const half = double(1, 2);                // error: `double` takes 1 argument

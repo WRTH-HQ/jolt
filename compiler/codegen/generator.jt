@@ -1321,16 +1321,6 @@ export function writeObject(
   return writeModule(prog, objectPath, optimize, false, null, targetSpec);
 }
 
-export function writeObjectWithCore(
-  prog: Program,
-  objectPath: string,
-  optimize: boolean,
-  coreBitcode: string?,
-  targetSpec: TargetSpec,
-): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, coreBitcode, targetSpec);
-}
-
 export function writeBitcode(
   prog: Program,
   bitcodePath: string,

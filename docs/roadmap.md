@@ -1,42 +1,35 @@
+[← Design Decisions](decisions.md) · [Documentation Home](README.md)
+
 # Roadmap
 
-Status: Steps 0–7 are built and Jolt is fully self-hosted (`v0.8.2`). See
+Status: Steps 0–7 are complete and Jolt is **fully self-hosted** on **LLVM 21**
+with standalone prebuilt toolchains for Linux, macOS, and Windows. See
 [where the work stands](#where-the-work-stands).
-
-The design is complete enough to start building steps 0 to 2. It has been
-reviewed three times on paper, and each review found holes that reading
-alone had missed, most of them in closures and tasks. The rules that remain
-uncertain, listed at the end of [decisions](decisions.md), can only be
-settled by implementing them, so the plan reaches the ownership checker as
-early as possible.
 
 ## How the compiler is built
 
-- **Written in Rust.** Chosen by the project owner. The `jolt` tool is one
-  native program with nothing to install beside it, and it is fast from the
-  first version. See [why Rust](#why-rust-for-the-first-compiler).
-  All Rust code follows Google's Rust Style Guide, kept in
-  [`.agents/skills/rust-guide`](../.agents/skills/rust-guide/SKILL.md)
-  together with the choices this project makes where the guide leaves one.
-- **Emits LLVM from the first day.** The compiler builds LLVM's
-  intermediate code through LLVM's own library, and LLVM produces the
-  executable. This is the backend Rust, Swift and Zig are built on. It was
-  chosen by the project owner over starting with C output and switching
-  later. See [why LLVM](#why-llvm-from-the-start).
+- **Self-hosted in Jolt (originally bootstrapped in Rust).** The compiler
+  (`compiler/`), minimal runtime core (`lib/core/`), standard library
+  (`lib/std/`), formatter, LSP, and package manager are written purely in Jolt
+  (`.jt`) with zero Rust dependency. The original Rust bootstrap compiler was
+  retired after Stage 2 == Stage 3 fixed-point self-hosting in Step 7; see
+  [why Rust was chosen for the initial bootstrap](#why-rust-for-the-first-compiler)
+  for the historical rationale.
+- **Direct LLVM 21 C-API backend.** The compiler builds LLVM IR directly
+  through LLVM's C API (`compiler/codegen/llvm.jt`) and emits native machine
+  code, object files, bitcode, shared libraries, and static archives. Release
+  archives bundle `libLLVM` so end users need no separate LLVM installation.
+  See [why LLVM](#why-llvm-from-the-start).
 - **Deep modules, connected by queries.** Each part of the compiler owns one
   responsibility behind a small interface, and the parts ask each other for
   what they need. See
   [the section below](#deep-modules-connected-by-queries).
-- **Rewritten in Jolt later.** When Jolt can compile a program of that size,
-  the compiler is rewritten in Jolt and compiles itself. The Rust version is
-  then kept only to build the first Jolt one. This is also the largest test
-  of whether the ownership rules are pleasant to live with.
 
 ### Why Rust for the first compiler
 
-Any existing language can be used to write a compiler, and the choice has no
-effect on the programs Jolt produces: LLVM generates their machine code
-either way. TypeScript and Rust were the two candidates.
+Any existing language can be used to write a bootstrap compiler, and the choice
+has no effect on the programs Jolt produces: LLVM generates their machine code
+either way. TypeScript and Rust were the two candidates for the initial seed.
 
 | | Rust | TypeScript |
 | --- | --- | --- |
@@ -50,17 +43,8 @@ either way. TypeScript and Rust were the two candidates.
 | Moving to self-hosting | A rewrite: the structure carries over, the syntax does not | A port: most lines carry over |
 | Trying out changes | Slower: Rust is strict and compiles slowly | Quick |
 
-The last three rows are the price. Jolt exists so that TypeScript developers
-need not learn Rust, and until self-hosting the compiler's own code will be
-Rust. Two things reduce that:
-
-- The tests are Jolt programs, not Rust. Anyone can add a program that must
-  be accepted or rejected without reading the compiler.
-- The standard library is written in Jolt as early as step 6, so that is
-  where Jolt users contribute first.
-
-The small runtime under every program (memory allocation, the task
-scheduler) also starts in Rust and moves to Jolt with the standard library.
+With Step 7 complete, the Rust bootstrap workspace has been removed and all
+compiler, runtime, and standard library development happens in Jolt.
 
 ### Why LLVM from the start
 
@@ -72,26 +56,16 @@ scheduler) also starts in Rust and moves to Jolt with the standard library.
 | `async` | LLVM's coroutine support | Hand-built state machines |
 | `isolate` | LLVM's unwinding support | `setjmp` or a C++ runtime |
 | Debugging a Jolt program | Line numbers and variables point at Jolt source | They point at generated C |
-| Building for another system | LLVM targets every platform from one install; its linker comes with it | A C cross-compiler per target |
+| Building for another system | LLVM targets every platform from one install | A C cross-compiler per target |
 | Calling C functions | The compiler must follow each platform's rules for passing structs itself | Free: the C compiler does it |
 | Reading the compiler's output | LLVM's intermediate code is harder to read than C | Easy |
 | Time to the first running program | Longer | Shorter |
 
-The last three rows are the price. The one that needs care is calling C:
-passing a struct by value to a C function follows rules that differ per
-platform, and LLVM leaves them to the compiler in front of it. The first
-versions therefore pass structs to C by pointer only.
-
-The compiler reaches LLVM through `inkwell`, a Rust library over LLVM's own
-interface. One LLVM version is pinned and built into the `jolt` tool,
-because LLVM's interface changes between versions. The pinned version is
-LLVM 18.1.
-
-The runtime is a Rust library. It is compiled when the `jolt` tool is
-built and carried inside it, so `jolt build` needs no other part of Jolt
-on the machine. For now the last step, linking, is done by the system's C
-compiler, `cc`. LLVM's own linker replaces it when building for another
-system is added.
+The self-hosted compiler calls LLVM's C API directly (`compiler/codegen/llvm.jt`)
+against **LLVM 21** (upgraded from LLVM 18.1), and bundles LLVM into standalone
+release archives for Linux, macOS, and Windows. The runtime core
+(`lib/core/`, built as `libjolt_core.a` and `libjolt_core.bc`) is written
+entirely in Jolt with OS-family backends under `lib/core/sys/`.
 
 None of this affects steps 0 and 2. The parser and the ownership checker
 produce no code at all.

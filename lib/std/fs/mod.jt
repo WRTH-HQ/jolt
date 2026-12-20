@@ -1,12 +1,19 @@
 export { createDir, readDir, removeDir } from "std/fs/dir";
 export {
+  File,
+  FileInfo,
   IoError,
+  appendBytes,
+  appendText,
+  copyFile,
   exists,
   isDir,
   isFile,
   readBytes,
   readText,
   removeFile,
+  rename,
+  stat,
   writeBytes,
   writeText,
 } from "std/fs/file";

@@ -1,4 +1,4 @@
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
 import { join } from "std/path";
 import {
@@ -149,7 +149,7 @@ export function countDefinedFunctions(mod: LlvmModule): usize {
 }
 
 function allocRawBytes(text: string): { ptr: Pointer<u8>; len: usize } {
-  const b = TextEncoder.encode(text);
+  const b = Utf8.encode(text);
   const len = b.length as usize;
   const ptr = unsafe alloc<u8>(len + 1);
   if (len > 0) {
@@ -166,7 +166,7 @@ function stringFromRawBytes(ptr: Pointer<u8>, len: usize): string {
   for (let i: usize = 0; i < len; i += 1) {
     bytes.push(unsafe ptr[i]);
   }
-  const decoded = TextDecoder.decode(bytes);
+  const decoded = Utf8.decode(bytes);
   return decoded.ok ? decoded.value : "";
 }
 

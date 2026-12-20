@@ -159,22 +159,6 @@ export function builtinFromId(id: u32): Builtin {
   return Builtin.AlignOf;
 }
 
-export function builtinTypeFromId(id: u32): BuiltinType {
-  if (id === (BuiltinType.Pointer as u32)) { return BuiltinType.Pointer; }
-  if (id === (BuiltinType.Atomic as u32)) { return BuiltinType.Atomic; }
-  return BuiltinType.Arena;
-}
-
-export function globalTypeFromId(id: u32): GlobalType {
-  if (id === (GlobalType.Number as u32)) { return GlobalType.Number; }
-  if (id === (GlobalType.Boolean as u32)) { return GlobalType.Boolean; }
-  if (id === (GlobalType.String as u32)) { return GlobalType.String; }
-  if (id === (GlobalType.Void as u32)) { return GlobalType.Void; }
-  if (id === (GlobalType.Never as u32)) { return GlobalType.Never; }
-  if (id === (GlobalType.SizedNumber as u32)) { return GlobalType.SizedNumber; }
-  return GlobalType.Library;
-}
-
 export enum GenericKind {
   None,
   Function,

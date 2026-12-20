@@ -1,0 +1,682 @@
+export type CompressError = {
+  message: string;
+};
+
+export type InflateSliceResult = {
+  data: Bytes;
+  consumed: usize;
+};
+
+const LEN_BASE: Array<u32, 29> = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+  35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+];
+
+const LEN_EXTRA: Array<u32, 29> = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+  3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+
+const DIST_BASE: Array<u32, 30> = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+  257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+
+const DIST_EXTRA: Array<u32, 30> = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+  7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+];
+
+const CL_ORDER: Array<usize, 19> = [
+  16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
+
+const HASH_BITS: usize = 12;
+const HASH_SIZE: usize = 4096;
+const WINDOW_SIZE: usize = 32768;
+const WINDOW_MASK: usize = 32767;
+const MAX_MATCH: usize = 258;
+const MAX_CHAIN: usize = 32;
+
+function err(message: string): CompressError {
+  return { message };
+}
+
+class BitReader {
+  pos: usize;
+  end: usize;
+  bitBuf: u32 = 0;
+  bitCount: u32 = 0;
+
+  constructor(start: usize, end: usize) {
+    this.pos = start;
+    this.end = end;
+  }
+
+  readBits(data: Bytes, n: u32): Result<u32, CompressError> {
+    if (n === 0) {
+      return Ok(0);
+    }
+    while (this.bitCount < n) {
+      if (this.pos >= this.end) {
+        return Err(err("unexpected end of deflate stream"));
+      }
+      this.bitBuf |= (data[this.pos] as u32) << this.bitCount;
+      this.pos += 1;
+      this.bitCount += 8;
+    }
+    const mask: u32 = (1 << n) - 1;
+    const out = this.bitBuf & mask;
+    this.bitBuf >>= n;
+    this.bitCount -= n;
+    return Ok(out);
+  }
+
+  readBit(data: Bytes): Result<u32, CompressError> {
+    if (this.bitCount === 0) {
+      if (this.pos >= this.end) {
+        return Err(err("unexpected end of deflate stream"));
+      }
+      this.bitBuf = data[this.pos] as u32;
+      this.pos += 1;
+      this.bitCount = 8;
+    }
+    const bit = this.bitBuf & 1;
+    this.bitBuf >>= 1;
+    this.bitCount -= 1;
+    return Ok(bit);
+  }
+
+  alignByte(): void {
+    const drop = this.bitCount & 7;
+    if (drop > 0) {
+      this.bitBuf >>= drop;
+      this.bitCount -= drop;
+    }
+    while (this.bitCount >= 8) {
+      this.pos -= 1;
+      this.bitCount -= 8;
+    }
+    this.bitBuf = 0;
+  }
+
+  readU16LE(data: Bytes): Result<u32, CompressError> {
+    if (this.pos + 2 > this.end) {
+      return Err(err("unexpected end of deflate stored block"));
+    }
+    const lo = data[this.pos] as u32;
+    const hi = data[this.pos + 1] as u32;
+    this.pos += 2;
+    return Ok(lo | (hi << 8));
+  }
+}
+
+class HuffmanTable {
+  counts: u32[];
+  symbols: u32[];
+
+  constructor(own counts: u32[], own symbols: u32[]) {
+    this.counts = counts;
+    this.symbols = symbols;
+  }
+}
+
+function buildHuffman(lengths: u32[], count: usize): Result<HuffmanTable, CompressError> {
+  const counts: u32[] = [];
+  for (let i: usize = 0; i <= 15; i += 1) {
+    counts.push(0);
+  }
+  for (let i: usize = 0; i < count; i += 1) {
+    const bits = lengths[i];
+    if (bits > 15) {
+      return Err(err("invalid huffman code length"));
+    }
+    counts[bits as usize] += 1;
+  }
+  if (counts[0] === (count as u32)) {
+    const emptySymbols: u32[] = [];
+    return Ok(new HuffmanTable(counts, emptySymbols));
+  }
+  let left: i32 = 1;
+  for (let len: usize = 1; len <= 15; len += 1) {
+    left <<= 1;
+    left -= counts[len] as i32;
+    if (left < 0) {
+      return Err(err("oversubscribed huffman code"));
+    }
+  }
+  const offsets: u32[] = [];
+  for (let i: usize = 0; i <= 15; i += 1) {
+    offsets.push(0);
+  }
+  for (let len: usize = 1; len < 15; len += 1) {
+    offsets[len + 1] = offsets[len] + counts[len];
+  }
+  const totalSymbols = (offsets[15] + counts[15]) as usize;
+  const symbols: u32[] = [];
+  for (let i: usize = 0; i < totalSymbols; i += 1) {
+    symbols.push(0);
+  }
+  for (let sym: usize = 0; sym < count; sym += 1) {
+    const bits = lengths[sym] as usize;
+    if (bits !== 0) {
+      const slot = offsets[bits] as usize;
+      symbols[slot] = sym as u32;
+      offsets[bits] += 1;
+    }
+  }
+  return Ok(new HuffmanTable(counts, symbols));
+}
+
+function decodeSymbol(
+  mut reader: BitReader,
+  data: Bytes,
+  table: HuffmanTable,
+): Result<u32, CompressError> {
+  let code: u32 = 0;
+  let first: u32 = 0;
+  let index: u32 = 0;
+  for (let len: usize = 1; len <= 15; len += 1) {
+    const bitRes = reader.readBit(data);
+    if (!bitRes.ok) {
+      return Err(bitRes.error);
+    }
+    code |= bitRes.value;
+    const count = table.counts[len];
+    if (code >= first && code - first < count) {
+      const slot = (index + (code - first)) as usize;
+      if (slot >= (table.symbols.length as usize)) {
+        return Err(err("invalid huffman symbol"));
+      }
+      return Ok(table.symbols[slot]);
+    }
+    index += count;
+    first = (first + count) << 1;
+    code <<= 1;
+  }
+  return Err(err("invalid huffman code"));
+}
+
+function buildFixedLitLen(): Result<HuffmanTable, CompressError> {
+  const lengths: u32[] = [];
+  for (let i: usize = 0; i <= 143; i += 1) {
+    lengths.push(8);
+  }
+  for (let i: usize = 144; i <= 255; i += 1) {
+    lengths.push(9);
+  }
+  for (let i: usize = 256; i <= 279; i += 1) {
+    lengths.push(7);
+  }
+  for (let i: usize = 280; i <= 287; i += 1) {
+    lengths.push(8);
+  }
+  return buildHuffman(lengths, 288);
+}
+
+function buildFixedDist(): Result<HuffmanTable, CompressError> {
+  const lengths: u32[] = [];
+  for (let i: usize = 0; i < 32; i += 1) {
+    lengths.push(5);
+  }
+  return buildHuffman(lengths, 32);
+}
+
+function inflateHuffmanBlock(
+  mut reader: BitReader,
+  data: Bytes,
+  litLen: HuffmanTable,
+  distTable: HuffmanTable,
+  mut out: Bytes,
+): Result<void, CompressError> {
+  while (true) {
+    const symRes = decodeSymbol(reader, data, litLen);
+    if (!symRes.ok) {
+      return Err(symRes.error);
+    }
+    const sym = symRes.value;
+    if (sym < 256) {
+      out.push(sym as u8);
+    } else if (sym === 256) {
+      return Ok();
+    } else if (sym <= 285) {
+      const lenIdx = (sym - 257) as usize;
+      const extraBits = LEN_EXTRA[lenIdx];
+      const extraRes = reader.readBits(data, extraBits);
+      if (!extraRes.ok) {
+        return Err(extraRes.error);
+      }
+      const matchLen = (LEN_BASE[lenIdx] + extraRes.value) as usize;
+
+      const distSymRes = decodeSymbol(reader, data, distTable);
+      if (!distSymRes.ok) {
+        return Err(distSymRes.error);
+      }
+      const distSym = distSymRes.value as usize;
+      if (distSym >= 30) {
+        return Err(err("invalid deflate distance symbol"));
+      }
+      const distExtraRes = reader.readBits(data, DIST_EXTRA[distSym]);
+      if (!distExtraRes.ok) {
+        return Err(distExtraRes.error);
+      }
+      const dist = (DIST_BASE[distSym] + distExtraRes.value) as usize;
+      const outLen = out.length as usize;
+      if (dist === 0 || dist > outLen) {
+        return Err(err("deflate distance exceeds output history"));
+      }
+      for (let i: usize = 0; i < matchLen; i += 1) {
+        const src = (out.length as usize) - dist;
+        out.push(out[src]);
+      }
+    } else {
+      return Err(err("invalid deflate literal/length symbol"));
+    }
+  }
+}
+
+function inflateDynamicBlock(
+  mut reader: BitReader,
+  data: Bytes,
+  mut out: Bytes,
+): Result<void, CompressError> {
+  const hlitRes = reader.readBits(data, 5);
+  if (!hlitRes.ok) {
+    return Err(hlitRes.error);
+  }
+  const hdistRes = reader.readBits(data, 5);
+  if (!hdistRes.ok) {
+    return Err(hdistRes.error);
+  }
+  const hclenRes = reader.readBits(data, 4);
+  if (!hclenRes.ok) {
+    return Err(hclenRes.error);
+  }
+  const hlit = (hlitRes.value + 257) as usize;
+  const hdist = (hdistRes.value + 1) as usize;
+  const hclen = (hclenRes.value + 4) as usize;
+  if (hlit > 286 || hdist > 30) {
+    return Err(err("invalid dynamic huffman header"));
+  }
+
+  const clLengths: u32[] = [];
+  for (let i: usize = 0; i < 19; i += 1) {
+    clLengths.push(0);
+  }
+  for (let i: usize = 0; i < hclen; i += 1) {
+    const bitsRes = reader.readBits(data, 3);
+    if (!bitsRes.ok) {
+      return Err(bitsRes.error);
+    }
+    clLengths[CL_ORDER[i]] = bitsRes.value;
+  }
+  const clTableRes = buildHuffman(clLengths, 19);
+  if (!clTableRes.ok) {
+    return Err(clTableRes.error);
+  }
+  const clTable = clTableRes.value;
+
+  const total = hlit + hdist;
+  const allLengths: u32[] = [];
+  while ((allLengths.length as usize) < total) {
+    const symRes = decodeSymbol(reader, data, clTable);
+    if (!symRes.ok) {
+      return Err(symRes.error);
+    }
+    const sym = symRes.value;
+    if (sym < 16) {
+      allLengths.push(sym);
+    } else if (sym === 16) {
+      if (allLengths.length === 0) {
+        return Err(err("invalid repeat code in dynamic huffman table"));
+      }
+      const repRes = reader.readBits(data, 2);
+      if (!repRes.ok) {
+        return Err(repRes.error);
+      }
+      const repeat = (repRes.value + 3) as usize;
+      const prev = allLengths[(allLengths.length as usize) - 1];
+      if ((allLengths.length as usize) + repeat > total) {
+        return Err(err("dynamic huffman code lengths overflow"));
+      }
+      for (let r: usize = 0; r < repeat; r += 1) {
+        allLengths.push(prev);
+      }
+    } else if (sym === 17) {
+      const repRes = reader.readBits(data, 3);
+      if (!repRes.ok) {
+        return Err(repRes.error);
+      }
+      const repeat = (repRes.value + 3) as usize;
+      if ((allLengths.length as usize) + repeat > total) {
+        return Err(err("dynamic huffman zero run overflow"));
+      }
+      for (let r: usize = 0; r < repeat; r += 1) {
+        allLengths.push(0);
+      }
+    } else if (sym === 18) {
+      const repRes = reader.readBits(data, 7);
+      if (!repRes.ok) {
+        return Err(repRes.error);
+      }
+      const repeat = (repRes.value + 11) as usize;
+      if ((allLengths.length as usize) + repeat > total) {
+        return Err(err("dynamic huffman long zero run overflow"));
+      }
+      for (let r: usize = 0; r < repeat; r += 1) {
+        allLengths.push(0);
+      }
+    } else {
+      return Err(err("invalid code-length symbol"));
+    }
+  }
+
+  const litLengths: u32[] = [];
+  for (let i: usize = 0; i < hlit; i += 1) {
+    litLengths.push(allLengths[i]);
+  }
+  if (litLengths[256] === 0) {
+    return Err(err("dynamic huffman table missing end-of-block symbol"));
+  }
+  const distLengths: u32[] = [];
+  for (let i: usize = 0; i < hdist; i += 1) {
+    distLengths.push(allLengths[hlit + i]);
+  }
+  const litTableRes = buildHuffman(litLengths, hlit);
+  if (!litTableRes.ok) {
+    return Err(litTableRes.error);
+  }
+  const distTableRes = buildHuffman(distLengths, hdist);
+  if (!distTableRes.ok) {
+    return Err(distTableRes.error);
+  }
+  return inflateHuffmanBlock(reader, data, litTableRes.value, distTableRes.value, out);
+}
+
+export function inflateRawSlice(
+  data: Bytes,
+  start: usize,
+  end: usize,
+): Result<InflateSliceResult, CompressError> {
+  const reader = new BitReader(start, end);
+  const out: Bytes = [];
+
+  while (true) {
+    const finalRes = reader.readBit(data);
+    if (!finalRes.ok) {
+      return Err(finalRes.error);
+    }
+    const btypeRes = reader.readBits(data, 2);
+    if (!btypeRes.ok) {
+      return Err(btypeRes.error);
+    }
+    const btype = btypeRes.value;
+    if (btype === 0) {
+      reader.alignByte();
+      const lenRes = reader.readU16LE(data);
+      if (!lenRes.ok) {
+        return Err(lenRes.error);
+      }
+      const nlenRes = reader.readU16LE(data);
+      if (!nlenRes.ok) {
+        return Err(nlenRes.error);
+      }
+      const blockLen = lenRes.value as usize;
+      if (((lenRes.value ^ 0xffff) & 0xffff) !== nlenRes.value) {
+        return Err(err("stored deflate block length mismatch"));
+      }
+      if (reader.pos + blockLen > reader.end) {
+        return Err(err("truncated stored deflate block"));
+      }
+      for (let i: usize = 0; i < blockLen; i += 1) {
+        out.push(data[reader.pos + i]);
+      }
+      reader.pos += blockLen;
+    } else if (btype === 1) {
+      const litRes = buildFixedLitLen();
+      if (!litRes.ok) {
+        return Err(litRes.error);
+      }
+      const distRes = buildFixedDist();
+      if (!distRes.ok) {
+        return Err(distRes.error);
+      }
+      const blockRes = inflateHuffmanBlock(reader, data, litRes.value, distRes.value, out);
+      if (!blockRes.ok) {
+        return Err(blockRes.error);
+      }
+    } else if (btype === 2) {
+      const blockRes = inflateDynamicBlock(reader, data, out);
+      if (!blockRes.ok) {
+        return Err(blockRes.error);
+      }
+    } else {
+      return Err(err("invalid deflate block type"));
+    }
+
+    if (finalRes.value === 1) {
+      reader.alignByte();
+      return Ok({ data: out, consumed: reader.pos - start });
+    }
+  }
+}
+
+export function inflate(data: Bytes): Result<Bytes, CompressError> {
+  const res = inflateRawSlice(data, 0, data.length as usize);
+  if (!res.ok) {
+    return Err(res.error);
+  }
+  return Ok(res.value.data);
+}
+
+class BitWriter {
+  out: Bytes = [];
+  bitBuf: u32 = 0;
+  bitCount: u32 = 0;
+
+  writeBits(value: u32, count: u32): void {
+    if (count === 0) {
+      return;
+    }
+    this.bitBuf |= value << this.bitCount;
+    this.bitCount += count;
+    while (this.bitCount >= 8) {
+      this.out.push((this.bitBuf & 0xff) as u8);
+      this.bitBuf >>= 8;
+      this.bitCount -= 8;
+    }
+  }
+
+  writeReversed(code: u32, bits: u32): void {
+    let rev: u32 = 0;
+    let src = code;
+    for (let i: u32 = 0; i < bits; i += 1) {
+      rev = (rev << 1) | (src & 1);
+      src >>= 1;
+    }
+    this.writeBits(rev, bits);
+  }
+
+  flush(): void {
+    if (this.bitCount > 0) {
+      this.out.push((this.bitBuf & 0xff) as u8);
+      this.bitBuf = 0;
+      this.bitCount = 0;
+    }
+  }
+}
+
+function writeFixedLiteral(mut w: BitWriter, sym: u32): void {
+  if (sym <= 143) {
+    w.writeReversed(0x30 + sym, 8);
+  } else if (sym <= 255) {
+    w.writeReversed(0x190 + (sym - 144), 9);
+  } else if (sym <= 279) {
+    w.writeReversed(sym - 256, 7);
+  } else {
+    w.writeReversed(0xc0 + (sym - 280), 8);
+  }
+}
+
+function writeFixedMatch(mut w: BitWriter, length: usize, distance: usize): void {
+  const lenU32 = length as u32;
+  let lenIdx: usize = 0;
+  while (lenIdx + 1 < 29 && LEN_BASE[lenIdx + 1] <= lenU32) {
+    lenIdx += 1;
+  }
+  writeFixedLiteral(w, 257 + (lenIdx as u32));
+  const lenExtra = LEN_EXTRA[lenIdx];
+  if (lenExtra > 0) {
+    w.writeBits(lenU32 - LEN_BASE[lenIdx], lenExtra);
+  }
+
+  const distU32 = distance as u32;
+  let distIdx: usize = 0;
+  while (distIdx + 1 < 30 && DIST_BASE[distIdx + 1] <= distU32) {
+    distIdx += 1;
+  }
+  w.writeReversed(distIdx as u32, 5);
+  const distExtra = DIST_EXTRA[distIdx];
+  if (distExtra > 0) {
+    w.writeBits(distU32 - DIST_BASE[distIdx], distExtra);
+  }
+}
+
+function deflateStored(data: Bytes): Bytes {
+  const out: Bytes = [];
+  const len = data.length as usize;
+  if (len === 0) {
+    out.push(0x01);
+    out.push(0x00);
+    out.push(0x00);
+    out.push(0xff);
+    out.push(0xff);
+    return out;
+  }
+  let pos: usize = 0;
+  while (pos < len) {
+    let chunk = len - pos;
+    if (chunk > 65535) {
+      chunk = 65535;
+    }
+    const isFinal: u8 = pos + chunk >= len ? 1 : 0;
+    const nlen: u32 = ((chunk as u32) ^ 0xffff) & 0xffff;
+    out.push(isFinal);
+    out.push((chunk & 0xff) as u8);
+    out.push(((chunk >> 8) & 0xff) as u8);
+    out.push((nlen & 0xff) as u8);
+    out.push(((nlen >> 8) & 0xff) as u8);
+    for (let i: usize = 0; i < chunk; i += 1) {
+      out.push(data[pos + i]);
+    }
+    pos += chunk;
+  }
+  return out;
+}
+
+function hash3(data: Bytes, pos: usize): usize {
+  const b0 = data[pos] as usize;
+  const b1 = data[pos + 1] as usize;
+  const b2 = data[pos + 2] as usize;
+  return ((b0 << 10) ^ (b1 << 5) ^ b2) & (HASH_SIZE - 1);
+}
+
+export function deflate(data: Bytes): Bytes {
+  const len = data.length as usize;
+  if (len === 0) {
+    return [0x03, 0x00];
+  }
+  const writer = new BitWriter();
+  writer.writeBits(1, 1);
+  writer.writeBits(1, 2);
+
+  if (len < 3) {
+    for (let i: usize = 0; i < len; i += 1) {
+      writeFixedLiteral(writer, data[i] as u32);
+    }
+    writeFixedLiteral(writer, 256);
+    writer.flush();
+    return writer.out;
+  }
+
+  const head: i32[] = [];
+  for (let i: usize = 0; i < HASH_SIZE; i += 1) {
+    head.push(-1);
+  }
+  const prev: i32[] = [];
+  for (let i: usize = 0; i < WINDOW_SIZE; i += 1) {
+    prev.push(-1);
+  }
+
+  let pos: usize = 0;
+  while (pos < len) {
+    let bestLen: usize = 0;
+    let bestDist: usize = 0;
+
+    if (pos + 2 < len) {
+      const h = hash3(data, pos);
+      let candidate = head[h];
+      prev[pos & WINDOW_MASK] = candidate;
+      head[h] = pos as i32;
+
+      let steps: usize = 0;
+      const maxLen = len - pos < MAX_MATCH ? len - pos : MAX_MATCH;
+      while (candidate >= 0 && steps < MAX_CHAIN) {
+        const candPos = candidate as usize;
+        if (candPos >= pos || pos - candPos > WINDOW_SIZE) {
+          break;
+        }
+        const dist = pos - candPos;
+        if (
+          data[candPos] === data[pos] &&
+          data[candPos + 1] === data[pos + 1] &&
+          data[candPos + 2] === data[pos + 2]
+        ) {
+          let matchLen: usize = 3;
+          while (matchLen < maxLen && data[candPos + matchLen] === data[pos + matchLen]) {
+            matchLen += 1;
+          }
+          if (matchLen > bestLen) {
+            bestLen = matchLen;
+            bestDist = dist;
+            if (bestLen >= maxLen) {
+              break;
+            }
+          }
+        }
+        const nextCand = prev[candPos & WINDOW_MASK];
+        if (nextCand >= candidate) {
+          break;
+        }
+        candidate = nextCand;
+        steps += 1;
+      }
+    }
+
+    if (bestLen >= 3) {
+      writeFixedMatch(writer, bestLen, bestDist);
+      for (let step: usize = 1; step < bestLen; step += 1) {
+        const nextPos = pos + step;
+        if (nextPos + 2 < len) {
+          const h = hash3(data, nextPos);
+          prev[nextPos & WINDOW_MASK] = head[h];
+          head[h] = nextPos as i32;
+        }
+      }
+      pos += bestLen;
+    } else {
+      writeFixedLiteral(writer, data[pos] as u32);
+      pos += 1;
+    }
+  }
+
+  writeFixedLiteral(writer, 256);
+  writer.flush();
+
+  const storedOverhead = Math.floor(((len + 65534) as number) / 65535) as usize;
+  const storedSize = len + storedOverhead * 5;
+  if ((writer.out.length as usize) > storedSize) {
+    return deflateStored(data);
+  }
+  return writer.out;
+}

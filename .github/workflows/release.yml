@@ -72,7 +72,7 @@ jobs:
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
           sudo apt-get install -y \
-            llvm-21-dev libzstd-dev libssl-dev \
+            llvm-21-dev lld-21 libzstd-dev libssl-dev \
             gcc-aarch64-linux-gnu qemu-user-static \
             gcc-mingw-w64-x86-64
 
@@ -111,12 +111,12 @@ jobs:
           ./build/jolt --version
           make test
 
-      - name: Package standalone linux-x86_64 tarball (bundled LLVM)
+      - name: Package standalone linux-x86_64 tarball (bundled LLVM + LLD)
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
           STAGE="dist/jolt-${TAG}-linux-x86_64"
-          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib/sysroot"
           ./build/jolt build --release --emit obj compiler/cli/main.jt -o /tmp/jolt-linux-x86_64.o
           LLVM_LIBDIR="$(llvm-config-21 --libdir)"
           cc /tmp/jolt-linux-x86_64.o build/libjolt_core.a \
@@ -126,8 +126,20 @@ jobs:
             -o "${STAGE}/bin/jolt"
           chmod +x "${STAGE}/bin/jolt"
 
+          # Bundle ld.lld (shares libLLVM.so.21.1 via $ORIGIN/../lib) and minimal Linux CRT sysroot.
+          cp -L /usr/lib/llvm-21/bin/lld "${STAGE}/bin/ld.lld"
+          chmod +x "${STAGE}/bin/ld.lld"
+          GCC_LIBDIR="$(dirname "$(cc -print-libgcc-file-name)")"
+          for obj in Scrt1.o crti.o crtn.o libc_nonshared.a; do
+            cp -L "/usr/lib/x86_64-linux-gnu/${obj}" "${STAGE}/lib/sysroot/${obj}"
+          done
+          for obj in crtbeginS.o crtendS.o libgcc.a; do
+            cp -L "${GCC_LIBDIR}/${obj}" "${STAGE}/lib/sysroot/${obj}"
+          done
+          cp -L /lib/x86_64-linux-gnu/libgcc_s.so.1 "${STAGE}/lib/sysroot/libgcc_s.so.1"
+
           # Bundle libLLVM and its non-glibc shared dependencies so users need zero LLVM install.
-          ldd "${STAGE}/bin/jolt" | awk '/=> \// { print $3 }' | while read -r lib; do
+          { ldd "${STAGE}/bin/jolt"; ldd "${STAGE}/bin/ld.lld"; } | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do
             base="$(basename "${lib}")"
             case "${base}" in
               libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
@@ -143,6 +155,7 @@ jobs:
 
           ldd "${STAGE}/bin/jolt"
           ldd "${STAGE}/bin/jolt" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
+          ldd "${STAGE}/bin/ld.lld" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
           mkdir -p /tmp/smoke-linux-x64
           cat <<'EOF' > /tmp/smoke-linux-x64/hello.jt
           function main(): void {
@@ -151,8 +164,11 @@ jobs:
           EOF
           (
             cd /tmp/smoke-linux-x64
-            "$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" --version
-            test "$("$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" run hello.jt)" = "standalone-linux-x64-ok"
+            JOLT_BIN="$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")"
+            env PATH="" "${JOLT_BIN}" --version
+            test "$(env PATH="" "${JOLT_BIN}" run hello.jt)" = "standalone-linux-x64-ok"
+            env PATH="" "${JOLT_BIN}" build --release hello.jt -o hello_rel
+            test "$(./hello_rel)" = "standalone-linux-x64-ok"
           )
 
           mkdir -p artifacts
@@ -201,19 +217,19 @@ jobs:
           name: cross-compilers
           path: cross-compilers
 
-      - name: Install LLVM 21 for linking and bundling
+      - name: Install LLVM 21 and LLD 21 for linking and bundling
         run: |
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
-          sudo apt-get install -y llvm-21-dev libzstd-dev
+          sudo apt-get install -y llvm-21-dev lld-21 libzstd-dev
 
-      - name: Link, bundle LLVM, verify, and package linux-arm64
+      - name: Link, bundle LLVM + LLD, verify, and package linux-arm64
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
           STAGE="dist/jolt-${TAG}-linux-arm64"
-          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib/sysroot"
           LLVM_LIBDIR="$(llvm-config-21 --libdir)"
           cc cross-compilers/linux-arm64/jolt.o cross-compilers/linux-arm64/libjolt_core.a \
             -L"${LLVM_LIBDIR}" -lLLVM-21 -lm -lpthread -ldl \
@@ -222,7 +238,18 @@ jobs:
             -o "${STAGE}/bin/jolt"
           chmod +x "${STAGE}/bin/jolt"
 
-          ldd "${STAGE}/bin/jolt" | awk '/=> \// { print $3 }' | while read -r lib; do
+          cp -L /usr/lib/llvm-21/bin/lld "${STAGE}/bin/ld.lld"
+          chmod +x "${STAGE}/bin/ld.lld"
+          GCC_LIBDIR="$(dirname "$(cc -print-libgcc-file-name)")"
+          for obj in Scrt1.o crti.o crtn.o libc_nonshared.a; do
+            cp -L "/usr/lib/aarch64-linux-gnu/${obj}" "${STAGE}/lib/sysroot/${obj}"
+          done
+          for obj in crtbeginS.o crtendS.o libgcc.a; do
+            cp -L "${GCC_LIBDIR}/${obj}" "${STAGE}/lib/sysroot/${obj}"
+          done
+          cp -L /lib/aarch64-linux-gnu/libgcc_s.so.1 "${STAGE}/lib/sysroot/libgcc_s.so.1"
+
+          { ldd "${STAGE}/bin/jolt"; ldd "${STAGE}/bin/ld.lld"; } | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do
             base="$(basename "${lib}")"
             case "${base}" in
               libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|libgcc_s.so*|libstdc++.so*|ld-linux*)
@@ -238,6 +265,7 @@ jobs:
 
           ldd "${STAGE}/bin/jolt"
           ldd "${STAGE}/bin/jolt" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
+          ldd "${STAGE}/bin/ld.lld" | grep -E "libLLVM.*=> .*/(bin/\.\./)?lib/libLLVM"
           mkdir -p /tmp/smoke-linux-arm64
           cat <<'EOF' > /tmp/smoke-linux-arm64/hello.jt
           function main(): void {
@@ -246,8 +274,11 @@ jobs:
           EOF
           (
             cd /tmp/smoke-linux-arm64
-            "$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" --version
-            test "$("$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")" run hello.jt)" = "standalone-linux-arm64-ok"
+            JOLT_BIN="$(realpath "${GITHUB_WORKSPACE}/${STAGE}/bin/jolt")"
+            env PATH="" "${JOLT_BIN}" --version
+            test "$(env PATH="" "${JOLT_BIN}" run hello.jt)" = "standalone-linux-arm64-ok"
+            env PATH="" "${JOLT_BIN}" build --release hello.jt -o hello_rel
+            test "$(./hello_rel)" = "standalone-linux-arm64-ok"
           )
 
           mkdir -p artifacts
@@ -390,7 +421,7 @@ jobs:
           name: cross-compilers
           path: cross-compilers
 
-      - name: Setup MSYS2 UCRT64 with GCC and LLVM
+      - name: Setup MSYS2 UCRT64 with GCC, LLVM, and LLD
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -398,31 +429,45 @@ jobs:
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-llvm
+            mingw-w64-ucrt-x86_64-lld
 
-      - name: Link, bundle LLVM DLLs, and stage windows-x86_64
+      - name: Link, bundle LLVM + LLD + UCRT sysroot, and stage windows-x86_64
         shell: msys2 {0}
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
         run: |
           STAGE="dist/jolt-${TAG}-windows-x86_64"
-          mkdir -p "${STAGE}/bin" "${STAGE}/lib"
+          mkdir -p "${STAGE}/bin" "${STAGE}/lib/sysroot"
           LLVM_LIBS="$(llvm-config --link-shared --libs 2>/dev/null || llvm-config --libs)"
           gcc cross-compilers/windows-x86_64/jolt.o cross-compilers/windows-x86_64/libjolt_core.a \
             $(llvm-config --ldflags) ${LLVM_LIBS} -lws2_32 -lbcrypt -lkernel32 -lm \
             -Wl,--stack,16777216 \
             -o "${STAGE}/bin/jolt.exe"
 
-          # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe beside it in bin/.
-          ldd "${STAGE}/bin/jolt.exe" | awk '/=> \/ucrt64\// { print $3 }' | while read -r dll; do
+          # Bundle ld.lld.exe and minimal UCRT64 CRT/import libs so users need zero GCC/MSVC/MSYS2.
+          cp -L /ucrt64/bin/ld.lld.exe "${STAGE}/bin/ld.lld.exe"
+          GCC_LIBDIR="$(dirname "$(gcc -print-libgcc-file-name)")"
+          for f in crtbegin.o crtend.o libgcc.a libgcc_eh.a; do
+            if [ -f "${GCC_LIBDIR}/${f}" ]; then
+              cp -L "${GCC_LIBDIR}/${f}" "${STAGE}/lib/sysroot/${f}"
+            fi
+          done
+          for f in crt2.o dllcrt2.o libmingw32.a libmoldname.a libmingwex.a libucrt.a libmsvcrt.a libadvapi32.a libshell32.a libuser32.a libkernel32.a libws2_32.a libbcrypt.a libm.a; do
+            if [ -f "/ucrt64/lib/${f}" ]; then
+              cp -L "/ucrt64/lib/${f}" "${STAGE}/lib/sysroot/${f}"
+            fi
+          done
+
+          # Copy every UCRT64 runtime/LLVM DLL needed by jolt.exe and ld.lld.exe beside them in bin/.
+          { ldd "${STAGE}/bin/jolt.exe"; ldd "${STAGE}/bin/ld.lld.exe"; } | awk '/=> \/ucrt64\// { print $3 }' | sort -u | while read -r dll; do
             cp -L "${dll}" "${STAGE}/bin/$(basename "${dll}")"
           done
-          echo "MSYS_UCRT_BIN=$(cygpath -w /ucrt64/bin)" >> "${GITHUB_ENV}"
 
           cp cross-compilers/windows-x86_64/libjolt_core.a cross-compilers/windows-x86_64/libjolt_core.bc "${STAGE}/lib/"
           cp -R lib/std "${STAGE}/lib/std"
           cp LICENSE README.md "${STAGE}/"
 
-      - name: Verify standalone Windows binary (zero MSYS2/LLVM in PATH) and zip
+      - name: Verify standalone Windows binary (zero MSYS2/GCC/LLVM in PATH) and zip
         shell: pwsh
         env:
           TAG: ${{ needs.resolve-tag.outputs.tag }}
@@ -430,22 +475,20 @@ jobs:
           $stage = Join-Path $PWD "dist\jolt-$env:TAG-windows-x86_64"
           $joltExe = Join-Path $stage "bin\jolt.exe"
 
-          # Verify jolt.exe runs with ONLY Windows system directories in PATH.
+          # Verify jolt.exe runs, checks, compiles, and links with ONLY Windows system directories in PATH.
           $savedPath = $env:PATH
           $env:PATH = "C:\Windows\System32;C:\Windows"
+
           $ver = (& $joltExe --version 2>&1) | Out-String
           if ($LASTEXITCODE -ne 0 -or -not ($ver.Trim() -match "^jolt ")) {
             throw "Standalone jolt.exe --version failed: $ver"
           }
           Write-Host "Standalone Windows version: $($ver.Trim())"
-          $env:PATH = $savedPath
 
-          # Verify typechecking, running, and release-building a Jolt program natively on Windows.
           $smokeDir = Join-Path $env:TEMP "jolt-smoke-win"
           New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
           Set-Content -Path (Join-Path $smokeDir "hello.jt") -Value 'function main(): void { console.log("standalone-windows-x64-ok"); }'
           Push-Location $smokeDir
-          $env:PATH = "$env:MSYS_UCRT_BIN;$savedPath"
 
           & $joltExe check hello.jt
           if ($LASTEXITCODE -ne 0) { throw "Windows jolt.exe check failed" }
@@ -459,6 +502,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows jolt.exe build --release failed" }
           $relOut = (& .\hello_rel.exe 2>&1) | Out-String
           Pop-Location
+          $env:PATH = $savedPath
           if ($LASTEXITCODE -ne 0 -or $relOut.Trim() -ne "standalone-windows-x64-ok") {
             throw "Windows release binary failed: $relOut"
           }
