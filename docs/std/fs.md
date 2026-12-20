@@ -11,6 +11,7 @@ import {
   appendText,
   copyFile,
   createDir,
+  createTempDir,
   exists,
   isDir,
   isFile,
@@ -21,6 +22,7 @@ import {
   removeFile,
   rename,
   stat,
+  walk,
   writeBytes,
   writeText,
 } from "std/fs";
@@ -48,7 +50,7 @@ When working with large files, append-only logs, or random-access binary formats
 
 Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size and modification time, call `stat(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, and `modifiedMs: number`.
 
-`createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively.
+`createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `createTempDir(prefix = "jolt-"): Result<string, IoError>` creates a unique temporary directory under the OS temp folder. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `walk(path: string): Result<string[], IoError>` recursively collects all file paths under `path` in sorted order. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively.
 
 ```ts
 import {

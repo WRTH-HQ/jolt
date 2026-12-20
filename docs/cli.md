@@ -66,7 +66,15 @@ jolt add router https://github.com/example/jolt-router.git --tag v1.2.0 --allow 
 jolt remove router
 ```
 
-When you pass a bare local path or Git URL without an explicit package name, Jolt infers the name from the directory or repository name. `jolt install` resolves every dependency and writes a deterministic, sorted `jolt.lock` file recording exact commit hashes and paths. In CI environments, run `jolt install --frozen` to guarantee that `jolt.lock` matches `jolt.json` with no unexpected updates.
+When you pass a bare local path or Git URL without an explicit package name, Jolt infers the name from the directory or repository name. `jolt install` resolves direct and transitive dependencies across the project (or all workspace members) and writes a deterministic, sorted `jolt.lock` file recording exact commit hashes and paths. In CI environments, run `jolt install --frozen` to guarantee that `jolt.lock` matches `jolt.json` with no unexpected updates. Run `jolt update [<name>]` to pull the latest commits for git dependencies and rewrite `jolt.lock`, and `jolt tree` to inspect the resolved dependency graph and granted permissions.
+
+## Multi-package workspaces
+
+A root `jolt.json` can declare `"workspaces": ["packages/*"]` (supporting trailing `/*` globs or explicit member paths). Workspace members can reference sibling packages with `"shared": { "workspace": true }` under `"dependencies"`. From the workspace root:
+
+- `jolt install`, `jolt update`, and `jolt tree` operate across all workspace members, hoisting git dependencies into the root `.jolt/packages/`.
+- `jolt check` checks every member automatically when run with no file arguments.
+- Pass `-p <name>` (or `--package <name>`) to `jolt build`, `jolt check`, or `jolt test` to target a single workspace member.
 
 ## Dependency permissions
 
@@ -74,15 +82,17 @@ Application code has access to the entire standard library, but third-party pack
 
 - `fs` grants access to `std/fs`.
 - `net` grants access to `std/net` and `std/http`.
-- `env` grants access to `env()` in `std/os`.
-- `process` grants access to `std/process`.
-- `unsafe` allows the dependency to use `unsafe` blocks and `@extern("C")` declarations.
+- `os` grants access to `std/os` and `std/process`.
+- `io` grants access to `std/io`, `std/log`, and `console`.
+- `unsafe` allows the dependency to use `unsafe` blocks, `std/mem`, and `@extern("C")` declarations.
 
 Because permissions are checked during compilation, a dependency cannot quietly read files or open network sockets at runtime unless your manifest explicitly authorized it.
 
-## Testing, formatting, and editor support
+## Testing, watch mode, formatting, and editor support
 
-`jolt test` discovers every `*.test.jt` file under the current directory (or the paths you pass on the command line), compiles each test file, and reports pass/fail results. Test files import `test` and `expect` from [`std/test`](std/test.md) and do not define `main`.
+`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail results. Test files import `test` and `expect` from [`std/test`](std/test.md) and do not define `main`.
+
+`jolt watch <check|test|run> [args...]` polls `.jt` and `jolt.json` files and re-runs the command automatically whenever a file changes (pass `--once` to execute a single pass). Combined with per-CGU incremental `.o` caching (`.jolt/cache/cgu/`), single-function edits only re-optimize the affected codegen unit.
 
 `jolt fmt <file>...` rewrites Jolt source files in the language's single canonical layout. Pass `--check` in CI to exit with a non-zero status if any file is not formatted:
 
@@ -91,7 +101,7 @@ jolt fmt src/main.jt
 jolt fmt --check src/main.jt
 ```
 
-`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, live diagnostics, hover types, go-to-definition, find references, rename, document and workspace symbols, quick-fix code actions, and format-on-save.
+`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live diagnostics, hover types, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix code actions, completions, and format-on-save.
 
 ## Complete command summary
 
@@ -100,11 +110,14 @@ jolt fmt --check src/main.jt
 | `jolt init [<name>]` | Scaffold a new `jolt.json` project |
 | `jolt add [<name>] (<url> \| <path> \| --path <dir> \| --git <url>) [--tag <ref>] [--allow <perms>]` | Add and install a dependency |
 | `jolt remove <name>` | Remove a dependency and update `jolt.lock` |
-| `jolt install [--frozen]` | Install dependencies and sync `jolt.lock` |
+| `jolt install [--frozen]` | Install direct and transitive dependencies and sync `jolt.lock` |
+| `jolt update [<name>]` | Refresh git dependencies and rewrite `jolt.lock` |
+| `jolt tree` | Display the resolved dependency tree and permissions |
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
-| `jolt build [--release] [--runtime none] [--target <triple>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
-| `jolt test [path]...` | Run `*.test.jt` test suites |
-| `jolt check [--runtime none] [<file>...]` | Type-check and ownership-check without linking |
+| `jolt build [--release] [--runtime none] [--target <triple>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
+| `jolt test [-p <pkg>] [path]...` | Run `*.test.jt` test suites |
+| `jolt check [--runtime none] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking |
+| `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
 | `jolt lsp` | Start the Language Server on stdio |
 | `jolt upgrade [--version <tag>] [--force] [--dry-run]` | Upgrade Jolt to the latest (or specified) release |
