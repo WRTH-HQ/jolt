@@ -2,7 +2,7 @@ import { crc32, gzip } from "std/compress";
 import { Hex } from "std/crypto";
 import { HttpClient, HttpError, Request, Response, fetch, serveAsync } from "std/http";
 import { HpackDecoder } from "std/http/hpack";
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { sleep } from "std/time";
 
 async function handle(req: Request): Promise<Response> {
@@ -22,7 +22,7 @@ async function handle(req: Request): Promise<Response> {
     return Response.text(big);
   }
   if (req.path === "/gzip") {
-    const plain = TextEncoder.encode("http2-gzip-payload ".repeat(20));
+    const plain = Utf8.encode("http2-gzip-payload ".repeat(20));
     const gz = gzip(plain);
     const headers = new Map<string, string>();
     headers.set("content-type", "text/plain; charset=utf-8");
@@ -108,7 +108,7 @@ async function main(): Promise<Result<void, HttpError>> {
   const largeRes = try await client.fetch("/large");
   const expectedLarge = "0123456789abcdef".repeat(5120);
   console.log(
-    `h2Large=${largeRes.status === 200 && largeRes.body.byteLength === 81920 && crc32(largeRes.bytes()) === crc32(TextEncoder.encode(expectedLarge))}`,
+    `h2Large=${largeRes.status === 200 && largeRes.body.byteLength === 81920 && crc32(largeRes.bytes()) === crc32(Utf8.encode(expectedLarge))}`,
   );
 
   const gzRes = try await client.fetch("/gzip");

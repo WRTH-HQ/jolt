@@ -8,7 +8,7 @@ import {
   fetch,
   fetchStream,
 } from "std/http";
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { sleep } from "std/time";
 
 async function handleExchange(ctx: HttpContext): Promise<void> {
@@ -43,7 +43,7 @@ async function handleExchange(ctx: HttpContext): Promise<void> {
   }
 
   if (ctx.req.path === "/gzip") {
-    const plain = TextEncoder.encode("compressed-jolt-response ".repeat(16));
+    const plain = Utf8.encode("compressed-jolt-response ".repeat(16));
     const gz = gzip(plain);
     const headers = new Map<string, string>();
     headers.set("content-type", "text/plain; charset=utf-8");
@@ -97,7 +97,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
     if (chunk === null) {
       break;
     }
-    const decoded = TextDecoder.decode(chunk);
+    const decoded = Utf8.decode(chunk);
     if (decoded.ok) {
       streamJoined = streamJoined + decoded.value;
     }
@@ -121,7 +121,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
   console.log(`gzipFetch=${gzRes.status === 200 && gzRes.body === "compressed-jolt-response ".repeat(16)}`);
 
   const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
-  try await ws.ping(TextEncoder.encode("hi"));
+  try await ws.ping(Utf8.encode("hi"));
   try await ws.sendText("hello-ws");
   const wsReply1 = try await ws.receive();
   console.log(`wsText=${wsReply1 !== null && wsReply1.kind === "text" && wsReply1.text === "echo:hello-ws"}`);

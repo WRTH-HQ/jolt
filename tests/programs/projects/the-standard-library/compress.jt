@@ -9,7 +9,7 @@ import {
   zlib,
 } from "std/compress";
 import { Hex } from "std/crypto";
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { wrap } from "std/math";
 
 function bytesEqual(a: Bytes, b: Bytes): boolean {
@@ -25,10 +25,10 @@ function bytesEqual(a: Bytes, b: Bytes): boolean {
 }
 
 function main(): void {
-  const digits = TextEncoder.encode("123456789");
+  const digits = Utf8.encode("123456789");
   console.log(`crc32=${crc32(digits) === 0xcbf43926}`);
 
-  const wiki = TextEncoder.encode("Wikipedia");
+  const wiki = Utf8.encode("Wikipedia");
   console.log(`adler32=${adler32(wiki) === 0x11e60398}`);
 
   const empty: Bytes = [];
@@ -45,7 +45,7 @@ function main(): void {
     repeatedText = `${repeatedText}The quick brown fox jumps over the lazy dog. `;
   }
   repeatedText = `${repeatedText}0123456789!@#$%^&*()`;
-  const repeated = TextEncoder.encode(repeatedText);
+  const repeated = Utf8.encode(repeatedText);
 
   const rawComp = deflate(repeated);
   const rawDecomp = inflate(rawComp);
@@ -109,7 +109,7 @@ function main(): void {
   if (!multiOut.ok) {
     panic(`multi gunzip failed: ${multiOut.error.message}`);
   }
-  const multiText = TextDecoder.decode(multiOut.value);
+  const multiText = Utf8.decode(multiOut.value);
   console.log(`multiGzip=${multiText.ok && multiText.value === "part-one:part-two"}`);
 
   const badGz = gzComp.clone();

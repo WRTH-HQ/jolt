@@ -3,10 +3,8 @@ import {
   HttpError,
   Request,
   Response,
-  decodeUrl,
-  encodeUrl,
+  Url,
   fetch,
-  parseQuery,
   serveAsync,
 } from "std/http";
 import { TcpStream } from "std/net";
@@ -44,11 +42,11 @@ async function handleReq(req: Request): Promise<Response> {
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const encoded = encodeUrl("hello world/a+b");
+  const encoded = Url.encode("hello world/a+b");
   // prints: hello%20world%2Fa%2Bb hello world/a+b
-  console.log(encoded, decodeUrl(encoded));
+  console.log(encoded, Url.decode(encoded));
 
-  const parsed = parseQuery("?name=Jane+Doe&tag=a%26b");
+  const parsed = Url.parseQuery("?name=Jane+Doe&tag=a%26b");
   // prints: Jane Doe a&b
   console.log(parsed.get("name") ?? "", parsed.get("tag") ?? "");
 

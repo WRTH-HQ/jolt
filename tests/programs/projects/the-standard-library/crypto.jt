@@ -1,6 +1,6 @@
 // projects #the-standard-library: `std/crypto` provides SHA-256, HMAC-SHA256, CSPRNG, hex, and base64
 import { Base64, Hex, Sha256, randomBytes } from "std/crypto";
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 
 function main() {
   // prints: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
@@ -9,22 +9,22 @@ function main() {
   // prints: 5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843
   console.log(Sha256.hmac("Jefe", "what do ya want for nothing?"));
 
-  const digestBytes = Sha256.bytes(TextEncoder.encode("abc"));
+  const digestBytes = Sha256.bytes(Utf8.encode("abc"));
   // prints: 32 true
   console.log(digestBytes.length, Hex.encode(digestBytes) === Sha256.hash("abc"));
 
-  const raw = TextEncoder.encode("hello jolt");
+  const raw = Utf8.encode("hello jolt");
   const b64 = Base64.encode(raw);
   // prints: aGVsbG8gam9sdA==
   console.log(b64);
 
   const decodedB64 = Base64.decode(b64);
-  const textB64 = decodedB64.ok ? TextDecoder.decode(decodedB64.value) : null;
+  const textB64 = decodedB64.ok ? Utf8.decode(decodedB64.value) : null;
   // prints: true hello jolt
   console.log(decodedB64.ok, textB64 !== null && textB64.ok ? textB64.value : "");
 
   const decodedHex = Hex.decode("6a6f6c74");
-  const textHex = decodedHex.ok ? TextDecoder.decode(decodedHex.value) : null;
+  const textHex = decodedHex.ok ? Utf8.decode(decodedHex.value) : null;
   // prints: true jolt
   console.log(decodedHex.ok, textHex !== null && textHex.ok ? textHex.value : "");
 

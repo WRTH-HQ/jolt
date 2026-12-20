@@ -1,9 +1,9 @@
 // projects #the-standard-library: `std/time` provides UTC `DateTime`, RFC 3339 / ISO-8601 parsing and formatting, and HTTP dates
-import { DateTime, DateTimeError, daysInMonth, isLeapYear } from "std/time";
+import { DateTime, DateTimeError } from "std/time";
 
 function main(): Result<void, DateTimeError> {
   // prints: true false true 29 28
-  console.log(isLeapYear(2024), isLeapYear(2100), isLeapYear(2000), daysInMonth(2024, 2), daysInMonth(2025, 2));
+  console.log(DateTime.isLeapYear(2024), DateTime.isLeapYear(2100), DateTime.isLeapYear(2000), DateTime.daysInMonth(2024, 2), DateTime.daysInMonth(2025, 2));
 
   const epoch = DateTime.fromMs(0);
   // prints: 1970-01-01T00:00:00Z 4 Thu, 01 Jan 1970 00:00:00 GMT
