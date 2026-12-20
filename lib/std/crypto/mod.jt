@@ -1,3 +1,11 @@
+export { aes256GcmDecrypt, aes256GcmEncrypt } from "std/crypto/aead";
+export {
+  Ed25519KeyPair,
+  ed25519KeyPair,
+  ed25519PublicKey,
+  ed25519Sign,
+  ed25519Verify,
+} from "std/crypto/ed25519";
 export {
   CryptoError,
   fromBase64,

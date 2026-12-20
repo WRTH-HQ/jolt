@@ -1,0 +1,244 @@
+import { Pointer } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
+import { getNativeCrypto } from "std/crypto/native";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+const EVP_CTRL_GCM_SET_IVLEN: i32 = 9;
+const EVP_CTRL_GCM_GET_TAG: i32 = 16;
+const EVP_CTRL_GCM_SET_TAG: i32 = 17;
+
+export function aes256GcmEncrypt(
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes? = null,
+): Result<Bytes, CryptoError> {
+  if (key.length !== 32) {
+    return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
+  }
+  if (nonce.length !== 12) {
+    return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
+  }
+  const ncPtr = getNativeCrypto();
+  if (ncPtr.isNull()) {
+    return Err(new CryptoError("native crypto library (libcrypto) not found"));
+  }
+  const nc = unsafe ncPtr.read();
+  if (
+    nc.ok === 0 ||
+    nc.cipherCtxNew.isNull() ||
+    nc.cipherCtxFree.isNull() ||
+    nc.cipherCtxCtrl.isNull() ||
+    nc.aes256Gcm.isNull() ||
+    nc.encryptInitEx.isNull() ||
+    nc.encryptUpdate.isNull() ||
+    nc.encryptFinalEx.isNull()
+  ) {
+    return Err(new CryptoError("AES-256-GCM symbols unavailable in libcrypto"));
+  }
+
+  const ctx = unsafe nc.cipherCtxNew.call<Pointer<u8>>();
+  if (ctx.isNull()) {
+    return Err(new CryptoError("failed to allocate cipher context"));
+  }
+  const cipher = unsafe nc.aes256Gcm.call<Pointer<u8>>();
+  const nullPtr = Pointer.null<u8>();
+
+  if ((unsafe nc.encryptInitEx.call<i32>(ctx, cipher, nullPtr, nullPtr, nullPtr)) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM init failed"));
+  }
+  if ((unsafe nc.cipherCtxCtrl.call<i32>(ctx, EVP_CTRL_GCM_SET_IVLEN, 12 as i32, nullPtr)) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM IV length setup failed"));
+  }
+  if ((unsafe nc.encryptInitEx.call<i32>(ctx, nullPtr, nullPtr, key.pointer(), nonce.pointer())) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM key/nonce setup failed"));
+  }
+
+  let outLen: i32 = 0;
+  if (aad !== null && aad.length > 0) {
+    if (
+      (unsafe nc.encryptUpdate.call<i32>(
+        ctx,
+        nullPtr,
+        Pointer.of(outLen),
+        aad.pointer(),
+        aad.length as i32,
+      )) !== 1
+    ) {
+      unsafe nc.cipherCtxFree.call<void>(ctx);
+      return Err(new CryptoError("AES-256-GCM AAD update failed"));
+    }
+  }
+
+  const ptLen = plaintext.length as usize;
+  const out = bytesAlloc(ptLen + 16);
+  const outPtr = out.pointer();
+  let written: usize = 0;
+  if (ptLen > 0) {
+    outLen = 0;
+    if (
+      (unsafe nc.encryptUpdate.call<i32>(
+        ctx,
+        outPtr,
+        Pointer.of(outLen),
+        plaintext.pointer(),
+        ptLen as i32,
+      )) !== 1
+    ) {
+      unsafe nc.cipherCtxFree.call<void>(ctx);
+      return Err(new CryptoError("AES-256-GCM encryption failed"));
+    }
+    written = outLen as usize;
+  }
+
+  let finLen: i32 = 0;
+  if (
+    (unsafe nc.encryptFinalEx.call<i32>(
+      ctx,
+      unsafe outPtr.add(written),
+      Pointer.of(finLen),
+    )) !== 1
+  ) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM finalize failed"));
+  }
+  written += finLen as usize;
+
+  let tag: Array<u8, 16> = Array.fill(0);
+  if (
+    (unsafe nc.cipherCtxCtrl.call<i32>(
+      ctx,
+      EVP_CTRL_GCM_GET_TAG,
+      16 as i32,
+      Pointer.of(tag[0]),
+    )) !== 1
+  ) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM tag extraction failed"));
+  }
+  unsafe nc.cipherCtxFree.call<void>(ctx);
+
+  const _c = unsafe memcpy(outPtr.add(written), Pointer.of(tag[0]), 16);
+  return Ok(out);
+}
+
+export function aes256GcmDecrypt(
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes? = null,
+): Result<Bytes, CryptoError> {
+  if (key.length !== 32) {
+    return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
+  }
+  if (nonce.length !== 12) {
+    return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
+  }
+  if (ciphertextAndTag.length < 16) {
+    return Err(new CryptoError("AES-256-GCM ciphertext must include 16-byte authentication tag"));
+  }
+  const ncPtr = getNativeCrypto();
+  if (ncPtr.isNull()) {
+    return Err(new CryptoError("native crypto library (libcrypto) not found"));
+  }
+  const nc = unsafe ncPtr.read();
+  if (
+    nc.ok === 0 ||
+    nc.cipherCtxNew.isNull() ||
+    nc.cipherCtxFree.isNull() ||
+    nc.cipherCtxCtrl.isNull() ||
+    nc.aes256Gcm.isNull() ||
+    nc.decryptInitEx.isNull() ||
+    nc.decryptUpdate.isNull() ||
+    nc.decryptFinalEx.isNull()
+  ) {
+    return Err(new CryptoError("AES-256-GCM symbols unavailable in libcrypto"));
+  }
+
+  const ctx = unsafe nc.cipherCtxNew.call<Pointer<u8>>();
+  if (ctx.isNull()) {
+    return Err(new CryptoError("failed to allocate cipher context"));
+  }
+  const cipher = unsafe nc.aes256Gcm.call<Pointer<u8>>();
+  const nullPtr = Pointer.null<u8>();
+
+  if ((unsafe nc.decryptInitEx.call<i32>(ctx, cipher, nullPtr, nullPtr, nullPtr)) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM decrypt init failed"));
+  }
+  if ((unsafe nc.cipherCtxCtrl.call<i32>(ctx, EVP_CTRL_GCM_SET_IVLEN, 12 as i32, nullPtr)) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM IV length setup failed"));
+  }
+  if ((unsafe nc.decryptInitEx.call<i32>(ctx, nullPtr, nullPtr, key.pointer(), nonce.pointer())) !== 1) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM key/nonce setup failed"));
+  }
+
+  let outLen: i32 = 0;
+  if (aad !== null && aad.length > 0) {
+    if (
+      (unsafe nc.decryptUpdate.call<i32>(
+        ctx,
+        nullPtr,
+        Pointer.of(outLen),
+        aad.pointer(),
+        aad.length as i32,
+      )) !== 1
+    ) {
+      unsafe nc.cipherCtxFree.call<void>(ctx);
+      return Err(new CryptoError("AES-256-GCM AAD update failed"));
+    }
+  }
+
+  const ctLen = (ciphertextAndTag.length as usize) - 16;
+  const out = bytesAlloc(ctLen);
+  let dummy: u8 = 0;
+  const outPtr = ctLen > 0 ? out.pointer() : Pointer.of(dummy);
+  let written: usize = 0;
+  if (ctLen > 0) {
+    outLen = 0;
+    if (
+      (unsafe nc.decryptUpdate.call<i32>(
+        ctx,
+        outPtr,
+        Pointer.of(outLen),
+        ciphertextAndTag.pointer(),
+        ctLen as i32,
+      )) !== 1
+    ) {
+      unsafe nc.cipherCtxFree.call<void>(ctx);
+      return Err(new CryptoError("AES-256-GCM decryption failed"));
+    }
+    written = outLen as usize;
+  }
+
+  let tag: Array<u8, 16> = Array.fill(0);
+  const _tc = unsafe memcpy(Pointer.of(tag[0]), ciphertextAndTag.pointer().add(ctLen), 16);
+  if (
+    (unsafe nc.cipherCtxCtrl.call<i32>(
+      ctx,
+      EVP_CTRL_GCM_SET_TAG,
+      16 as i32,
+      Pointer.of(tag[0]),
+    )) !== 1
+  ) {
+    unsafe nc.cipherCtxFree.call<void>(ctx);
+    return Err(new CryptoError("AES-256-GCM tag setup failed"));
+  }
+
+  let finLen: i32 = 0;
+  const ok = unsafe nc.decryptFinalEx.call<i32>(
+    ctx,
+    ctLen > 0 ? outPtr.add(written) : Pointer.of(dummy),
+    Pointer.of(finLen),
+  );
+  unsafe nc.cipherCtxFree.call<void>(ctx);
+  if (ok !== 1) {
+    return Err(new CryptoError("AES-256-GCM authentication failed"));
+  }
+  return Ok(out);
+}

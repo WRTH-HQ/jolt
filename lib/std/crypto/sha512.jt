@@ -1,6 +1,17 @@
 import { wrap } from "std/math";
+import { Pointer } from "std/mem";
 import { toHex } from "std/crypto/encoding";
-import { stringToBytes } from "std/sys/libc";
+import { getNativeCrypto } from "std/crypto/native";
+import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
+
+function getNativeSha512Fn(): Pointer<u8> {
+  const ncPtr = getNativeCrypto();
+  if (ncPtr.isNull()) {
+    return Pointer.null<u8>();
+  }
+  const nc = unsafe ncPtr.read();
+  return nc.ok !== 0 ? nc.sha512 : Pointer.null<u8>();
+}
 
 const SHA512_K: Array<u64, 80> = [
   0x428a2f98d728ae22, 0x7137449123ef65cd, 0xb5c0fbcfec4d3b2f, 0xe9b5dba58189dbbc,
@@ -29,21 +40,23 @@ function rotr64(x: u64, n: u64): u64 {
   return (x >> n) | (x << (64 - n));
 }
 
-function compressBlock512(mut state: u64[], block: Bytes, offset: usize): void {
+function compressBlock512Ptr(state: Pointer<u64>, block: Pointer<u8>): void {
   let w: Array<u64, 80> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    const p = offset + i * 8;
-    const b0: u64 = block[p] as u64;
-    const b1: u64 = block[p + 1] as u64;
-    const b2: u64 = block[p + 2] as u64;
-    const b3: u64 = block[p + 3] as u64;
-    const b4: u64 = block[p + 4] as u64;
-    const b5: u64 = block[p + 5] as u64;
-    const b6: u64 = block[p + 6] as u64;
-    const b7: u64 = block[p + 7] as u64;
-    w[i] =
-      (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32) |
-      (b4 << 24) | (b5 << 16) | (b6 << 8) | b7;
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const p = i * 8;
+      const b0: u64 = block.add(p).read() as u64;
+      const b1: u64 = block.add(p + 1).read() as u64;
+      const b2: u64 = block.add(p + 2).read() as u64;
+      const b3: u64 = block.add(p + 3).read() as u64;
+      const b4: u64 = block.add(p + 4).read() as u64;
+      const b5: u64 = block.add(p + 5).read() as u64;
+      const b6: u64 = block.add(p + 6).read() as u64;
+      const b7: u64 = block.add(p + 7).read() as u64;
+      w[i] =
+        (b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32) |
+        (b4 << 24) | (b5 << 16) | (b6 << 8) | b7;
+    }
   }
   for (let i: usize = 16; i < 80; i += 1) {
     const w15 = w[i - 15];
@@ -52,14 +65,14 @@ function compressBlock512(mut state: u64[], block: Bytes, offset: usize): void {
     const s1 = rotr64(w2, 19) ^ rotr64(w2, 61) ^ (w2 >> 6);
     w[i] = wrap.add(wrap.add(w[i - 16], s0), wrap.add(w[i - 7], s1));
   }
-  let a = state[0];
-  let b = state[1];
-  let c = state[2];
-  let d = state[3];
-  let e = state[4];
-  let f = state[5];
-  let g = state[6];
-  let h = state[7];
+  let a = unsafe state.add(0).read();
+  let b = unsafe state.add(1).read();
+  let c = unsafe state.add(2).read();
+  let d = unsafe state.add(3).read();
+  let e = unsafe state.add(4).read();
+  let f = unsafe state.add(5).read();
+  let g = unsafe state.add(6).read();
+  let h = unsafe state.add(7).read();
   for (let i: usize = 0; i < 80; i += 1) {
     const s1 = rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
     const ch = (e & f) ^ (~e & g);
@@ -76,66 +89,86 @@ function compressBlock512(mut state: u64[], block: Bytes, offset: usize): void {
     b = a;
     a = wrap.add(t1, t2);
   }
-  state[0] = wrap.add(state[0], a);
-  state[1] = wrap.add(state[1], b);
-  state[2] = wrap.add(state[2], c);
-  state[3] = wrap.add(state[3], d);
-  state[4] = wrap.add(state[4], e);
-  state[5] = wrap.add(state[5], f);
-  state[6] = wrap.add(state[6], g);
-  state[7] = wrap.add(state[7], h);
+  unsafe {
+    state.add(0).write(wrap.add(state.add(0).read(), a));
+    state.add(1).write(wrap.add(state.add(1).read(), b));
+    state.add(2).write(wrap.add(state.add(2).read(), c));
+    state.add(3).write(wrap.add(state.add(3).read(), d));
+    state.add(4).write(wrap.add(state.add(4).read(), e));
+    state.add(5).write(wrap.add(state.add(5).read(), f));
+    state.add(6).write(wrap.add(state.add(6).read(), g));
+    state.add(7).write(wrap.add(state.add(7).read(), h));
+  }
 }
 
-export function sha512Bytes(bytes: Bytes): Bytes {
-  const state: u64[] = [
+function sha512IntoPtr(src: Pointer<u8>, len: usize, out64: Pointer<u8>): void {
+  const nativeFn = getNativeSha512Fn();
+  if (!nativeFn.isNull()) {
+    let emptyByte: u8 = 0;
+    const inPtr = len > 0 ? src : Pointer.of(emptyByte);
+    const _ret = unsafe nativeFn.call<Pointer<u8>>(inPtr, len, out64);
+    return;
+  }
+  let state: Array<u64, 8> = [
     0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
     0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
   ];
-  const len = bytes.length as usize;
+  const stPtr = Pointer.of(state[0]);
   let pos: usize = 0;
   while (pos + 128 <= len) {
-    compressBlock512(state, bytes, pos);
+    compressBlock512Ptr(stPtr, unsafe src.add(pos));
     pos += 128;
   }
   const rem = len - pos;
-  const tail: Bytes = [];
-  for (let i: usize = 0; i < rem; i += 1) {
-    tail.push(bytes[pos + i]);
+  let tail: Array<u8, 256> = Array.fill(0);
+  if (rem > 0) {
+    const _c = unsafe memcpy(Pointer.of(tail[0]), src.add(pos), rem);
   }
-  tail.push(0x80);
-  while ((tail.length as usize) % 128 !== 112) {
-    tail.push(0);
-  }
+  tail[rem] = 0x80;
+  const totalTail: usize = rem < 112 ? 128 : 256;
   const bitLenHi: u64 = (len as u64) >> 61;
   const bitLenLo: u64 = (len as u64) << 3;
-  for (let s: u64 = 56; s > 0; s -= 8) {
-    tail.push(((bitLenHi >> s) & 0xff) as u8);
+  tail[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
+  tail[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
+  tail[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
+  tail[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
+  tail[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
+  tail[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
+  tail[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
+  tail[totalTail - 9] = (bitLenHi & 0xff) as u8;
+  tail[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
+  tail[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
+  tail[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
+  tail[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
+  tail[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
+  tail[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
+  tail[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
+  tail[totalTail - 1] = (bitLenLo & 0xff) as u8;
+  compressBlock512Ptr(stPtr, Pointer.of(tail[0]));
+  if (totalTail === 256) {
+    compressBlock512Ptr(stPtr, unsafe Pointer.of(tail[0]).add(128));
   }
-  tail.push((bitLenHi & 0xff) as u8);
-  for (let s: u64 = 56; s > 0; s -= 8) {
-    tail.push(((bitLenLo >> s) & 0xff) as u8);
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      const v = state[i];
+      const p = i * 8;
+      out64.add(p).write(((v >> 56) & 0xff) as u8);
+      out64.add(p + 1).write(((v >> 48) & 0xff) as u8);
+      out64.add(p + 2).write(((v >> 40) & 0xff) as u8);
+      out64.add(p + 3).write(((v >> 32) & 0xff) as u8);
+      out64.add(p + 4).write(((v >> 24) & 0xff) as u8);
+      out64.add(p + 5).write(((v >> 16) & 0xff) as u8);
+      out64.add(p + 6).write(((v >> 8) & 0xff) as u8);
+      out64.add(p + 7).write((v & 0xff) as u8);
+    }
   }
-  tail.push((bitLenLo & 0xff) as u8);
+}
 
-  let tpos: usize = 0;
-  const tlen = tail.length as usize;
-  while (tpos + 128 <= tlen) {
-    compressBlock512(state, tail, tpos);
-    tpos += 128;
-  }
-  const out: Bytes = [];
-  for (let i: usize = 0; i < 8; i += 1) {
-    const v = state[i];
-    out.push(((v >> 56) & 0xff) as u8);
-    out.push(((v >> 48) & 0xff) as u8);
-    out.push(((v >> 40) & 0xff) as u8);
-    out.push(((v >> 32) & 0xff) as u8);
-    out.push(((v >> 24) & 0xff) as u8);
-    out.push(((v >> 16) & 0xff) as u8);
-    out.push(((v >> 8) & 0xff) as u8);
-    out.push((v & 0xff) as u8);
-  }
-  return out;
+export function sha512Bytes(bytes: Bytes): Bytes {
+  const digest = bytesAlloc(64);
+  const len = bytes.length as usize;
+  sha512IntoPtr(len > 0 ? bytes.pointer() : Pointer.null<u8>(), len, digest.pointer());
+  return digest;
 }
 
 export function sha512(text: string): string {
@@ -143,33 +176,45 @@ export function sha512(text: string): string {
 }
 
 export function hmacSha512Bytes(key: Bytes, data: Bytes): Bytes {
-  let k: Bytes = [];
-  if (key.length > 128) {
-    k = sha512Bytes(key);
-  } else {
-    for (let i: usize = 0; i < (key.length as usize); i += 1) {
-      k.push(key[i]);
+  let kBlock: Array<u8, 128> = Array.fill(0);
+  const keyLen = key.length as usize;
+  if (keyLen > 128) {
+    sha512IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+  } else if (keyLen > 0) {
+    const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+  }
+
+  const dataLen = data.length as usize;
+  let innerDigest: Array<u8, 64> = Array.fill(0);
+  if (dataLen <= 384) {
+    let innerBuf: Array<u8, 512> = Array.fill(0);
+    for (let i: usize = 0; i < 128; i += 1) {
+      innerBuf[i] = kBlock[i] ^ 0x36;
     }
+    if (dataLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(128), data.pointer(), dataLen);
+    }
+    sha512IntoPtr(Pointer.of(innerBuf[0]), 128 + dataLen, Pointer.of(innerDigest[0]));
+  } else {
+    const innerInput = bytesAlloc(128 + dataLen);
+    const dst = innerInput.pointer();
+    unsafe {
+      for (let i: usize = 0; i < 128; i += 1) {
+        dst.add(i).write(kBlock[i] ^ 0x36);
+      }
+      const _c = memcpy(dst.add(128), data.pointer(), dataLen);
+    }
+    sha512IntoPtr(dst, 128 + dataLen, Pointer.of(innerDigest[0]));
   }
-  while (k.length < 128) {
-    k.push(0);
-  }
-  const inner: Bytes = [];
+
+  let outerBuf: Array<u8, 192> = Array.fill(0);
   for (let i: usize = 0; i < 128; i += 1) {
-    inner.push((k[i] ^ 0x36) as u8);
+    outerBuf[i] = kBlock[i] ^ 0x5c;
   }
-  for (let i: usize = 0; i < (data.length as usize); i += 1) {
-    inner.push(data[i]);
-  }
-  const innerHash = sha512Bytes(inner);
-  const outer: Bytes = [];
-  for (let i: usize = 0; i < 128; i += 1) {
-    outer.push((k[i] ^ 0x5c) as u8);
-  }
-  for (let i: usize = 0; i < (innerHash.length as usize); i += 1) {
-    outer.push(innerHash[i]);
-  }
-  return sha512Bytes(outer);
+  const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(128), Pointer.of(innerDigest[0]), 64);
+  const digest = bytesAlloc(64);
+  sha512IntoPtr(Pointer.of(outerBuf[0]), 192, digest.pointer());
+  return digest;
 }
 
 export function hmacSha512(key: string, data: string): string {

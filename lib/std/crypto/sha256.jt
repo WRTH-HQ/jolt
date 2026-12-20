@@ -1,35 +1,16 @@
 import { wrap } from "std/math";
-import { Atomic, Pointer } from "std/mem";
+import { Pointer } from "std/mem";
 import { toHex } from "std/crypto/encoding";
-import { bytesAlloc, cstrBytes, memcpy, stringToBytes } from "std/sys/libc";
-import { platformCryptoLibNames, platformDynOpen, platformDynSym } from "std/sys/platform";
-
-const CRYPTO_SHA256_STATE: Atomic<u32> = new Atomic<u32>(0);
-const CRYPTO_SHA256_FN: Atomic<usize> = new Atomic<usize>(0);
+import { getNativeCrypto } from "std/crypto/native";
+import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
 
 function getNativeSha256Fn(): Pointer<u8> {
-  if (CRYPTO_SHA256_STATE.load() === 2) {
-    return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
+  const ncPtr = getNativeCrypto();
+  if (ncPtr.isNull()) {
+    return Pointer.null<u8>();
   }
-  if (CRYPTO_SHA256_STATE.compareExchange(0, 1)) {
-    const names = platformCryptoLibNames();
-    const symName = cstrBytes("SHA256");
-    for (let i: usize = 0; i < (names.length as usize); i += 1) {
-      const libName = cstrBytes(names[i]);
-      const handle = platformDynOpen(libName.pointer());
-      if (handle !== null) {
-        const sym = platformDynSym(handle, symName.pointer());
-        if (sym !== null) {
-          CRYPTO_SHA256_FN.store(sym.address());
-          break;
-        }
-      }
-    }
-    CRYPTO_SHA256_STATE.store(2);
-    return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
-  }
-  while (CRYPTO_SHA256_STATE.load() !== 2) {}
-  return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
+  const nc = unsafe ncPtr.read();
+  return nc.ok !== 0 ? nc.sha256 : Pointer.null<u8>();
 }
 
 const SHA256_K: Array<u32, 64> = [

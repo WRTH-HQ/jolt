@@ -5,6 +5,13 @@
 ```ts
 import {
   CryptoError,
+  Ed25519KeyPair,
+  aes256GcmDecrypt,
+  aes256GcmEncrypt,
+  ed25519KeyPair,
+  ed25519PublicKey,
+  ed25519Sign,
+  ed25519Verify,
   fromBase64,
   fromBase64Url,
   fromHex,
@@ -26,7 +33,7 @@ import {
 } from "std/crypto";
 ```
 
-`std/crypto` implements SHA-256 and SHA-512 hashing, HMAC-SHA256 and HMAC-SHA512 authentication, constant-time equality, operating-system cryptographic random byte generation, RFC 4122 UUIDv4 generation, and Hex, Base64, and Base64URL codecs in pure Jolt. Decoding routines return `Result<Bytes, CryptoError>`, where `CryptoError` carries a human-readable `message: string`.
+`std/crypto` provides SHA-256 and SHA-512 hashing, HMAC-SHA256 and HMAC-SHA512 authentication, AES-256-GCM authenticated encryption, Ed25519 digital signatures, constant-time equality, operating-system cryptographic random byte generation, RFC 4122 UUIDv4 generation, and Hex, Base64, and Base64URL codecs. SHA-256 and SHA-512 automatically accelerate through the system `libcrypto` when present and fall back transparently to pure-Jolt implementations. Fallible routines return `Result<T, CryptoError>`, where `CryptoError` carries a human-readable `message: string`.
 
 ## Hashing, HMAC, and constant-time comparison
 
@@ -36,11 +43,21 @@ For keyed message authentication codes, `hmacSha256(key: string, data: string): 
 
 When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
+## Authenticated encryption (`AES-256-GCM`)
+
+Encrypt payloads with `aes256GcmEncrypt(key: Bytes, nonce: Bytes, plaintext: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`, using a 32-byte key and a unique 12-byte nonce per message. The returned `Bytes` buffer appends the 16-byte GCM authentication tag to the ciphertext.
+
+Decrypt and verify with `aes256GcmDecrypt(key: Bytes, nonce: Bytes, ciphertextAndTag: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`. Any modification to the ciphertext, authentication tag, or associated data (`aad`) returns `Err` instead of unauthenticated plaintext.
+
+## Digital signatures (`Ed25519`)
+
+Generate a fresh 32-byte raw key pair with `ed25519KeyPair(): Result<Ed25519KeyPair, CryptoError>` (`{ publicKey: Bytes, privateKey: Bytes }`), or derive the 32-byte public key from an existing 32-byte private seed with `ed25519PublicKey(privateKey: Bytes)`. Sign arbitrary byte payloads with `ed25519Sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError>` (producing a 64-byte RFC 8032 signature) and verify them with `ed25519Verify(publicKey: Bytes, message: Bytes, signature: Bytes): Result<boolean, CryptoError>`.
+
 ## Cryptographic randomness and UUIDs
 
 `randomBytes(count: number): Bytes` fills and returns a `Bytes` buffer of length `count` sourced directly from the host OS CSPRNG: `getrandom` on Linux and Android, `arc4random_buf` on macOS and iOS, and `BCryptGenRandom` on Windows. Always use `randomBytes` rather than [`std/random`](random.md) for session tokens, API keys, salts, or nonces.
 
-`uuid(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) directly from `randomBytes(16)`.
+`uuid(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) sourced from the OS CSPRNG.
 
 ## Hex, Base64, and Base64URL encoding
 
@@ -51,6 +68,11 @@ When verifying signatures, API tokens, or webhook digests, compare them with `se
 ```ts
 import {
   CryptoError,
+  aes256GcmDecrypt,
+  aes256GcmEncrypt,
+  ed25519KeyPair,
+  ed25519Sign,
+  ed25519Verify,
   fromBase64Url,
   hmacSha256,
   randomBytes,
@@ -59,6 +81,7 @@ import {
   toBase64Url,
   uuid,
 } from "std/crypto";
+import { TextEncoder } from "std/io";
 
 function verifySignature(secret: string, payload: string, expected: string): boolean {
   return secureEqualText(hmacSha256(secret, payload), expected);
@@ -69,12 +92,20 @@ function main(): Result<void, CryptoError> {
   const sig = hmacSha256("top-secret", "payload");
   const valid = verifySignature("top-secret", "payload", sig);
 
-  const raw = randomBytes(24);
-  const encoded = toBase64Url(raw);
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const sealed = try aes256GcmEncrypt(key, nonce, TextEncoder.encode("secret"), null);
+  const opened = try aes256GcmDecrypt(key, nonce, sealed, null);
+
+  const kp = try ed25519KeyPair();
+  const edSig = try ed25519Sign(kp.privateKey, opened);
+  const edOk = try ed25519Verify(kp.publicKey, opened, edSig);
+
+  const encoded = toBase64Url(randomBytes(24));
   const decoded = try fromBase64Url(encoded);
   const id = uuid();
 
-  console.log(`${id} hashLen=${hash.byteLength} valid=${valid} tokenBytes=${decoded.length}`);
+  console.log(`${id} hashLen=${hash.byteLength} valid=${valid} edOk=${edOk} tokenBytes=${decoded.length}`);
   return Ok();
 }
 ```
