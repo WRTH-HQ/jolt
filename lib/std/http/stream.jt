@@ -1,9 +1,11 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { NetError, TlsStream } from "std/net";
-import { TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
+import { TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
 import {
   bytesAppendPtr,
+  bytesFromPtr,
+  memcpy,
   stringFromBytes,
   stringFromPtr,
   stringToBytes,
@@ -35,22 +37,6 @@ import {
   writeAllBytes,
 } from "std/http/types";
 import { WebSocket, computeWebSocketAccept } from "std/http/ws";
-
-function bytesEqLit(ptr: Pointer<u8>, len: usize, lit: string): boolean {
-  const lb = stringToBytes(lit);
-  if ((lb.length as usize) !== len) {
-    return false;
-  }
-  const lp = lb.pointer();
-  for (let i: usize = 0; i < len; i += 1) {
-    const a = unsafe ptr.add(i).read();
-    const b = unsafe lp.add(i).read();
-    if (a !== b) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function parseSseBlockBytes(buf: Bytes, start: usize, end: usize): SseEvent? {
   const base = buf.pointer();
@@ -85,7 +71,13 @@ function parseSseBlockBytes(buf: Bytes, start: usize, end: usize): SseEvent? {
       const valLen = effEnd - valStart;
       const fPtr = unsafe base.add(pos);
       const vPtr = unsafe base.add(valStart);
-      if (fieldLen === 4 && (unsafe fPtr.read()) === 100 && bytesEqLit(fPtr, 4, "data")) {
+      if (
+        fieldLen === 4 &&
+        (unsafe fPtr.read()) === 100 &&
+        (unsafe fPtr.add(1).read()) === 97 &&
+        (unsafe fPtr.add(2).read()) === 116 &&
+        (unsafe fPtr.add(3).read()) === 97
+      ) {
         const piece = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
         if (dataCount === 0) {
           data = piece;
@@ -94,13 +86,31 @@ function parseSseBlockBytes(buf: Bytes, start: usize, end: usize): SseEvent? {
         }
         dataCount += 1;
         sawField = true;
-      } else if (fieldLen === 5 && (unsafe fPtr.read()) === 101 && bytesEqLit(fPtr, 5, "event")) {
+      } else if (
+        fieldLen === 5 &&
+        (unsafe fPtr.read()) === 101 &&
+        (unsafe fPtr.add(1).read()) === 118 &&
+        (unsafe fPtr.add(2).read()) === 101 &&
+        (unsafe fPtr.add(3).read()) === 110 &&
+        (unsafe fPtr.add(4).read()) === 116
+      ) {
         eventName = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
         sawField = true;
-      } else if (fieldLen === 2 && (unsafe fPtr.read()) === 105 && bytesEqLit(fPtr, 2, "id")) {
+      } else if (
+        fieldLen === 2 &&
+        (unsafe fPtr.read()) === 105 &&
+        (unsafe fPtr.add(1).read()) === 100
+      ) {
         eventId = valLen > 0 ? stringFromPtr(vPtr, valLen) : "";
         sawField = true;
-      } else if (fieldLen === 5 && (unsafe fPtr.read()) === 114 && bytesEqLit(fPtr, 5, "retry")) {
+      } else if (
+        fieldLen === 5 &&
+        (unsafe fPtr.read()) === 114 &&
+        (unsafe fPtr.add(1).read()) === 101 &&
+        (unsafe fPtr.add(2).read()) === 116 &&
+        (unsafe fPtr.add(3).read()) === 114 &&
+        (unsafe fPtr.add(4).read()) === 121
+      ) {
         const parsed = u32.parse((valLen > 0 ? stringFromPtr(vPtr, valLen) : "").trim(), 10);
         if (parsed !== null) {
           retryMs = parsed as number;
@@ -775,6 +785,107 @@ export class HttpContext {
     if (!this.headersSent) {
       try await this.startSse(null);
     }
+    if (this.stream === null) {
+      return Err(new HttpError("other", "response stream is closed"));
+    }
+
+    // Fast path: format small single-line SSE events directly into a stack buffer.
+    const estLen =
+      (event.id !== null ? (event.id.byteLength as usize) + 5 : 0) +
+      (event.event !== null ? (event.event.byteLength as usize) + 8 : 0) +
+      (event.retryMs !== null ? 24 : 0) +
+      (event.data.byteLength as usize) +
+      8;
+    if (estLen <= 960 && !event.data.includes("\n")) {
+      let wireBuf: Array<u8, 1024> = Array.fill(0);
+      const basePtr = Pointer.of(wireBuf[0]);
+      const payloadStart: usize = 24;
+      let p: usize = payloadStart;
+      if (event.id !== null) {
+        const b = stringToBytes(event.id);
+        const bl = b.length as usize;
+        wireBuf[p] = 105; wireBuf[p + 1] = 100; wireBuf[p + 2] = 58; wireBuf[p + 3] = 32;
+        p += 4;
+        if (bl > 0) {
+          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
+          p += bl;
+        }
+        wireBuf[p] = 10;
+        p += 1;
+      }
+      if (event.event !== null) {
+        const b = stringToBytes(event.event);
+        const bl = b.length as usize;
+        wireBuf[p] = 101; wireBuf[p + 1] = 118; wireBuf[p + 2] = 101;
+        wireBuf[p + 3] = 110; wireBuf[p + 4] = 116; wireBuf[p + 5] = 58; wireBuf[p + 6] = 32;
+        p += 7;
+        if (bl > 0) {
+          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
+          p += bl;
+        }
+        wireBuf[p] = 10;
+        p += 1;
+      }
+      if (event.retryMs !== null) {
+        const b = stringToBytes(`${Math.floor(event.retryMs) as i64}`);
+        const bl = b.length as usize;
+        wireBuf[p] = 114; wireBuf[p + 1] = 101; wireBuf[p + 2] = 116;
+        wireBuf[p + 3] = 114; wireBuf[p + 4] = 121; wireBuf[p + 5] = 58; wireBuf[p + 6] = 32;
+        p += 7;
+        if (bl > 0) {
+          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
+          p += bl;
+        }
+        wireBuf[p] = 10;
+        p += 1;
+      }
+      const db = stringToBytes(event.data);
+      const dl = db.length as usize;
+      wireBuf[p] = 100; wireBuf[p + 1] = 97; wireBuf[p + 2] = 116;
+      wireBuf[p + 3] = 97; wireBuf[p + 4] = 58; wireBuf[p + 5] = 32;
+      p += 6;
+      if (dl > 0) {
+        const _m = unsafe memcpy(basePtr.add(p), db.pointer(), dl);
+        p += dl;
+      }
+      wireBuf[p] = 10;
+      wireBuf[p + 1] = 10;
+      p += 2;
+
+      const payloadLen = p - payloadStart;
+      let startIdx = payloadStart;
+      if (this.chunked) {
+        wireBuf[p] = 13;
+        wireBuf[p + 1] = 10;
+        p += 2;
+        wireBuf[startIdx - 1] = 10;
+        wireBuf[startIdx - 2] = 13;
+        startIdx -= 2;
+        let rem = payloadLen;
+        while (rem > 0) {
+          const nib = (rem & 0xf) as u8;
+          startIdx -= 1;
+          wireBuf[startIdx] = nib < 10 ? (48 + nib) as u8 : (87 + nib) as u8;
+          rem = rem >> 4;
+        }
+      }
+      const total = p - startIdx;
+      const sendPtr = unsafe basePtr.add(startIdx);
+      const fast = tcpWritePtrNow(this.stream.fd, sendPtr, total);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const rest = bytesFromPtr(unsafe sendPtr.add(fast.value), total - fast.value);
+      const res = await writeAllBytes(this.stream, rest);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+
     let out = "";
     if (event.id !== null) {
       out = out + "id: " + event.id + "\n";
@@ -806,9 +917,6 @@ export class HttpContext {
       wire.push(10);
     } else {
       wire = payload;
-    }
-    if (this.stream === null) {
-      return Err(new HttpError("other", "response stream is closed"));
     }
     const total = wire.length as usize;
     const fast = tcpWriteNow(this.stream.fd, wire);

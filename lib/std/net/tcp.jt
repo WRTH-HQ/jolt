@@ -303,18 +303,21 @@ export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<isi
   }
 }
 
-export function tcpWriteNow(fd: i32, data: Bytes): Result<usize, NetError> {
+export function tcpWritePtrNow(
+  fd: i32,
+  ptr: Pointer<u8>,
+  len: usize,
+): Result<usize, NetError> {
   if (fd < 0) {
     return Err(new NetError("other", "stream is closed"));
   }
-  const len = data.length as usize;
   if (len === 0) {
     return Ok(0);
   }
   let written: usize = 0;
   const flags = platformMsgNosignal();
   while (written < len) {
-    const n = platformSend(fd, unsafe data.pointer().add(written), len - written, flags);
+    const n = platformSend(fd, unsafe ptr.add(written), len - written, flags);
     if (n > 0) {
       written += n as usize;
       continue;
@@ -335,6 +338,10 @@ export function tcpWriteNow(fd: i32, data: Bytes): Result<usize, NetError> {
     return Err(netErrorFromErrno(err));
   }
   return Ok(written);
+}
+
+export function tcpWriteNow(fd: i32, data: Bytes): Result<usize, NetError> {
+  return tcpWritePtrNow(fd, data.pointer(), data.length as usize);
 }
 
 export function tcpWaitReadable(fd: i32, timeoutMs: i64): Promise<i32> {

@@ -1,5 +1,6 @@
+import { Pointer } from "std/mem";
 import { Request, Response } from "std/http/types";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { stringFromPtr, stringToBytes } from "std/sys/libc";
 
 export class RouteContext {
   constructor(
@@ -20,63 +21,78 @@ export class RouteContext {
   }
 }
 
+const SEG_STATIC: u8 = 0;
+const SEG_PARAM: u8 = 1;
+const SEG_WILDCARD: u8 = 2;
+
+type RouteSegment = {
+  kind: u8;
+  raw: Bytes;
+  paramName: string;
+};
+
 type RouteEntry = {
   method: string;
-  segments: string[];
+  segments: RouteSegment[];
+  hasDynamic: boolean;
   handler: (ctx: RouteContext) => Response;
 };
 
-function splitPath(path: string): string[] {
-  const out: string[] = [];
-  const parts = path.split("/");
-  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
-    if (parts[i].byteLength > 0) {
-      out.push(parts[i].clone());
+function ptrBytesEqual(a: Pointer<u8>, b: Pointer<u8>, len: usize): boolean {
+  for (let i: usize = 0; i < len; i += 1) {
+    if ((unsafe a.add(i).read()) !== (unsafe b.add(i).read())) {
+      return false;
     }
   }
-  return out;
+  return true;
 }
 
-function stripFirstByte(s: string): string {
-  const raw = stringToBytes(s);
-  if ((raw.length as usize) <= 1) {
-    return "";
-  }
-  const out: Bytes = [];
-  for (let i: usize = 1; i < (raw.length as usize); i += 1) {
-    out.push(raw[i]);
-  }
-  return stringFromBytes(out);
-}
-
-function matchPattern(pattern: string[], actual: string[]): Map<string, string>? {
-  const params = new Map<string, string>();
-  const pLen = pattern.length as usize;
-  const aLen = actual.length as usize;
-  for (let i: usize = 0; i < pLen; i += 1) {
-    const seg = pattern[i];
-    if (seg.startsWith("*")) {
-      const rest: string[] = [];
-      for (let j = i; j < aLen; j += 1) {
-        rest.push(actual[j].clone());
+function parsePatternSegments(pattern: string): { segments: RouteSegment[]; hasDynamic: boolean } {
+  const bytes = stringToBytes(pattern);
+  const len = bytes.length as usize;
+  const ptr = bytes.pointer();
+  const segments: RouteSegment[] = [];
+  let hasDynamic = false;
+  let pos: usize = 0;
+  while (pos < len) {
+    while (pos < len && (unsafe ptr.add(pos).read()) === 47) {
+      pos += 1;
+    }
+    if (pos >= len) {
+      break;
+    }
+    const start = pos;
+    while (pos < len && (unsafe ptr.add(pos).read()) !== 47) {
+      pos += 1;
+    }
+    const segLen = pos - start;
+    const first = unsafe ptr.add(start).read();
+    if (first === 42) {
+      hasDynamic = true;
+      const pName = segLen > 1 ? stringFromPtr(unsafe ptr.add(start + 1), segLen - 1) : "wildcard";
+      segments.push({ kind: SEG_WILDCARD, raw: [], paramName: pName });
+      break;
+    }
+    if (first === 58 && segLen > 1) {
+      hasDynamic = true;
+      const pName = stringFromPtr(unsafe ptr.add(start + 1), segLen - 1);
+      segments.push({ kind: SEG_PARAM, raw: [], paramName: pName });
+    } else {
+      const raw: Bytes = [];
+      for (let i = start; i < pos; i += 1) {
+        raw.push(unsafe ptr.add(i).read());
       }
-      const key = seg.byteLength > 1 ? stripFirstByte(seg) : "wildcard";
-      params.set(key, rest.join("/"));
-      return params;
-    }
-    if (i >= aLen) {
-      return null;
-    }
-    if (seg.startsWith(":") && seg.byteLength > 1) {
-      params.set(stripFirstByte(seg), actual[i].clone());
-    } else if (seg !== actual[i]) {
-      return null;
+      segments.push({ kind: SEG_STATIC, raw, paramName: "" });
     }
   }
-  if (pLen !== aLen) {
-    return null;
+  return { segments, hasDynamic };
+}
+
+function methodEqualsUpper(reqMethod: string, upperTarget: string): boolean {
+  if (reqMethod === upperTarget) {
+    return true;
   }
-  return params;
+  return reqMethod.toUpperCase() === upperTarget;
 }
 
 export class Router {
@@ -84,9 +100,12 @@ export class Router {
   private fallback: ((ctx: RouteContext) => Response)? = null;
 
   route(method: string, pattern: string, handler: (ctx: RouteContext) => Response): void {
+    const parsed = parsePatternSegments(pattern);
+    const hasDynamic = parsed.hasDynamic;
     this.routes.push({
       method: method.toUpperCase(),
-      segments: splitPath(pattern),
+      segments: parsed.segments,
+      hasDynamic,
       handler,
     });
   }
@@ -116,29 +135,123 @@ export class Router {
   }
 
   handle(req: Request): Response {
-    const method = req.method.toUpperCase();
-    const actual = splitPath(req.path);
+    const pathBytes = stringToBytes(req.path);
+    const pathLen = pathBytes.length as usize;
+    const pathPtr = pathBytes.pointer();
+
+    // Parse path segments into fixed stack arrays without heap-allocating strings.
+    let segStarts: Array<usize, 32> = Array.fill(0);
+    let segEnds: Array<usize, 32> = Array.fill(0);
+    let segCount: usize = 0;
+    let overflowStarts: usize[] = [];
+    let overflowEnds: usize[] = [];
+    let pos: usize = 0;
+    while (pos < pathLen) {
+      while (pos < pathLen && (unsafe pathPtr.add(pos).read()) === 47) {
+        pos += 1;
+      }
+      if (pos >= pathLen) {
+        break;
+      }
+      const start = pos;
+      while (pos < pathLen && (unsafe pathPtr.add(pos).read()) !== 47) {
+        pos += 1;
+      }
+      if (segCount < 32) {
+        segStarts[segCount] = start;
+        segEnds[segCount] = pos;
+      } else {
+        overflowStarts.push(start);
+        overflowEnds.push(pos);
+      }
+      segCount += 1;
+    }
+
     const allowed: string[] = [];
-    for (let i: usize = 0; i < (this.routes.length as usize); i += 1) {
-      const entry = this.routes[i];
-      const matched = matchPattern(entry.segments, actual);
-      if (matched !== null) {
-        if (entry.method === method || entry.method === "*") {
-          const ctx = new RouteContext(req, matched);
-          return entry.handler(ctx);
+    const routeCount = this.routes.length as usize;
+    for (let r: usize = 0; r < routeCount; r += 1) {
+      const entry = this.routes[r];
+      const patLen = entry.segments.length as usize;
+      let matched = true;
+      let hasWildcard = false;
+      let wildStartIdx: usize = 0;
+
+      for (let i: usize = 0; i < patLen; i += 1) {
+        const seg = entry.segments[i];
+        if (seg.kind === SEG_WILDCARD) {
+          hasWildcard = true;
+          wildStartIdx = i;
+          break;
         }
-        let seen = false;
-        for (let j: usize = 0; j < (allowed.length as usize); j += 1) {
-          if (allowed[j] === entry.method) {
-            seen = true;
+        if (i >= segCount) {
+          matched = false;
+          break;
+        }
+        if (seg.kind === SEG_STATIC) {
+          const sStart = i < 32 ? segStarts[i] : overflowStarts[i - 32];
+          const sEnd = i < 32 ? segEnds[i] : overflowEnds[i - 32];
+          const sLen = sEnd - sStart;
+          if (
+            sLen !== (seg.raw.length as usize) ||
+            (sLen > 0 && !ptrBytesEqual(unsafe pathPtr.add(sStart), seg.raw.pointer(), sLen))
+          ) {
+            matched = false;
             break;
           }
         }
-        if (!seen) {
-          allowed.push(entry.method.clone());
+      }
+      if (!matched || (!hasWildcard && patLen !== segCount)) {
+        continue;
+      }
+
+      if (entry.method === "*" || methodEqualsUpper(req.method, entry.method)) {
+        const params = new Map<string, string>();
+        if (entry.hasDynamic) {
+          for (let i: usize = 0; i < patLen; i += 1) {
+            const seg = entry.segments[i];
+            if (seg.kind === SEG_PARAM) {
+              const sStart = i < 32 ? segStarts[i] : overflowStarts[i - 32];
+              const sEnd = i < 32 ? segEnds[i] : overflowEnds[i - 32];
+              params.set(
+                seg.paramName.clone(),
+                sEnd > sStart ? stringFromPtr(unsafe pathPtr.add(sStart), sEnd - sStart) : "",
+              );
+            } else if (seg.kind === SEG_WILDCARD) {
+              if (wildStartIdx < segCount) {
+                const firstStart = wildStartIdx < 32
+                  ? segStarts[wildStartIdx]
+                  : overflowStarts[wildStartIdx - 32];
+                const lastIdx = segCount - 1;
+                const lastEnd = lastIdx < 32 ? segEnds[lastIdx] : overflowEnds[lastIdx - 32];
+                params.set(
+                  seg.paramName.clone(),
+                  lastEnd > firstStart
+                    ? stringFromPtr(unsafe pathPtr.add(firstStart), lastEnd - firstStart)
+                    : "",
+                );
+              } else {
+                params.set(seg.paramName.clone(), "");
+              }
+              break;
+            }
+          }
+        }
+        const ctx = new RouteContext(req, params);
+        return entry.handler(ctx);
+      }
+
+      let seen = false;
+      for (let j: usize = 0; j < (allowed.length as usize); j += 1) {
+        if (allowed[j] === entry.method) {
+          seen = true;
+          break;
         }
       }
+      if (!seen) {
+        allowed.push(entry.method.clone());
+      }
     }
+
     if (allowed.length > 0) {
       const headers = new Map<string, string>();
       headers.set("allow", allowed.join(", "));

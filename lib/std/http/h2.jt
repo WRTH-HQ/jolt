@@ -1,8 +1,9 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
+import { Pointer } from "std/mem";
 import { NetError, TlsStream } from "std/net";
 import { TcpConn, tcpReadNow, tcpWaitReadable } from "std/net/tcp";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAppendPtr, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
 import {
@@ -71,9 +72,15 @@ export function hasFullH2Preface(buf: Bytes): boolean {
   return isH2PrefacePrefix(buf);
 }
 
-function encodeFrame(frameType: u8, flags: u8, streamId: u32, payload: Bytes): Bytes {
-  const len = payload.length as usize;
-  const out: Bytes = [
+function appendFramePtr(
+  mut out: Bytes,
+  frameType: u8,
+  flags: u8,
+  streamId: u32,
+  payloadPtr: Pointer<u8>,
+  len: usize,
+): void {
+  let hdr: Array<u8, 9> = [
     ((len >> 16) & 0xff) as u8,
     ((len >> 8) & 0xff) as u8,
     (len & 0xff) as u8,
@@ -84,7 +91,15 @@ function encodeFrame(frameType: u8, flags: u8, streamId: u32, payload: Bytes): B
     ((streamId >> 8) & 0xff) as u8,
     (streamId & 0xff) as u8,
   ];
-  appendBytes(out, payload);
+  bytesAppendPtr(out, Pointer.of(hdr[0]), 9);
+  if (len > 0) {
+    bytesAppendPtr(out, payloadPtr, len);
+  }
+}
+
+function encodeFrame(frameType: u8, flags: u8, streamId: u32, payload: Bytes): Bytes {
+  const out: Bytes = [];
+  appendFramePtr(out, frameType, flags, streamId, payload.pointer(), payload.length as usize);
   return out;
 }
 
@@ -155,23 +170,24 @@ function encodeGoaway(lastStreamId: u32, errorCode: u32): Bytes {
   return encodeFrame(FRAME_GOAWAY, 0, 0, payload);
 }
 
-function encodeHeaderFrames(
+function appendHeaderFrames(
+  mut out: Bytes,
   streamId: u32,
   headers: HpackHeader[],
   endStream: boolean,
   maxFrameSize: usize,
-): Bytes {
+): void {
   const block = hpackEncode(headers);
   const total = block.length as usize;
+  const ptr = block.pointer();
   const limit = maxFrameSize >= 1024 ? maxFrameSize : DEFAULT_MAX_FRAME_SIZE;
-  const out: Bytes = [];
   if (total <= limit) {
     let flags: u8 = FLAG_END_HEADERS;
     if (endStream) {
       flags |= FLAG_END_STREAM;
     }
-    appendBytes(out, encodeFrame(FRAME_HEADERS, flags, streamId, block));
-    return out;
+    appendFramePtr(out, FRAME_HEADERS, flags, streamId, ptr, total);
+    return;
   }
   let pos: usize = 0;
   let first = true;
@@ -181,26 +197,36 @@ function encodeHeaderFrames(
       chunkEnd = total;
     }
     const isLast = chunkEnd >= total;
-    const chunk = sliceBytes(block, pos, chunkEnd);
     let flags: u8 = isLast ? FLAG_END_HEADERS : 0;
     if (first && endStream) {
       flags |= FLAG_END_STREAM;
     }
-    appendBytes(out, encodeFrame(first ? FRAME_HEADERS : FRAME_CONTINUATION, flags, streamId, chunk));
+    appendFramePtr(
+      out,
+      first ? FRAME_HEADERS : FRAME_CONTINUATION,
+      flags,
+      streamId,
+      unsafe ptr.add(pos),
+      chunkEnd - pos,
+    );
     first = false;
     pos = chunkEnd;
   }
-  return out;
 }
 
-function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Bytes {
+function appendDataFrames(
+  mut out: Bytes,
+  streamId: u32,
+  body: Bytes,
+  maxFrameSize: usize,
+): void {
   const total = body.length as usize;
   const limit = maxFrameSize >= 1024 ? maxFrameSize : DEFAULT_MAX_FRAME_SIZE;
-  const out: Bytes = [];
   if (total === 0) {
-    appendBytes(out, encodeFrame(FRAME_DATA, FLAG_END_STREAM, streamId, []));
-    return out;
+    appendFramePtr(out, FRAME_DATA, FLAG_END_STREAM, streamId, Pointer.null<u8>(), 0);
+    return;
   }
+  const ptr = body.pointer();
   let pos: usize = 0;
   while (pos < total) {
     let chunkEnd = pos + limit;
@@ -208,9 +234,25 @@ function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Byte
       chunkEnd = total;
     }
     const flags: u8 = chunkEnd >= total ? FLAG_END_STREAM : 0;
-    appendBytes(out, encodeFrame(FRAME_DATA, flags, streamId, sliceBytes(body, pos, chunkEnd)));
+    appendFramePtr(out, FRAME_DATA, flags, streamId, unsafe ptr.add(pos), chunkEnd - pos);
     pos = chunkEnd;
   }
+}
+
+function encodeHeaderFrames(
+  streamId: u32,
+  headers: HpackHeader[],
+  endStream: boolean,
+  maxFrameSize: usize,
+): Bytes {
+  const out: Bytes = [];
+  appendHeaderFrames(out, streamId, headers, endStream, maxFrameSize);
+  return out;
+}
+
+function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Bytes {
+  const out: Bytes = [];
+  appendDataFrames(out, streamId, body, maxFrameSize);
   return out;
 }
 
@@ -511,9 +553,9 @@ export async function h2FetchOverTls(
     bodyBytes.length as usize,
   );
   const hasBody = bodyBytes.length > 0;
-  appendBytes(initBytes, encodeHeaderFrames(1, reqHeaders, !hasBody, peerMaxFrameSize));
+  appendHeaderFrames(initBytes, 1, reqHeaders, !hasBody, peerMaxFrameSize);
   if (hasBody) {
-    appendBytes(initBytes, encodeDataFrames(1, bodyBytes, peerMaxFrameSize));
+    appendDataFrames(initBytes, 1, bodyBytes, peerMaxFrameSize);
   }
   try await writeH2RawTls(tls, initBytes);
 
@@ -691,9 +733,10 @@ function buildClientRequestWire(
     cmd.body.length as usize,
   );
   const hasBody = cmd.body.length > 0;
-  const raw = encodeHeaderFrames(streamId, reqHeaders, !hasBody, maxFrameSize);
+  const raw: Bytes = [];
+  appendHeaderFrames(raw, streamId, reqHeaders, !hasBody, maxFrameSize);
   if (hasBody) {
-    appendBytes(raw, encodeDataFrames(streamId, cmd.body, maxFrameSize));
+    appendDataFrames(raw, streamId, cmd.body, maxFrameSize);
   }
   return raw;
 }
@@ -1641,9 +1684,9 @@ function appendH2ServerResponse(
   const body = res.bytes();
   const headers = buildH2ResponseHeaders(res, body.length as usize);
   const hasBody = body.length > 0;
-  appendBytes(out, encodeHeaderFrames(streamId, headers, !hasBody, maxFrameSize));
+  appendHeaderFrames(out, streamId, headers, !hasBody, maxFrameSize);
   if (hasBody) {
-    appendBytes(out, encodeDataFrames(streamId, body, maxFrameSize));
+    appendDataFrames(out, streamId, body, maxFrameSize);
   }
 }
 
