@@ -4,7 +4,8 @@ import { NetError, TcpListener, TcpStream, TlsStream } from "std/net";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
-  H2Client,
+  HttpClient,
+  HttpClientOptions,
   h2FetchOverTls,
   handleH2ServerConnection,
   handleH2ServerConnectionAsync,
@@ -49,7 +50,8 @@ import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
 
 export {
   FetchOptions,
-  H2Client,
+  HttpClient,
+  HttpClientOptions,
   HttpContext,
   HttpError,
   HttpListener,
@@ -139,7 +141,7 @@ async function fetchSingle(
     ) catch (err) {
       return Err(new HttpError("network", err.message));
     };
-    if (tls.alpn() === "h2") {
+    if (tls.protocol() === "h2") {
       const h2Res = await h2FetchOverTls(tls, parsed, method, headers, bodyBytes);
       tls.close();
       return h2Res;

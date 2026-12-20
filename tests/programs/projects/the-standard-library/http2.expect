@@ -1,5 +1,6 @@
 hpackRfc=true
 http1=true
+http1Client=true
 h2Ping=true
 h2Mux=true
 h2Post=true

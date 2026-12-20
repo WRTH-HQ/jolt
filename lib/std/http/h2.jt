@@ -1,4 +1,5 @@
 import { gunzip, inflate, unzlib } from "std/compress";
+import { isValidUtf8Bytes } from "std/io/utf8";
 import { NetError, TcpStream, TlsStream } from "std/net";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
@@ -11,8 +12,11 @@ import {
   Response,
   appendBytes,
   decodeUtf8OrEmpty,
+  findHeaderEnd,
+  parseHeaders,
   parseHttpUrl,
   sliceBytes,
+  tryDecodeChunkedBytes,
   writeAllBytes,
 } from "std/http/types";
 
@@ -754,37 +758,351 @@ function failAllClientStreams(
   }
 }
 
-async function h2ClientDriver(
+export type HttpClientOptions = {
+  insecure: boolean?;
+  protocol: "auto" | "http1" | "http2"?;
+};
+
+function buildKeepAliveRequestBytes(
+  method: string,
+  hostHeader: string,
+  target: string,
+  headers: Map<string, string>?,
+  bodyBytes: Bytes,
+): Bytes {
+  let head = method + " " + target + " HTTP/1.1\r\n";
+  let hasHost = false;
+  let hasConnection = false;
+  let hasContentLength = false;
+  let hasAcceptEncoding = false;
+  if (headers !== null) {
+    for (const [k, _v] of headers) {
+      const lower = k.toLowerCase();
+      if (lower === "host") {
+        hasHost = true;
+      } else if (lower === "connection") {
+        hasConnection = true;
+      } else if (lower === "content-length") {
+        hasContentLength = true;
+      } else if (lower === "accept-encoding") {
+        hasAcceptEncoding = true;
+      }
+    }
+  }
+  if (!hasHost) {
+    head = head + "Host: " + hostHeader + "\r\n";
+  }
+  if (!hasConnection) {
+    head = head + "Connection: keep-alive\r\n";
+  }
+  if (!hasAcceptEncoding) {
+    head = head + "Accept-Encoding: gzip, deflate\r\n";
+  }
+  if (!hasContentLength && bodyBytes.length > 0) {
+    head = head + "Content-Length: " + `${bodyBytes.length}` + "\r\n";
+  }
+  if (headers !== null) {
+    for (const [k, v] of headers) {
+      head = head + k + ": " + v + "\r\n";
+    }
+  }
+  head = head + "\r\n";
+  const out = stringToBytes(head);
+  appendBytes(out, bodyBytes);
+  return out;
+}
+
+type Http1ClientReply = {
+  response: Response;
+  keepAlive: boolean;
+};
+
+async function readHttp1ClientResponse(
+  tcp: TcpStream?,
+  tls: TlsStream?,
+  mut buf: Bytes,
+): Promise<Result<Http1ClientReply, HttpError>> {
+  let sep = findHeaderEnd(buf);
+  while (sep < 0) {
+    let chunk: Bytes = [];
+    if (tls !== null) {
+      const r = await tls.readBytes(8192);
+      if (!r.ok) {
+        return Err(new HttpError("network", r.error.message));
+      }
+      chunk = r.value;
+    } else if (tcp !== null) {
+      const r = await tcp.readBytes(8192);
+      if (!r.ok) {
+        return Err(new HttpError("network", r.error.message));
+      }
+      chunk = r.value;
+    }
+    if (chunk.length === 0) {
+      return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
+    }
+    appendBytes(buf, chunk);
+    sep = findHeaderEnd(buf);
+  }
+
+  const headBytes = sliceBytes(buf, 0, sep as usize);
+  if (!isValidUtf8Bytes(headBytes)) {
+    return Err(new HttpError("protocol", "HTTP response headers are not valid UTF-8"));
+  }
+  const head = stringFromBytes(headBytes);
+  let bodyBuf = sliceBytes(buf, (sep as usize) + 4, buf.length as usize);
+  while (buf.length > 0) {
+    const _ = buf.pop();
+  }
+
+  const lines = head.split("\r\n");
+  if (lines.length === 0) {
+    return Err(new HttpError("protocol", "empty HTTP response"));
+  }
+  const statusParts = lines[0].split(" ");
+  if (statusParts.length < 2) {
+    return Err(new HttpError("protocol", "malformed HTTP status line"));
+  }
+  const parsedStatus = u32.parse(statusParts[1], 10);
+  if (parsedStatus === null) {
+    return Err(new HttpError("protocol", "invalid HTTP status code"));
+  }
+  const resHeaders = parseHeaders(lines, 1);
+  const connHdr = resHeaders.get("connection");
+  let keepAlive = !lines[0].startsWith("HTTP/1.0");
+  if (connHdr !== null) {
+    const lower = connHdr.toLowerCase();
+    if (lower.includes("close")) {
+      keepAlive = false;
+    } else if (lower.includes("keep-alive")) {
+      keepAlive = true;
+    }
+  }
+
+  const contentLenStr = resHeaders.get("content-length");
+  const transferEnc = resHeaders.get("transfer-encoding");
+  let bodyBytes: Bytes = [];
+
+  if (contentLenStr !== null) {
+    const expected = u32.parse(contentLenStr.trim(), 10);
+    if (expected !== null) {
+      const want = expected as usize;
+      while ((bodyBuf.length as usize) < want) {
+        let chunk: Bytes = [];
+        if (tls !== null) {
+          const r = await tls.readBytes(8192);
+          if (!r.ok) {
+            return Err(new HttpError("network", r.error.message));
+          }
+          chunk = r.value;
+        } else if (tcp !== null) {
+          const r = await tcp.readBytes(8192);
+          if (!r.ok) {
+            return Err(new HttpError("network", r.error.message));
+          }
+          chunk = r.value;
+        }
+        if (chunk.length === 0) {
+          keepAlive = false;
+          break;
+        }
+        appendBytes(bodyBuf, chunk);
+      }
+      if ((bodyBuf.length as usize) > want) {
+        const extra = sliceBytes(bodyBuf, want, bodyBuf.length as usize);
+        appendBytes(buf, extra);
+        bodyBytes = sliceBytes(bodyBuf, 0, want);
+      } else {
+        bodyBytes = bodyBuf;
+      }
+    }
+  } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
+    let decoded = tryDecodeChunkedBytes(bodyBuf);
+    while (!decoded.done) {
+      let chunk: Bytes = [];
+      if (tls !== null) {
+        const r = await tls.readBytes(8192);
+        if (!r.ok) {
+          return Err(new HttpError("network", r.error.message));
+        }
+        chunk = r.value;
+      } else if (tcp !== null) {
+        const r = await tcp.readBytes(8192);
+        if (!r.ok) {
+          return Err(new HttpError("network", r.error.message));
+        }
+        chunk = r.value;
+      }
+      if (chunk.length === 0) {
+        keepAlive = false;
+        break;
+      }
+      appendBytes(bodyBuf, chunk);
+      decoded = tryDecodeChunkedBytes(bodyBuf);
+    }
+    if (decoded.consumed > 0 && decoded.consumed < (bodyBuf.length as usize)) {
+      appendBytes(buf, sliceBytes(bodyBuf, decoded.consumed, bodyBuf.length as usize));
+    }
+    bodyBytes = decoded.body;
+  } else {
+    keepAlive = false;
+    while (true) {
+      let chunk: Bytes = [];
+      if (tls !== null) {
+        const r = await tls.readBytes(8192);
+        if (!r.ok) {
+          break;
+        }
+        chunk = r.value;
+      } else if (tcp !== null) {
+        const r = await tcp.readBytes(8192);
+        if (!r.ok) {
+          break;
+        }
+        chunk = r.value;
+      }
+      if (chunk.length === 0) {
+        break;
+      }
+      appendBytes(bodyBuf, chunk);
+    }
+    bodyBytes = bodyBuf;
+  }
+
+  const finalBody = try decodeResponseBody(resHeaders, bodyBytes);
+  return Ok({
+    response: new Response(
+      parsedStatus as number,
+      resHeaders,
+      decodeUtf8OrEmpty(finalBody),
+      finalBody,
+    ),
+    keepAlive,
+  });
+}
+
+async function httpClientDriver(
   parsed: ParsedUrl,
   insecure: boolean,
+  mode: "auto" | "http1" | "http2",
   cmds: Channel<H2ClientReqCmd>,
-  readyCh: Channel<Result<void, HttpError>>,
+  readyCh: Channel<Result<string, HttpError>>,
 ): Promise<void> {
   const scheme = parsed.tls ? "https" : "http";
   const authority = parsed.hostHeader.clone();
   let tcp: TcpStream? = null;
   let tls: TlsStream? = null;
+  let useH2 = false;
 
   if (parsed.tls) {
-    const s = await TlsStream.connectAlpn(parsed.host, parsed.port, ["h2"], !insecure) catch (err) {
+    let alpnProtos: string[] = ["h2", "http/1.1"];
+    if (mode === "http2") {
+      alpnProtos = ["h2"];
+    } else if (mode === "http1") {
+      alpnProtos = ["http/1.1"];
+    }
+    const s = await TlsStream.connectAlpn(parsed.host, parsed.port, alpnProtos, !insecure) catch (err) {
       const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
       return;
     };
-    if (s.alpn() !== "h2") {
-      const gotAlpn = s.alpn();
+    const negotiated = s.protocol();
+    if (mode === "http2" && negotiated !== "h2") {
       s.close();
       const _r = readyCh.sendNow(
-        Err(new HttpError("protocol", `server did not negotiate HTTP/2 (ALPN: "${gotAlpn}")`)),
+        Err(new HttpError("protocol", `server did not negotiate HTTP/2 (ALPN: "${negotiated}")`)),
       );
       return;
     }
+    useH2 = mode !== "http1" && negotiated === "h2";
     tls = s;
   } else {
     const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
       const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
       return;
     };
+    useH2 = mode === "http2";
     tcp = s;
+  }
+
+  if (!useH2) {
+    const _ok = readyCh.sendNow(Ok("http/1.1"));
+    const buf: Bytes = [];
+    let connected = true;
+
+    while (true) {
+      const cmd = await cmds.receive();
+      if (cmd === null || cmd.kind === "close") {
+        return;
+      }
+      if (cmd.kind === "ping") {
+        const pr = cmd.pingReply.take();
+        if (pr !== null) {
+          if (connected) {
+            const _s = pr.sendNow(Ok());
+          } else {
+            const _s = pr.sendNow(Err(new HttpError("network", "HTTP/1.1 connection is closed")));
+          }
+        }
+        continue;
+      }
+
+      const replyCh = cmd.reply.take();
+      if (replyCh === null) {
+        continue;
+      }
+      if (!connected) {
+        while (buf.length > 0) {
+          const _ = buf.pop();
+        }
+        if (parsed.tls) {
+          const s = await TlsStream.connectAlpn(
+            parsed.host,
+            parsed.port,
+            ["http/1.1"],
+            !insecure,
+          ) catch (err) {
+            const _s = replyCh.sendNow(Err(new HttpError("network", err.message)));
+            continue;
+          };
+          tls = s;
+        } else {
+          const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+            const _s = replyCh.sendNow(Err(new HttpError("network", err.message)));
+            continue;
+          };
+          tcp = s;
+        }
+        connected = true;
+      }
+
+      const reqWire = buildKeepAliveRequestBytes(
+        cmd.method,
+        authority,
+        cmd.target,
+        cmd.headers,
+        cmd.body,
+      );
+      let wrote: Result<void, HttpError> = Ok();
+      if (tls !== null) {
+        wrote = await writeH2RawTls(tls, reqWire);
+      } else if (tcp !== null) {
+        wrote = await writeH2RawTcp(tcp, reqWire);
+      }
+      if (!wrote.ok) {
+        connected = false;
+        const _s = replyCh.sendNow(Err(wrote.error));
+        continue;
+      }
+
+      const respRes = await readHttp1ClientResponse(tcp, tls, buf);
+      if (!respRes.ok) {
+        connected = false;
+        const _s = replyCh.sendNow(Err(respRes.error));
+        continue;
+      }
+      connected = respRes.value.keepAlive;
+      const _s = replyCh.sendNow(Ok(respRes.value.response));
+    }
   }
 
   const init = stringToBytes(H2_PREFACE);
@@ -800,7 +1118,7 @@ async function h2ClientDriver(
     const _r = readyCh.sendNow(Err(initWrite.error));
     return;
   }
-  const _ok = readyCh.sendNow(Ok());
+  const _ok = readyCh.sendNow(Ok("http/2"));
 
   const buf: Bytes = [];
   const decoder = new HpackDecoder();
@@ -843,7 +1161,7 @@ async function h2ClientDriver(
         } else if (tcp !== null) {
           const _ga = await writeH2RawTcp(tcp, encodeGoaway(0, 0));
         }
-        failAllClientStreams(streams, pingWaiters, "HTTP/2 client closed");
+        failAllClientStreams(streams, pingWaiters, "HTTP client closed");
         return;
       }
       if (nextCmd.kind === "ping") {
@@ -1117,33 +1435,45 @@ async function h2ClientDriver(
   }
 }
 
-export class H2Client {
+export class HttpClient {
   private cmds: Channel<H2ClientReqCmd>;
   private driverTask: Promise<void>?;
+  private proto: string;
   private closed: boolean = false;
 
-  constructor(own cmds: Channel<H2ClientReqCmd>, own driverTask: Promise<void>) {
+  constructor(own cmds: Channel<H2ClientReqCmd>, own driverTask: Promise<void>, proto: string) {
     this.cmds = cmds;
     this.driverTask = driverTask;
+    this.proto = proto;
   }
 
-  static async connect(url: string, insecure: boolean = false): Promise<Result<H2Client, HttpError>> {
+  static async connect(
+    url: string,
+    options: HttpClientOptions? = null,
+  ): Promise<Result<HttpClient, HttpError>> {
     const parsed = try parseHttpUrl(url);
+    const insecure = options !== null && options.insecure === true;
+    const mode: "auto" | "http1" | "http2" =
+      options !== null && options.protocol !== null ? options.protocol : "auto";
     const cmds = new Channel<H2ClientReqCmd>(64);
-    const readyCh = new Channel<Result<void, HttpError>>(1);
-    const driverTask = h2ClientDriver(parsed, insecure, cmds.clone(), readyCh.clone());
+    const readyCh = new Channel<Result<string, HttpError>>(1);
+    const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
     const ready = await readyCh.receive();
     if (ready === null) {
       cmds.close();
       await driverTask;
-      return Err(new HttpError("network", "HTTP/2 connection failed"));
+      return Err(new HttpError("network", "HTTP connection failed"));
     }
     if (!ready.ok) {
       cmds.close();
       await driverTask;
       return Err(ready.error);
     }
-    return Ok(new H2Client(cmds, driverTask));
+    return Ok(new HttpClient(cmds, driverTask, ready.value));
+  }
+
+  protocol(): string {
+    return this.proto.clone();
   }
 
   async fetch(
@@ -1151,7 +1481,7 @@ export class H2Client {
     options: FetchOptions? = null,
   ): Promise<Result<Response, HttpError>> {
     if (this.closed) {
-      return Err(new HttpError("other", "HTTP/2 client is closed"));
+      return Err(new HttpError("other", "HTTP client is closed"));
     }
     const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
     let bodyBytes: Bytes = [];
@@ -1170,7 +1500,7 @@ export class H2Client {
     await this.cmds.send(cmd);
     const res = await reply.receive();
     if (res === null) {
-      return Err(new HttpError("network", "HTTP/2 client closed before response arrived"));
+      return Err(new HttpError("network", "HTTP client closed before response arrived"));
     }
     return res;
   }

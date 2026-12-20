@@ -367,7 +367,7 @@ export class TlsStream {
     return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr, res.value.alpn));
   }
 
-  alpn(): string {
+  protocol(): string {
     return this.alpnProto.clone();
   }
 

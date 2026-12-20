@@ -1,6 +1,6 @@
 import { crc32, gzip } from "std/compress";
 import { fromHex } from "std/crypto";
-import { H2Client, HttpError, Request, Response, fetch, serveAsync } from "std/http";
+import { HttpClient, HttpError, Request, Response, fetch, serveAsync } from "std/http";
 import { HpackDecoder } from "std/http/hpack";
 import { TextEncoder } from "std/io";
 import { sleep } from "std/time";
@@ -76,9 +76,15 @@ async function main(): Promise<Result<void, HttpError>> {
   const h1Res = try await fetch(`${base}/fast?id=h1`);
   console.log(`http1=${h1Res.status === 200 && h1Res.body === "fast:h1"}`);
 
-  const client = try await H2Client.connect(base);
+  const h1Client = try await HttpClient.connect(base);
+  const ka1 = try await h1Client.fetch("/fast?id=ka1");
+  const ka2 = try await h1Client.fetch("/fast?id=ka2");
+  console.log(`http1Client=${h1Client.protocol() === "http/1.1" && ka1.body === "fast:ka1" && ka2.body === "fast:ka2"}`);
+  await h1Client.close();
+
+  const client = try await HttpClient.connect(base, { protocol: "http2" });
   try await client.ping();
-  console.log("h2Ping=true");
+  console.log(`h2Ping=${client.protocol() === "http/2"}`);
 
   const resps = try await Promise.all([
     client.fetch("/slow?id=1"),

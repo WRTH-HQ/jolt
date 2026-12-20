@@ -5,7 +5,8 @@
 ```ts
 import {
   FetchOptions,
-  H2Client,
+  HttpClient,
+  HttpClientOptions,
   HttpContext,
   HttpError,
   HttpListener,
@@ -51,9 +52,11 @@ A `Response` holds `status: number`, `headers: Map<string, string>`, `body: stri
 
 When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `fetchStream`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, and automatic RAII cleanup via `[Symbol.dispose]()`.
 
-## Multiplexed HTTP/2 with `H2Client`
+## Persistent HTTP/1.1 and HTTP/2 with `HttpClient`
 
-When sending many concurrent requests to the same origin, open a persistent HTTP/2 session with `H2Client.connect(url, insecure = false)`. Over `https://`, `H2Client` negotiates `"h2"` via TLS ALPN; over `http://`, it speaks cleartext prior-knowledge HTTP/2 (`h2c`). Multiple calls to `client.fetch(path, options)` run concurrently across multiplexed HTTP/2 streams on the single underlying connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check connection liveness and `await client.close()` to send a clean `GOAWAY`.
+When sending multiple requests to the same origin, open a persistent session with `HttpClient.connect(url, options)`. Over `https://`, `HttpClient` negotiates `"h2"` via TLS ALPN and automatically falls back to HTTP/1.1 keep-alive when the server selects `"http/1.1"`. Over `http://`, it defaults to HTTP/1.1 keep-alive, or pass `{ protocol: "http2" }` in `HttpClientOptions` to use cleartext prior-knowledge HTTP/2 (`h2c`). Inspect the active version with `client.protocol()` (`"http/2"` or `"http/1.1"`).
+
+On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex concurrently across streams on the single connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check liveness and `await client.close()` to shut down cleanly.
 
 ## URL and query helpers
 
@@ -78,7 +81,7 @@ Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions
 The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
-import { H2Client, HttpError, Request, Response, fetch, serveAsync } from "std/http";
+import { HttpClient, HttpError, Request, Response, fetch, serveAsync } from "std/http";
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === "GET" && req.path === "/ping") {
@@ -95,14 +98,14 @@ async function main(): Promise<Result<void, HttpError>> {
   const res = try await fetch(`${base}/ping?name=world`, { timeoutMs: 5000 });
   console.log(`${res.status} ${res.body}`);
 
-  const h2 = try await H2Client.connect(base);
+  const client = try await HttpClient.connect(base, { protocol: "http2" });
   const replies = try await Promise.all([
-    h2.fetch("/ping?name=one"),
-    h2.fetch("/ping?name=two"),
+    client.fetch("/ping?name=one"),
+    client.fetch("/ping?name=two"),
   ]);
   console.log(`${replies[0].body} ${replies[1].body}`);
 
-  await h2.close();
+  await client.close();
   await server.close();
   return Ok();
 }
