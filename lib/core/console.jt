@@ -18,11 +18,11 @@ import {
   strlen,
   writeAllFd,
 } from "./libc.jt";
-import { TEST_FAILED, TEST_RAN } from "./memory.jt";
+import { TEST_FAILED, TEST_RAN, TEST_SKIPPED } from "./memory.jt";
 import { pushF32, pushF64 } from "./number.jt";
 import { ShownState, shownFinish } from "./show.jt";
 import { joltStringCheckLive } from "./string.jt";
-import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
+import { sysMemmem, sysMonotonicNs, sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
 
 const STREAM_ERRORS: u32 = 2;
 const LEVEL_PRINTED: u32 = 1;
@@ -259,12 +259,62 @@ const TEST_FAILING: Atomic<u8> = new Atomic<u8>(0);
 const TEST_NAME_LOCK: Atomic<u8> = new Atomic<u8>(0);
 const TEST_NAME_PTR: Atomic<usize> = new Atomic<usize>(0);
 const TEST_NAME_LEN: Atomic<usize> = new Atomic<usize>(0);
+const TEST_START_NS: Atomic<u64> = new Atomic<u64>(0);
+const TEST_GROUP_PTR: Atomic<usize> = new Atomic<usize>(0);
+const TEST_GROUP_LEN: Atomic<usize> = new Atomic<usize>(0);
+const TEST_GROUP_CAP: Atomic<usize> = new Atomic<usize>(0);
+const TEST_GROUP_STACK_PTR: Atomic<usize> = new Atomic<usize>(0);
+const TEST_GROUP_DEPTH: Atomic<usize> = new Atomic<usize>(0);
 
 function acquireTestLock(): void {
   while (!TEST_NAME_LOCK.compareExchange(0, 1)) {}
 }
 
-function writeTestLine(prefix: string): void {
+function envTruthy(name: string): boolean {
+  const val = unsafe getenv(litPtr(name));
+  if (val === null) {
+    return false;
+  }
+  const len = unsafe strlen(val);
+  if (len === 0) {
+    return false;
+  }
+  if (len === 1 && (unsafe val[0]) === 48) {
+    return false;
+  }
+  return true;
+}
+
+function buildFullTestName(name: Pointer<u8>, length: usize): ByteBuf {
+  let full = bufNew();
+  const grpPtr = TEST_GROUP_PTR.load();
+  const grpLen = TEST_GROUP_LEN.load();
+  if (grpPtr !== 0 && grpLen > 0) {
+    bufPushBytes(Pointer.of(full), unsafe Pointer.fromAddress<u8>(grpPtr), grpLen);
+    bufPushLit(Pointer.of(full), " > ");
+  }
+  if (length > 0) {
+    bufPushBytes(Pointer.of(full), name, length);
+  }
+  return full;
+}
+
+function matchesTestFilter(fullPtr: Pointer<u8>, fullLen: usize): boolean {
+  const filter = unsafe getenv(litPtr("JOLT_TEST_FILTER"));
+  if (filter === null) {
+    return true;
+  }
+  const filterLen = unsafe strlen(filter);
+  if (filterLen === 0) {
+    return true;
+  }
+  if (fullLen < filterLen) {
+    return false;
+  }
+  return !sysMemmem(fullPtr, fullLen, filter, filterLen).isNull();
+}
+
+function writeTestLineTimed(prefix: string, appendTiming: boolean, elapsedNs: u64): void {
   let line = bufNew();
   bufPushLit(Pointer.of(line), prefix);
   acquireTestLock();
@@ -274,6 +324,16 @@ function writeTestLine(prefix: string): void {
     bufPushBytes(Pointer.of(line), unsafe Pointer.fromAddress<u8>(ptrAddr), len);
   }
   TEST_NAME_LOCK.store(0);
+  if (appendTiming) {
+    const tenths = Math.floor((elapsedNs as number) / 100000.0) as u64;
+    const wholeMs = Math.floor((tenths as number) / 10.0) as u64;
+    const frac = tenths - wholeMs * 10;
+    bufPushLit(Pointer.of(line), " (");
+    bufPushU64(Pointer.of(line), wholeMs);
+    bufPushLit(Pointer.of(line), ".");
+    bufPushU64(Pointer.of(line), frac);
+    bufPushLit(Pointer.of(line), "ms)");
+  }
   bufPushLit(Pointer.of(line), "\n");
   acquireOutLock();
   const _ok = writeAllFd(1, line.data, line.len);
@@ -282,11 +342,131 @@ function writeTestLine(prefix: string): void {
 }
 
 @extern("C")
+export function jolt_test_group_push(name: Pointer<u8>, length: usize): void {
+  joltStringCheckLive(name, length);
+  acquireTestLock();
+  const depth = TEST_GROUP_DEPTH.load();
+  let stackAddr = TEST_GROUP_STACK_PTR.load();
+  if (stackAddr === 0) {
+    const raw = rawAllocZeroed(64 * sizeOf<usize>());
+    stackAddr = raw.address();
+    TEST_GROUP_STACK_PTR.store(stackAddr);
+  }
+  const prevLen = TEST_GROUP_LEN.load();
+  if (depth < 64) {
+    unsafe Pointer.fromAddress<usize>(stackAddr).add(depth).write(prevLen);
+  }
+  TEST_GROUP_DEPTH.store(depth + 1);
+
+  const sepLen: usize = prevLen > 0 ? 3 : 0;
+  const need = prevLen + sepLen + length;
+  let bufAddr = TEST_GROUP_PTR.load();
+  let cap = TEST_GROUP_CAP.load();
+  if (need > cap) {
+    let nextCap: usize = cap === 0 ? 256 : cap * 2;
+    while (nextCap < need) {
+      nextCap *= 2;
+    }
+    const nextBuf = rawAllocZeroed(nextCap);
+    if (bufAddr !== 0 && prevLen > 0) {
+      const oldPtr = unsafe Pointer.fromAddress<u8>(bufAddr);
+      for (let i: usize = 0; i < prevLen; i += 1) {
+        unsafe nextBuf.add(i).write(oldPtr.add(i).read());
+      }
+      unsafe free(oldPtr);
+    }
+    bufAddr = nextBuf.address();
+    cap = nextCap;
+    TEST_GROUP_PTR.store(bufAddr);
+    TEST_GROUP_CAP.store(cap);
+  }
+  const dst = unsafe Pointer.fromAddress<u8>(bufAddr);
+  let pos = prevLen;
+  if (sepLen > 0) {
+    unsafe {
+      dst.add(pos).write(32);
+      dst.add(pos + 1).write(62);
+      dst.add(pos + 2).write(32);
+    }
+    pos += 3;
+  }
+  for (let i: usize = 0; i < length; i += 1) {
+    unsafe dst.add(pos + i).write(name.add(i).read());
+  }
+  TEST_GROUP_LEN.store(need);
+  TEST_NAME_LOCK.store(0);
+}
+
+@extern("C")
+export function jolt_test_group_pop(): void {
+  acquireTestLock();
+  const depth = TEST_GROUP_DEPTH.load();
+  if (depth > 0) {
+    const nextDepth = depth - 1;
+    TEST_GROUP_DEPTH.store(nextDepth);
+    const stackAddr = TEST_GROUP_STACK_PTR.load();
+    if (stackAddr !== 0 && nextDepth < 64) {
+      const prevLen = unsafe Pointer.fromAddress<usize>(stackAddr).add(nextDepth).read();
+      TEST_GROUP_LEN.store(prevLen);
+    } else {
+      TEST_GROUP_LEN.store(0);
+    }
+  }
+  TEST_NAME_LOCK.store(0);
+}
+
+@extern("C")
+export function jolt_test_should_run(name: Pointer<u8>, length: usize): i32 {
+  joltStringCheckLive(name, length);
+  if (envTruthy("JOLT_TEST_FAIL_FAST") && TEST_FAILED.load() > 0) {
+    return 0;
+  }
+  acquireTestLock();
+  let full = buildFullTestName(name, length);
+  TEST_NAME_LOCK.store(0);
+  const ok = matchesTestFilter(full.data, full.len);
+  bufFree(Pointer.of(full));
+  return ok ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_test_skip(name: Pointer<u8>, length: usize): void {
+  joltStringCheckLive(name, length);
+  acquireTestLock();
+  let full = buildFullTestName(name, length);
+  TEST_NAME_LOCK.store(0);
+  const ok = matchesTestFilter(full.data, full.len);
+  if (ok) {
+    TEST_SKIPPED.add(1);
+    let line = bufNew();
+    bufPushLit(Pointer.of(line), "skip ");
+    if (full.len > 0) {
+      bufPushBytes(Pointer.of(line), full.data, full.len);
+    }
+    bufPushLit(Pointer.of(line), "\n");
+    acquireOutLock();
+    const _w = writeAllFd(1, line.data, line.len);
+    STDOUT_LOCK.store(0);
+    bufFree(Pointer.of(line));
+  }
+  bufFree(Pointer.of(full));
+}
+
+@extern("C")
+export function jolt_test_bench_enabled(): i32 {
+  return envTruthy("JOLT_TEST_BENCH") ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_test_now_ns(): u64 {
+  return sysMonotonicNs();
+}
+
+@extern("C")
 export function jolt_test_start(name: Pointer<u8>, length: usize): void {
   joltStringCheckLive(name, length);
-  let copy = bufNew();
-  bufPushBytes(Pointer.of(copy), name, length);
   acquireTestLock();
+  let copy = buildFullTestName(name, length);
   const prev = TEST_NAME_PTR.load();
   if (prev !== 0) {
     unsafe free(Pointer.fromAddress<u8>(prev));
@@ -295,21 +475,25 @@ export function jolt_test_start(name: Pointer<u8>, length: usize): void {
   TEST_NAME_LEN.store(copy.len);
   TEST_NAME_LOCK.store(0);
   TEST_FAILING.store(0);
+  TEST_START_NS.store(sysMonotonicNs());
 }
 
 @extern("C")
 export function jolt_test_fail(): void {
   if (TEST_FAILING.exchange(1) === 0) {
-    writeTestLine("FAIL ");
+    writeTestLineTimed("FAIL ", false, 0);
   }
 }
 
 @extern("C")
 export function jolt_test_end(): void {
+  const endNs = sysMonotonicNs();
+  const startNs = TEST_START_NS.load();
+  const elapsed = endNs >= startNs ? endNs - startNs : 0;
   TEST_RAN.add(1);
   if (TEST_FAILING.load() !== 0) {
     TEST_FAILED.add(1);
   } else {
-    writeTestLine("ok   ");
+    writeTestLineTimed("ok   ", envTruthy("JOLT_TEST_TIMING"), elapsed);
   }
 }

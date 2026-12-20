@@ -1,0 +1,283 @@
+import { createTempDir, exists, removeDir, writeText } from "std/fs";
+import {
+  Cookie,
+  HttpClient,
+  HttpError,
+  Multipart,
+  Request,
+  Response,
+  Router,
+  Static,
+  fetch,
+  serveAsync,
+} from "std/http";
+import { Utf8 } from "std/io";
+import { Dns, UnixListener, UnixStream } from "std/net";
+import { os } from "std/os";
+import { Assert, describe, test, testAsync } from "std/test";
+import { AbortController, sleep, timeout } from "std/time";
+
+describe("HTTP Multipart, Static, Router, and Cookie anomalies", () => {
+  test("Multipart rejects malformed inputs and preserves binary bytes", () => {
+    const noCtReq = new Request("POST", "/up", "/up", "", new Map<string, string>(), "body");
+    Assert.isErr(Multipart.parse(noCtReq), "missing content-type");
+
+    const badBndH = new Map<string, string>();
+    badBndH.set("content-type", "multipart/form-data");
+    Assert.isErr(Multipart.parse(new Request("POST", "/up", "/up", "", badBndH, "")), "missing boundary");
+
+    Assert.isErr(Multipart.parseBytes(Utf8.encode("garbage"), "bnd"), "no opening boundary");
+    Assert.isErr(Multipart.parseBytes(Utf8.encode("--bnd\r\nno-header-sep\r\n--bnd--"), "bnd"), "missing header sep");
+    Assert.isErr(Multipart.parseBytes(Utf8.encode("--bnd\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nhi"), "bnd"), "unterminated part");
+
+    const trickyBin: Bytes = [0, 13, 10, 45, 45, 98, 110, 100, 120, 255, 0, 10];
+    const enc = Multipart.encode([
+      { name: "meta", filename: null, contentType: null, data: Utf8.encode("a=b&c=d") },
+      { name: "bin", filename: "raw.dat", contentType: "application/octet-stream", data: trickyBin.clone() },
+    ], "bnd");
+    const h = new Map<string, string>();
+    h.set("content-type", enc.contentType);
+    const parsed = Multipart.parse(new Request("POST", "/up", "/up", "", h, "", enc.body));
+    Assert.isOk(parsed);
+    if (parsed.ok) {
+      Assert.eq(parsed.value.length, 2);
+      Assert.eq(parsed.value[1].data.length, trickyBin.length);
+      Assert.eq(parsed.value[1].data[9], 255);
+    }
+  });
+
+  test("Static blocks traversal variants and handles Range/ETag/405 edge cases", () => {
+    const td = createTempDir("jolt-anom-static-");
+    Assert.isOk(td);
+    if (!td.ok) { return; }
+    const dir = td.value;
+    const _w1 = writeText(`${dir}/index.html`, "<p>home</p>");
+    const _w2 = writeText(`${dir}/alpha.txt`, "0123456789abcdef");
+
+    const router = new Router();
+    router.static("/pub", dir);
+
+    const attacks = [
+      "/pub/../secret",
+      "/pub/..%2fsecret",
+      "/pub/%2e%2e/secret",
+      "/pub/sub/../../secret",
+      "/pub/..\\secret",
+      "/pub/%5csecret",
+      "/pub/a%00b.txt",
+    ];
+    for (let i: usize = 0; i < (attacks.length as usize); i += 1) {
+      const r = router.handle(new Request("GET", attacks[i], attacks[i], "", new Map<string, string>(), ""));
+      Assert.eq(r.status, 403, `attack path must be 403: ${attacks[i]}`);
+    }
+
+    const postRes = Static.file(`${dir}/alpha.txt`, new Request("POST", "/alpha.txt", "/alpha.txt", "", new Map<string, string>(), ""));
+    Assert.eq(postRes.status, 405);
+
+    const suffixH = new Map<string, string>();
+    suffixH.set("range", "bytes=-4");
+    const suffixRes = router.handle(new Request("GET", "/pub/alpha.txt", "/pub/alpha.txt", "", suffixH, ""));
+    Assert.eq(suffixRes.status, 206);
+    Assert.eq(suffixRes.body, "cdef");
+
+    const openH = new Map<string, string>();
+    openH.set("range", "bytes=12-");
+    const openRes = router.handle(new Request("GET", "/pub/alpha.txt", "/pub/alpha.txt", "", openH, ""));
+    Assert.eq(openRes.status, 206);
+    Assert.eq(openRes.body, "cdef");
+
+    const badRanges = ["bytes=10-5", "bytes=99-100", "bytes=0-1, 2-3", "items=0-4"];
+    for (let i: usize = 0; i < (badRanges.length as usize); i += 1) {
+      const rh = new Map<string, string>();
+      rh.set("range", badRanges[i]);
+      const rr = router.handle(new Request("GET", "/pub/alpha.txt", "/pub/alpha.txt", "", rh, ""));
+      Assert.eq(rr.status, 416, `invalid range must be 416: ${badRanges[i]}`);
+    }
+
+    const starH = new Map<string, string>();
+    starH.set("if-none-match", "*");
+    const notMod = router.handle(new Request("GET", "/pub/alpha.txt", "/pub/alpha.txt", "", starH, ""));
+    Assert.eq(notMod.status, 304);
+
+    const _rm = removeDir(dir);
+  });
+
+  test("Router handles >32 path segments and Cookie edge cases", () => {
+    const router = new Router();
+    let deepPat = "";
+    let deepPath = "";
+    for (let i = 0; i < 36; i += 1) {
+      deepPat = `${deepPat}/s${i}`;
+      deepPath = `${deepPath}/s${i}`;
+    }
+    deepPat = `${deepPat}/:leaf`;
+    deepPath = `${deepPath}/bingo`;
+    router.get(deepPat, (ctx) => Response.text(ctx.param("leaf") ?? ""));
+    const res = router.handle(new Request("GET", deepPath, deepPath, "", new Map<string, string>(), ""));
+    Assert.eq(res.status, 200);
+    Assert.eq(res.body, "bingo");
+
+    const cookies = Cookie.parse("a=1=2=3; ; empty=; valid=ok");
+    Assert.eq(cookies.get("a") ?? "", "1=2=3");
+    Assert.eq(cookies.get("empty") ?? "", "");
+    Assert.eq(cookies.get("valid") ?? "", "ok");
+  });
+});
+
+type CounterBox = {
+  count: number;
+};
+
+async function produceBatch(ch: Channel<number>, start: number, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await ch.send(start + i);
+  }
+}
+
+async function bumpShared(counter: Shared<CounterBox>, times: number): Promise<void> {
+  for (let i = 0; i < times; i += 1) {
+    counter.update((box) => {
+      box.count += 1;
+    });
+  }
+}
+
+async function runConcurrencyStress(): Promise<void> {
+  const ch = new Channel<number>(32);
+  const producers = Promise.all([
+    produceBatch(ch, 1, 200),
+    produceBatch(ch, 201, 200),
+    produceBatch(ch, 401, 200),
+    produceBatch(ch, 601, 200),
+  ]);
+
+  let sum = 0;
+  let count = 0;
+  while (count < 800) {
+    const v = await ch.receive();
+    if (v === null) {
+      break;
+    }
+    sum += v;
+    count += 1;
+  }
+  await producers;
+  ch.close();
+  Assert.eq(count, 800);
+  Assert.eq(sum, 320400);
+
+  const shared = new Shared<CounterBox>({ count: 0 });
+  const workers: Promise<void>[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    workers.push(bumpShared(shared.clone(), 100));
+  }
+  await Promise.all(workers);
+  Assert.eq(shared.read((box) => box.count), 800);
+
+  const timedOut = await timeout(20, sleep(500));
+  Assert.isErr(timedOut, "sleep(500) under timeout(20) must time out");
+
+  const ac = new AbortController();
+  const sig = ac.signal;
+  ac.abort("done");
+  Assert.ok(sig.aborted);
+}
+
+testAsync("concurrency stress: MPSC Channel, Shared counter, and Abort/timeout", () => runConcurrencyStress());
+
+async function handleBurst(req: Request): Promise<Response> {
+  if (req.path === "/echo") {
+    const id = req.queryParam("id") ?? "";
+    return Response.text(`ok:${id}`);
+  }
+  return Response.text("missing", 404);
+}
+
+async function unixAcceptOne(listener: UnixListener): Promise<string> {
+  const c = await listener.accept();
+  if (!c.ok) { return ""; }
+  const stream = c.value;
+  const got = await stream.read(64);
+  const text = got.ok ? got.value : "";
+  const _w = await stream.write(`ack:${text}`);
+  stream.close();
+  return text;
+}
+
+async function unixDialOne(sock: string): Promise<string> {
+  const c = await UnixStream.connect(sock);
+  if (!c.ok) { return ""; }
+  const stream = c.value;
+  const _w = await stream.write("ipc-msg");
+  const rep = await stream.read(64);
+  stream.close();
+  return rep.ok ? rep.value : "";
+}
+
+async function runLiveHttpAndUnix(): Promise<void> {
+  const ips = Dns.lookup4("localhost");
+  Assert.isOk(ips);
+  if (ips.ok) {
+    Assert.ok(ips.value.includes("127.0.0.1"));
+  }
+
+  const srvRes = await serveAsync({ host: "127.0.0.1", port: 0, tls: null }, (req) => handleBurst(req.clone()));
+  Assert.ok(srvRes.ok, "serveAsync bind should succeed");
+  if (srvRes.ok) {
+    const server = srvRes.value;
+    const base = `http://127.0.0.1:${server.port}`;
+
+    const h1Tasks: Promise<Result<Response, HttpError>>[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      h1Tasks.push(fetch(`${base}/echo?id=${i}`, null));
+    }
+    const h1Replies = await Promise.all(h1Tasks);
+    Assert.isOk(h1Replies, "all 12 HTTP/1.1 requests should succeed");
+    if (h1Replies.ok) {
+      for (let i: usize = 0; i < (h1Replies.value.length as usize); i += 1) {
+        Assert.eq(h1Replies.value[i].body, `ok:${i}`);
+      }
+    }
+
+    const h2Res = await HttpClient.connect(base, { protocol: "http2" });
+    Assert.ok(h2Res.ok, "HttpClient h2c connect should succeed");
+    if (h2Res.ok) {
+      const client = h2Res.value;
+      Assert.eq(client.protocol(), "http/2");
+      const h2Tasks: Promise<Result<Response, HttpError>>[] = [];
+      for (let i = 0; i < 16; i += 1) {
+        h2Tasks.push(client.fetch(`/echo?id=h2-${i}`, null));
+      }
+      const h2Replies = await Promise.all(h2Tasks);
+      Assert.isOk(h2Replies, "all 16 multiplexed HTTP/2 streams should succeed");
+      if (h2Replies.ok) {
+        for (let i: usize = 0; i < (h2Replies.value.length as usize); i += 1) {
+          Assert.eq(h2Replies.value[i].body, `ok:h2-${i}`);
+        }
+      }
+      await client.close();
+    }
+    await server.close();
+  }
+
+  if (os() !== "windows") {
+    const td = createTempDir("jolt-anom-unix-");
+    Assert.isOk(td);
+    if (td.ok) {
+      const sock = `${td.value}/stress.sock`;
+      const lRes = await UnixListener.bind(sock);
+      Assert.isOk(lRes);
+      if (lRes.ok) {
+        const listener = lRes.value;
+        const [srvGot, cliGot] = await Promise.all([unixAcceptOne(listener), unixDialOne(sock)]);
+        listener.close();
+        Assert.eq(srvGot, "ipc-msg");
+        Assert.eq(cliGot, "ack:ipc-msg");
+        Assert.ok(!exists(sock));
+      }
+      const _rm = removeDir(td.value);
+    }
+  }
+}
+
+testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", () => runLiveHttpAndUnix());

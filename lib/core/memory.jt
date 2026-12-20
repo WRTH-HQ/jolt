@@ -20,6 +20,7 @@ const CHECKED_FLAG: Atomic<u8> = new Atomic<u8>(0);
 
 export const TEST_RAN: Atomic<u64> = new Atomic<u64>(0);
 export const TEST_FAILED: Atomic<u64> = new Atomic<u64>(0);
+export const TEST_SKIPPED: Atomic<u64> = new Atomic<u64>(0);
 
 function initChecked(): boolean {
   const env = unsafe getenv(litPtr("JOLT_CHECK_MEMORY"));
@@ -64,7 +65,8 @@ export function memoryUsedAfterFree(what: string): void {
 
 function finishTests(): void {
   const ran = TEST_RAN.load();
-  if (ran === 0) {
+  const skipped = TEST_SKIPPED.load();
+  if (ran === 0 && skipped === 0) {
     return;
   }
   const failed = TEST_FAILED.load();
@@ -75,7 +77,13 @@ function finishTests(): void {
     writeLit(1, " tests, ");
   }
   writeI64Fd(1, failed as i64);
-  writeLit(1, " failed\n");
+  writeLit(1, " failed");
+  if (skipped > 0) {
+    writeLit(1, ", ");
+    writeI64Fd(1, skipped as i64);
+    writeLit(1, " skipped");
+  }
+  writeLit(1, "\n");
   if (failed > 0) {
     unsafe exit(1);
   }

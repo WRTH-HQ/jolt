@@ -1182,21 +1182,49 @@ export class Tree {
   testsAsMain(end: u32): void {
     const tests: StmtId[] = [];
     const rest: StmtId[] = [];
+    let hasAsyncTest = false;
     for (let i: usize = 0; i < this.root.length; i += 1) {
       const stmtId = this.root[i];
       const st = this.stmts[stmtId as usize];
       let isTest = false;
+      let isAsyncCall = false;
       if (st.kind === StmtKind.Expr && this.stmtSpans[stmtId as usize].start < end) {
         const ex = this.exprs[st.a as usize];
         if (ex.kind === ExprKind.Call) {
           const callee = this.exprs[ex.a as usize];
-          if (callee.kind === ExprKind.Name && this.symbols[callee.a as usize] === "test") {
-            isTest = true;
+          if (callee.kind === ExprKind.Name) {
+            const symName = this.symbols[callee.a as usize];
+            if (
+              symName === "test" ||
+              symName === "skip" ||
+              symName === "describe" ||
+              symName === "bench"
+            ) {
+              isTest = true;
+            } else if (symName === "testAsync") {
+              isTest = true;
+              isAsyncCall = true;
+              hasAsyncTest = true;
+            }
           }
         }
       }
       if (isTest) {
-        tests.push(stmtId);
+        if (isAsyncCall) {
+          const callExprId = st.a;
+          const span = this.stmtSpans[stmtId as usize].clone();
+          const awaitExpr = this.addExpr(
+            { kind: ExprKind.Unary, op: UnaryOp.Await as u8, flags: 0, a: callExprId, b: 0, c: 0, d: 0, e: 0 },
+            span.clone(),
+          );
+          const awaitStmt = this.addStmt(
+            { kind: StmtKind.Expr, flags: 0, a: awaitExpr, b: 0, c: 0, d: 0 },
+            span,
+          );
+          tests.push(awaitStmt);
+        } else {
+          tests.push(stmtId);
+        }
       } else {
         rest.push(stmtId);
       }
@@ -1212,7 +1240,7 @@ export class Tree {
       kind: FunctionKind.Declaration,
       hasName: true,
       name: { symbol: mainSym, span: at.clone() },
-      isAsync: false,
+      isAsync: hasAsyncTest,
       typeParams: emptyRange(),
       hasReceiver: false,
       receiverIndex: NO_ID,

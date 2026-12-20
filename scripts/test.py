@@ -1011,6 +1011,42 @@ def test_workspaces_and_dx():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_anomaly_and_stress_suites():
+    suites_dir = os.path.join(ROOT, "tests", "suites")
+    p = run([JOLT, "test", "--check-memory", "--timing", suites_dir])
+    out = p.stdout.decode() + p.stderr.decode()
+    assert p.returncode == 0, out
+    assert "2 files, 0 failed" in out, out
+    assert "12 tests, 0 failed, 1 skipped" in out, out
+    assert "5 tests, 0 failed" in out, out
+
+    stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
+    pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])
+    fout = pf.stdout.decode() + pf.stderr.decode()
+    assert pf.returncode == 0, fout
+    assert "1 test, 0 failed" in fout and "PikeVM" in fout, fout
+
+    pb = run([JOLT, "test", "--bench", "--filter", "Sha256", stdlib_suite])
+    bout = pb.stdout.decode() + pb.stderr.decode()
+    assert pb.returncode == 0, bout
+    assert "bench Sha256" in bout and "ns/op" in bout, bout
+
+    tmp = tempfile.mkdtemp(prefix="jolt-ff-")
+    try:
+        ff_file = os.path.join(tmp, "ff.test.jt")
+        open(ff_file, "w").write(
+            'import { Assert, test } from "std/test";\n'
+            'test("first fails", () => { Assert.fail("boom"); });\n'
+            'test("second skipped by fail-fast", () => { Assert.ok(true); });\n'
+        )
+        pff = run([JOLT, "test", "--fail-fast", ff_file])
+        ffout = pff.stdout.decode() + pff.stderr.decode()
+        assert pff.returncode != 0, ffout
+        assert "1 test, 1 failed" in ffout and "second skipped" not in ffout, ffout
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     suites = [
         ("Syntax (tests/syntax)", test_syntax),
@@ -1027,6 +1063,7 @@ def main():
         ("Cross-Compilation Targets (ELF/Mach-O/COFF)", test_cross_targets),
         ("Sysroot Stdlib + Build Cache + Parallel CGUs", test_sysroot_cache_and_cgus),
         ("Workspaces + Transitive Deps + Watch + LSP DX", test_workspaces_and_dx),
+        ("Anomaly & Stress Suites (jolt test --check-memory)", test_anomaly_and_stress_suites),
     ]
     ok_all = True
     for name, fn in suites:

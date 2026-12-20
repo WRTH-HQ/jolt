@@ -1,0 +1,276 @@
+import { Deque, Pool, PriorityQueue } from "std/collections";
+import { gunzip, gzip, unzlib, zlib } from "std/compress";
+import {
+  AesGcm,
+  Base64,
+  Ed25519,
+  Hex,
+  Hkdf,
+  Pbkdf2,
+  Sha256,
+  X25519,
+  randomBytes,
+  secureEqual,
+} from "std/crypto";
+import { ByteBuffer, Io, Utf8 } from "std/io";
+import { parseValue } from "std/json";
+import { RegExp } from "std/regex";
+import { Assert, Suite, bench, describe, expect, skip, test } from "std/test";
+
+function makeResult(ok: boolean): Result<number, string> {
+  return ok ? Ok(7) : Err("nope");
+}
+
+describe("std/test framework", () => {
+  test("assertions and matchers", () => {
+    expect(42).toBe(42);
+    expect(42).toNotBe(41);
+    expect([1, 2, 3]).toEqual([1, 2, 3]);
+    expect([1, 2]).toNotEqual([1, 3]);
+    Assert.ok(true);
+    Assert.eq("jolt", "jolt");
+    Assert.ne(1, 2);
+    Assert.gt(10, 5);
+    Assert.gte(5, 5);
+    Assert.lt(2, 9);
+    Assert.lte(9, 9);
+    Assert.closeTo(0.1 + 0.2, 0.3, 1e-9);
+    Assert.contains("hello world", "world");
+    Assert.isOk(makeResult(true));
+    Assert.isErr(makeResult(false));
+    const absent: string? = null;
+    const present: string? = "ok";
+    Assert.isNull(absent);
+    Assert.notNull(present);
+  });
+
+  const trace = new Shared<string[]>([]);
+  const beforeRef = trace.clone();
+  const afterRef = trace.clone();
+  const s = new Suite("hooks");
+  s.beforeEach(() => { beforeRef.update((items) => { items.push("before"); }); });
+  s.afterEach(() => { afterRef.update((items) => { items.push("after"); }); });
+  s.test("first", () => { trace.update((items) => { items.push("body1"); }); });
+  s.test("second", () => { trace.update((items) => { items.push("body2"); }); });
+  test("Suite hook execution order", () => {
+    const joined = trace.read((items) => items.join(","));
+    Assert.eq(joined, "before,body1,after,before,body2,after");
+  });
+
+  skip("skipped placeholder", () => {
+    Assert.fail("should never execute");
+  });
+});
+
+describe("panic and isolate containment", () => {
+  test("catches explicit panic, integer overflow, and OOB without leaking", () => {
+    Assert.panics(() => {
+      panic("intentional failure");
+    }, "intentional failure");
+
+    Assert.panics(() => {
+      let x: u8 = 250;
+      x += 10;
+      console.log(x);
+    }, "integer-overflow");
+
+    Assert.panics(() => {
+      const arr = [1, 2, 3];
+      const idx = 5;
+      console.log(arr[idx]);
+    }, "index-out-of-range");
+
+    for (let i = 0; i < 40; i += 1) {
+      const msg = `iter-${i}`;
+      Assert.panics(() => {
+        panic(msg);
+      }, `iter-${i}`);
+    }
+  });
+});
+
+describe("UTF-8 and JSON adversarial inputs", () => {
+  test("rejects malformed UTF-8 sequences and accepts valid multibyte", () => {
+    const badSeqs: Bytes[] = [
+      [0xc2],
+      [0xe2, 0x82],
+      [0xf0, 0x9f, 0x98],
+      [0xc0, 0xaf],
+      [0xe0, 0x80, 0xaf],
+      [0xed, 0xa0, 0x80],
+      [0xf4, 0x90, 0x80, 0x80],
+      [0x80],
+      [0xff],
+    ];
+    for (let i: usize = 0; i < (badSeqs.length as usize); i += 1) {
+      Assert.isErr(Utf8.decode(badSeqs[i]), `bad utf8 case ${i}`);
+    }
+    const valid = "Hello 世界 🚀 café";
+    const decoded = Utf8.decode(Utf8.encode(valid));
+    Assert.isOk(decoded);
+    if (decoded.ok) {
+      Assert.eq(decoded.value, valid);
+    }
+  });
+
+  test("rejects malformed JSON and parses deep nesting safely", () => {
+    const badInputs = [
+      "",
+      "{",
+      "[1, 2,]",
+      '{"a": }',
+      '{"a": 1} trailing',
+      '"unterminated',
+      '"bad\\qescape"',
+      "tru",
+      "01",
+      "-",
+      "1e",
+    ];
+    for (let i: usize = 0; i < (badInputs.length as usize); i += 1) {
+      Assert.isErr(parseValue(badInputs[i]), `bad json: ${badInputs[i]}`);
+    }
+
+    let deep = "";
+    for (let i = 0; i < 64; i += 1) { deep = `${deep}[`; }
+    deep = `${deep}1`;
+    for (let i = 0; i < 64; i += 1) { deep = `${deep}]`; }
+    Assert.isOk(parseValue(deep), "64-level nested array should parse");
+  });
+});
+
+describe("RegExp linear-time PikeVM", () => {
+  test("avoids catastrophic backtracking on adversarial input", () => {
+    const reRes = RegExp.compile("(a+)+b");
+    Assert.isOk(reRes);
+    if (reRes.ok) {
+      const re = reRes.value;
+      Assert.ok(!re.test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaac"));
+      Assert.ok(re.test("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"));
+    }
+    Assert.isErr(RegExp.compile("[unclosed"));
+    Assert.isErr(RegExp.compile("(unclosed"));
+  });
+});
+
+describe("crypto tamper and boundary checks", () => {
+  test("AesGcm detects single-bit tampering in ciphertext, tag, and AAD", () => {
+    const key = randomBytes(32);
+    const nonce = randomBytes(12);
+    const aad = Utf8.encode("header-v1");
+    const plain = Utf8.encode("top secret payload");
+    const encRes = AesGcm.encrypt(key, nonce, plain, aad);
+    Assert.isOk(encRes);
+    if (encRes.ok) {
+      const sealed = encRes.value;
+      const flippedCt = sealed.clone();
+      flippedCt[0] = flippedCt[0] ^ 1;
+      Assert.isErr(AesGcm.decrypt(key, nonce, flippedCt, aad), "ciphertext flip");
+
+      const flippedTag = sealed.clone();
+      flippedTag[flippedTag.length - 1] = flippedTag[flippedTag.length - 1] ^ 1;
+      Assert.isErr(AesGcm.decrypt(key, nonce, flippedTag, aad), "tag flip");
+
+      Assert.isErr(AesGcm.decrypt(key, nonce, sealed, Utf8.encode("header-v2")), "wrong aad");
+      Assert.isErr(AesGcm.decrypt(key, nonce, [1, 2, 3], aad), "truncated ciphertext");
+    }
+    Assert.isErr(AesGcm.encrypt(randomBytes(16), nonce, plain, null), "short key");
+    Assert.isErr(AesGcm.encrypt(key, randomBytes(8), plain, null), "short nonce");
+  });
+
+  test("Ed25519, X25519, Pbkdf2, Hkdf, and codecs reject bad inputs", () => {
+    Assert.isErr(Ed25519.publicKey(randomBytes(16)));
+    Assert.isErr(X25519.publicKey(randomBytes(31)));
+    Assert.isErr(X25519.sharedSecret(randomBytes(32), randomBytes(16)));
+    Assert.isErr(Pbkdf2.sha256(Utf8.encode("p"), Utf8.encode("s"), 0, 32));
+    Assert.isErr(Pbkdf2.sha256(Utf8.encode("p"), Utf8.encode("s"), 10, 0));
+    Assert.isErr(Hkdf.expandSha256(randomBytes(16), [], 32), "short PRK");
+    Assert.isErr(Hkdf.expandSha256(randomBytes(32), [], 9000), "oversized OKM");
+
+    Assert.isErr(Hex.decode("abc"), "odd hex length");
+    Assert.isErr(Hex.decode("zz"), "non-hex chars");
+    Assert.isErr(Base64.decode("!!!"), "invalid base64");
+    Assert.ok(!secureEqual(Utf8.encode("abc"), Utf8.encode("abcd")));
+  });
+});
+
+describe("compression integrity and round-trips", () => {
+  test("detects corrupted checksums and truncated streams", () => {
+    const buf = new ByteBuffer();
+    for (let i = 0; i < 512; i += 1) {
+      const _w = buf.writeText(`line-${i}-repeated-content\n`);
+    }
+    const src = buf.toBytes();
+    const gz = gzip(src);
+    const out = gunzip(gz);
+    Assert.isOk(out);
+    if (out.ok) {
+      Assert.ok(secureEqual(out.value, src));
+    }
+
+    const badCrc = gz.clone();
+    badCrc[badCrc.length - 5] = badCrc[badCrc.length - 5] ^ 0xff;
+    Assert.isErr(gunzip(badCrc), "corrupted gzip crc32");
+    Assert.isErr(gunzip([0x1f, 0x8b, 0x08]), "truncated gzip");
+
+    const zl = zlib(src);
+    const badAdler = zl.clone();
+    badAdler[badAdler.length - 1] = badAdler[badAdler.length - 1] ^ 0xff;
+    Assert.isErr(unzlib(badAdler), "corrupted zlib adler32");
+
+    const rand = randomBytes(4096);
+    const randOut = gunzip(gzip(rand));
+    Assert.isOk(randOut);
+    if (randOut.ok) {
+      Assert.ok(secureEqual(randOut.value, rand));
+    }
+  });
+});
+
+describe("collections stress and invariants", () => {
+  test("Map insert/delete/rehash, Deque wrap-around, Pool ABA, PriorityQueue heap order", () => {
+    const m = new Map<string, number>();
+    for (let i = 0; i < 300; i += 1) {
+      m.set(`k${i}`, i * 3);
+    }
+    for (let i = 0; i < 300; i += 2) {
+      Assert.ok(m.delete(`k${i}`));
+    }
+    Assert.eq(m.size, 150);
+    for (let i = 1; i < 300; i += 2) {
+      Assert.eq(m.get(`k${i}`) ?? -1, i * 3);
+    }
+
+    const dq = new Deque<number>();
+    for (let i = 0; i < 128; i += 1) {
+      dq.pushBack(i);
+      if (i >= 16) {
+        Assert.eq(dq.popFront() ?? -1, i - 16);
+      }
+    }
+    Assert.eq(dq.length, 16);
+
+    const pool = new Pool<string>();
+    const h1 = pool.insert("first");
+    Assert.notNull(pool.remove(h1));
+    const h2 = pool.insert("second");
+    Assert.isNull(pool.get(h1), "stale handle must return null");
+    Assert.eq(pool.get(h2) ?? "", "second");
+
+    const pq = new PriorityQueue<number>((a: number, b: number): number => a - b);
+    const vals = [42, 7, 99, 1, 18, 7, 0, -5, 64, 3];
+    for (let i: usize = 0; i < (vals.length as usize); i += 1) {
+      pq.push(vals[i]);
+    }
+    let prev = -999999;
+    while (pq.length > 0) {
+      const cur = pq.pop() ?? 0;
+      Assert.gte(cur, prev);
+      prev = cur;
+    }
+  });
+});
+
+bench("Sha256.hash 1KB", () => {
+  const _h = Sha256.hash("abcdefghijklmnopqrstuvwxyz0123456789");
+}, 50);
