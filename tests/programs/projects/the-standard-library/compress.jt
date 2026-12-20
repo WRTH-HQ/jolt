@@ -8,7 +8,7 @@ import {
   unzlib,
   zlib,
 } from "std/compress";
-import { fromHex } from "std/crypto";
+import { Hex } from "std/crypto";
 import { TextDecoder, TextEncoder } from "std/io";
 import { wrap } from "std/math";
 
@@ -79,7 +79,7 @@ function main(): void {
 
   const pyZlibHex =
     "78daed8f4d0e82301085f71e63d6d01f84847215e3a2c109549136ed14620877775c98e80d5cb89befcbcbcbbc0d12c6c5f5081d5cfd44e5600957fb8002220ececfec31972b262a35cb44967262e96f4c77a4e87ac60d42a3a0d3a2ae0a08a681ae16ad799d86ad16eac87d8183baad2bb533f84cc87c026983938b9623da89462e7d8bcc9fa50ff6f1f22d70c199129cf7c3f65ff1332b9e9e67b4a9";
-  const pyZlibBytes = fromHex(pyZlibHex);
+  const pyZlibBytes = Hex.decode(pyZlibHex);
   if (!pyZlibBytes.ok) {
     panic("bad pyZlibHex");
   }
@@ -90,7 +90,7 @@ function main(): void {
 
   const pyGzipHex =
     "1f8b08080000000002ff6d6574726963732e6a736f6e00ed8f4d0e82301085f71e63d6d01f84847215e3a2c109549136ed14620877775c98e80d5cb89befcbcbcbbc0d12c6c5f5081d5cfd44e5600957fb8002220ececfec31972b262a35cb44967262e96f4c77a4e87ac60d42a3a0d3a2ae0a08a681ae16ad799d86ad16eac87d8183baad2bb533f84cc87c026983938b9623da89462e7d8bcc9fa50ff6f1f22d70c199129cf7c3f65ff1332b9efcde555b52020000";
-  const pyGzipBytes = fromHex(pyGzipHex);
+  const pyGzipBytes = Hex.decode(pyGzipHex);
   if (!pyGzipBytes.ok) {
     panic("bad pyGzipHex");
   }
@@ -101,7 +101,7 @@ function main(): void {
 
   const multiGzHex =
     "1f8b08000000000002032b482c2ad1cdcf4bb5020011557427090000001f8b08000000000002032b482c2ad12d29cf0700fac7d81208000000";
-  const multiGzBytes = fromHex(multiGzHex);
+  const multiGzBytes = Hex.decode(multiGzHex);
   if (!multiGzBytes.ok) {
     panic("bad multiGzHex");
   }

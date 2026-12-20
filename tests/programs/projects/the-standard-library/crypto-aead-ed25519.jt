@@ -3,9 +3,8 @@ import {
   AesGcm,
   CryptoError,
   Ed25519,
-  fromHex,
+  Hex,
   randomBytes,
-  toHex,
 } from "std/crypto";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
@@ -22,7 +21,7 @@ function main(): Result<void, CryptoError> {
   // prints: authenticated payload true false false
   console.log(stringFromBytes(opened), sealed.length === plain.length + 16, wrongAad.ok, badKey.ok);
 
-  const seed = try fromHex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+  const seed = try Hex.decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
   const pub = try Ed25519.publicKey(seed);
   const empty: Bytes = [];
   const sig = try Ed25519.sign(seed, empty);
@@ -30,8 +29,8 @@ function main(): Result<void, CryptoError> {
 
   // prints: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a true true
   console.log(
-    toHex(pub),
-    toHex(sig).startsWith("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"),
+    Hex.encode(pub),
+    Hex.encode(sig).startsWith("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"),
     verified,
   );
 

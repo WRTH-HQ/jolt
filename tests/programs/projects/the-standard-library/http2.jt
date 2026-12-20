@@ -1,5 +1,5 @@
 import { crc32, gzip } from "std/compress";
-import { fromHex } from "std/crypto";
+import { Hex } from "std/crypto";
 import { HttpClient, HttpError, Request, Response, fetch, serveAsync } from "std/http";
 import { HpackDecoder } from "std/http/hpack";
 import { TextEncoder } from "std/io";
@@ -34,7 +34,7 @@ async function handle(req: Request): Promise<Response> {
 
 function testHpackVectors(): boolean {
   const dec = new HpackDecoder();
-  const c41 = fromHex("828684418cf1e3c2e5f23a6ba0ab90f4ff");
+  const c41 = Hex.decode("828684418cf1e3c2e5f23a6ba0ab90f4ff");
   if (!c41.ok) {
     return false;
   }
@@ -51,7 +51,7 @@ function testHpackVectors(): boolean {
     return false;
   }
 
-  const c42 = fromHex("828684be5886a8eb10649cbf");
+  const c42 = Hex.decode("828684be5886a8eb10649cbf");
   if (!c42.ok) {
     return false;
   }
