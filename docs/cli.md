@@ -90,7 +90,7 @@ Because permissions are checked during compilation, a dependency cannot quietly 
 
 ## Testing, watch mode, formatting, and editor support
 
-`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail results. Test files import `test` and `expect` from [`std/test`](std/test.md) and do not define `main`.
+`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail/skip results. Test files import `test`, `testAsync`, `describe`, `skip`, `bench`, `expect`, `Assert`, and `Suite` from [`std/test`](std/test.md) and do not define `main`. Pass `--filter <pattern>` (`-f`) to run matching tests, `--fail-fast` (`-x`) to stop on the first failure, `--check-memory` to enable Jolt's leak and use-after-free detector, `--timing` to show per-test durations, `--release` to compile optimized test binaries, or `--bench` to run `bench(...)` micro-benchmarks in release mode.
 
 `jolt watch <check|test|run> [args...]` polls `.jt` and `jolt.json` files and re-runs the command automatically whenever a file changes (pass `--once` to execute a single pass). Combined with per-CGU incremental `.o` caching (`.jolt/cache/cgu/`), single-function edits only re-optimize the affected codegen unit.
 
@@ -115,7 +115,7 @@ jolt fmt --check src/main.jt
 | `jolt tree` | Display the resolved dependency tree and permissions |
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
 | `jolt build [--release] [--runtime none] [--target <triple>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
-| `jolt test [-p <pkg>] [path]...` | Run `*.test.jt` test suites |
+| `jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and benchmarks |
 | `jolt check [--runtime none] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking |
 | `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
