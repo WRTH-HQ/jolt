@@ -5,25 +5,6 @@ export class DateTimeError {
   constructor(public message: string) {}
 }
 
-export function isLeapYear(year: number): boolean {
-  const y = Math.floor(year) as i64;
-  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
-}
-
-export function daysInMonth(year: number, month: number): number {
-  const m = Math.floor(month) as i64;
-  if (m === 2) {
-    return isLeapYear(year) ? 29 : 28;
-  }
-  if (m === 4 || m === 6 || m === 9 || m === 11) {
-    return 30;
-  }
-  if (m >= 1 && m <= 12) {
-    return 31;
-  }
-  return 0;
-}
-
 function floorDiv(a: i64, b: i64): i64 {
   return Math.floor((a as number) / (b as number)) as i64;
 }
@@ -145,6 +126,25 @@ export class DateTime {
     public millisecond: number,
   ) {}
 
+  static isLeapYear(year: number): boolean {
+    const y = Math.floor(year) as i64;
+    return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  }
+
+  static daysInMonth(year: number, month: number): number {
+    const m = Math.floor(month) as i64;
+    if (m === 2) {
+      return DateTime.isLeapYear(year) ? 29 : 28;
+    }
+    if (m === 4 || m === 6 || m === 9 || m === 11) {
+      return 30;
+    }
+    if (m >= 1 && m <= 12) {
+      return 31;
+    }
+    return 0;
+  }
+
   static now(): DateTime {
     return DateTime.fromMs(nowMs());
   }
@@ -186,7 +186,7 @@ export class DateTime {
     if (month < 1 || month > 12) {
       return Err(new DateTimeError("month must be between 1 and 12"));
     }
-    const maxDay = daysInMonth(year, month);
+    const maxDay = DateTime.daysInMonth(year, month);
     if (day < 1 || day > maxDay) {
       return Err(new DateTimeError("day is out of range for month"));
     }

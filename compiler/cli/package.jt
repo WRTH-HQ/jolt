@@ -8,7 +8,7 @@ import {
   removeFile,
   writeText,
 } from "std/fs";
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { JsonValue, parseValue } from "std/json";
 import { basename, dirname, join } from "std/path";
 import { Command, cwd } from "std/process";
@@ -26,7 +26,7 @@ import {
 } from "../syntax/project.jt";
 
 function escapeJson(s: string): string {
-  const bytes = TextEncoder.encode(s);
+  const bytes = Utf8.encode(s);
   const out: u8[] = [];
   for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
     const b = bytes[i];

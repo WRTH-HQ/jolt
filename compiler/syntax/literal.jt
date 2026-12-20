@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { decodeUtf8At, decodeUtf8Lossy, pushUtf8Codepoint, utf8CharWidth } from "./source.jt";
 
 export enum EscapeKind {
@@ -52,7 +52,7 @@ export function parseNumberLiteral(text: string): number {
     const parsed = number.parse(dec);
     return parsed ?? 0.0;
   }
-  const bytes = TextEncoder.encode(clean);
+  const bytes = Utf8.encode(clean);
   let value: number = 0.0;
   for (let i = start; i < bytes.length; i += 1) {
     const d = hexVal(bytes[i]);
@@ -65,7 +65,7 @@ export function parseNumberLiteral(text: string): number {
 
 export function parseWholeLiteral(text: string): WholeValue? {
   const clean = text.replaceAll("_", "");
-  const bytes = TextEncoder.encode(clean);
+  const bytes = Utf8.encode(clean);
   let radix: u64 = 10;
   let start: usize = 0;
   if (bytes.length >= 2 && bytes[0] === 48) {
@@ -296,7 +296,7 @@ function decodeLiteralRange(bytes: u8[], end: usize): Result<string, InvalidEsca
 }
 
 export function decodeStringLiteral(literal: string): Result<string, InvalidEscape> {
-  const bytes = TextEncoder.encode(literal);
+  const bytes = Utf8.encode(literal);
   const len = bytes.length as usize;
   if (len < 2) {
     return Ok("");
@@ -305,7 +305,7 @@ export function decodeStringLiteral(literal: string): Result<string, InvalidEsca
 }
 
 export function decodeTemplatePiece(piece: string): Result<string, InvalidEscape> {
-  const bytes = TextEncoder.encode(piece);
+  const bytes = Utf8.encode(piece);
   const len = bytes.length as usize;
   const closing: usize = piece.endsWith("${") ? 2 : 1;
   if (len < 1 + closing) {

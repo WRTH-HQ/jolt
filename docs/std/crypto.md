@@ -63,7 +63,7 @@ import {
   secureEqualText,
   uuid,
 } from "std/crypto";
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 
 function verifySignature(secret: string, payload: string, expected: string): boolean {
   return secureEqualText(Sha256.hmac(secret, payload), expected);
@@ -76,7 +76,7 @@ function main(): Result<void, CryptoError> {
 
   const key = randomBytes(32);
   const nonce = randomBytes(12);
-  const sealed = try AesGcm.encrypt(key, nonce, TextEncoder.encode("secret"), null);
+  const sealed = try AesGcm.encrypt(key, nonce, Utf8.encode("secret"), null);
   const opened = try AesGcm.decrypt(key, nonce, sealed, null);
 
   const kp = try Ed25519.generate();

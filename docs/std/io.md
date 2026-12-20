@@ -9,8 +9,7 @@ import {
   readAllBytes,
   writeStdout,
   writeStderr,
-  TextEncoder,
-  TextDecoder,
+  Utf8,
   IoError,
   Utf8Error,
 } from "std/io";
@@ -26,14 +25,14 @@ Unlike `console.log`, which appends a newline and formats values, `writeStdout(t
 
 ## UTF-8 encoding and decoding
 
-Because Jolt strings are guaranteed valid UTF-8 and are not indexed by raw byte offsets, converting to `Bytes` is the standard way to inspect or transform raw bytes. `TextEncoder.encode(text: string): Bytes` copies a string's UTF-8 bytes into a mutable `Bytes` buffer, and `TextDecoder.decode(bytes: Bytes): Result<string, Utf8Error>` validates UTF-8 and constructs a `string` from raw bytes.
+Because Jolt strings are guaranteed valid UTF-8 and are not indexed by raw byte offsets, converting to `Bytes` is the standard way to inspect or transform raw bytes. `Utf8.encode(text: string): Bytes` copies a string's UTF-8 bytes into a mutable `Bytes` buffer, and `Utf8.decode(bytes: Bytes): Result<string, Utf8Error>` validates UTF-8 and constructs a `string` from raw bytes.
 
 ```ts
-import { TextEncoder, TextDecoder, writeStdout, IoError, Utf8Error } from "std/io";
+import { Utf8, writeStdout, IoError, Utf8Error } from "std/io";
 
 function main(): Result<void, IoError | Utf8Error> {
-  const bytes = TextEncoder.encode("Jolt UTF-8\n");
-  const text = try TextDecoder.decode(bytes);
+  const bytes = Utf8.encode("Jolt UTF-8\n");
+  const text = try Utf8.decode(bytes);
   try writeStdout(text);
   return Ok();
 }

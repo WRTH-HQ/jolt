@@ -41,11 +41,11 @@ export class Request {
   }
 
   queryParams(): Map<string, string> {
-    return parseQuery(this.query);
+    return Url.parseQuery(this.query);
   }
 
   queryParam(name: string): string? {
-    return parseQuery(this.query).get(name);
+    return Url.parseQuery(this.query).get(name);
   }
 }
 
@@ -193,47 +193,6 @@ function parseHexNibble(b: u8): i32 {
   return -1;
 }
 
-export function encodeUrl(value: string): string {
-  const raw = stringToBytes(value);
-  const out: Bytes = [];
-  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
-    const b = raw[i];
-    if (isUnreservedByte(b)) {
-      out.push(b);
-    } else {
-      out.push(37);
-      out.push(hexDigitUpper((b >> 4) & 0x0f));
-      out.push(hexDigitUpper(b & 0x0f));
-    }
-  }
-  return stringFromBytes(out);
-}
-
-export function decodeUrl(value: string): string {
-  const raw = stringToBytes(value);
-  const len = raw.length as usize;
-  const out: Bytes = [];
-  let i: usize = 0;
-  while (i < len) {
-    const b = raw[i];
-    if (b === 37 && i + 2 < len) {
-      const hi = parseHexNibble(raw[i + 1]);
-      const lo = parseHexNibble(raw[i + 2]);
-      if (hi >= 0 && lo >= 0) {
-        out.push(((hi << 4) | lo) as u8);
-        i += 3;
-        continue;
-      }
-    }
-    out.push(b);
-    i += 1;
-  }
-  if (!isValidUtf8Bytes(out)) {
-    return value;
-  }
-  return stringFromBytes(out);
-}
-
 function decodeFormPart(part: string): string {
   const raw = stringToBytes(part);
   for (let i: usize = 0; i < (raw.length as usize); i += 1) {
@@ -241,34 +200,77 @@ function decodeFormPart(part: string): string {
       raw[i] = 32;
     }
   }
-  return decodeUrl(stringFromBytes(raw));
+  return Url.decode(stringFromBytes(raw));
 }
 
-export function parseQuery(query: string): Map<string, string> {
-  const out = new Map<string, string>();
-  let clean = query;
-  if (clean.startsWith("?")) {
-    clean = clean.slice(clean.next(clean.start));
+export class Url {
+  static encode(value: string): string {
+    const raw = stringToBytes(value);
+    const out: Bytes = [];
+    for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+      const b = raw[i];
+      if (isUnreservedByte(b)) {
+        out.push(b);
+      } else {
+        out.push(37);
+        out.push(hexDigitUpper((b >> 4) & 0x0f));
+        out.push(hexDigitUpper(b & 0x0f));
+      }
+    }
+    return stringFromBytes(out);
   }
-  if (clean.byteLength === 0) {
+
+  static decode(value: string): string {
+    const raw = stringToBytes(value);
+    const len = raw.length as usize;
+    const out: Bytes = [];
+    let i: usize = 0;
+    while (i < len) {
+      const b = raw[i];
+      if (b === 37 && i + 2 < len) {
+        const hi = parseHexNibble(raw[i + 1]);
+        const lo = parseHexNibble(raw[i + 2]);
+        if (hi >= 0 && lo >= 0) {
+          out.push(((hi << 4) | lo) as u8);
+          i += 3;
+          continue;
+        }
+      }
+      out.push(b);
+      i += 1;
+    }
+    if (!isValidUtf8Bytes(out)) {
+      return value;
+    }
+    return stringFromBytes(out);
+  }
+
+  static parseQuery(query: string): Map<string, string> {
+    const out = new Map<string, string>();
+    let clean = query;
+    if (clean.startsWith("?")) {
+      clean = clean.slice(clean.next(clean.start));
+    }
+    if (clean.byteLength === 0) {
+      return out;
+    }
+    const pairs = clean.split("&");
+    for (let i = 0; i < pairs.length; i += 1) {
+      const item = pairs[i];
+      if (item.byteLength === 0) {
+        continue;
+      }
+      const eq = item.indexOf("=");
+      if (eq === null) {
+        out.set(decodeFormPart(item), "");
+      } else {
+        const key = decodeFormPart(item.slice(item.start, eq));
+        const val = decodeFormPart(item.slice(item.next(eq)));
+        out.set(key, val);
+      }
+    }
     return out;
   }
-  const pairs = clean.split("&");
-  for (let i = 0; i < pairs.length; i += 1) {
-    const item = pairs[i];
-    if (item.byteLength === 0) {
-      continue;
-    }
-    const eq = item.indexOf("=");
-    if (eq === null) {
-      out.set(decodeFormPart(item), "");
-    } else {
-      const key = decodeFormPart(item.slice(item.start, eq));
-      const val = decodeFormPart(item.slice(item.next(eq)));
-      out.set(key, val);
-    }
-  }
-  return out;
 }
 
 export function parseHttpUrl(url: string): Result<ParsedUrl, HttpError> {

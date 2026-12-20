@@ -21,14 +21,14 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Filesystem, streams, and processes
 
 - [`std/fs`](fs.md) reads and writes files, streams through RAII `File` handles, renames and copies files, and queries metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
-- [`std/io`](io.md) covers standard input, output, and error streams alongside `TextEncoder` and `TextDecoder` for UTF-8 conversion.
+- [`std/io`](io.md) covers standard input, output, and error streams alongside `Utf8` for UTF-8 conversion.
 - [`std/path`](path.md) handles cross-platform lexical path joining, normalization, and extension/directory splitting.
 - [`std/os`](os.md) exposes command-line arguments, environment variables (`env` permission for dependencies), OS signal listeners (`onSignal`, `onShutdown`), host info, process exit, and compile-time target introspection.
 - [`std/process`](process.md) spawns child processes via `Command` and `run`, streams piped stdio through `Child`, captures `Output`, and queries or changes `cwd` (`process` permission for dependencies).
 
 ### Networking and time
 
-- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, persistent `TlsStream`, and `tlsExchange` integrated with the native event reactor (`net` permission for dependencies).
+- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, `TlsListener`, and `TlsStream` integrated with the native event reactor (`net` permission for dependencies).
 - [`std/http`](http.md) builds async HTTP/1.0, HTTP/1.1, and HTTP/2 clients (`fetch`, `fetchStream`, `HttpClient` with TLS ALPN, HPACK, auto-gzip, and SSE), concurrent `serve`/`HttpListener` servers, and RFC 6455 `WebSocket` support on top of `std/net` (`net` permission for dependencies).
 - [`std/time`](time.md) provides wall and monotonic clocks, UTC `DateTime` with ISO-8601 and HTTP date formatting, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
 

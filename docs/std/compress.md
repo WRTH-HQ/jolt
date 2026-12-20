@@ -28,15 +28,15 @@ Every decompression routine returns `Result<Bytes, CompressError>`, rejecting tr
 
 ```ts
 import { gunzip, gzip, unzlib, zlib } from "std/compress";
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 
 function main(): void {
-  const raw = TextEncoder.encode("jolt compression payload ".repeat(16));
+  const raw = Utf8.encode("jolt compression payload ".repeat(16));
 
   const gz = gzip(raw);
   const unpacked = gunzip(gz);
   if (unpacked.ok) {
-    const text = TextDecoder.decode(unpacked.value);
+    const text = Utf8.decode(unpacked.value);
     if (text.ok) {
       console.log(`gzip: ${raw.length} -> ${gz.length} bytes, ok=${text.value.byteLength === raw.length}`);
     }
@@ -58,10 +58,10 @@ When a container format supplies its own header and checksum (such as ZIP entrie
 
 ```ts
 import { adler32, crc32, deflate, inflate } from "std/compress";
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 
 function main(): void {
-  const sample = TextEncoder.encode("123456789");
+  const sample = Utf8.encode("123456789");
   console.log(`crc32=${crc32(sample)}`);
   console.log(`adler32=${adler32(sample)}`);
 

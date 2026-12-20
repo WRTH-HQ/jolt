@@ -5,7 +5,7 @@ import {
   readText,
   writeText,
 } from "std/fs";
-import { TextEncoder, writeStderr, writeStdout } from "std/io";
+import { Utf8, writeStderr, writeStdout } from "std/io";
 import { Atomic, Pointer, alloc, free } from "std/mem";
 import { args, env, exit } from "std/os";
 import { basename, ext, join } from "std/path";

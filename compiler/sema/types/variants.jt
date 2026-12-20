@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import {
   EscapeKind,
@@ -1450,11 +1450,11 @@ function emptyFormatHit(): FormatHit {
 }
 
 function marksFormats(): Marks {
-  return { mark: 37, after: TextEncoder.encode("sdifjoOc%") };
+  return { mark: 37, after: Utf8.encode("sdifjoOc%") };
 }
 
 function marksPatterns(): Marks {
-  return { mark: 36, after: TextEncoder.encode("$&`'") };
+  return { mark: 36, after: Utf8.encode("$&`'") };
 }
 
 function byteInList(list: u8[], b: u8): boolean {
@@ -1496,7 +1496,7 @@ function writtenTextNotWritten(marks: Marks): WrittenText {
 }
 
 function writtenTextPiece(span: Span, written: string, text: string, marks: Marks): WrittenText {
-  const tBytes = TextEncoder.encode(text);
+  const tBytes = Utf8.encode(text);
   let hasFormat = false;
   let format = emptyFormatHit();
   const at = firstMarkIn(marks, tBytes);
@@ -1504,7 +1504,7 @@ function writtenTextPiece(span: Span, written: string, text: string, marks: Mark
     const b0 = tBytes[at];
     const b1 = tBytes[at + 1];
     const fmtStr = decodeUtf8Lossy([b0, b1]);
-    const wBytes = TextEncoder.encode(written);
+    const wBytes = Utf8.encode(written);
     const found = findTwoBytes(wBytes, b0, b1);
     let hitSpan = span.clone();
     let label = "this text holds it";

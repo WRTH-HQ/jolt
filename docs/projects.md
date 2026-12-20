@@ -360,7 +360,7 @@ FAIL rejects text
 | `std/crypto`      | `Sha256`, `Sha512`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
 | `std/fs`          | Files and directories                                              |
 | `std/http`        | Async HTTP/1.1 `fetch`, `serve`, `Request`, `Response`             |
-| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `TextEncoder`, `TextDecoder` |
+| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `Utf8`        |
 | `std/json`        | Parse into and print from typed values                             |
 | `std/math`        | `wrap`, `clamp`, `safe` arithmetic helpers                         |
 | `std/mem`         | `Pointer`, `Arena`, `Atomic`, `volatile`, allocators, `asm` (`unsafe` packages only) |

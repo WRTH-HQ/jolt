@@ -617,48 +617,48 @@ export class TlsStream {
   [Symbol.dispose](): void {
     this.close();
   }
-}
 
-export async function tlsExchangeBytes(
-  host: string,
-  port: number,
-  request: Bytes,
-  verifyCert: boolean,
-): Promise<Result<Bytes, string>> {
-  const stream = await TlsStream.connect(host, port, verifyCert) catch (err) {
-    return Err(err.message);
-  };
-  const wrote = await stream.writeBytes(request);
-  if (!wrote.ok) {
+  static async exchangeBytes(
+    host: string,
+    port: number,
+    request: Bytes,
+    verifyCert: boolean,
+  ): Promise<Result<Bytes, string>> {
+    const stream = await TlsStream.connect(host, port, verifyCert) catch (err) {
+      return Err(err.message);
+    };
+    const wrote = await stream.writeBytes(request);
+    if (!wrote.ok) {
+      stream.close();
+      return Err(wrote.error.message);
+    }
+    const resp: Bytes = [];
+    while (true) {
+      const chunkRes = await stream.readBytes(16384);
+      if (!chunkRes.ok || chunkRes.value.length === 0) {
+        break;
+      }
+      const chunk = chunkRes.value;
+      for (let i: usize = 0; i < (chunk.length as usize); i += 1) {
+        resp.push(chunk[i]);
+      }
+    }
     stream.close();
-    return Err(wrote.error.message);
+    return Ok(resp);
   }
-  const resp: Bytes = [];
-  while (true) {
-    const chunkRes = await stream.readBytes(16384);
-    if (!chunkRes.ok || chunkRes.value.length === 0) {
-      break;
-    }
-    const chunk = chunkRes.value;
-    for (let i: usize = 0; i < (chunk.length as usize); i += 1) {
-      resp.push(chunk[i]);
-    }
-  }
-  stream.close();
-  return Ok(resp);
-}
 
-export async function tlsExchange(
-  host: string,
-  port: number,
-  request: string,
-  verifyCert: boolean,
-): Promise<Result<string, string>> {
-  const raw = try await tlsExchangeBytes(host, port, stringToBytes(request), verifyCert);
-  if (!isValidUtf8Bytes(raw)) {
-    return Err("HTTPS response bytes are not valid UTF-8");
+  static async exchange(
+    host: string,
+    port: number,
+    request: string,
+    verifyCert: boolean,
+  ): Promise<Result<string, string>> {
+    const raw = try await TlsStream.exchangeBytes(host, port, stringToBytes(request), verifyCert);
+    if (!isValidUtf8Bytes(raw)) {
+      return Err("HTTPS response bytes are not valid UTF-8");
+    }
+    return Ok(stringFromBytes(raw));
   }
-  return Ok(stringFromBytes(raw));
 }
 
 type ServerCtxResult = {

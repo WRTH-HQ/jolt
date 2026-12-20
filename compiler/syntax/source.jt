@@ -1,4 +1,4 @@
-import { TextDecoder, TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 
 export type Span = {
   start: u32;
@@ -19,7 +19,7 @@ export type SourcePosition = {
 };
 
 export function decodeUtf8Lossy(bytes: u8[]): string {
-  return TextDecoder.decode(bytes) catch "";
+  return Utf8.decode(bytes) catch "";
 }
 
 export function utf8CharWidth(b0: u8): usize {
@@ -106,7 +106,7 @@ export class SourceFile {
 
   constructor(path: string, text: string) {
     this.path = path;
-    this.bytes = TextEncoder.encode(text);
+    this.bytes = Utf8.encode(text);
     this.text = text;
     this.lineStarts = [0 as u32];
     const len = this.bytes.length;

@@ -16,14 +16,12 @@ import {
   ServeOptions,
   SseEvent,
   TlsConfig,
+  Url,
   WebSocket,
   WsMessage,
   WsOptions,
-  decodeUrl,
-  encodeUrl,
   fetch,
   fetchStream,
-  parseQuery,
   serve,
   serveAsync,
 } from "std/http";
@@ -59,9 +57,9 @@ When sending multiple requests to the same origin, open a persistent session wit
 
 On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex concurrently across streams on the single connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check liveness and `await client.close()` to shut down cleanly.
 
-## URL and query helpers
+## URL and query helpers (`Url`)
 
-Use `encodeUrl(value: string): string` and `decodeUrl(value: string): string` for RFC 3986 percent-encoding, and `parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
+Use `Url.encode(value: string): string` and `Url.decode(value: string): string` for RFC 3986 percent-encoding, and `Url.parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
 
 ## Serving HTTP and HTTPS with `serve` and `serveAsync`
 

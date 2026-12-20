@@ -1,4 +1,4 @@
-import { TextEncoder } from "std/io";
+import { Utf8 } from "std/io";
 import { decodeUtf8Lossy, pushUtf8Codepoint } from "../syntax/source.jt";
 
 export enum JsonKind {
@@ -114,7 +114,7 @@ function hexDigitLower(n: u8): u8 {
 }
 
 function escapeJsonString(text: string): string {
-  const bytes = TextEncoder.encode(text);
+  const bytes = Utf8.encode(text);
   const out: u8[] = [];
   out.push(34);
   for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
@@ -399,7 +399,7 @@ class JsonParser {
 }
 
 export function parseJson(input: string): Json? {
-  const bytes = TextEncoder.encode(input);
+  const bytes = Utf8.encode(input);
   const parser = new JsonParser(bytes);
   const val = parser.parseValue();
   if (val === null) { return null; }
