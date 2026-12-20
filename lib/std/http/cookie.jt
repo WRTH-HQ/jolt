@@ -1,0 +1,74 @@
+export type CookieOptions = {
+  path: string?;
+  domain: string?;
+  maxAge: number?;
+  expires: string?;
+  httpOnly: boolean?;
+  secure: boolean?;
+  sameSite: "Strict" | "Lax" | "None"?;
+};
+
+export class Cookie {
+  static parse(header: string): Map<string, string> {
+    const out = new Map<string, string>();
+    if (header.trim().byteLength === 0) {
+      return out;
+    }
+    const parts = header.split(";");
+    for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+      const part = parts[i].trim();
+      if (part.byteLength === 0) {
+        continue;
+      }
+      const eqParts = part.split("=");
+      if (eqParts.length < 2) {
+        continue;
+      }
+      const name = eqParts[0].trim();
+      let value = "";
+      for (let j: usize = 1; j < (eqParts.length as usize); j += 1) {
+        if (j > 1) {
+          value += "=";
+        }
+        value += eqParts[j];
+      }
+      if (name.byteLength > 0) {
+        out.set(name, value.trim());
+      }
+    }
+    return out;
+  }
+
+  static serialize(
+    name: string,
+    value: string,
+    options: CookieOptions? = null,
+  ): string {
+    let out = `${name}=${value}`;
+    if (options === null) {
+      return out;
+    }
+    if (options.maxAge !== null) {
+      out += `; Max-Age=${Math.trunc(options.maxAge)}`;
+    }
+    if (options.domain !== null && options.domain.byteLength > 0) {
+      out += `; Domain=${options.domain}`;
+    }
+    if (options.path !== null && options.path.byteLength > 0) {
+      out += `; Path=${options.path}`;
+    }
+    if (options.expires !== null && options.expires.byteLength > 0) {
+      out += `; Expires=${options.expires}`;
+    }
+    if (options.httpOnly !== null && options.httpOnly) {
+      out += "; HttpOnly";
+    }
+    if (options.secure !== null && options.secure) {
+      out += "; Secure";
+    }
+    if (options.sameSite !== null) {
+      out += `; SameSite=${options.sameSite}`;
+    }
+    return out;
+  }
+}

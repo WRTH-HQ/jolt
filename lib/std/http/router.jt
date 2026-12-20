@@ -1,0 +1,268 @@
+import { Pointer } from "std/mem";
+import { Request, Response } from "std/http/types";
+import { stringFromPtr, stringToBytes } from "std/sys/libc";
+
+export class RouteContext {
+  constructor(
+    public request: Request,
+    public params: Map<string, string>,
+  ) {}
+
+  param(name: string): string? {
+    return this.params.get(name);
+  }
+
+  header(name: string): string? {
+    return this.request.header(name);
+  }
+
+  queryParam(name: string): string? {
+    return this.request.queryParam(name);
+  }
+}
+
+const SEG_STATIC: u8 = 0;
+const SEG_PARAM: u8 = 1;
+const SEG_WILDCARD: u8 = 2;
+
+type RouteSegment = {
+  kind: u8;
+  raw: Bytes;
+  paramName: string;
+};
+
+type RouteEntry = {
+  method: string;
+  segments: RouteSegment[];
+  hasDynamic: boolean;
+  handler: (ctx: RouteContext) => Response;
+};
+
+function ptrBytesEqual(a: Pointer<u8>, b: Pointer<u8>, len: usize): boolean {
+  for (let i: usize = 0; i < len; i += 1) {
+    if ((unsafe a.add(i).read()) !== (unsafe b.add(i).read())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function parsePatternSegments(pattern: string): { segments: RouteSegment[]; hasDynamic: boolean } {
+  const bytes = stringToBytes(pattern);
+  const len = bytes.length as usize;
+  const ptr = bytes.pointer();
+  const segments: RouteSegment[] = [];
+  let hasDynamic = false;
+  let pos: usize = 0;
+  while (pos < len) {
+    while (pos < len && (unsafe ptr.add(pos).read()) === 47) {
+      pos += 1;
+    }
+    if (pos >= len) {
+      break;
+    }
+    const start = pos;
+    while (pos < len && (unsafe ptr.add(pos).read()) !== 47) {
+      pos += 1;
+    }
+    const segLen = pos - start;
+    const first = unsafe ptr.add(start).read();
+    if (first === 42) {
+      hasDynamic = true;
+      const pName = segLen > 1 ? stringFromPtr(unsafe ptr.add(start + 1), segLen - 1) : "wildcard";
+      segments.push({ kind: SEG_WILDCARD, raw: [], paramName: pName });
+      break;
+    }
+    if (first === 58 && segLen > 1) {
+      hasDynamic = true;
+      const pName = stringFromPtr(unsafe ptr.add(start + 1), segLen - 1);
+      segments.push({ kind: SEG_PARAM, raw: [], paramName: pName });
+    } else {
+      const raw: Bytes = [];
+      for (let i = start; i < pos; i += 1) {
+        raw.push(unsafe ptr.add(i).read());
+      }
+      segments.push({ kind: SEG_STATIC, raw, paramName: "" });
+    }
+  }
+  return { segments, hasDynamic };
+}
+
+function methodEqualsUpper(reqMethod: string, upperTarget: string): boolean {
+  if (reqMethod === upperTarget) {
+    return true;
+  }
+  return reqMethod.toUpperCase() === upperTarget;
+}
+
+export class Router {
+  private routes: RouteEntry[] = [];
+  private fallback: ((ctx: RouteContext) => Response)? = null;
+
+  route(method: string, pattern: string, handler: (ctx: RouteContext) => Response): void {
+    const parsed = parsePatternSegments(pattern);
+    const hasDynamic = parsed.hasDynamic;
+    this.routes.push({
+      method: method.toUpperCase(),
+      segments: parsed.segments,
+      hasDynamic,
+      handler,
+    });
+  }
+
+  get(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("GET", pattern, handler);
+  }
+
+  post(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("POST", pattern, handler);
+  }
+
+  put(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("PUT", pattern, handler);
+  }
+
+  patch(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("PATCH", pattern, handler);
+  }
+
+  delete(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("DELETE", pattern, handler);
+  }
+
+  notFound(handler: (ctx: RouteContext) => Response): void {
+    this.fallback = handler;
+  }
+
+  handle(req: Request): Response {
+    const pathBytes = stringToBytes(req.path);
+    const pathLen = pathBytes.length as usize;
+    const pathPtr = pathBytes.pointer();
+
+    // Parse path segments into fixed stack arrays without heap-allocating strings.
+    let segStarts: Array<usize, 32> = Array.fill(0);
+    let segEnds: Array<usize, 32> = Array.fill(0);
+    let segCount: usize = 0;
+    let overflowStarts: usize[] = [];
+    let overflowEnds: usize[] = [];
+    let pos: usize = 0;
+    while (pos < pathLen) {
+      while (pos < pathLen && (unsafe pathPtr.add(pos).read()) === 47) {
+        pos += 1;
+      }
+      if (pos >= pathLen) {
+        break;
+      }
+      const start = pos;
+      while (pos < pathLen && (unsafe pathPtr.add(pos).read()) !== 47) {
+        pos += 1;
+      }
+      if (segCount < 32) {
+        segStarts[segCount] = start;
+        segEnds[segCount] = pos;
+      } else {
+        overflowStarts.push(start);
+        overflowEnds.push(pos);
+      }
+      segCount += 1;
+    }
+
+    const allowed: string[] = [];
+    const routeCount = this.routes.length as usize;
+    for (let r: usize = 0; r < routeCount; r += 1) {
+      const entry = this.routes[r];
+      const patLen = entry.segments.length as usize;
+      let matched = true;
+      let hasWildcard = false;
+      let wildStartIdx: usize = 0;
+
+      for (let i: usize = 0; i < patLen; i += 1) {
+        const seg = entry.segments[i];
+        if (seg.kind === SEG_WILDCARD) {
+          hasWildcard = true;
+          wildStartIdx = i;
+          break;
+        }
+        if (i >= segCount) {
+          matched = false;
+          break;
+        }
+        if (seg.kind === SEG_STATIC) {
+          const sStart = i < 32 ? segStarts[i] : overflowStarts[i - 32];
+          const sEnd = i < 32 ? segEnds[i] : overflowEnds[i - 32];
+          const sLen = sEnd - sStart;
+          if (
+            sLen !== (seg.raw.length as usize) ||
+            (sLen > 0 && !ptrBytesEqual(unsafe pathPtr.add(sStart), seg.raw.pointer(), sLen))
+          ) {
+            matched = false;
+            break;
+          }
+        }
+      }
+      if (!matched || (!hasWildcard && patLen !== segCount)) {
+        continue;
+      }
+
+      if (entry.method === "*" || methodEqualsUpper(req.method, entry.method)) {
+        const params = new Map<string, string>();
+        if (entry.hasDynamic) {
+          for (let i: usize = 0; i < patLen; i += 1) {
+            const seg = entry.segments[i];
+            if (seg.kind === SEG_PARAM) {
+              const sStart = i < 32 ? segStarts[i] : overflowStarts[i - 32];
+              const sEnd = i < 32 ? segEnds[i] : overflowEnds[i - 32];
+              params.set(
+                seg.paramName.clone(),
+                sEnd > sStart ? stringFromPtr(unsafe pathPtr.add(sStart), sEnd - sStart) : "",
+              );
+            } else if (seg.kind === SEG_WILDCARD) {
+              if (wildStartIdx < segCount) {
+                const firstStart = wildStartIdx < 32
+                  ? segStarts[wildStartIdx]
+                  : overflowStarts[wildStartIdx - 32];
+                const lastIdx = segCount - 1;
+                const lastEnd = lastIdx < 32 ? segEnds[lastIdx] : overflowEnds[lastIdx - 32];
+                params.set(
+                  seg.paramName.clone(),
+                  lastEnd > firstStart
+                    ? stringFromPtr(unsafe pathPtr.add(firstStart), lastEnd - firstStart)
+                    : "",
+                );
+              } else {
+                params.set(seg.paramName.clone(), "");
+              }
+              break;
+            }
+          }
+        }
+        const ctx = new RouteContext(req, params);
+        return entry.handler(ctx);
+      }
+
+      let seen = false;
+      for (let j: usize = 0; j < (allowed.length as usize); j += 1) {
+        if (allowed[j] === entry.method) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) {
+        allowed.push(entry.method.clone());
+      }
+    }
+
+    if (allowed.length > 0) {
+      const headers = new Map<string, string>();
+      headers.set("allow", allowed.join(", "));
+      headers.set("content-type", "text/plain; charset=utf-8");
+      return new Response(405, headers, "Method Not Allowed");
+    }
+    if (this.fallback !== null) {
+      const ctx = new RouteContext(req, new Map<string, string>());
+      const fn = this.fallback;
+      return fn(ctx);
+    }
+    return Response.text("Not Found", 404);
+  }
+}

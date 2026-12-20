@@ -1,5 +1,7 @@
-import { Pointer } from "std/mem";
-import { IoError, fsErrorFromErrno, isDir, removeFile } from "std/fs/file";
+import { Atomic, Pointer } from "std/mem";
+import { IoError, exists, fsErrorFromErrno, isDir, removeFile } from "std/fs/file";
+import { tempDir } from "std/os";
+import { pid } from "std/process";
 import { ERR_EEXIST, ERR_ENOENT, cstrBytes, errnoValue } from "std/sys/libc";
 import {
   platformMkdir,
@@ -7,6 +9,8 @@ import {
   platformRmdir,
   platformStatPath,
 } from "std/sys/platform";
+
+const TEMP_DIR_SEQ = new Atomic<u64>(0);
 
 function isDirPtr(cpath: Pointer<u8>): boolean {
   const mode = platformStatPath(cpath);
@@ -77,4 +81,51 @@ export function removeDir(path: string): Result<void, IoError> {
     return Err(fsErrorFromErrno(path, errnoValue()));
   }
   return Ok();
+}
+
+function walkInto(dir: string, mut out: string[]): Result<void, IoError> {
+  const entries = try readDir(dir);
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const child = (dir.endsWith("/") || dir.endsWith("\\"))
+      ? `${dir}${entries[i]}`
+      : `${dir}/${entries[i]}`;
+    if (isDir(child)) {
+      try walkInto(child, out);
+    } else {
+      out.push(child);
+    }
+  }
+  return Ok();
+}
+
+export function walk(path: string): Result<string[], IoError> {
+  const out: string[] = [];
+  try walkInto(path, out);
+  out.sort();
+  return Ok(out);
+}
+
+export function createTempDir(prefix: string = "jolt-"): Result<string, IoError> {
+  const base = tempDir();
+  const proc = pid() as i64;
+  for (let attempt: u32 = 0; attempt < 64; attempt += 1) {
+    const seq = TEMP_DIR_SEQ.add(1);
+    const name = `${prefix}${proc}-${seq}`;
+    const candidate = (base.endsWith("/") || base.endsWith("\\"))
+      ? `${base}${name}`
+      : `${base}/${name}`;
+    if (exists(candidate)) {
+      continue;
+    }
+    const cpath = cstrBytes(candidate);
+    const rc = platformMkdir(cpath.pointer(), 448);
+    if (rc === 0) {
+      return Ok(candidate);
+    }
+    const err = errnoValue();
+    if (err !== ERR_EEXIST) {
+      return Err(fsErrorFromErrno(candidate, err));
+    }
+  }
+  return Err(fsErrorFromErrno(base, ERR_EEXIST));
 }

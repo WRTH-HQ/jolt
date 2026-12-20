@@ -1,0 +1,430 @@
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export class CliError {
+  constructor(public message: string) {}
+}
+
+export type FlagSpec = {
+  name: string;
+  short: string?;
+  kind: "bool" | "string" | "int";
+  description: string;
+  defaultValue: string?;
+};
+
+export class ParsedArgs {
+  constructor(
+    public positionals: string[],
+    private flags: Map<string, boolean>,
+    private options: Map<string, string[]>,
+  ) {}
+
+  has(name: string): boolean {
+    if (this.flags.has(name)) {
+      return true;
+    }
+    const vals = this.options.get(name);
+    return vals !== null && vals.length > 0;
+  }
+
+  flag(name: string): boolean {
+    return this.flags.get(name) ?? false;
+  }
+
+  option(name: string): string? {
+    const vals = this.options.get(name);
+    if (vals === null || vals.length === 0) {
+      return null;
+    }
+    return vals[(vals.length as usize) - 1].clone();
+  }
+
+  optionOr(name: string, fallback: string): string {
+    return this.option(name) ?? fallback;
+  }
+
+  values(name: string): string[] {
+    const vals = this.options.get(name);
+    if (vals === null) {
+      return [];
+    }
+    const out: string[] = [];
+    for (let i: usize = 0; i < (vals.length as usize); i += 1) {
+      out.push(vals[i].clone());
+    }
+    return out;
+  }
+
+  intOption(name: string): i64? {
+    const raw = this.option(name);
+    if (raw === null) {
+      return null;
+    }
+    return i64.parse(raw, 10);
+  }
+
+  intOptionOr(name: string, fallback: i64): i64 {
+    return this.intOption(name) ?? fallback;
+  }
+}
+
+function stripLeadingBytes(s: string, count: usize): string {
+  const raw = stringToBytes(s);
+  const len = raw.length as usize;
+  if (count >= len) {
+    return "";
+  }
+  const out: Bytes = [];
+  for (let i = count; i < len; i += 1) {
+    out.push(raw[i]);
+  }
+  return stringFromBytes(out);
+}
+
+function splitFirstEq(s: string): { key: string; value: string? } {
+  const raw = stringToBytes(s);
+  const len = raw.length as usize;
+  for (let i: usize = 0; i < len; i += 1) {
+    if (raw[i] === 61) {
+      const kBytes: Bytes = [];
+      for (let j: usize = 0; j < i; j += 1) {
+        kBytes.push(raw[j]);
+      }
+      const vBytes: Bytes = [];
+      for (let j = i + 1; j < len; j += 1) {
+        vBytes.push(raw[j]);
+      }
+      return { key: stringFromBytes(kBytes), value: stringFromBytes(vBytes) };
+    }
+  }
+  return { key: s.clone(), value: null };
+}
+
+function repeatSpaces(n: usize): string {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    out.push(32);
+  }
+  return stringFromBytes(out);
+}
+
+export class Cli {
+  private specs: FlagSpec[] = [];
+
+  constructor(
+    public name: string,
+    public description: string = "",
+    public version: string = "",
+  ) {}
+
+  flag(name: string, short: string? = null, description: string = ""): void {
+    this.specs.push({
+      name,
+      short,
+      kind: "bool",
+      description,
+      defaultValue: null,
+    });
+  }
+
+  option(
+    name: string,
+    short: string? = null,
+    description: string = "",
+    defaultValue: string? = null,
+  ): void {
+    this.specs.push({
+      name,
+      short,
+      kind: "string",
+      description,
+      defaultValue,
+    });
+  }
+
+  intOption(
+    name: string,
+    short: string? = null,
+    description: string = "",
+    defaultValue: string? = null,
+  ): void {
+    this.specs.push({
+      name,
+      short,
+      kind: "int",
+      description,
+      defaultValue,
+    });
+  }
+
+  private findByName(name: string): i64 {
+    for (let i: usize = 0; i < (this.specs.length as usize); i += 1) {
+      if (this.specs[i].name === name) {
+        return i as i64;
+      }
+    }
+    return -1;
+  }
+
+  private findByShort(short: string): i64 {
+    for (let i: usize = 0; i < (this.specs.length as usize); i += 1) {
+      const sh = this.specs[i].short;
+      if (sh !== null && sh === short) {
+        return i as i64;
+      }
+    }
+    return -1;
+  }
+
+  private pushOption(
+    options: Map<string, string[]>,
+    spec: FlagSpec,
+    value: string,
+  ): Result<void, CliError> {
+    if (spec.kind === "int" && i64.parse(value, 10) === null) {
+      return Err(new CliError(`option \`--${spec.name}\` expects an integer, got \`${value}\``));
+    }
+    const existing = options.get(spec.name);
+    if (existing !== null) {
+      existing.push(value);
+    } else {
+      options.set(spec.name.clone(), [value]);
+    }
+    return Ok();
+  }
+
+  parse(argv: string[]): Result<ParsedArgs, CliError> {
+    const positionals: string[] = [];
+    const flags = new Map<string, boolean>();
+    const options = new Map<string, string[]>();
+
+    for (let i: usize = 0; i < (this.specs.length as usize); i += 1) {
+      const spec = this.specs[i];
+      if (spec.kind === "bool") {
+        flags.set(spec.name.clone(), false);
+      } else if (spec.defaultValue !== null) {
+        options.set(spec.name.clone(), [spec.defaultValue.clone()]);
+      }
+    }
+
+    let onlyPositionals = false;
+    let i: usize = 0;
+    const argc = argv.length as usize;
+    while (i < argc) {
+      const arg = argv[i];
+      if (onlyPositionals) {
+        positionals.push(arg.clone());
+        i += 1;
+        continue;
+      }
+      if (arg === "--") {
+        onlyPositionals = true;
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith("--") && (arg.byteLength as usize) > 2) {
+        const body = stripLeadingBytes(arg, 2);
+        const split = splitFirstEq(body);
+        let idx = this.findByName(split.key);
+        if (idx < 0 && split.value === null && split.key.startsWith("no-")) {
+          const baseName = stripLeadingBytes(split.key, 3);
+          const negIdx = this.findByName(baseName);
+          if (negIdx >= 0 && this.specs[negIdx as usize].kind === "bool") {
+            flags.set(this.specs[negIdx as usize].name.clone(), false);
+            i += 1;
+            continue;
+          }
+        }
+        if (idx < 0) {
+          return Err(new CliError(`unknown option \`--${split.key}\``));
+        }
+        const spec = this.specs[idx as usize];
+        if (spec.kind === "bool") {
+          if (split.value !== null) {
+            if (split.value === "true" || split.value === "1") {
+              flags.set(spec.name.clone(), true);
+            } else if (split.value === "false" || split.value === "0") {
+              flags.set(spec.name.clone(), false);
+            } else {
+              return Err(new CliError(`flag \`--${spec.name}\` does not accept \`${split.value}\``));
+            }
+          } else {
+            flags.set(spec.name.clone(), true);
+          }
+          i += 1;
+          continue;
+        }
+        let val = "";
+        if (split.value !== null) {
+          val = split.value;
+          i += 1;
+        } else {
+          if (i + 1 >= argc) {
+            return Err(new CliError(`option \`--${spec.name}\` requires a value`));
+          }
+          val = argv[i + 1].clone();
+          i += 2;
+        }
+        const pushed = this.pushOption(options, spec, val);
+        if (!pushed.ok) {
+          return Err(pushed.error);
+        }
+        continue;
+      }
+      if (arg.startsWith("-") && (arg.byteLength as usize) > 1) {
+        const raw = stringToBytes(arg);
+        const len = raw.length as usize;
+        let j: usize = 1;
+        while (j < len) {
+          const ch = stringFromBytes([raw[j]]);
+          const idx = this.findByShort(ch);
+          if (idx < 0) {
+            return Err(new CliError(`unknown option \`-${ch}\``));
+          }
+          const spec = this.specs[idx as usize];
+          if (spec.kind === "bool") {
+            flags.set(spec.name.clone(), true);
+            j += 1;
+          } else {
+            let val = "";
+            if (j + 1 < len) {
+              const rest: Bytes = [];
+              for (let k = j + 1; k < len; k += 1) {
+                rest.push(raw[k]);
+              }
+              val = stringFromBytes(rest);
+              if (val.startsWith("=")) {
+                val = stripLeadingBytes(val, 1);
+              }
+              i += 1;
+            } else {
+              if (i + 1 >= argc) {
+                return Err(new CliError(`option \`-${ch}\` requires a value`));
+              }
+              val = argv[i + 1].clone();
+              i += 2;
+            }
+            const pushed = this.pushOption(options, spec, val);
+            if (!pushed.ok) {
+              return Err(pushed.error);
+            }
+            j = len;
+            break;
+          }
+        }
+        if (j === len && len > 1) {
+          const lastCh = stringFromBytes([raw[len - 1]]);
+          const lastIdx = this.findByShort(lastCh);
+          if (lastIdx >= 0 && this.specs[lastIdx as usize].kind === "bool") {
+            i += 1;
+          }
+        }
+        continue;
+      }
+      positionals.push(arg.clone());
+      i += 1;
+    }
+
+    return Ok(new ParsedArgs(positionals, flags, options));
+  }
+
+  helpText(): string {
+    const lines: string[] = [];
+    if (this.version.byteLength > 0) {
+      lines.push(`${this.name} ${this.version}`);
+    } else {
+      lines.push(this.name.clone());
+    }
+    if (this.description.byteLength > 0) {
+      lines.push(this.description.clone());
+    }
+    lines.push("");
+    lines.push(`Usage: ${this.name} [options]`);
+    if (this.specs.length > 0) {
+      lines.push("");
+      lines.push("Options:");
+      const labels: string[] = [];
+      let maxLen: usize = 0;
+      for (let i: usize = 0; i < (this.specs.length as usize); i += 1) {
+        const spec = this.specs[i];
+        let label = spec.short !== null ? `-${spec.short}, --${spec.name}` : `    --${spec.name}`;
+        if (spec.kind === "string") {
+          label += " <value>";
+        } else if (spec.kind === "int") {
+          label += " <int>";
+        }
+        const bl = label.byteLength as usize;
+        if (bl > maxLen) {
+          maxLen = bl;
+        }
+        labels.push(label);
+      }
+      for (let i: usize = 0; i < (this.specs.length as usize); i += 1) {
+        const spec = this.specs[i];
+        const pad = repeatSpaces(maxLen - (labels[i].byteLength as usize) + 2);
+        let line = `  ${labels[i]}${pad}${spec.description}`;
+        if (spec.defaultValue !== null) {
+          line += ` (default: ${spec.defaultValue})`;
+        }
+        lines.push(line);
+      }
+    }
+    return lines.join("\n");
+  }
+}
+
+export class Ansi {
+  static bold(text: string): string {
+    return `\x1b[1m${text}\x1b[0m`;
+  }
+
+  static dim(text: string): string {
+    return `\x1b[2m${text}\x1b[0m`;
+  }
+
+  static red(text: string): string {
+    return `\x1b[31m${text}\x1b[0m`;
+  }
+
+  static green(text: string): string {
+    return `\x1b[32m${text}\x1b[0m`;
+  }
+
+  static yellow(text: string): string {
+    return `\x1b[33m${text}\x1b[0m`;
+  }
+
+  static blue(text: string): string {
+    return `\x1b[34m${text}\x1b[0m`;
+  }
+
+  static cyan(text: string): string {
+    return `\x1b[36m${text}\x1b[0m`;
+  }
+
+  static gray(text: string): string {
+    return `\x1b[90m${text}\x1b[0m`;
+  }
+
+  static strip(text: string): string {
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    const out: Bytes = [];
+    let i: usize = 0;
+    while (i < len) {
+      if (raw[i] === 27 && i + 1 < len && raw[i + 1] === 91) {
+        i += 2;
+        while (i < len && !((raw[i] >= 64 && raw[i] <= 126))) {
+          i += 1;
+        }
+        if (i < len) {
+          i += 1;
+        }
+      } else {
+        out.push(raw[i]);
+        i += 1;
+      }
+    }
+    return stringFromBytes(out);
+  }
+}

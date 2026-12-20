@@ -232,6 +232,7 @@ import {
   copied,
   elementsEqual,
   fixedArrayFill,
+  fixedArrayFillInto,
   fixedArrayMethod,
   fixedArraysEqual,
   forOf,
@@ -619,7 +620,7 @@ export function ownValueOpt(
       return someResult(result);
     }
     case ExprKind.Assign: {
-      const newVal = assign(g, prog, eng, id, e.flags === 0, binaryOpFromU8(e.op), e.a, e.b);
+      const newVal = assign(g, prog, eng, id, e.flags === 0, binaryOpFromU8(e.op), e.a, e.b, true);
       retain(g, prog, eng, newVal, ty);
       return someResult(newVal);
     }
@@ -745,7 +746,7 @@ export function discard(
 ): void {
   const e = prog.tree.expr(id);
   if (e.kind === ExprKind.Assign) {
-    assign(g, prog, eng, id, e.flags === 0, binaryOpFromU8(e.op), e.a, e.b);
+    assign(g, prog, eng, id, e.flags === 0, binaryOpFromU8(e.op), e.a, e.b, false);
     return;
   }
   const res = eng.expr(g, prog, id);
@@ -1221,6 +1222,41 @@ export function equalOp(
   }
 }
 
+function tryFixedArrayFillInto(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  initId: ExprId,
+  targetTy: Ty,
+  dest: LlvmValue,
+): boolean {
+  if (targetTy.kind !== TypeKind.FixedArray) {
+    return false;
+  }
+  const e = prog.tree.expr(initId);
+  if (e.kind !== ExprKind.Call || e.flags !== 0) {
+    return false;
+  }
+  const libMem = prog.names.libraryMember(prog.tree, e.a);
+  if (
+    libMem === null ||
+    libMem.object !== "Array" ||
+    prog.tree.text(libMem.name.symbol) !== "fill"
+  ) {
+    return false;
+  }
+  const initTy = prog.types.of(initId);
+  if (initTy.kind !== TypeKind.FixedArray || initTy.id !== targetTy.id) {
+    return false;
+  }
+  const args = exprArgs(prog.tree, e.d, e.e);
+  if (args.length !== 1) {
+    return false;
+  }
+  fixedArrayFillInto(g, prog, eng, initId, args, dest);
+  return true;
+}
+
 export function assign(
   mut g: CodegenState,
   prog: Program,
@@ -1230,6 +1266,7 @@ export function assign(
   op: BinaryOp,
   target: ExprId,
   valueId: ExprId,
+  needResult: boolean,
 ): LlvmValue {
   if (!isPlain && op === BinaryOp.NullishOr) {
     return assignIfNull(g, prog, eng, id, target, valueId);
@@ -1250,6 +1287,15 @@ export function assign(
     if (objTy.kind === TypeKind.Object && prog.types.objects.layout(objTy.id).packed) {
       packedTarget = true;
     }
+  }
+  if (
+    !needResult &&
+    isPlain &&
+    !packedTarget &&
+    (prog.types.firstGiven.has(id) || !eng.isHeld(g, prog, declared.clone())) &&
+    tryFixedArrayFillInto(g, prog, eng, valueId, declared, tp.place)
+  ) {
+    return llvmConstNull(llvmInt1Type(g.context));
   }
   let newVal = Pointer.null<u8>();
   if (isPlain) {
@@ -2449,9 +2495,11 @@ function declarator(
     g.variables.set(variable, obj.place);
     return;
   }
-  const val = decl.init !== NO_ID ? eng.value(g, prog, decl.init) : blank(g, prog, eng, ty.clone());
   const placeVal = g.room(prog.types, ty.clone());
-  llvmBuildStore(g.builder, val, placeVal);
+  if (decl.init === NO_ID || !tryFixedArrayFillInto(g, prog, eng, decl.init, ty, placeVal)) {
+    const val = decl.init !== NO_ID ? eng.value(g, prog, decl.init) : blank(g, prog, eng, ty.clone());
+    llvmBuildStore(g.builder, val, placeVal);
+  }
   g.declareLocalDebug(prog.source, prog.tree, prog.names, variable, placeVal, ty.clone(), false, 0);
   g.variables.set(variable, placeVal);
   own(g, prog, eng, placeVal, ty.clone());

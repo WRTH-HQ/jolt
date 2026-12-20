@@ -2,6 +2,7 @@ import {
   createDir,
   exists,
   isDir,
+  isFile,
   readDir,
   readText,
   removeDir,
@@ -19,10 +20,13 @@ import {
   Permission,
   ProjectConfig,
   RuntimeMode,
+  WorkspaceMember,
   dependencyPackageDir,
   findProject,
   parsePermission,
+  parseProjectConfig,
   permissionName,
+  resolveWorkspaceMembers,
 } from "../syntax/project.jt";
 
 function escapeJson(s: string): string {
@@ -87,6 +91,13 @@ function formatManifest(config: ProjectConfig, root: string): string {
   if (config.allowUnsafe) {
     lines.push("  \"unsafe\": true");
   }
+  if (config.workspaces.length > 0) {
+    const wsEntries: string[] = [];
+    for (let i: usize = 0; i < (config.workspaces.length as usize); i += 1) {
+      wsEntries.push(`"${escapeJson(config.workspaces[i])}"`);
+    }
+    lines.push(`  "workspaces": [${wsEntries.join(", ")}]`);
+  }
   if (config.dependencies.length === 0) {
     lines.push("  \"dependencies\": {}");
   } else {
@@ -101,6 +112,8 @@ function formatManifest(config: ProjectConfig, root: string): string {
         if (dep.gitRev !== null) {
           fields.push(`"rev": "${escapeJson(dep.gitRev)}"`);
         }
+      } else if (dep.sourceKind === DepSourceKind.Workspace) {
+        fields.push("\"workspace\": true");
       }
       if (dep.version !== null) {
         fields.push(`"version": "${escapeJson(dep.version)}"`);
@@ -232,7 +245,13 @@ function ensureDirAll(dir: string): Result<void, string> {
   return Ok();
 }
 
-function syncGitDep(name: string, url: string, rev: string?, target: string): Result<void, string> {
+function syncGitDep(
+  name: string,
+  url: string,
+  rev: string?,
+  target: string,
+  pullLatest: boolean,
+): Result<void, string> {
   const parent = dirname(target);
   if (parent.byteLength > 0 && parent !== ".") {
     const mk = ensureDirAll(parent);
@@ -240,7 +259,8 @@ function syncGitDep(name: string, url: string, rev: string?, target: string): Re
       return Err(`cannot create \`${parent}\`: ${mk.error}`);
     }
   }
-  if (exists(join(target, ".git"))) {
+  const existed = exists(join(target, ".git"));
+  if (existed) {
     const cmd = new Command("git");
     cmd.args(["fetch", "--all", "--tags", "--quiet"]);
     cmd.cwd(target);
@@ -262,16 +282,28 @@ function syncGitDep(name: string, url: string, rev: string?, target: string): Re
       return Err(`\`git clone ${url}\` failed for package \`${name}\``);
     }
   }
-  if (rev !== null) {
+  let checkoutRef = rev;
+  if (checkoutRef === null && existed && pullLatest) {
+    const refCmd = new Command("git");
+    refCmd.args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+    refCmd.cwd(target);
+    const refOut = refCmd.output();
+    if (refOut.ok && refOut.value.ok() && refOut.value.stdout.trim().byteLength > 0) {
+      checkoutRef = refOut.value.stdout.trim();
+    } else {
+      checkoutRef = "FETCH_HEAD";
+    }
+  }
+  if (checkoutRef !== null) {
     const cmd = new Command("git");
-    cmd.args(["checkout", "--quiet", rev]);
+    cmd.args(["checkout", "--quiet", checkoutRef]);
     cmd.cwd(target);
     const out = cmd.output();
     if (!out.ok) {
-      return Err(`failed to run \`git checkout ${rev}\` for \`${name}\`: ${out.error.message}`);
+      return Err(`failed to run \`git checkout ${checkoutRef}\` for \`${name}\`: ${out.error.message}`);
     }
     if (!out.value.ok()) {
-      return Err(`\`git checkout ${rev}\` failed for package \`${name}\``);
+      return Err(`\`git checkout ${checkoutRef}\` failed for package \`${name}\``);
     }
   }
   return Ok();
@@ -286,40 +318,49 @@ function gitHeadSha(dir: string): string? {
   return out.value.stdout.trim();
 }
 
-function installConfig(root: string, config: ProjectConfig, frozen: boolean): i32 {
-  const lockPath = join(root, "jolt.lock");
-  let existingLock: Map<string, LockedPackage>? = null;
-  if (frozen) {
-    if (!exists(lockPath)) {
-      console.error("error: `jolt install --frozen` requires an existing `jolt.lock`");
-      return 1;
-    }
-    const parsedLock = parseLockfile(lockPath);
-    if (!parsedLock.ok) {
-      console.error(`error: ${parsedLock.error}`);
-      return 1;
-    }
-    if ((parsedLock.value.keys().length as usize) !== (config.dependencies.length as usize)) {
-      console.error("error: `jolt.lock` is out of sync with `jolt.json` (run `jolt install` to update)");
-      return 1;
-    }
-    existingLock = parsedLock.value;
+function loadManifestIfPresent(dir: string): ProjectConfig? {
+  const manifestPath = join(dir, "jolt.json");
+  if (!exists(manifestPath) || !isFile(manifestPath)) {
+    return null;
   }
+  const rd = readText(manifestPath);
+  if (!rd.ok) {
+    return null;
+  }
+  const parsed = parseProjectConfig(rd.value, dir);
+  return parsed.ok ? parsed.value : null;
+}
 
-  const locked: LockedPackage[] = [];
-  for (let i: usize = 0; i < (config.dependencies.length as usize); i += 1) {
-    const dep = config.dependencies[i];
+function installDepList(
+  root: string,
+  declaringDir: string,
+  deps: Dependency[],
+  frozen: boolean,
+  pullLatest: boolean,
+  onlyName: string?,
+  existingLock: Map<string, LockedPackage>?,
+  mut visited: Set<string>,
+  mut locked: LockedPackage[],
+): i32 {
+  for (let i: usize = 0; i < (deps.length as usize); i += 1) {
+    const dep = deps[i];
+    if (visited.has(dep.name)) {
+      continue;
+    }
+    visited.add(dep.name.clone());
     const pinned = existingLock !== null ? existingLock.get(dep.name)?.clone() : null;
     if (frozen && pinned === null) {
       console.error(`error: dependency \`${dep.name}\` is missing from \`jolt.lock\``);
       return 1;
     }
+    let resolvedDir: string? = null;
     if (dep.sourceKind === DepSourceKind.Path) {
-      if (!isDir(dep.path)) {
-        console.error(`error: path dependency \`${dep.name}\` does not exist at \`${dep.path}\``);
+      const targetDir = dependencyPackageDir(dep, declaringDir);
+      if (!isDir(targetDir)) {
+        console.error(`error: path dependency \`${dep.name}\` does not exist at \`${targetDir}\``);
         return 1;
       }
-      const rel = relativeDisplay(root, dep.path);
+      const rel = relativeDisplay(root, targetDir);
       if (frozen && pinned !== null && (pinned.kind !== "path" || pinned.source !== rel)) {
         console.error(`error: path dependency \`${dep.name}\` does not match \`jolt.lock\``);
         return 1;
@@ -330,14 +371,38 @@ function installConfig(root: string, config: ProjectConfig, frozen: boolean): i3
         source: rel.clone(),
         resolved: rel,
       });
+      resolvedDir = targetDir;
+    } else if (dep.sourceKind === DepSourceKind.Workspace) {
+      const targetDir = dependencyPackageDir(dep, declaringDir);
+      if (!isDir(targetDir)) {
+        console.error(`error: workspace dependency \`${dep.name}\` was not found in workspace`);
+        return 1;
+      }
+      const rel = relativeDisplay(root, targetDir);
+      if (frozen && pinned !== null && (pinned.kind !== "workspace" || pinned.source !== rel)) {
+        console.error(`error: workspace dependency \`${dep.name}\` does not match \`jolt.lock\``);
+        return 1;
+      }
+      locked.push({
+        name: dep.name.clone(),
+        kind: "workspace",
+        source: rel.clone(),
+        resolved: rel,
+      });
+      resolvedDir = targetDir;
     } else if (dep.sourceKind === DepSourceKind.Git) {
       if (frozen && pinned !== null && (pinned.kind !== "git" || pinned.source !== dep.gitUrl)) {
         console.error(`error: git dependency \`${dep.name}\` does not match \`jolt.lock\``);
         return 1;
       }
       const target = dependencyPackageDir(dep, root);
-      const wantRev = frozen && pinned !== null ? pinned.resolved.clone() : dep.gitRev;
-      const sync = syncGitDep(dep.name, dep.gitUrl, wantRev, target);
+      const shouldUpdate = pullLatest && (onlyName === null || onlyName === dep.name);
+      const wantRev = frozen && pinned !== null
+        ? pinned.resolved.clone()
+        : !shouldUpdate && pinned !== null && pinned.kind === "git" && pinned.source === dep.gitUrl && dep.gitRev === null
+        ? pinned.resolved.clone()
+        : dep.gitRev;
+      const sync = syncGitDep(dep.name, dep.gitUrl, wantRev, target, shouldUpdate);
       if (!sync.ok) {
         console.error(`error: ${sync.error}`);
         return 1;
@@ -355,9 +420,106 @@ function installConfig(root: string, config: ProjectConfig, frozen: boolean): i3
         source: dep.gitUrl.clone(),
         resolved: sha,
       });
+      resolvedDir = target;
+    }
+
+    if (resolvedDir !== null) {
+      const childCfg = loadManifestIfPresent(resolvedDir);
+      if (childCfg !== null && childCfg.dependencies.length > 0) {
+        const subCode = installDepList(
+          root,
+          resolvedDir,
+          childCfg.dependencies,
+          frozen,
+          pullLatest,
+          onlyName,
+          existingLock,
+          visited,
+          locked,
+        );
+        if (subCode !== 0) {
+          return subCode;
+        }
+      }
     }
   }
+  return 0;
+}
+
+function installConfig(
+  root: string,
+  config: ProjectConfig,
+  frozen: boolean,
+  pullLatest: boolean = false,
+  onlyName: string? = null,
+): i32 {
+  const lockPath = join(root, "jolt.lock");
+  let existingLock: Map<string, LockedPackage>? = null;
+  if (exists(lockPath)) {
+    const parsedLock = parseLockfile(lockPath);
+    if (parsedLock.ok) {
+      existingLock = parsedLock.value;
+    } else if (frozen) {
+      console.error(`error: ${parsedLock.error}`);
+      return 1;
+    }
+  } else if (frozen) {
+    console.error("error: `jolt install --frozen` requires an existing `jolt.lock`");
+    return 1;
+  }
+
+  const visited = new Set<string>();
+  const locked: LockedPackage[] = [];
+  const rootCode = installDepList(
+    root,
+    root,
+    config.dependencies,
+    frozen,
+    pullLatest,
+    onlyName,
+    existingLock,
+    visited,
+    locked,
+  );
+  if (rootCode !== 0) {
+    return rootCode;
+  }
+
+  if (config.workspaces.length > 0) {
+    const memRes = resolveWorkspaceMembers(root, config.workspaces);
+    if (!memRes.ok) {
+      console.error(`error: ${memRes.error}`);
+      return 1;
+    }
+    for (let i: usize = 0; i < (memRes.value.length as usize); i += 1) {
+      const mem = memRes.value[i];
+      const memCode = installDepList(
+        root,
+        mem.dir,
+        mem.config.dependencies,
+        frozen,
+        pullLatest,
+        onlyName,
+        existingLock,
+        visited,
+        locked,
+      );
+      if (memCode !== 0) {
+        return memCode;
+      }
+    }
+  }
+
+  if (onlyName !== null && !visited.has(onlyName)) {
+    console.error(`error: dependency \`${onlyName}\` was not found in project or workspace`);
+    return 1;
+  }
+
   if (frozen) {
+    if (existingLock !== null && (existingLock.size as usize) !== (locked.length as usize)) {
+      console.error("error: `jolt.lock` is out of sync with `jolt.json` (run `jolt install` to update)");
+      return 1;
+    }
     console.log(`verified and installed ${locked.length} locked package(s)`);
     return 0;
   }
@@ -366,7 +528,8 @@ function installConfig(root: string, config: ProjectConfig, frozen: boolean): i3
     console.error(`error: cannot write \`${lockPath}\`: ${w.error.message}`);
     return 1;
   }
-  console.log(`installed ${locked.length} package(s) and wrote \`jolt.lock\``);
+  const verb = pullLatest ? "updated" : "installed";
+  console.log(`${verb} ${locked.length} package(s) and wrote \`jolt.lock\``);
   return 0;
 }
 
@@ -400,6 +563,7 @@ export function initCommand(args: string[]): i32 {
     runtime: RuntimeMode.Default,
     allowUnsafe: false,
     link: [],
+    workspaces: [],
     dependencies: [],
   };
   const wm = writeText(manifest, formatManifest(config, dir));
@@ -712,7 +876,7 @@ export function addCommand(args: string[]): i32 {
     if (isDir(probeDir)) {
       removeDirTree(probeDir);
     }
-    const sync = syncGitDep(inferNameFromUrl(gitUrl), gitUrl, revArg, probeDir);
+    const sync = syncGitDep(inferNameFromUrl(gitUrl), gitUrl, revArg, probeDir, false);
     if (!sync.ok) {
       removeDirTree(probeDir);
       console.error(`error: ${sync.error}`);
@@ -837,5 +1001,135 @@ export function installCommand(args: string[]): i32 {
   }
   const root = dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
-  return installConfig(rootDir, found.config, frozen);
+  return installConfig(rootDir, found.config, frozen, false, null);
+}
+
+export function updateCommand(args: string[]): i32 {
+  if (args.length > 1) {
+    console.error("usage: jolt update [<name>]");
+    return 2;
+  }
+  const targetName: string? = args.length === 1 ? args[0].clone() : null;
+  const foundRes = findProject(".");
+  if (!foundRes.ok) {
+    console.error(`error: ${foundRes.error}`);
+    return 1;
+  }
+  const found = foundRes.value;
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const root = dirname(found.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  return installConfig(rootDir, found.config, false, true, targetName);
+}
+
+function formatDepLabel(dep: Dependency, root: string, declaringDir: string): string {
+  const targetDir = dep.sourceKind === DepSourceKind.Git
+    ? dependencyPackageDir(dep, root)
+    : dependencyPackageDir(dep, declaringDir);
+  const childCfg = loadManifestIfPresent(targetDir);
+  let label = dep.name.clone();
+  const ver = dep.version ?? (childCfg !== null ? childCfg.version : null);
+  if (ver !== null && ver.byteLength > 0) {
+    label += ` v${ver}`;
+  }
+  if (dep.sourceKind === DepSourceKind.Path) {
+    label += ` (path: ${relativeDisplay(root, targetDir)})`;
+  } else if (dep.sourceKind === DepSourceKind.Workspace) {
+    label += ` (workspace: ${relativeDisplay(root, targetDir)})`;
+  } else if (dep.sourceKind === DepSourceKind.Git) {
+    label += ` (git: ${dep.gitUrl})`;
+  }
+  if (dep.allow.length > 0) {
+    const perms: string[] = [];
+    for (let i: usize = 0; i < (dep.allow.length as usize); i += 1) {
+      perms.push(permissionName(dep.allow[i]));
+    }
+    label += ` [allow: ${perms.join(", ")}]`;
+  }
+  return label;
+}
+
+function printDepSubtree(
+  root: string,
+  declaringDir: string,
+  deps: Dependency[],
+  prefix: string,
+  mut seen: Set<string>,
+): void {
+  const count = deps.length as usize;
+  for (let i: usize = 0; i < count; i += 1) {
+    const dep = deps[i];
+    const isLast = i + 1 === count;
+    const branch = isLast ? "└── " : "├── ";
+    const already = seen.has(dep.name);
+    const label = formatDepLabel(dep, root, declaringDir);
+    if (already) {
+      console.log(`${prefix}${branch}${label} (*)`);
+      continue;
+    }
+    console.log(`${prefix}${branch}${label}`);
+    seen.add(dep.name.clone());
+    const targetDir = dep.sourceKind === DepSourceKind.Git
+      ? dependencyPackageDir(dep, root)
+      : dependencyPackageDir(dep, declaringDir);
+    const childCfg = loadManifestIfPresent(targetDir);
+    if (childCfg !== null && childCfg.dependencies.length > 0) {
+      const nextPrefix = isLast ? `${prefix}    ` : `${prefix}│   `;
+      printDepSubtree(root, targetDir, childCfg.dependencies, nextPrefix, seen);
+    }
+  }
+}
+
+export function treeCommand(args: string[]): i32 {
+  if (args.length > 0) {
+    console.error("usage: jolt tree");
+    return 2;
+  }
+  const foundRes = findProject(".");
+  if (!foundRes.ok) {
+    console.error(`error: ${foundRes.error}`);
+    return 1;
+  }
+  const found = foundRes.value;
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const root = dirname(found.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  const cfg = found.config;
+  const rootName = cfg.name ?? basename(rootDir);
+  const rootHeader = cfg.version !== null ? `${rootName} v${cfg.version}` : rootName;
+
+  if (cfg.workspaces.length > 0) {
+    const memRes = resolveWorkspaceMembers(rootDir, cfg.workspaces);
+    if (!memRes.ok) {
+      console.error(`error: ${memRes.error}`);
+      return 1;
+    }
+    console.log(`${rootHeader} (workspace)`);
+    if (cfg.dependencies.length > 0) {
+      const seen = new Set<string>();
+      printDepSubtree(rootDir, rootDir, cfg.dependencies, "", seen);
+    }
+    for (let i: usize = 0; i < (memRes.value.length as usize); i += 1) {
+      const mem = memRes.value[i];
+      const header = mem.config.version !== null
+        ? `${mem.name} v${mem.config.version}`
+        : mem.name.clone();
+      console.log("");
+      console.log(`${header} (${relativeDisplay(rootDir, mem.dir)})`);
+      const seen = new Set<string>();
+      printDepSubtree(rootDir, mem.dir, mem.config.dependencies, "", seen);
+    }
+    return 0;
+  }
+
+  console.log(rootHeader);
+  const seen = new Set<string>();
+  printDepSubtree(rootDir, rootDir, cfg.dependencies, "", seen);
+  return 0;
 }

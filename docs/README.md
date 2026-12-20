@@ -19,13 +19,13 @@ Once you have a project running, read the language guide in order or jump to a s
 
 ## Standard Library
 
-The [standard library reference](std/README.md) documents the built-in prelude (`T[]`, `View<T>`, `Map`, `Set`, `Result`, `Promise`, `Channel`, `Shared`, `console`, `Math`) alongside dedicated pages for all 16 `std/*` modules:
+The [standard library reference](std/README.md) documents the built-in prelude (`T[]`, `View<T>`, `Map`, `Set`, `Result`, `Promise`, `Channel`, `Shared`, `console`, `Math`) alongside dedicated pages for all 19 `std/*` modules:
 
-[`std/collections`](std/collections.md), [`std/crypto`](std/crypto.md), [`std/fs`](std/fs.md), [`std/http`](std/http.md), [`std/io`](std/io.md), [`std/json`](std/json.md), [`std/math`](std/math.md), [`std/mem`](std/mem.md), [`std/net`](std/net.md), [`std/os`](std/os.md), [`std/path`](std/path.md), [`std/process`](std/process.md), [`std/random`](std/random.md), [`std/regex`](std/regex.md), [`std/test`](std/test.md), and [`std/time`](std/time.md).
+[`std/cli`](std/cli.md), [`std/collections`](std/collections.md), [`std/compress`](std/compress.md), [`std/crypto`](std/crypto.md), [`std/fs`](std/fs.md), [`std/http`](std/http.md), [`std/io`](std/io.md), [`std/json`](std/json.md), [`std/log`](std/log.md), [`std/math`](std/math.md), [`std/mem`](std/mem.md), [`std/net`](std/net.md), [`std/os`](std/os.md), [`std/path`](std/path.md), [`std/process`](std/process.md), [`std/random`](std/random.md), [`std/regex`](std/regex.md), [`std/test`](std/test.md), and [`std/time`](std/time.md).
 
 ## Tooling and Platforms
 
-The [CLI and package manager manual](cli.md) documents every `jolt` subcommand (`init`, `add`, `remove`, `install`, `run`, `build`, `test`, `check`, `fmt`, `lsp`), the `jolt.json` manifest, deterministic lockfiles (`jolt.lock`), incremental build caching, parallel codegen, and VS Code integration.
+The [CLI and package manager manual](cli.md) documents every `jolt` subcommand (`init`, `add`, `remove`, `install`, `update`, `tree`, `run`, `build`, `test`, `check`, `watch`, `fmt`, `lsp`, `upgrade`), the `jolt.json` manifest and workspaces, deterministic lockfiles (`jolt.lock`), per-CGU incremental build caching, parallel codegen, and VS Code integration.
 
 The [cross-compilation and C FFI guide](cross-compilation.md) explains how to build native binaries and libraries for Linux, macOS, Windows, Android, and iOS, how to expose Jolt functions to C via `@extern("C")`, and how to target freestanding environments with `"runtime": "none"`.
 

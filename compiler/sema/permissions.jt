@@ -16,7 +16,10 @@ function requiredForStd(module: string): Permission? {
     module === "std/os" || module.startsWith("std/os/") ||
     module === "std/process" || module.startsWith("std/process/")
   ) { return Permission.Os; }
-  if (module === "std/io" || module.startsWith("std/io/")) { return Permission.Io; }
+  if (
+    module === "std/io" || module.startsWith("std/io/") ||
+    module === "std/log" || module.startsWith("std/log/")
+  ) { return Permission.Io; }
   if (
     module === "std/mem" || module.startsWith("std/mem/") ||
     module === "std/sys" || module.startsWith("std/sys/")

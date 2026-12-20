@@ -1,4 +1,4 @@
-export { createDir, readDir, removeDir } from "std/fs/dir";
+export { createDir, createTempDir, readDir, removeDir, walk } from "std/fs/dir";
 export {
   File,
   FileInfo,

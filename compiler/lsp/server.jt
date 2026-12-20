@@ -26,8 +26,13 @@ import {
   documentSymbols,
   formatting,
   hover,
+  inlayHints,
+  prepareRename,
   references,
   renameSymbol,
+  semanticTokenLegendTypes,
+  semanticTokensFull,
+  signatureHelp,
   workspaceSymbols,
 } from "./analysis.jt";
 
@@ -131,17 +136,36 @@ class Server {
       }
       const comp = jsonObject();
       jsonSet(comp, "triggerCharacters", jsonArray([jsonString("."), jsonString("/")]));
+      const sigHelp = jsonObject();
+      jsonSet(sigHelp, "triggerCharacters", jsonArray([jsonString("("), jsonString(",")]));
+      const renameCap = jsonObject();
+      jsonSet(renameCap, "prepareProvider", jsonBool(true));
+      const legendNames = semanticTokenLegendTypes();
+      const legendItems: Json[] = [];
+      for (let i: usize = 0; i < (legendNames.length as usize); i += 1) {
+        legendItems.push(jsonString(legendNames[i].clone()));
+      }
+      const legend = jsonObject();
+      jsonSet(legend, "tokenTypes", jsonArray(legendItems));
+      jsonSet(legend, "tokenModifiers", jsonArray([]));
+      const semTok = jsonObject();
+      jsonSet(semTok, "legend", legend);
+      jsonSet(semTok, "full", jsonBool(true));
+
       const caps = jsonObject();
       jsonSet(caps, "textDocumentSync", jsonNumber(1.0));
       jsonSet(caps, "hoverProvider", jsonBool(true));
       jsonSet(caps, "definitionProvider", jsonBool(true));
       jsonSet(caps, "referencesProvider", jsonBool(true));
-      jsonSet(caps, "renameProvider", jsonBool(true));
+      jsonSet(caps, "renameProvider", renameCap);
       jsonSet(caps, "codeActionProvider", jsonBool(true));
       jsonSet(caps, "documentSymbolProvider", jsonBool(true));
       jsonSet(caps, "workspaceSymbolProvider", jsonBool(true));
       jsonSet(caps, "documentFormattingProvider", jsonBool(true));
       jsonSet(caps, "completionProvider", comp);
+      jsonSet(caps, "signatureHelpProvider", sigHelp);
+      jsonSet(caps, "inlayHintProvider", jsonBool(true));
+      jsonSet(caps, "semanticTokensProvider", semTok);
       const info = jsonObject();
       jsonSet(info, "name", jsonString("jolt-lsp"));
       jsonSet(info, "version", jsonString(SERVER_VERSION));
@@ -386,6 +410,86 @@ class Server {
         }
       }
       if (id !== null) { writeResponse(id, jsonArray(items)); }
+      return true;
+    }
+    if (method === "textDocument/prepareRename") {
+      let result = jsonNull();
+      if (params !== null) {
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            const prep = prepareRename(doc.text, doc.analysis, dp.offset);
+            if (prep !== null) { result = prep; }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/signatureHelp") {
+      let result = jsonNull();
+      if (params !== null) {
+        const dp = this.docPosition(params);
+        if (dp !== null) {
+          const doc = this.documents.get(dp.uri);
+          if (doc !== null && doc.analysis !== null) {
+            const sig = signatureHelp(doc.text, doc.analysis, dp.offset);
+            if (sig !== null) { result = sig; }
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
+      return true;
+    }
+    if (method === "textDocument/inlayHint") {
+      let hints: Json[] = [];
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          const doc = this.documents.get(uri);
+          if (doc !== null && doc.analysis !== null) {
+            let startOff: u32 = 0;
+            let endOff: u32 = doc.text.byteLength as u32;
+            const range = params.get("range");
+            if (range !== null) {
+              const start = range.get("start");
+              const end = range.get("end");
+              if (start !== null && end !== null) {
+                const sl = start.get("line")?.asU64();
+                const sc = start.get("character")?.asU64();
+                const el = end.get("line")?.asU64();
+                const ec = end.get("character")?.asU64();
+                if (sl !== null && sc !== null && el !== null && ec !== null) {
+                  startOff = positionToOffset(doc.text, sl as u32, sc as u32);
+                  endOff = positionToOffset(doc.text, el as u32, ec as u32);
+                }
+              }
+            }
+            hints = inlayHints(doc.text, doc.analysis, startOff, endOff);
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, jsonArray(hints)); }
+      return true;
+    }
+    if (method === "textDocument/semanticTokens/full") {
+      let result = jsonObject();
+      jsonSet(result, "data", jsonArray([]));
+      if (params !== null) {
+        const td = params.get("textDocument");
+        const uriJ = td !== null ? td.get("uri") : null;
+        const uri = uriJ !== null ? uriJ.asStr() : null;
+        if (uri !== null) {
+          const doc = this.documents.get(uri);
+          if (doc !== null && doc.analysis !== null) {
+            result = semanticTokensFull(doc.text, doc.analysis);
+          }
+        }
+      }
+      if (id !== null) { writeResponse(id, result); }
       return true;
     }
     if (id !== null) {

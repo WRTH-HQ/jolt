@@ -42,6 +42,8 @@ import {
   tryDecodeChunkedBytes,
   writeAllBytes,
 } from "std/http/types";
+import { Cookie, CookieOptions } from "std/http/cookie";
+import { RouteContext, Router } from "std/http/router";
 import {
   HttpContext,
   HttpListener,
@@ -51,6 +53,8 @@ import {
 import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
 
 export {
+  Cookie,
+  CookieOptions,
   FetchOptions,
   HttpClient,
   HttpClientOptions,
@@ -60,6 +64,8 @@ export {
   Request,
   Response,
   ResponseStream,
+  RouteContext,
+  Router,
   ServeOptions,
   SseEvent,
   TlsConfig,

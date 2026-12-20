@@ -4,12 +4,18 @@ import { Atomic, Pointer, free } from "std/mem";
 import { env } from "std/os";
 import { join } from "std/path";
 import { pid } from "std/process";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+import { jolt_target_os_id } from "std/sys/platform";
 import { toCString } from "./llvm.jt";
+import { TARGET_OS_WINDOWS } from "./target.jt";
 
 @extern("C")
 declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 
-const CACHE_SCHEMA: string = "jolt-cache-v1";
+@extern("C")
+declare function link(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
+
+const CACHE_SCHEMA: string = "jolt-cache-v2";
 const TEMP_SEQ = new Atomic<u32>(0);
 
 export type CachedBuild = {
@@ -21,6 +27,18 @@ function atomicRename(from: string, to: string): boolean {
   const fromC = toCString(from);
   const toC = toCString(to);
   const rc = unsafe rename(fromC, toC);
+  unsafe free(fromC);
+  unsafe free(toC);
+  return rc === 0;
+}
+
+function tryHardLink(from: string, to: string): boolean {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return false;
+  }
+  const fromC = toCString(from);
+  const toC = toCString(to);
+  const rc = unsafe link(fromC, toC);
   unsafe free(fromC);
   unsafe free(toC);
   return rc === 0;
@@ -115,11 +133,17 @@ export function storeCachedBuild(
   }
   const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    const finalPath = join(entryDir, `obj_${i}.o`);
+    if (exists(finalPath)) {
+      continue;
+    }
+    if (tryHardLink(objectPaths[i], finalPath)) {
+      continue;
+    }
     const rd = readBytes(objectPaths[i]);
     if (!rd.ok) {
       return;
     }
-    const finalPath = join(entryDir, `obj_${i}.o`);
     const tmpPath = join(entryDir, `obj_${i}.${tag}.tmp`);
     const wr = writeBytes(tmpPath, rd.value);
     if (!wr.ok) {
@@ -141,5 +165,75 @@ export function storeCachedBuild(
   }
   if (!atomicRename(manifestTmp, manifestFinal)) {
     removeFile(manifestTmp) catch {};
+  }
+}
+
+export function prepareCguCacheDir(cacheDir: string): boolean {
+  const cguDir = join(cacheDir, "cgu");
+  return createDir(cguDir).ok;
+}
+
+export function computeCguCacheKey(
+  bitcodePtr: Pointer<u8>,
+  bitcodeLen: usize,
+  optimize: boolean,
+  programHasTasks: boolean,
+  triple: string,
+  cpu: string,
+): string {
+  const buf = bytesAlloc(bitcodeLen);
+  if (bitcodeLen > 0) {
+    const _m = unsafe memcpy(buf.pointer(), bitcodePtr, bitcodeLen);
+  }
+  const bcHash = Hex.encode(Sha256.bytes(buf));
+  const header =
+    `${CACHE_SCHEMA}\n` +
+    `cgu\n` +
+    `${optimize ? "1" : "0"}\n` +
+    `${programHasTasks ? "1" : "0"}\n` +
+    `${triple}\n` +
+    `${cpu}\n` +
+    `${bcHash}`;
+  return Sha256.hash(header);
+}
+
+export function lookupCachedCgu(cacheDir: string, key: string, outPath: string): boolean {
+  const cachedPath = join(join(cacheDir, "cgu"), `${key}.o`);
+  if (!exists(cachedPath)) {
+    return false;
+  }
+  if (tryHardLink(cachedPath, outPath)) {
+    return true;
+  }
+  const rd = readBytes(cachedPath);
+  if (!rd.ok) {
+    return false;
+  }
+  const wr = writeBytes(outPath, rd.value);
+  return wr.ok;
+}
+
+export function storeCachedCgu(cacheDir: string, key: string, objPath: string): void {
+  const cguDir = join(cacheDir, "cgu");
+  const finalPath = join(cguDir, `${key}.o`);
+  if (exists(finalPath)) {
+    return;
+  }
+  if (tryHardLink(objPath, finalPath)) {
+    return;
+  }
+  const rd = readBytes(objPath);
+  if (!rd.ok) {
+    return;
+  }
+  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = join(cguDir, `${key}.${tag}.tmp`);
+  const wr = writeBytes(tmpPath, rd.value);
+  if (!wr.ok) {
+    removeFile(tmpPath) catch {};
+    return;
+  }
+  if (!atomicRename(tmpPath, finalPath)) {
+    removeFile(tmpPath) catch {};
   }
 }
