@@ -1,6 +1,6 @@
 import { wrap } from "std/math";
 import { Pointer } from "std/mem";
-import { toHex } from "std/crypto/encoding";
+import { Hex } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
 import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
 
@@ -133,59 +133,61 @@ function sha256IntoPtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
   }
 }
 
-export function sha256Bytes(bytes: Bytes): Bytes {
-  const digest = bytesAlloc(32);
-  const len = bytes.length as usize;
-  sha256IntoPtr(len > 0 ? bytes.pointer() : Pointer.null<u8>(), len, digest.pointer());
-  return digest;
-}
-
-export function sha256(text: string): string {
-  return toHex(sha256Bytes(stringToBytes(text)));
-}
-
-export function hmacSha256Bytes(key: Bytes, data: Bytes): Bytes {
-  let kBlock: Array<u8, 64> = Array.fill(0);
-  const keyLen = key.length as usize;
-  if (keyLen > 64) {
-    sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
-  } else if (keyLen > 0) {
-    const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+export class Sha256 {
+  static bytes(data: Bytes): Bytes {
+    const digest = bytesAlloc(32);
+    const len = data.length as usize;
+    sha256IntoPtr(len > 0 ? data.pointer() : Pointer.null<u8>(), len, digest.pointer());
+    return digest;
   }
 
-  const dataLen = data.length as usize;
-  let innerDigest: Array<u8, 32> = Array.fill(0);
-  if (dataLen <= 448) {
-    let innerBuf: Array<u8, 512> = Array.fill(0);
-    for (let i: usize = 0; i < 64; i += 1) {
-      innerBuf[i] = kBlock[i] ^ 0x36;
+  static hash(text: string): string {
+    return Hex.encode(Sha256.bytes(stringToBytes(text)));
+  }
+
+  static hmacBytes(key: Bytes, data: Bytes): Bytes {
+    let kBlock: Array<u8, 64> = Array.fill(0);
+    const keyLen = key.length as usize;
+    if (keyLen > 64) {
+      sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+    } else if (keyLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
     }
-    if (dataLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(64), data.pointer(), dataLen);
-    }
-    sha256IntoPtr(Pointer.of(innerBuf[0]), 64 + dataLen, Pointer.of(innerDigest[0]));
-  } else {
-    const innerInput = bytesAlloc(64 + dataLen);
-    const dst = innerInput.pointer();
-    unsafe {
+
+    const dataLen = data.length as usize;
+    let innerDigest: Array<u8, 32> = Array.fill(0);
+    if (dataLen <= 448) {
+      let innerBuf: Array<u8, 512> = Array.fill(0);
       for (let i: usize = 0; i < 64; i += 1) {
-        dst.add(i).write(kBlock[i] ^ 0x36);
+        innerBuf[i] = kBlock[i] ^ 0x36;
       }
-      const _c = memcpy(dst.add(64), data.pointer(), dataLen);
+      if (dataLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(64), data.pointer(), dataLen);
+      }
+      sha256IntoPtr(Pointer.of(innerBuf[0]), 64 + dataLen, Pointer.of(innerDigest[0]));
+    } else {
+      const innerInput = bytesAlloc(64 + dataLen);
+      const dst = innerInput.pointer();
+      unsafe {
+        for (let i: usize = 0; i < 64; i += 1) {
+          dst.add(i).write(kBlock[i] ^ 0x36);
+        }
+        const _c = memcpy(dst.add(64), data.pointer(), dataLen);
+      }
+      sha256IntoPtr(dst, 64 + dataLen, Pointer.of(innerDigest[0]));
     }
-    sha256IntoPtr(dst, 64 + dataLen, Pointer.of(innerDigest[0]));
+
+    let outerBuf: Array<u8, 96> = Array.fill(0);
+    for (let i: usize = 0; i < 64; i += 1) {
+      outerBuf[i] = kBlock[i] ^ 0x5c;
+    }
+    const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(64), Pointer.of(innerDigest[0]), 32);
+    const digest = bytesAlloc(32);
+    sha256IntoPtr(Pointer.of(outerBuf[0]), 96, digest.pointer());
+    return digest;
   }
 
-  let outerBuf: Array<u8, 96> = Array.fill(0);
-  for (let i: usize = 0; i < 64; i += 1) {
-    outerBuf[i] = kBlock[i] ^ 0x5c;
+  static hmac(key: string, data: string): string {
+    return Hex.encode(Sha256.hmacBytes(stringToBytes(key), stringToBytes(data)));
   }
-  const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(64), Pointer.of(innerDigest[0]), 32);
-  const digest = bytesAlloc(32);
-  sha256IntoPtr(Pointer.of(outerBuf[0]), 96, digest.pointer());
-  return digest;
-}
-
-export function hmacSha256(key: string, data: string): string {
-  return toHex(hmacSha256Bytes(stringToBytes(key), stringToBytes(data)));
 }

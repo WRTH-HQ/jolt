@@ -1,4 +1,4 @@
-import { randomBytes, sha256, toHex } from "std/crypto";
+import { Hex, Sha256, randomBytes } from "std/crypto";
 import {
   createDir,
   exists,
@@ -70,8 +70,8 @@ async function main() {
   check("pid", pid() > 0);
   const t0 = monotonicMs();
   check("nowMs", nowMs() > 1700000000000.0);
-  check("sha256", sha256("jolt") === "83ad8e817b0a11afadf0e76130d7a0d764e48fccbf619bf205ac7146befccf93");
-  const rnd = toHex(randomBytes(16));
+  check("sha256", Sha256.hash("jolt") === "83ad8e817b0a11afadf0e76130d7a0d764e48fccbf619bf205ac7146befccf93");
+  const rnd = Hex.encode(randomBytes(16));
   check("randomBytes", rnd.byteLength === 32);
 
   const a = spawn(async () => {

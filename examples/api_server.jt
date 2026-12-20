@@ -1,4 +1,4 @@
-import { hmacSha256, randomBytes, toHex } from "std/crypto";
+import { Hex, Sha256, randomBytes } from "std/crypto";
 import { fetch, HttpError, Request, Response, serve } from "std/http";
 import { parse, stringify } from "std/json";
 
@@ -34,7 +34,7 @@ function handleApi(
 
   if (req.path === "/items" && req.method === "POST") {
     const sig = req.header("X-Signature") ?? "";
-    const expected = hmacSha256(secret, req.body);
+    const expected = Sha256.hmac(secret, req.body);
     if (sig !== expected) {
       return Response.json(`{"error":"unauthorized"}`, 401);
     }
@@ -73,7 +73,7 @@ async function createItem(
   const payload = stringify({ title, priority });
   const headers = new Map<string, string>();
   headers.set("Content-Type", "application/json");
-  headers.set("X-Signature", hmacSha256(secret, payload));
+  headers.set("X-Signature", Sha256.hmac(secret, payload));
   const res = try await fetch(
     `${base}/items`,
     {
@@ -86,7 +86,7 @@ async function createItem(
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const secret = toHex(randomBytes(16));
+  const secret = Hex.encode(randomBytes(16));
   const store = new Shared(new Store());
   const serverStore = store.clone();
   const serverSecret = secret.clone();

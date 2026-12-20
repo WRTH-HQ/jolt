@@ -1,4 +1,4 @@
-import { randomBytes, toBase64 } from "std/crypto";
+import { Base64, randomBytes } from "std/crypto";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
@@ -119,7 +119,7 @@ function sha1Bytes(input: Bytes): Bytes {
 
 export function computeWebSocketAccept(clientKey: string): string {
   const combined = stringToBytes(clientKey.trim() + WS_GUID);
-  return toBase64(sha1Bytes(combined));
+  return Base64.encode(sha1Bytes(combined));
 }
 
 const WS_MASK_LOCK: Atomic<u32> = new Atomic<u32>(0);
@@ -258,7 +258,7 @@ export class WebSocket {
       headers = options.headers.clone();
     }
     const parsed = try parseWsUrl(url);
-    const key = toBase64(randomBytes(16));
+    const key = Base64.encode(randomBytes(16));
     const expectedAccept = computeWebSocketAccept(key);
 
     let req = "GET " + parsed.target + " HTTP/1.1\r\n";

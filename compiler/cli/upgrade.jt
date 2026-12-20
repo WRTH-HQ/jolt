@@ -1,4 +1,4 @@
-import { sha256Bytes, toHex } from "std/crypto";
+import { Hex, Sha256 } from "std/crypto";
 import {
   createDir,
   exists,
@@ -230,7 +230,7 @@ function verifyArchiveSha256(
   if (!data.ok) {
     return Err(`could not read downloaded archive: ${data.error.message}`);
   }
-  const actual = toHex(sha256Bytes(data.value)).toLowerCase();
+  const actual = Hex.encode(Sha256.bytes(data.value)).toLowerCase();
   if (actual !== expected) {
     return Err(
       `checksum mismatch for \`${archiveName}\` (expected ${expected}, got ${actual})`,

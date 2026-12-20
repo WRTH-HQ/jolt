@@ -1,4 +1,4 @@
-import { sha256, sha256Bytes, toHex } from "std/crypto";
+import { Hex, Sha256 } from "std/crypto";
 import { createDir, exists, readBytes, readText, removeFile, writeBytes, writeText } from "std/fs";
 import { Atomic, Pointer, free } from "std/mem";
 import { env } from "std/os";
@@ -53,10 +53,10 @@ export function computeBuildCacheKey(
   if (coreBcPath !== null) {
     const rd = readBytes(coreBcPath);
     if (rd.ok) {
-      coreSig = toHex(sha256Bytes(rd.value));
+      coreSig = Hex.encode(Sha256.bytes(rd.value));
     }
   }
-  const srcHash = sha256(wholeText);
+  const srcHash = Sha256.hash(wholeText);
   const header =
     `${CACHE_SCHEMA}\n` +
     `${optimize ? "1" : "0"}\n` +
@@ -65,7 +65,7 @@ export function computeBuildCacheKey(
     `${jobs}\n` +
     `${coreSig}\n` +
     `${srcHash}`;
-  return sha256(header);
+  return Sha256.hash(header);
 }
 
 export function lookupCachedBuild(cacheDir: string, key: string): CachedBuild? {

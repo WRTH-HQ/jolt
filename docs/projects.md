@@ -357,7 +357,7 @@ FAIL rejects text
 | ----------------- | ------------------------------------------------------------------ |
 | built in          | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `isolate`, `StringPos`, `View` |
 | `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle`                |
-| `std/crypto`      | `sha256`, `hmacSha256`, `randomBytes`, hex and base64              |
+| `std/crypto`      | `Sha256`, `Sha512`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
 | `std/fs`          | Files and directories                                              |
 | `std/http`        | Async HTTP/1.1 `fetch`, `serve`, `Request`, `Response`             |
 | `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `TextEncoder`, `TextDecoder` |

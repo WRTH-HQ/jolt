@@ -1,16 +1,6 @@
 export { AesGcm } from "std/crypto/aead";
 export { Ed25519, Ed25519KeyPair } from "std/crypto/ed25519";
-export {
-  CryptoError,
-  fromBase64,
-  fromBase64Url,
-  fromHex,
-  secureEqual,
-  secureEqualText,
-  toBase64,
-  toBase64Url,
-  toHex,
-} from "std/crypto/encoding";
+export { Base64, CryptoError, Hex, secureEqual, secureEqualText } from "std/crypto/encoding";
 export { randomBytes, uuid } from "std/crypto/random";
-export { hmacSha256, hmacSha256Bytes, sha256, sha256Bytes } from "std/crypto/sha256";
-export { hmacSha512, hmacSha512Bytes, sha512, sha512Bytes } from "std/crypto/sha512";
+export { Sha256 } from "std/crypto/sha256";
+export { Sha512 } from "std/crypto/sha512";

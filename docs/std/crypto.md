@@ -5,26 +5,16 @@
 ```ts
 import {
   AesGcm,
+  Base64,
   CryptoError,
   Ed25519,
   Ed25519KeyPair,
-  fromBase64,
-  fromBase64Url,
-  fromHex,
-  hmacSha256,
-  hmacSha256Bytes,
-  hmacSha512,
-  hmacSha512Bytes,
+  Hex,
+  Sha256,
+  Sha512,
   randomBytes,
   secureEqual,
   secureEqualText,
-  sha256,
-  sha256Bytes,
-  sha512,
-  sha512Bytes,
-  toBase64,
-  toBase64Url,
-  toHex,
   uuid,
 } from "std/crypto";
 ```
@@ -33,9 +23,9 @@ import {
 
 ## Hashing, HMAC, and constant-time comparison
 
-Use `sha256(text: string): string` (64 hex chars) or `sha512(text: string): string` (128 hex chars) to hash UTF-8 text, and `sha256Bytes` / `sha512Bytes` for raw 32-byte or 64-byte digests.
+Use `Sha256.hash(text: string): string` (64 hex chars) or `Sha512.hash(text: string): string` (128 hex chars) to hash UTF-8 text, and `Sha256.bytes(data: Bytes): Bytes` / `Sha512.bytes(data: Bytes): Bytes` for raw 32-byte or 64-byte digests.
 
-For keyed message authentication codes, `hmacSha256(key: string, data: string): string` and `hmacSha512(key: string, data: string): string` return lowercase hex digests, with `hmacSha256Bytes` and `hmacSha512Bytes` operating on raw `Bytes`.
+For keyed message authentication codes, `Sha256.hmac(key: string, data: string): string` and `Sha512.hmac(key: string, data: string): string` return lowercase hex digests, with `Sha256.hmacBytes(key: Bytes, data: Bytes): Bytes` and `Sha512.hmacBytes(key: Bytes, data: Bytes): Bytes` operating on raw `Bytes`.
 
 When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
@@ -57,32 +47,31 @@ Generate a fresh 32-byte raw key pair with `Ed25519.generate(): Result<Ed25519Ke
 
 ## Hex, Base64, and Base64URL encoding
 
-`toHex(bytes: Bytes): string` formats a byte buffer as lowercase hexadecimal. `fromHex(text: string): Result<Bytes, CryptoError>` decodes hexadecimal input and returns an error if the length is odd or any character is outside `[0-9a-fA-F]`.
+`Hex.encode(bytes: Bytes): string` formats a byte buffer as lowercase hexadecimal. `Hex.decode(text: string): Result<Bytes, CryptoError>` decodes hexadecimal input and returns an error if the length is odd or any character is outside `[0-9a-fA-F]`.
 
-`toBase64(bytes: Bytes): string` encodes bytes using standard RFC 4648 Base64 with `=` padding, and `fromBase64` decodes it. For JWTs, OAuth state tokens, and URL-safe payloads, use `toBase64Url(bytes: Bytes): string` (using `-` and `_` without `=` padding) and `fromBase64Url(text: string): Result<Bytes, CryptoError>` (which accepts both padded and unpadded Base64URL).
+`Base64.encode(bytes: Bytes): string` encodes bytes using standard RFC 4648 Base64 with `=` padding, and `Base64.decode(text: string): Result<Bytes, CryptoError>` decodes it. For JWTs, OAuth state tokens, and URL-safe payloads, use `Base64.encodeUrl(bytes: Bytes): string` (using `-` and `_` without `=` padding) and `Base64.decodeUrl(text: string): Result<Bytes, CryptoError>` (which accepts both padded and unpadded Base64URL).
 
 ```ts
 import {
   AesGcm,
+  Base64,
   CryptoError,
   Ed25519,
-  fromBase64Url,
-  hmacSha256,
+  Sha256,
+  Sha512,
   randomBytes,
   secureEqualText,
-  sha512,
-  toBase64Url,
   uuid,
 } from "std/crypto";
 import { TextEncoder } from "std/io";
 
 function verifySignature(secret: string, payload: string, expected: string): boolean {
-  return secureEqualText(hmacSha256(secret, payload), expected);
+  return secureEqualText(Sha256.hmac(secret, payload), expected);
 }
 
 function main(): Result<void, CryptoError> {
-  const hash = sha512("jolt");
-  const sig = hmacSha256("top-secret", "payload");
+  const hash = Sha512.hash("jolt");
+  const sig = Sha256.hmac("top-secret", "payload");
   const valid = verifySignature("top-secret", "payload", sig);
 
   const key = randomBytes(32);
@@ -94,8 +83,8 @@ function main(): Result<void, CryptoError> {
   const edSig = try Ed25519.sign(kp.privateKey, opened);
   const edOk = try Ed25519.verify(kp.publicKey, opened, edSig);
 
-  const encoded = toBase64Url(randomBytes(24));
-  const decoded = try fromBase64Url(encoded);
+  const encoded = Base64.encodeUrl(randomBytes(24));
+  const decoded = try Base64.decodeUrl(encoded);
   const id = uuid();
 
   console.log(`${id} hashLen=${hash.byteLength} valid=${valid} edOk=${edOk} tokenBytes=${decoded.length}`);
