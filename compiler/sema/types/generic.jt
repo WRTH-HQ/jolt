@@ -985,6 +985,31 @@ export function boundByCall(
       }
       continue;
     }
+    if (asked.kind === TypeKind.Union) {
+      const askedOc = c.outcome(asked.clone());
+      if (askedOc !== null) {
+        const reported = c.diagnostics.length as usize;
+        const found = eng.value(c, tree, names, flows, body, args[index].value);
+        truncateDiagnostics(c, reported);
+        let fr = c.resolve(found);
+        if (fr.kind === TypeKind.Optional && takesNull) {
+          fr = c.optionals.inner(fr.id);
+        }
+        fr = c.resolve(fr);
+        const foundOc = c.outcome(fr);
+        if (foundOc !== null) {
+          const wv = c.resolve(askedOc.value.clone());
+          if (wv.kind === TypeKind.Object && c.isTypeParameter(wv.id) && !hasBound(bound, wv.id)) {
+            bound.push({ param: wv.id, ty: foundOc.value.clone() });
+          }
+          const we = c.resolve(askedOc.error.clone());
+          if (we.kind === TypeKind.Object && c.isTypeParameter(we.id) && !hasBound(bound, we.id)) {
+            bound.push({ param: we.id, ty: foundOc.error.clone() });
+          }
+        }
+      }
+      continue;
+    }
     if (asked.kind !== TypeKind.Object) {
       continue;
     }

@@ -1808,14 +1808,27 @@ function isolatedSync(
     trampoline = isolatedSyncTrampolineFn(g, prog, eng, passedFn, outcome.value.clone());
   } else {
     const fnTy = prog.types.of(value);
-    const held = eng.value(g, prog, value);
+    const def = prog.names.definition(value);
+    let held = Pointer.null<u8>();
+    if (def !== null && def.kind === DefKind.Variable) {
+      const declared = prog.types.variable(def.id);
+      const raw = llvmBuildLoad2(
+        g.builder,
+        g.llvmType(prog.types, declared.clone()),
+        lookupVariable(g, def.id),
+        "function",
+      );
+      held = eng.narrowed(g, prog, raw, declared, fnTy.clone());
+    } else {
+      held = eng.value(g, prog, value);
+      hasHeldTemp = true;
+      heldTempVal = held;
+      heldTempTy = fnTy.clone();
+    }
     const env = g.room(prog.types, fnTy.clone());
     llvmBuildStore(g.builder, held, env);
     trampoline = isolatedSyncTrampolineHeld(g, prog, fnTy.id, outcome.value.clone());
     envPtr = env;
-    hasHeldTemp = true;
-    heldTempVal = held;
-    heldTempTy = fnTy;
   }
 
   const outPtr = outcome.value.kind === TypeKind.Void
