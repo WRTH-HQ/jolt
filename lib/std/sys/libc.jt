@@ -5,6 +5,11 @@ declare function jolt_string_to_bytes(text: string): Bytes;
 declare function jolt_string_from_bytes(bytes: Bytes): string;
 declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize): string;
 declare function jolt_bytes_from_ptr(src: Pointer<u8>, length: usize): Bytes;
+declare function jolt_bytes_alloc(length: usize): Bytes;
+@extern("C")
+declare function jolt_bytes_append_ptr(place: Pointer<Pointer<u8>>, src: Pointer<u8>, len: usize): void;
+@extern("C")
+declare function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): void;
 
 @extern("C")
 export declare function malloc(size: usize): Pointer<u8>?;
@@ -64,6 +69,25 @@ export function stringFromPtr(ptr: Pointer<u8>, len: usize): string {
 
 export function bytesFromPtr(ptr: Pointer<u8>, len: usize): Bytes {
   return jolt_bytes_from_ptr(ptr, len);
+}
+
+export function bytesAlloc(len: usize): Bytes {
+  return jolt_bytes_alloc(len);
+}
+
+export function bytesAppendPtr(mut dst: Bytes, src: Pointer<u8>, len: usize): void {
+  unsafe jolt_bytes_append_ptr(Pointer.of(dst).cast<Pointer<u8>>(), src, len);
+}
+
+export function bytesAppend(mut dst: Bytes, src: Bytes): void {
+  const len = src.length as usize;
+  if (len > 0) {
+    unsafe jolt_bytes_append_ptr(Pointer.of(dst).cast<Pointer<u8>>(), src.pointer(), len);
+  }
+}
+
+export function bytesConsume(mut dst: Bytes, count: usize): void {
+  unsafe jolt_bytes_consume(Pointer.of(dst).cast<Pointer<u8>>(), count);
 }
 
 export function cstrBytes(text: string): Bytes {

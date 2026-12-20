@@ -42,6 +42,8 @@ export const LINUX_EPOLLIN: u32 = 1;
 export const LINUX_EPOLLOUT: u32 = 4;
 export const LINUX_EPOLLERR: u32 = 8;
 export const LINUX_EPOLLHUP: u32 = 16;
+export const LINUX_EPOLLRDHUP: u32 = 8192;
+export const LINUX_EPOLLET: u32 = 2147483648;
 
 export const LINUX_CLOCK_MONOTONIC: i32 = 1;
 export const LINUX_SC_NPROCESSORS_ONLN: i32 = 84;
@@ -134,6 +136,23 @@ export function epollPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
   }
 }
 
+export function epollPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    const mask = LINUX_EPOLLIN | LINUX_EPOLLOUT | LINUX_EPOLLRDHUP | LINUX_EPOLLET;
+    let ev: Array<u8, 16> = Array.fill(0);
+    writeEpollEvent(Pointer.of(ev[0]), mask, fd);
+    const addRc = unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_ADD, fd, Pointer.of(ev[0]));
+    if (addRc === 0) {
+      return true;
+    }
+    return (unsafe epoll_ctl(pollerFd, LINUX_EPOLL_CTL_MOD, fd, Pointer.of(ev[0]))) === 0;
+  }
+  return false;
+}
+
 export function epollPollerDelFd(pollerFd: i32, fd: i32): void {
   if (
     unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
@@ -173,6 +192,7 @@ export function epollPollerWait(
       if ((ev & LINUX_EPOLLOUT) !== 0) { rev = rev | 4; }
       if ((ev & LINUX_EPOLLERR) !== 0) { rev = rev | 8; }
       if ((ev & LINUX_EPOLLHUP) !== 0) { rev = rev | 16; }
+      if ((ev & LINUX_EPOLLRDHUP) !== 0) { rev = rev | 1 | 16; }
       unsafe {
         outFds.add(i).write(fd);
         outRevents.add(i).write(rev);

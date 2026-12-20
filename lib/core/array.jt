@@ -91,6 +91,102 @@ export function jolt_bytes_from_ptr(src: Pointer<u8>, length: usize): Pointer<u8
 }
 
 @extern("C")
+export function jolt_bytes_alloc(length: usize): Pointer<u8> {
+  if (length === 0) {
+    return Pointer.null<u8>();
+  }
+  const block = allocateArray(1, length, Pointer.null<u8>());
+  unsafe {
+    block.add(8).cast<usize>().write(length);
+  }
+  return block;
+}
+
+@extern("C")
+export function jolt_bytes_append_ptr(
+  place: Pointer<Pointer<u8>>,
+  src: Pointer<u8>,
+  srcLen: usize,
+): void {
+  if (srcLen === 0 || src.isNull()) {
+    return;
+  }
+  const block = unsafe place.read();
+  let length: usize = 0;
+  let capacity: usize = 0;
+  let shared = false;
+  if (checkLiveArray(block)) {
+    unsafe {
+      const countPtr = block.cast<Atomic<usize>>();
+      length = block.add(8).cast<usize>().read();
+      capacity = block.add(16).cast<usize>().read();
+      shared = countPtr[0].load() > 1;
+    }
+  }
+  const need = length + srcLen;
+  let grown = block;
+  if (shared || need > capacity) {
+    let room: usize = capacity < 64 ? 64 : capacity;
+    while (room < need) {
+      room = room * 2;
+    }
+    if (!shared && !block.isNull() && !isMemoryChecked()) {
+      const resized = rawRealloc(block, ELEMENTS_OFFSET + room);
+      unsafe resized.add(16).cast<usize>().write(room);
+      grown = resized;
+    } else {
+      grown = allocateArray(1, room, Pointer.null<u8>());
+      if (length > 0) {
+        unsafe memcpy(grown.add(ELEMENTS_OFFSET), block.add(ELEMENTS_OFFSET), length);
+      }
+      if (shared) {
+        jolt_array_release(block);
+      } else if (!block.isNull()) {
+        freeArrayBlock(block);
+      }
+    }
+    unsafe place.write(grown);
+  }
+  unsafe {
+    memcpy(grown.add(ELEMENTS_OFFSET + length), src, srcLen);
+    grown.add(8).cast<usize>().write(need);
+  }
+}
+
+@extern("C")
+export function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): void {
+  if (count === 0) {
+    return;
+  }
+  const block = unsafe place.read();
+  if (!checkLiveArray(block)) {
+    return;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  const length = unsafe block.add(8).cast<usize>().read();
+  if (count >= length) {
+    if ((unsafe countPtr[0].load()) === 1) {
+      unsafe block.add(8).cast<usize>().write(0);
+    } else {
+      jolt_array_release(block);
+      unsafe place.write(Pointer.null<u8>());
+    }
+    return;
+  }
+  const rem = length - count;
+  if ((unsafe countPtr[0].load()) === 1) {
+    unsafe {
+      memmove(block.add(ELEMENTS_OFFSET), block.add(ELEMENTS_OFFSET + count), rem);
+      block.add(8).cast<usize>().write(rem);
+    }
+    return;
+  }
+  const fresh = arrayFromBytes(unsafe block.add(ELEMENTS_OFFSET + count), rem);
+  jolt_array_release(block);
+  unsafe place.write(fresh);
+}
+
+@extern("C")
 export function jolt_string_to_bytes(data: Pointer<u8>, length: usize): Pointer<u8> {
   joltStringCheckLive(data, length);
   return arrayFromBytes(data, length);

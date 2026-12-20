@@ -51,6 +51,7 @@ import {
   LINUX_SC_NPROCESSORS_ONLN,
   LINUX_SOL_SOCKET,
   LINUX_SO_REUSEADDR,
+  epollPollerAddPersistent,
   epollPollerAddWake,
   epollPollerCreate,
   epollPollerDelFd,
@@ -603,6 +604,26 @@ export function sysPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
     unsafe jolt_target_os_id() === TARGET_OS_IOS
   ) {
     return darwinPollerAddWake(pollerFd, wakeFd);
+  }
+  return false;
+}
+
+export function sysPollerSupportsPersistent(): boolean {
+  return (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  );
+}
+
+export function sysPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
+  if (pollerFd < 0 || fd < 0) {
+    return false;
+  }
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
+    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
+  ) {
+    return epollPollerAddPersistent(pollerFd, fd);
   }
   return false;
 }
