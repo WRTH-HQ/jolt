@@ -3,6 +3,68 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.3
+
+Release v0.8.3 includes 15 features, 2 fixes, 5 performance improvements, 2 build/toolchain updates, 8 refactors, 3 CI updates: add AES-256-GCM, Ed25519, and native SHA-512 fast path; add native TLS/H2 server and flatten socket fast paths; add pure-Jolt HTTP/2, HPACK, and TLS ALPN support.
+
+feat:
+- **crypto:** add AES-256-GCM, Ed25519, and native SHA-512 fast path ([`76793ef`](https://github.com/rink3y/jolt/commit/76793ef0c69f02f74653334f2f4092169cd2f252d20fcb185d1a8733125d9156))
+- **net,http:** add native TLS/H2 server and flatten socket fast paths ([`2ff8f43`](https://github.com/rink3y/jolt/commit/2ff8f439e8c1be5fb31a09fe9d4d6ffb98f9931dbc6e15945f0c480021802673))
+- **std/http:** add pure-Jolt HTTP/2, HPACK, and TLS ALPN support ([`e05d803`](https://github.com/rink3y/jolt/commit/e05d803f46fe16f5e5ae117512fc88dd65f2036cc9db64763e3920b444f037e0))
+- **std/http:** add streaming responses, SSE, auto-gzip fetch, and WebSockets ([`9dfef14`](https://github.com/rink3y/jolt/commit/9dfef14f0146950254fbab989da19da94c6ad124ea65c3cd87db81aef535d865))
+- **std/compress:** add pure-Jolt deflate, zlib, and gzip codecs ([`534c6e0`](https://github.com/rink3y/jolt/commit/534c6e0c516e12bd9964d0dd8ac2e72f4f83911779f7d1799faf3383b5b8454e))
+- **std/net:** add async UdpSocket and persistent TlsStream ([`f76dd22`](https://github.com/rink3y/jolt/commit/f76dd2268eecdbb9701a8c2836bdbb84f3b05dc24d23394559572a0c2a6e4337))
+- **std/time:** add UTC DateTime, ISO-8601 parsing/formatting, and HTTP dates ([`68280f4`](https://github.com/rink3y/jolt/commit/68280f4aacd5585ef0530e172aed6d074f8a1e5590bfe37784b6ee0a2d80d808))
+- **std/os:** add async-signal-safe OS signal handling and graceful shutdown ([`7c5fdc3`](https://github.com/rink3y/jolt/commit/7c5fdc3114b543847abf5f78193b237c8ef853fac92ab1dec82d6a09a483aeae))
+- **channel:** add non-blocking trySend and tryReceive ([`c1cd5c1`](https://github.com/rink3y/jolt/commit/c1cd5c18e7b82f0458ea9b337104d200ff9baf221a756f30fd630aa75c617b8f))
+- **std/crypto:** add SHA-512, HMAC-SHA512, Base64URL, constantTimeEqual, and uuidV4 ([`d8a8763`](https://github.com/rink3y/jolt/commit/d8a8763bd555a4304b7be2481771a9a030d2498c2903cdfbcb04852a81b6e2a6))
+- **std/os,process:** add env mutation, dirs, cpuCount, status, spawn, and Child ([`0d735b3`](https://github.com/rink3y/jolt/commit/0d735b31ceb12b5b1a8e9df9009fb89dd22190ee72ad2af1b001cbd610c5463a))
+- **std/http:** add serveAsync, keep-alive, redirects, timeouts, and binary bodies ([`8c6599a`](https://github.com/rink3y/jolt/commit/8c6599a1a299ae73fc0748f8d786a71fb3a9775419d17164aafac37986c35d2a))
+- **std/fs:** add streaming File handle and core file ops ([`668b085`](https://github.com/rink3y/jolt/commit/668b085726717c437f6b11287100343ec32912d06010bc64e639464fb9d96e45))
+- **link:** bundle LLD and CRT sysroots for zero-GCC linking ([`34d5ee4`](https://github.com/rink3y/jolt/commit/34d5ee420be05ef454438a6f094fbfc0e95080fb806e984fca3b97f47d5a132a))
+- **cli:** add jolt upgrade and polish colorful installers ([`f10ada1`](https://github.com/rink3y/jolt/commit/f10ada153f469f08d3945c6a5bc7986b1452c5e859a4418ed83d3dc3985cae3f))
+
+fix:
+- **darwin:** avoid probing unversioned libssl/libcrypto stubs ([`b98bd17`](https://github.com/rink3y/jolt/commit/b98bd176a4886b47c2cf2fadcfe28f77737a0c2263c37d55e0dc87b2ea03af21))
+- **std/http:** avoid double-releasing HttpClient on concurrent fetch ([`7f1a122`](https://github.com/rink3y/jolt/commit/7f1a122c05dd04770e524d223eabfc6076ea234d0deeaf9d21acebbe71e42440))
+
+perf:
+- **core:** enable persistent EV_CLEAR kqueue reactor on Darwin ([`88391dc`](https://github.com/rink3y/jolt/commit/88391dcbad6c8bea187612e0eb5e9275f86703ecf7699f389f8922787cb7dfcd))
+- **crypto,compress:** add native libcrypto and zlib fast paths ([`b6d7d06`](https://github.com/rink3y/jolt/commit/b6d7d069be876bfe4a9d34cc4d0b8ebe44312fa62e4a06c243103c1388edefd1))
+- **net,http:** enable TCP_NODELAY and batch frame I/O ([`2159b06`](https://github.com/rink3y/jolt/commit/2159b06dd257652756c80ccc6a798b1d396d4ae2ad3c7dfd9ef1804073c204e6))
+- **core:** use persistent epoll reactor and local task wakeups ([`de44d83`](https://github.com/rink3y/jolt/commit/de44d837280d92aacdc83b8896775571e55c6dfa7ab5ecfd5834b88f0389d08e))
+- **std/fs,process:** use heap scratch buffers instead of large stack Array.fill ([`6bbd529`](https://github.com/rink3y/jolt/commit/6bbd529050330c51d407cbd54f36361edb070d6603f00c582229da88ac371716))
+
+refactor:
+- **std:** group Utf8, Url, TlsStream, and DateTime helpers ([`26cfc75`](https://github.com/rink3y/jolt/commit/26cfc7537dfe6c8caba8b81452bd86bf1f9d4eb2ae7dd5e58e8479ab2e31aaa9))
+- **crypto:** group hashes and codecs under Sha256, Sha512, Hex, Base64 ([`a3d758d`](https://github.com/rink3y/jolt/commit/a3d758dc7c89bc9fe270ee8fcb165733f760780ae5200780ca16deae64c74935))
+- **crypto:** group AEAD and Ed25519 under AesGcm and Ed25519 ([`1d45964`](https://github.com/rink3y/jolt/commit/1d45964c3c12af1787eb54b8c35ca62e7820026c227c379b4c5e33d9c6d6fc19))
+- **net:** move non-blocking socket helpers off TcpStream ([`cd6fb13`](https://github.com/rink3y/jolt/commit/cd6fb13e7406fbd0d8811b5bd8d2582317929206016449cb75dc50e0a641290d))
+- **std/http,net:** unify HttpClient and rename alpn to protocol ([`9c269f5`](https://github.com/rink3y/jolt/commit/9c269f543a845cda5641fd2de368fcf917e8b49e60e1a7103c27c972a57352f1))
+- **std:** simplify new API names across compress, crypto, fs, http, net, and time ([`93a3e74`](https://github.com/rink3y/jolt/commit/93a3e74ebe46160237bc97bb16308f7c480a8a361a96c856628a2806fec12c28))
+- **channel:** replace trySend/tryReceive with Result-returning sendNow/receiveNow ([`48b41d4`](https://github.com/rink3y/jolt/commit/48b41d4d47ebdec452e0d5c03c7427abdf21f018f4b870936503c6ac22c16ac0))
+- **compiler:** prune dead exports and deduplicate helpers ([`2bce6a4`](https://github.com/rink3y/jolt/commit/2bce6a4eeafc09c6b8a6f715872959b94d273f4af094d8778378039f2be1818c))
+
+build:
+- set JOLT_STD_DIR to repo lib/std in Makefile ([`3e665a1`](https://github.com/rink3y/jolt/commit/3e665a12e0c885b31eff9c56ef6324e47cbe3c7d9d4ab4dc9b9d6d8ca9c425f2))
+- **llvm:** upgrade backend and CI to LLVM 21 ([`d4dc50d`](https://github.com/rink3y/jolt/commit/d4dc50d8c210a1d9c87c2ac50eef7468d9d383fdf3ef4b671eea29a7194cb05d))
+
+test:
+- **std:** update tests for Utf8, Url, and DateTime static methods ([`b4b0d4b`](https://github.com/rink3y/jolt/commit/b4b0d4b43f4aab883529576a4ae37359a16faa63ea7e0e6dc4dc353a7fa96981))
+- **crypto:** update tests for Sha256, Sha512, Hex, and Base64 classes ([`0a3c3f5`](https://github.com/rink3y/jolt/commit/0a3c3f510a4e5441690dbf90894552ba99a89083b5b14505368e0dd0be2f651b))
+
+docs:
+- rewrite README and docs in prose and remove inline comments ([`1181a6a`](https://github.com/rink3y/jolt/commit/1181a6aa7046ad1f7ad8f0c1313631c49fcaf32ae91b3ce36f5a69d86b37b6bd))
+- add per-module std reference, clean book headers, strip example comments ([`c852158`](https://github.com/rink3y/jolt/commit/c85215814016a51db44e6a5768e7efd94802f490f380b8b88c051580cfa270ac))
+- rewrite README and add structured documentation portal ([`17e4d2c`](https://github.com/rink3y/jolt/commit/17e4d2cb7385fcb7d8dfbb3439d0668c531d7a78262d2835c479b54665b8aaab))
+
+ci:
+- **release:** bump patch version for 0.x feat commits ([`6abe34a`](https://github.com/rink3y/jolt/commit/6abe34a051703755cd4e3208bec987780c26103f54100d2fa9009ac7d4b1740f))
+- **release:** add automated release PR workflow and CI path filters ([`263fd86`](https://github.com/rink3y/jolt/commit/263fd86d339673a5a78f081a55c2ba3aba4bc7a0ef86b182554ee74e62851c8d))
+- **release:** checkout repo in publish job for gh release notes-from-tag ([`96866f4`](https://github.com/rink3y/jolt/commit/96866f454d772cd849826020608dce25e137028846aebd92e4239091cd1570ae))
+
+**Full Changelog**: [`v0.8.2...v0.8.3`](https://github.com/rink3y/jolt/compare/v0.8.2...v0.8.3)
+
 ## v0.8.2
 
 Standalone bundled-LLVM releases for Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`) now build, pass native verification (`--version`, `check`, `run`, `build --release`), and publish cleanly with `SHA256SUMS` on GitHub Releases. The compiler now guards unknown LLVM enum attributes (`kindId === 0`, such as `nocapture` removed in LLVM 21+) directly in `compiler/codegen/llvm.jt`, prefers `gcc` over MSVC `clang` on native Windows, and sets an 8 MB default stack on MinGW Windows executables.
