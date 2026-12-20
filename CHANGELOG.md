@@ -3,6 +3,27 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.4
+
+Release v0.8.4 includes 3 features, 2 performance improvements: add prepareRename, signatureHelp, inlayHint, and semanticTokens; add workspaces, transitive deps, update, tree, and watch CLI; add std/cli, std/log, HTTP Router/Cookie, and fs walk/createTempDir.
+
+feat:
+- **lsp:** add prepareRename, signatureHelp, inlayHint, and semanticTokens ([`5c8fc9f`](https://github.com/rink3y/jolt/commit/5c8fc9fa008ea65a34619b7c7a7d52a1fc041291582860a4febac9c14a2accfc))
+- **pkg:** add workspaces, transitive deps, update, tree, and watch CLI ([`0f630bb`](https://github.com/rink3y/jolt/commit/0f630bb5e43c0e91c82296387ddc01777dbadba4f58f9f50890adf26f5164ee1))
+- **std:** add std/cli, std/log, HTTP Router/Cookie, and fs walk/createTempDir ([`83d76fa`](https://github.com/rink3y/jolt/commit/83d76fa35dfdc39677a9abf9ca796360b03701901f0fc7efcfcfff233fd3eb9f))
+
+perf:
+- **http,codegen:** zero-alloc Router/SSE/H2 framing and hard-linked cache ([`298d91c`](https://github.com/rink3y/jolt/commit/298d91c8e9f4b0249391f42612329edc5fdf8b5575c28b03c89c93416b185789))
+- **codegen:** emit in-place Array.fill memset and per-CGU IR cache ([`4c836c0`](https://github.com/rink3y/jolt/commit/4c836c0bfa45602e58a328af97cbf7acfe0d97f87aa7be4d7e7d900357c246b1))
+
+test:
+- cover per-CGU cache hits, workspaces, update/tree, watch, and LSP DX ([`e3e50d3`](https://github.com/rink3y/jolt/commit/e3e50d390a093400cd4ef1dffbdac004c0c181fcba23e2ffe725b0ad871546be))
+
+docs:
+- document std/cli, std/log, Router/Cookie, workspaces, watch, and LSP ([`c7bc236`](https://github.com/rink3y/jolt/commit/c7bc2364e86f9f3064d59a424006f586c95eb5e4503eff44f881976294dca762))
+
+**Full Changelog**: [`v0.8.3...v0.8.4`](https://github.com/rink3y/jolt/compare/v0.8.3...v0.8.4)
+
 ## v0.8.3
 
 Release v0.8.3 includes 15 features, 2 fixes, 5 performance improvements, 2 build/toolchain updates, 8 refactors, 3 CI updates: add AES-256-GCM, Ed25519, and native SHA-512 fast path; add native TLS/H2 server and flatten socket fast paths; add pure-Jolt HTTP/2, HPACK, and TLS ALPN support.
