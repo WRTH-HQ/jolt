@@ -854,6 +854,159 @@ async function main() {
             assert pc.returncode == 0, f"cgu build {flag} failed: {pc.stderr.decode()}"
             rc = subprocess.run([out_bin], env={**os.environ, "JOLT_CHECK_MEMORY": "1"}, capture_output=True, text=True)
             assert rc.returncode == 0 and rc.stdout.strip() == "50", f"cgu run {flag}: rc={rc.returncode} out={rc.stdout!r} err={rc.stderr!r}"
+
+        # 4. Per-CGU incremental IR cache hits on 1-function edit
+        inc_cache = os.path.join(tmp, "inc-cache")
+        inc_env = {"JOLT_CACHE_DIR": inc_cache, "JOLT_NO_CACHE": ""}
+        inc_src = os.path.join(tmp, "inc_cgu.jt")
+        inc_bin = os.path.join(tmp, "inc_bin")
+        def make_inc(v0):
+            fns = [f"function wf_{k}(x: u64): u64 {{ return x + {v0 if k == 0 else k + 1}; }}" for k in range(24)]
+            calls = " + ".join(f"wf_{k}({k})" for k in range(24))
+            return "\n".join(fns + [f"function main() {{ console.log({calls}); }}"]) + "\n"
+        open(inc_src, "w").write(make_inc(1))
+        p_inc1 = run([JOLT, "build", "--release", "--jobs", "4", inc_src, "-o", inc_bin], env=inc_env)
+        assert p_inc1.returncode == 0, p_inc1.stderr.decode()
+        cgu_dir = os.path.join(inc_cache, "cgu")
+        before_cgus = set(os.listdir(cgu_dir))
+        assert len(before_cgus) == 4, f"expected 4 cached CGUs, got {before_cgus}"
+        open(inc_src, "w").write(make_inc(99))
+        p_inc2 = run([JOLT, "build", "--release", "--jobs", "4", inc_src, "-o", inc_bin], env=inc_env)
+        assert p_inc2.returncode == 0, p_inc2.stderr.decode()
+        after_cgus = set(os.listdir(cgu_dir))
+        added_cgus = after_cgus - before_cgus
+        assert len(added_cgus) == 1, f"expected 1 rebuilt CGU on 1-fn edit, got {len(added_cgus)}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_workspaces_and_dx():
+    tmp = tempfile.mkdtemp(prefix="jolt-ws-dx-")
+    try:
+        # 1. Workspace with workspace:true dep + transitive git dep + update + tree + -p + watch
+        leaf_repo = os.path.join(tmp, "leaf-repo")
+        os.makedirs(os.path.join(leaf_repo, "src"))
+        open(os.path.join(leaf_repo, "jolt.json"), "w").write(
+            '{\n  "name": "leaf",\n  "version": "0.1.0",\n  "entry": "src/lib.jt"\n}\n'
+        )
+        open(os.path.join(leaf_repo, "src/lib.jt"), "w").write(
+            'export function leafVal(): string { return "leaf-v1"; }\n'
+        )
+        for cmd in [
+            ["git", "init", "-q"],
+            ["git", "config", "user.email", "ci@jolt.local"],
+            ["git", "config", "user.name", "ci"],
+            ["git", "add", "."],
+            ["git", "commit", "-q", "-m", "v1"],
+        ]:
+            subprocess.run(cmd, cwd=leaf_repo, check=True)
+
+        ws = os.path.join(tmp, "ws")
+        os.makedirs(os.path.join(ws, "packages/shared/src"))
+        os.makedirs(os.path.join(ws, "packages/app/src"))
+        open(os.path.join(ws, "jolt.json"), "w").write(
+            '{\n  "name": "mono",\n  "version": "1.0.0",\n  "workspaces": ["packages/*"]\n}\n'
+        )
+        open(os.path.join(ws, "packages/shared/jolt.json"), "w").write(json.dumps({
+            "name": "shared",
+            "version": "0.2.0",
+            "entry": "src/lib.jt",
+            "dependencies": {"leaf": {"git": f"file://{leaf_repo}"}},
+        }, indent=2) + "\n")
+        open(os.path.join(ws, "packages/shared/src/lib.jt"), "w").write(
+            'import { leafVal } from "leaf";\nexport function greet(who: string): string { return `${who}:${leafVal()}`; }\n'
+        )
+        open(os.path.join(ws, "packages/shared/shared.test.jt"), "w").write(
+            'import { test, expect } from "std/test";\nimport { greet } from "./src/lib.jt";\ntest("greet", () => { expect(greet("hi")).toBe("hi:leaf-v1"); });\n'
+        )
+        open(os.path.join(ws, "packages/app/jolt.json"), "w").write(json.dumps({
+            "name": "app",
+            "version": "0.3.0",
+            "entry": "src/main.jt",
+            "dependencies": {"shared": {"workspace": True}},
+        }, indent=2) + "\n")
+        open(os.path.join(ws, "packages/app/src/main.jt"), "w").write(
+            'import { greet } from "shared";\nfunction main() { console.log(greet("ws")); }\n'
+        )
+
+        p_inst = run([JOLT, "install"], cwd=ws)
+        assert p_inst.returncode == 0, p_inst.stderr.decode()
+        p_frz = run([JOLT, "install", "--frozen"], cwd=ws)
+        assert p_frz.returncode == 0, p_frz.stderr.decode()
+        p_tree = run([JOLT, "tree"], cwd=ws)
+        assert p_tree.returncode == 0 and "mono v1.0.0 (workspace)" in p_tree.stdout.decode() and "leaf" in p_tree.stdout.decode()
+        p_chk = run([JOLT, "check"], cwd=ws)
+        assert p_chk.returncode == 0, p_chk.stderr.decode()
+        p_tst = run([JOLT, "test", "-p", "shared"], cwd=ws)
+        assert p_tst.returncode == 0, p_tst.stderr.decode()
+
+        app_bin = os.path.join(tmp, "ws_app")
+        p_bld = run([JOLT, "build", "--no-cache", "-p", "app", "-o", app_bin], cwd=ws)
+        assert p_bld.returncode == 0, p_bld.stderr.decode()
+        r1 = subprocess.run([app_bin], capture_output=True, text=True)
+        assert r1.returncode == 0 and r1.stdout.strip() == "ws:leaf-v1", r1.stdout
+
+        open(os.path.join(leaf_repo, "src/lib.jt"), "w").write(
+            'export function leafVal(): string { return "leaf-v2"; }\n'
+        )
+        for cmd in [["git", "add", "."], ["git", "commit", "-q", "-m", "v2"]]:
+            subprocess.run(cmd, cwd=leaf_repo, check=True)
+        p_upd = run([JOLT, "update", "leaf"], cwd=ws)
+        assert p_upd.returncode == 0, p_upd.stderr.decode()
+        p_bld2 = run([JOLT, "build", "--no-cache", "-p", "app", "-o", app_bin], cwd=ws)
+        assert p_bld2.returncode == 0, p_bld2.stderr.decode()
+        r2 = subprocess.run([app_bin], capture_output=True, text=True)
+        assert r2.returncode == 0 and r2.stdout.strip() == "ws:leaf-v2", r2.stdout
+
+        p_watch = run([JOLT, "watch", "--once", "check", "-p", "app"], cwd=ws)
+        assert p_watch.returncode == 0, p_watch.stderr.decode()
+
+        # 2. LSP prepareRename, signatureHelp, inlayHint, semanticTokens/full
+        def lsp_frame(obj):
+            body = json.dumps(obj).encode("utf-8")
+            return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+
+        lsp_file = os.path.join(tmp, "dx_lsp.jt")
+        lsp_text = (
+            "function add(left: i32, right: i32): i32 {\n"
+            "  return left + right;\n"
+            "}\n"
+            "function main() {\n"
+            "  const total = add(1, 2);\n"
+            "  console.log(total);\n"
+            "}\n"
+        )
+        open(lsp_file, "w").write(lsp_text)
+        uri = f"file://{lsp_file}"
+        payload = b"".join([
+            lsp_frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": f"file://{tmp}"}}),
+            lsp_frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+            lsp_frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "jolt", "version": 1, "text": lsp_text}}}),
+            lsp_frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/prepareRename", "params": {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 10}}}),
+            lsp_frame({"jsonrpc": "2.0", "id": 3, "method": "textDocument/signatureHelp", "params": {"textDocument": {"uri": uri}, "position": {"line": 4, "character": 23}}}),
+            lsp_frame({"jsonrpc": "2.0", "id": 4, "method": "textDocument/inlayHint", "params": {"textDocument": {"uri": uri}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 7, "character": 0}}}}),
+            lsp_frame({"jsonrpc": "2.0", "id": 5, "method": "textDocument/semanticTokens/full", "params": {"textDocument": {"uri": uri}}}),
+            lsp_frame({"jsonrpc": "2.0", "id": 6, "method": "shutdown", "params": None}),
+            lsp_frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
+        ])
+        proc = subprocess.run([JOLT, "lsp"], input=payload, env={**os.environ, "JOLT_STD_DIR": os.path.join(ROOT, "lib", "std")}, capture_output=True)
+        assert proc.returncode == 0, proc.stderr.decode()
+        resps = {}
+        raw = proc.stdout
+        pos = 0
+        while pos < len(raw):
+            hend = raw.find(b"\r\n\r\n", pos)
+            if hend == -1:
+                break
+            cl = int(raw[pos:hend].decode("ascii").split(":")[1].strip())
+            frame = json.loads(raw[hend + 4:hend + 4 + cl].decode("utf-8"))
+            pos = hend + 4 + cl
+            if "id" in frame:
+                resps[frame["id"]] = frame["result"]
+        assert resps[2]["placeholder"] == "total", resps[2]
+        assert resps[3]["activeParameter"] == 1 and "add(left: i32, right: i32): i32" in resps[3]["signatures"][0]["label"], resps[3]
+        assert len(resps[4]) >= 1 and resps[4][0]["label"] == ": i32", resps[4]
+        assert len(resps[5]["data"]) >= 25 and len(resps[5]["data"]) % 5 == 0, resps[5]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -873,6 +1026,7 @@ def main():
         ("jolt lsp (JSON-RPC stdio)", test_lsp),
         ("Cross-Compilation Targets (ELF/Mach-O/COFF)", test_cross_targets),
         ("Sysroot Stdlib + Build Cache + Parallel CGUs", test_sysroot_cache_and_cgus),
+        ("Workspaces + Transitive Deps + Watch + LSP DX", test_workspaces_and_dx),
     ]
     ok_all = True
     for name, fn in suites:
