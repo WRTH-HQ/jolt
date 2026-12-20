@@ -1435,6 +1435,54 @@ async function httpClientDriver(
   }
 }
 
+async function httpClientFetch(
+  cmds: Channel<H2ClientReqCmd>,
+  closed: boolean,
+  path: string,
+  options: FetchOptions?,
+): Promise<Result<Response, HttpError>> {
+  if (closed) {
+    return Err(new HttpError("other", "HTTP client is closed"));
+  }
+  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+  let bodyBytes: Bytes = [];
+  if (options !== null && options.bodyBytes !== null) {
+    bodyBytes = options.bodyBytes.clone();
+  } else if (options !== null && options.body !== null) {
+    bodyBytes = stringToBytes(options.body);
+  }
+  let headers: Map<string, string>? = null;
+  if (options !== null && options.headers !== null) {
+    headers = options.headers.clone();
+  }
+  const target = path.startsWith("/") ? path : `/${path}`;
+  const reply = new Channel<Result<Response, HttpError>>(1);
+  const cmd = new H2ClientReqCmd("req", method, target, headers, bodyBytes, reply.clone(), null);
+  await cmds.send(cmd);
+  const res = await reply.receive();
+  if (res === null) {
+    return Err(new HttpError("network", "HTTP client closed before response arrived"));
+  }
+  return res;
+}
+
+async function httpClientPing(
+  cmds: Channel<H2ClientReqCmd>,
+  closed: boolean,
+): Promise<Result<void, HttpError>> {
+  if (closed) {
+    return Err(new HttpError("other", "HTTP/2 client is closed"));
+  }
+  const reply = new Channel<Result<void, HttpError>>(1);
+  const cmd = new H2ClientReqCmd("ping", "", "", null, [], null, reply.clone());
+  await cmds.send(cmd);
+  const res = await reply.receive();
+  if (res === null) {
+    return Err(new HttpError("network", "HTTP/2 client closed before ping completed"));
+  }
+  return res;
+}
+
 export class HttpClient {
   private cmds: Channel<H2ClientReqCmd>;
   private driverTask: Promise<void>?;
@@ -1476,47 +1524,15 @@ export class HttpClient {
     return this.proto.clone();
   }
 
-  async fetch(
+  fetch(
     path: string,
     options: FetchOptions? = null,
   ): Promise<Result<Response, HttpError>> {
-    if (this.closed) {
-      return Err(new HttpError("other", "HTTP client is closed"));
-    }
-    const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
-    let bodyBytes: Bytes = [];
-    if (options !== null && options.bodyBytes !== null) {
-      bodyBytes = options.bodyBytes.clone();
-    } else if (options !== null && options.body !== null) {
-      bodyBytes = stringToBytes(options.body);
-    }
-    let headers: Map<string, string>? = null;
-    if (options !== null && options.headers !== null) {
-      headers = options.headers.clone();
-    }
-    const target = path.startsWith("/") ? path : `/${path}`;
-    const reply = new Channel<Result<Response, HttpError>>(1);
-    const cmd = new H2ClientReqCmd("req", method, target, headers, bodyBytes, reply.clone(), null);
-    await this.cmds.send(cmd);
-    const res = await reply.receive();
-    if (res === null) {
-      return Err(new HttpError("network", "HTTP client closed before response arrived"));
-    }
-    return res;
+    return httpClientFetch(this.cmds.clone(), this.closed, path, options);
   }
 
-  async ping(): Promise<Result<void, HttpError>> {
-    if (this.closed) {
-      return Err(new HttpError("other", "HTTP/2 client is closed"));
-    }
-    const reply = new Channel<Result<void, HttpError>>(1);
-    const cmd = new H2ClientReqCmd("ping", "", "", null, [], null, reply.clone());
-    await this.cmds.send(cmd);
-    const res = await reply.receive();
-    if (res === null) {
-      return Err(new HttpError("network", "HTTP/2 client closed before ping completed"));
-    }
-    return res;
+  ping(): Promise<Result<void, HttpError>> {
+    return httpClientPing(this.cmds.clone(), this.closed);
   }
 
   async close(): Promise<void> {
