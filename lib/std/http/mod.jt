@@ -1,6 +1,7 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpListener, TcpStream, TlsListener, TlsStream } from "std/net";
+import { NetError, TlsListener, TlsStream } from "std/net";
+import { TcpBind, TcpConn } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
@@ -185,7 +186,7 @@ async function fetchSingle(
   }
 
   const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
-  const stream = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+  const stream = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
     return Err(new HttpError("network", err.message));
   };
 
@@ -266,7 +267,7 @@ export async function fetch(
 }
 
 async function peekConnectionStart(
-  conn: TcpStream,
+  conn: TcpConn,
   signal: AbortSignal,
 ): Promise<Bytes?> {
   const buf: Bytes = [];
@@ -284,7 +285,7 @@ async function peekConnectionStart(
 }
 
 async function handleConnection(
-  conn: TcpStream,
+  conn: TcpConn,
   signal: AbortSignal,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -318,7 +319,7 @@ async function handleConnection(
 }
 
 async function handleConnectionAsync(
-  conn: TcpStream,
+  conn: TcpConn,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
@@ -447,7 +448,7 @@ async function handleTlsConnectionAsync(
   conn.close();
 }
 
-async function waitAccept(task: Promise<Result<TcpStream, NetError>>): Promise<TcpStream?> {
+async function waitAccept(task: Promise<Result<TcpConn, NetError>>): Promise<TcpConn?> {
   const conn = await task catch (_) {
     return null;
   };
@@ -461,7 +462,7 @@ async function waitTlsAccept(task: Promise<Result<TlsStream, NetError>>): Promis
   return conn;
 }
 
-async function waitStop(signal: AbortSignal): Promise<TcpStream?> {
+async function waitStop(signal: AbortSignal): Promise<TcpConn?> {
   await signal.untilAborted();
   return null;
 }
@@ -472,7 +473,7 @@ async function waitTlsStop(signal: AbortSignal): Promise<TlsStream?> {
 }
 
 async function runServer(
-  listener: TcpListener,
+  listener: TcpBind,
   signal: AbortSignal,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -491,7 +492,7 @@ async function runServer(
 }
 
 async function runServerAsync(
-  listener: TcpListener,
+  listener: TcpBind,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
@@ -592,7 +593,7 @@ export async function serve(
     const loopTask = runTlsServer(listener, signal, handler);
     return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
-  const listener = await TcpListener.bind(host, options.port) catch (err) {
+  const listener = await TcpBind.bind(host, options.port) catch (err) {
     return Err(new HttpError("network", err.message));
   };
   const boundPort = listener.localPort();
@@ -623,7 +624,7 @@ export async function serveAsync(
     const loopTask = runTlsServerAsync(listener, signal, handler);
     return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
-  const listener = await TcpListener.bind(host, options.port) catch (err) {
+  const listener = await TcpBind.bind(host, options.port) catch (err) {
     return Err(new HttpError("network", err.message));
   };
   const boundPort = listener.localPort();

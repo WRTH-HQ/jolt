@@ -1,6 +1,7 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpStream, TlsStream } from "std/net";
+import { NetError, TlsStream } from "std/net";
+import { TcpConn, tcpReadNow, tcpWaitReadable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
@@ -420,7 +421,7 @@ function tryPopH2Frame(mut buf: Bytes): H2Frame? {
 }
 
 async function readH2FrameTcp(
-  tcp: TcpStream,
+  tcp: TcpConn,
   mut buf: Bytes,
 ): Promise<Result<H2Frame?, HttpError>> {
   while (true) {
@@ -465,7 +466,7 @@ async function readH2FrameTls(
   }
 }
 
-async function writeH2RawTcp(tcp: TcpStream, data: Bytes): Promise<Result<void, HttpError>> {
+async function writeH2RawTcp(tcp: TcpConn, data: Bytes): Promise<Result<void, HttpError>> {
   if (data.length === 0) {
     return Ok();
   }
@@ -815,7 +816,7 @@ type Http1ClientReply = {
 };
 
 async function readHttp1ClientResponse(
-  tcp: TcpStream?,
+  tcp: TcpConn?,
   tls: TlsStream?,
   mut buf: Bytes,
 ): Promise<Result<Http1ClientReply, HttpError>> {
@@ -830,7 +831,7 @@ async function readHttp1ClientResponse(
       chunk = r.value;
     } else if (tcp !== null) {
       while (true) {
-        const fast = tcp.tryReadInto(buf, 16384);
+        const fast = tcpReadNow(tcp.fd, buf, 16384);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -841,7 +842,7 @@ async function readHttp1ClientResponse(
         if (fast.value === 0) {
           return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
         }
-        const ready = await tcp.waitReadable();
+        const ready = await tcpWaitReadable(tcp.fd, tcp.readTimeoutMs);
         if (ready === 0) {
           return Err(new HttpError("timeout", "read timed out"));
         }
@@ -998,7 +999,7 @@ async function httpClientDriver(
 ): Promise<void> {
   const scheme = parsed.tls ? "https" : "http";
   const authority = parsed.hostHeader.clone();
-  let tcp: TcpStream? = null;
+  let tcp: TcpConn? = null;
   let tls: TlsStream? = null;
   let useH2 = false;
 
@@ -1024,7 +1025,7 @@ async function httpClientDriver(
     useH2 = mode !== "http1" && negotiated === "h2";
     tls = s;
   } else {
-    const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+    const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
       const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
       return;
     };
@@ -1074,7 +1075,7 @@ async function httpClientDriver(
           };
           tls = s;
         } else {
-          const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+          const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
             const _s = replyCh.sendNow(Err(new HttpError("network", err.message)));
             continue;
           };
@@ -1657,7 +1658,7 @@ async function runH2AsyncHandler(
 }
 
 async function writeH2ServerRaw(
-  tcp: TcpStream?,
+  tcp: TcpConn?,
   tls: TlsStream?,
   data: Bytes,
 ): Promise<Result<void, HttpError>> {
@@ -1671,7 +1672,7 @@ async function writeH2ServerRaw(
 }
 
 export async function handleH2ServerConnection(
-  tcp: TcpStream?,
+  tcp: TcpConn?,
   tls: TlsStream?,
   initial: Bytes,
   signal: AbortSignal,
@@ -1702,7 +1703,7 @@ export async function handleH2ServerConnection(
         }
       }
       if (tcp !== null) {
-        const fast = tcp.tryReadInto(buf, 16384);
+        const fast = tcpReadNow(tcp.fd, buf, 16384);
         if (!fast.ok || fast.value === 0) {
           return;
         }
@@ -1874,7 +1875,7 @@ export async function handleH2ServerConnection(
 }
 
 export async function handleH2ServerConnectionAsync(
-  tcp: TcpStream?,
+  tcp: TcpConn?,
   tls: TlsStream?,
   initial: Bytes,
   signal: AbortSignal,

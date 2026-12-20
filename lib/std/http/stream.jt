@@ -1,6 +1,7 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpListener, TcpStream, TlsStream } from "std/net";
+import { NetError, TlsStream } from "std/net";
+import { TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
 import {
   bytesAppendPtr,
   stringFromBytes,
@@ -143,7 +144,7 @@ function findSseSep(buf: Bytes, start: usize): i64 {
 export class ResponseStream {
   public status: number;
   public headers: Map<string, string>;
-  private tcp: TcpStream?;
+  private tcp: TcpConn?;
   private tls: TlsStream?;
   private buf: Bytes;
   private bufOffset: usize = 0;
@@ -156,7 +157,7 @@ export class ResponseStream {
   constructor(
     status: number,
     own headers: Map<string, string>,
-    own tcp: TcpStream?,
+    own tcp: TcpConn?,
     own tls: TlsStream?,
     own initialBuf: Bytes,
     chunked: boolean,
@@ -201,7 +202,7 @@ export class ResponseStream {
     }
     if (this.tcp !== null) {
       while (true) {
-        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -211,7 +212,7 @@ export class ResponseStream {
         if (fast.value === 0) {
           return Ok(false);
         }
-        const ready = await this.tcp.waitReadable();
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
         if (ready === 0) {
           return Err(new HttpError("timeout", "read timed out"));
         }
@@ -469,7 +470,7 @@ async function openStreamSingle(
   verifyCert: boolean,
 ): Promise<Result<ResponseStream, HttpError>> {
   const reqBytes = buildRequestBytes(method, parsed, headers, bodyBytes, false);
-  let tcp: TcpStream? = null;
+  let tcp: TcpConn? = null;
   let tls: TlsStream? = null;
 
   if (parsed.tls) {
@@ -483,7 +484,7 @@ async function openStreamSingle(
     }
     tls = s;
   } else {
-    const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+    const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
       return Err(new HttpError("network", err.message));
     };
     const w = await writeAllBytes(s, reqBytes);
@@ -646,13 +647,13 @@ export async function fetchStream(
 
 export class HttpContext {
   public req: Request;
-  private stream: TcpStream?;
+  private stream: TcpConn?;
   private leftover: Bytes;
   private headersSent: boolean = false;
   private chunked: boolean = false;
   private ended: boolean = false;
 
-  constructor(own req: Request, own stream: TcpStream, own leftover: Bytes) {
+  constructor(own req: Request, own stream: TcpConn, own leftover: Bytes) {
     this.req = req;
     this.stream = stream;
     this.leftover = leftover;
@@ -666,7 +667,7 @@ export class HttpContext {
     if (total === 0) {
       return Ok();
     }
-    const fast = this.stream.tryWriteBytes(data);
+    const fast = tcpWriteNow(this.stream.fd, data);
     if (!fast.ok) {
       return Err(new HttpError("network", fast.error.message));
     }
@@ -810,7 +811,7 @@ export class HttpContext {
       return Err(new HttpError("other", "response stream is closed"));
     }
     const total = wire.length as usize;
-    const fast = this.stream.tryWriteBytes(wire);
+    const fast = tcpWriteNow(this.stream.fd, wire);
     if (!fast.ok) {
       return Err(new HttpError("network", fast.error.message));
     }
@@ -885,20 +886,20 @@ export class HttpContext {
   }
 }
 
-async function waitListenerAccept(task: Promise<Result<TcpStream, NetError>>): Promise<TcpStream?> {
+async function waitListenerAccept(task: Promise<Result<TcpConn, NetError>>): Promise<TcpConn?> {
   const conn = await task catch (_) {
     return null;
   };
   return conn;
 }
 
-async function waitListenerStop(signal: AbortSignal): Promise<TcpStream?> {
+async function waitListenerStop(signal: AbortSignal): Promise<TcpConn?> {
   await signal.untilAborted();
   return null;
 }
 
 async function readIncomingExchange(
-  conn: TcpStream,
+  conn: TcpConn,
   signal: AbortSignal,
   ch: Channel<HttpContext>,
 ): Promise<void> {
@@ -919,7 +920,7 @@ async function readIncomingExchange(
 }
 
 async function runHttpListener(
-  listener: TcpListener,
+  listener: TcpBind,
   signal: AbortSignal,
   ch: Channel<HttpContext>,
 ): Promise<void> {
@@ -961,7 +962,7 @@ export class HttpListener {
 
   static async bind(options: ServeOptions): Promise<Result<HttpListener, HttpError>> {
     const host = options.host ?? "127.0.0.1";
-    const listener = await TcpListener.bind(host, options.port) catch (err) {
+    const listener = await TcpBind.bind(host, options.port) catch (err) {
       return Err(new HttpError("network", err.message));
     };
     const boundPort = listener.localPort();

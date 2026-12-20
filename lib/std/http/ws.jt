@@ -2,7 +2,8 @@ import { randomBytes, toBase64 } from "std/crypto";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
-import { TcpStream, TlsStream } from "std/net";
+import { TlsStream } from "std/net";
+import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
 import { bytesAlloc, malloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";
 import {
@@ -224,7 +225,7 @@ type DecodedFrame = {
 };
 
 export class WebSocket {
-  private tcp: TcpStream?;
+  private tcp: TcpConn?;
   private tls: TlsStream?;
   private isClient: boolean;
   private buf: Bytes;
@@ -232,7 +233,7 @@ export class WebSocket {
   public closeCode: u16 = 0;
 
   constructor(
-    own tcp: TcpStream?,
+    own tcp: TcpConn?,
     own tls: TlsStream?,
     isClient: boolean,
     own initialBuf: Bytes,
@@ -243,7 +244,7 @@ export class WebSocket {
     this.buf = initialBuf;
   }
 
-  static fromAccepted(own tcp: TcpStream, own leftover: Bytes): WebSocket {
+  static fromAccepted(own tcp: TcpConn, own leftover: Bytes): WebSocket {
     return new WebSocket(tcp, null, false, leftover);
   }
 
@@ -283,7 +284,7 @@ export class WebSocket {
     req = req + "\r\n";
     const reqBytes = stringToBytes(req);
 
-    let tcp: TcpStream? = null;
+    let tcp: TcpConn? = null;
     let tls: TlsStream? = null;
     if (parsed.tls) {
       const s = await TlsStream.connect(parsed.host, parsed.port, !insecure) catch (err) {
@@ -296,7 +297,7 @@ export class WebSocket {
       }
       tls = s;
     } else {
-      const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+      const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
         return Err(new HttpError("network", err.message));
       };
       const w = await writeAllBytes(s, reqBytes);
@@ -359,7 +360,7 @@ export class WebSocket {
     }
     if (this.tcp !== null) {
       while (true) {
-        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -369,7 +370,7 @@ export class WebSocket {
         if (fast.value === 0) {
           return Ok(false);
         }
-        const ready = await this.tcp.waitReadable();
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
         if (ready === 0) {
           return Err(new HttpError("timeout", "read timed out"));
         }
@@ -391,7 +392,7 @@ export class WebSocket {
       if (total === 0) {
         return Ok();
       }
-      const fast = this.tcp.tryWriteBytes(data);
+      const fast = tcpWriteNow(this.tcp.fd, data);
       if (!fast.ok) {
         return Err(new HttpError("network", fast.error.message));
       }
@@ -410,7 +411,7 @@ export class WebSocket {
   private async ensureBytes(need: usize): Promise<Result<boolean, HttpError>> {
     while ((this.buf.length as usize) < need) {
       if (this.tcp !== null) {
-        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -420,7 +421,7 @@ export class WebSocket {
         if (fast.value === 0) {
           return Ok(false);
         }
-        const ready = await this.tcp.waitReadable();
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
         if (ready === 0) {
           return Err(new HttpError("timeout", "read timed out"));
         }
@@ -437,7 +438,7 @@ export class WebSocket {
   private async readFrame(): Promise<Result<DecodedFrame?, HttpError>> {
     while ((this.buf.length as usize) < 2) {
       if (this.tcp !== null) {
-        const fast = this.tcp.tryReadInto(this.buf, 16384);
+        const fast = tcpReadNow(this.tcp.fd, this.buf, 16384);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -447,7 +448,7 @@ export class WebSocket {
         if (fast.value === 0) {
           return Ok(null);
         }
-        const ready = await this.tcp.waitReadable();
+        const ready = await tcpWaitReadable(this.tcp.fd, this.tcp.readTimeoutMs);
         if (ready === 0) {
           return Err(new HttpError("timeout", "read timed out"));
         }
@@ -538,7 +539,7 @@ export class WebSocket {
     const frame = encodeWsFrame(1, stringToBytes(text), this.isClient);
     if (this.tcp !== null) {
       const total = frame.length as usize;
-      const fast = this.tcp.tryWriteBytes(frame);
+      const fast = tcpWriteNow(this.tcp.fd, frame);
       if (!fast.ok) {
         return Err(new HttpError("network", fast.error.message));
       }
@@ -561,7 +562,7 @@ export class WebSocket {
     const frame = encodeWsFrame(2, data, this.isClient);
     if (this.tcp !== null) {
       const total = frame.length as usize;
-      const fast = this.tcp.tryWriteBytes(frame);
+      const fast = tcpWriteNow(this.tcp.fd, frame);
       if (!fast.ok) {
         return Err(new HttpError("network", fast.error.message));
       }

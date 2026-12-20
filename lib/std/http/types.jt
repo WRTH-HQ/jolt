@@ -1,5 +1,6 @@
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpStream, TlsStream } from "std/net";
+import { NetError, TlsStream } from "std/net";
+import { TcpConn, tcpReadNow, tcpWriteNow } from "std/net/tcp";
 import {
   bytesAppend,
   bytesAppendPtr,
@@ -520,14 +521,14 @@ export function tryDecodeChunkedBytes(raw: Bytes): ChunkedDecode {
 }
 
 export async function writeAllBytes(
-  stream: TcpStream,
+  stream: TcpConn,
   data: Bytes,
 ): Promise<Result<void, NetError>> {
   const total = data.length as usize;
   if (total === 0) {
     return Ok();
   }
-  let offset = try stream.tryWriteBytes(data);
+  let offset = try tcpWriteNow(stream.fd, data);
   while (offset < total) {
     const chunk = sliceBytes(data, offset, total);
     const n = try await stream.writeBytes(chunk);
@@ -551,14 +552,14 @@ async function waitSignalNone(signal: AbortSignal): Promise<Result<Bytes, NetErr
 }
 
 export async function readStreamChunk(
-  stream: TcpStream,
+  stream: TcpConn,
   signal: AbortSignal?,
 ): Promise<Result<Bytes, HttpError>> {
   if (signal !== null && signal.aborted) {
     return Err(new HttpError("other", "server closed"));
   }
   let fastBuf: Bytes = [];
-  const fast = stream.tryReadInto(fastBuf, 16384);
+  const fast = tcpReadNow(stream.fd, fastBuf, 16384);
   if (!fast.ok) {
     return Err(new HttpError("network", fast.error.message));
   }
@@ -586,7 +587,7 @@ export async function readStreamChunk(
 }
 
 export async function readHttpMessageBytes(
-  stream: TcpStream,
+  stream: TcpConn,
   initial: Bytes,
   readToEofIfNoLength: boolean,
   signal: AbortSignal?,

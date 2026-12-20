@@ -1,6 +1,13 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpListener, TcpStream } from "std/net/tcp";
+import {
+  NetError,
+  tcpAcceptFd,
+  tcpBindFd,
+  tcpCloseFd,
+  tcpConnectFd,
+  tcpLocalPort,
+} from "std/net/tcp";
 import {
   POLLIN,
   POLLOUT,
@@ -466,8 +473,7 @@ async function tlsConnectNonblocking(
   }
   hostBytes.push(0);
 
-  const tcp = try await TcpStream.connect(host, port);
-  const fd = tcp.detachFd();
+  const fd = try await tcpConnectFd(host, port);
 
   const method = unsafe lib.tlsClientMethod.call<Pointer<u8>>();
   if (method.isNull()) {
@@ -756,11 +762,10 @@ function tlsFreeServerCtx(ctxAddr: usize, alpnCfgAddr: usize): void {
 }
 
 async function tlsAcceptSession(
-  tcpTask: Promise<Result<TcpStream, NetError>>,
+  listenerFd: i32,
   ctxAddr: usize,
 ): Promise<Result<TlsStream, NetError>> {
-  const tcp = try await tcpTask;
-  const fd = tcp.detachFd();
+  const fd = try await tcpAcceptFd(listenerFd);
   if (ctxAddr === 0) {
     const _c = platformCloseSocket(fd);
     return Err(new NetError("other", "TLS listener is closed"));
@@ -833,12 +838,12 @@ async function tlsAcceptSession(
 }
 
 export class TlsListener {
-  private tcp: TcpListener;
+  private fd: i32;
   private ctxAddr: usize;
   private alpnCfgAddr: usize;
 
-  constructor(own tcp: TcpListener, ctxAddr: usize, alpnCfgAddr: usize) {
-    this.tcp = tcp;
+  constructor(fd: i32, ctxAddr: usize, alpnCfgAddr: usize) {
+    this.fd = fd;
     this.ctxAddr = ctxAddr;
     this.alpnCfgAddr = alpnCfgAddr;
   }
@@ -855,23 +860,27 @@ export class TlsListener {
     if (!ctxRes.ok) {
       return Err(new NetError("other", ctxRes.error));
     }
-    const tcp = await TcpListener.bind(host, port) catch (err) {
+    const fd = await tcpBindFd(host, port) catch (err) {
       tlsFreeServerCtx(ctxRes.value.ctxAddr, ctxRes.value.alpnCfgAddr);
       return Err(err);
     };
-    return Ok(new TlsListener(tcp, ctxRes.value.ctxAddr, ctxRes.value.alpnCfgAddr));
+    return Ok(new TlsListener(fd, ctxRes.value.ctxAddr, ctxRes.value.alpnCfgAddr));
   }
 
   localPort(): number {
-    return this.tcp.localPort();
+    return tcpLocalPort(this.fd);
   }
 
   accept(): Promise<Result<TlsStream, NetError>> {
-    return tlsAcceptSession(this.tcp.accept(), this.ctxAddr);
+    return tlsAcceptSession(this.fd, this.ctxAddr);
   }
 
   close(): void {
-    this.tcp.close();
+    if (this.fd >= 0) {
+      const f = this.fd;
+      this.fd = -1;
+      tcpCloseFd(f);
+    }
     if (this.ctxAddr !== 0 || this.alpnCfgAddr !== 0) {
       const ctx = this.ctxAddr;
       const alpn = this.alpnCfgAddr;
