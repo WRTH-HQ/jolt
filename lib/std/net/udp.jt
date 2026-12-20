@@ -39,6 +39,7 @@ import {
   platformSocketErrno,
   platformSolSocket,
 } from "std/sys/platform";
+import { TARGET_OS_IOS, TARGET_OS_MACOS, jolt_target_os_id } from "std/sys/target";
 
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
@@ -94,6 +95,62 @@ function parseSockaddrEndpoint(addr: Pointer<u8>): Endpoint {
     }
   }
   return { host: "", port };
+}
+
+function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolean {
+  const bytes = stringToBytes(host);
+  const len = bytes.length as usize;
+  if (len < 7 || len > 15) {
+    return false;
+  }
+  let octets: Array<u8, 4> = [0, 0, 0, 0];
+  let part: usize = 0;
+  let val: u32 = 0;
+  let digits: usize = 0;
+  for (let i: usize = 0; i < len; i += 1) {
+    const ch = bytes[i];
+    if (ch >= 48 && ch <= 57) {
+      val = val * 10 + ((ch - 48) as u32);
+      digits += 1;
+      if (val > 255 || digits > 3) {
+        return false;
+      }
+    } else if (ch === 46) {
+      if (digits === 0 || part >= 3) {
+        return false;
+      }
+      octets[part] = val as u8;
+      part += 1;
+      val = 0;
+      digits = 0;
+    } else {
+      return false;
+    }
+  }
+  if (part !== 3 || digits === 0) {
+    return false;
+  }
+  octets[3] = val as u8;
+
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(0);
+    }
+    const osId = jolt_target_os_id();
+    if (osId === TARGET_OS_MACOS || osId === TARGET_OS_IOS) {
+      out.add(0).write(16);
+      out.add(1).write(AF_INET as u8);
+    } else {
+      out.cast<u16>().write(AF_INET as u16);
+    }
+    out.add(2).write(((port >> 8) & 0xff) as u8);
+    out.add(3).write((port & 0xff) as u8);
+    out.add(4).write(octets[0]);
+    out.add(5).write(octets[1]);
+    out.add(6).write(octets[2]);
+    out.add(7).write(octets[3]);
+  }
+  return true;
 }
 
 export class UdpSocket {
@@ -197,6 +254,36 @@ export class UdpSocket {
     if (portNum < 0) {
       return Err(new NetError("other", `invalid port ${port}`));
     }
+    const eagain = platformErrEagain();
+    let v4Addr: Array<u8, 16> = Array.fill(0);
+    if (tryBuildIpv4Sockaddr(host, portNum, Pointer.of(v4Addr[0]))) {
+      while (true) {
+        const sent = platformSendto(
+          this.fd,
+          data.length > 0 ? data.pointer() : Pointer.null<u8>(),
+          data.length as usize,
+          0,
+          Pointer.of(v4Addr[0]),
+          16,
+        );
+        if (sent >= 0) {
+          return Ok(sent as number);
+        }
+        const err = platformSocketErrno();
+        if (err === ERR_EINTR) {
+          continue;
+        }
+        if (err === eagain || err === 11) {
+          const rev = await jolt_reactor_wait(this.fd, POLLOUT, -1);
+          if (rev === 0) {
+            return Err(new NetError("timed-out", "UDP send timed out"));
+          }
+          continue;
+        }
+        return Err(netErrorFromErrno(err));
+      }
+    }
+
     const cHost = cstrBytes(host);
     const cPort = cstrBytes(`${portNum}`);
     let hints: UdpAddrInfo = {
@@ -226,7 +313,6 @@ export class UdpSocket {
     const info = unsafe listPtr.cast<UdpAddrInfo>().read();
     const destAddr = platformAddrInfoAddr(listPtr);
     const destLen = info.addrlen;
-    const eagain = platformErrEagain();
 
     while (true) {
       const sent = platformSendto(

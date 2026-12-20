@@ -11,6 +11,7 @@ import {
   Request,
   Response,
   appendBytes,
+  consumeBytes,
   decodeUtf8OrEmpty,
   findHeaderEnd,
   parseHeaders,
@@ -414,11 +415,7 @@ function tryPopH2Frame(mut buf: Bytes): H2Frame? {
   const flags = buf[4];
   const streamId = readU32BE(buf, 5) & 0x7fffffff;
   const payload = sliceBytes(buf, 9, totalNeed);
-  const tail = sliceBytes(buf, totalNeed, avail);
-  while (buf.length > 0) {
-    const _ = buf.pop();
-  }
-  appendBytes(buf, tail);
+  consumeBytes(buf, totalNeed);
   return { frameType, flags, streamId, payload };
 }
 
@@ -1130,6 +1127,7 @@ async function httpClientDriver(
 
   while (true) {
     let draining = true;
+    const outBatch: Bytes = [];
     while (draining) {
       let nextCmd: H2ClientReqCmd? = null;
       if (streams.length === 0 && pingWaiters.length === 0) {
@@ -1156,31 +1154,19 @@ async function httpClientDriver(
         continue;
       }
       if (nextCmd.kind === "close") {
+        appendBytes(outBatch, encodeGoaway(0, 0));
         if (tls !== null) {
-          const _ga = await writeH2RawTls(tls, encodeGoaway(0, 0));
+          const _ga = await writeH2RawTls(tls, outBatch);
         } else if (tcp !== null) {
-          const _ga = await writeH2RawTcp(tcp, encodeGoaway(0, 0));
+          const _ga = await writeH2RawTcp(tcp, outBatch);
         }
         failAllClientStreams(streams, pingWaiters, "HTTP client closed");
         return;
       }
       if (nextCmd.kind === "ping") {
         const pingBytes: Bytes = [0x4a, 0x4f, 0x4c, 0x54, 0x50, 0x49, 0x4e, 0x47];
-        const pingWire = encodePing(pingBytes, false);
-        let wrote: Result<void, HttpError> = Ok();
-        if (tls !== null) {
-          wrote = await writeH2RawTls(tls, pingWire);
-        } else if (tcp !== null) {
-          wrote = await writeH2RawTcp(tcp, pingWire);
-        }
+        appendBytes(outBatch, encodePing(pingBytes, false));
         const pr = nextCmd.pingReply.take();
-        if (!wrote.ok) {
-          if (pr !== null) {
-            const _s = pr.sendNow(Err(wrote.error));
-          }
-          failAllClientStreams(streams, pingWaiters, "HTTP/2 connection write failed");
-          return;
-        }
         if (pr !== null) {
           pingWaiters.push(pr);
         }
@@ -1193,19 +1179,21 @@ async function httpClientDriver(
       if (replyCh === null) {
         continue;
       }
-      const reqWire = buildClientRequestWire(sid, scheme, authority, nextCmd, peerMaxFrameSize);
+      appendBytes(outBatch, buildClientRequestWire(sid, scheme, authority, nextCmd, peerMaxFrameSize));
+      streams.push(new PendingClientStream(sid, replyCh));
+    }
+
+    if (outBatch.length > 0) {
       let wrote: Result<void, HttpError> = Ok();
       if (tls !== null) {
-        wrote = await writeH2RawTls(tls, reqWire);
+        wrote = await writeH2RawTls(tls, outBatch);
       } else if (tcp !== null) {
-        wrote = await writeH2RawTcp(tcp, reqWire);
+        wrote = await writeH2RawTcp(tcp, outBatch);
       }
       if (!wrote.ok) {
-        const _s = replyCh.sendNow(Err(wrote.error));
         failAllClientStreams(streams, pingWaiters, "HTTP/2 connection write failed");
         return;
       }
-      streams.push(new PendingClientStream(sid, replyCh));
     }
 
     let frameRes: Result<H2Frame?, HttpError> = Ok(null);
@@ -1632,20 +1620,19 @@ async function waitH2Abort(signal: AbortSignal): Promise<H2ServerEvent> {
   return { kind: "abort", chunk: null, reply: null };
 }
 
-async function writeH2ServerResponse(
-  conn: TcpStream,
+function appendH2ServerResponse(
+  mut out: Bytes,
   streamId: u32,
   res: Response,
   maxFrameSize: usize,
-): Promise<Result<void, HttpError>> {
+): void {
   const body = res.bytes();
   const headers = buildH2ResponseHeaders(res, body.length as usize);
   const hasBody = body.length > 0;
-  const raw = encodeHeaderFrames(streamId, headers, !hasBody, maxFrameSize);
+  appendBytes(out, encodeHeaderFrames(streamId, headers, !hasBody, maxFrameSize));
   if (hasBody) {
-    appendBytes(raw, encodeDataFrames(streamId, body, maxFrameSize));
+    appendBytes(out, encodeDataFrames(streamId, body, maxFrameSize));
   }
-  return await writeH2RawTcp(conn, raw);
 }
 
 async function runH2AsyncHandler(
@@ -1677,9 +1664,17 @@ export async function handleH2ServerConnection(
     return;
   }
 
+  let outBatch: Bytes = [];
   while (!signal.aborted) {
     let frame = tryPopH2Frame(buf);
     while (frame === null) {
+      if (outBatch.length > 0) {
+        const fw = await writeH2RawTcp(conn, outBatch);
+        consumeBytes(outBatch, outBatch.length as usize);
+        if (!fw.ok) {
+          return;
+        }
+      }
       const ev = await Promise.race([
         waitH2Chunk(conn.readBytes(16384)),
         waitH2Abort(signal),
@@ -1702,14 +1697,14 @@ export async function handleH2ServerConnection(
           }
           p += 6;
         }
-        const _a = await writeH2RawTcp(conn, encodeSettingsAck());
+        appendBytes(outBatch, encodeSettingsAck());
       }
       continue;
     }
 
     if (frame.frameType === FRAME_PING) {
       if ((frame.flags & FLAG_ACK) === 0) {
-        const _p = await writeH2RawTcp(conn, encodePing(frame.payload, true));
+        appendBytes(outBatch, encodePing(frame.payload, true));
       }
       continue;
     }
@@ -1749,11 +1744,18 @@ export async function handleH2ServerConnection(
             const sid = done.streamId;
             const req = buildRequestFromH2(done.headers, done.body);
             const resp = handler(req);
-            const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+            appendH2ServerResponse(outBatch, sid, resp, peerMaxFrameSize);
           }
         }
       } else {
         continuationStreamId = frame.streamId;
+      }
+      if ((outBatch.length as usize) >= 16384) {
+        const fw = await writeH2RawTcp(conn, outBatch);
+        consumeBytes(outBatch, outBatch.length as usize);
+        if (!fw.ok) {
+          return;
+        }
       }
       continue;
     }
@@ -1777,7 +1779,7 @@ export async function handleH2ServerConnection(
               const sid = done.streamId;
               const req = buildRequestFromH2(done.headers, done.body);
               const resp = handler(req);
-              const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+              appendH2ServerResponse(outBatch, sid, resp, peerMaxFrameSize);
             }
           }
         }
@@ -1792,9 +1794,8 @@ export async function handleH2ServerConnection(
       }
       const rawLen = frame.payload.length as u32;
       if (rawLen > 0) {
-        const wu = encodeWindowUpdate(0, rawLen);
-        appendBytes(wu, encodeWindowUpdate(frame.streamId, rawLen));
-        const _w = await writeH2RawTcp(conn, wu);
+        appendBytes(outBatch, encodeWindowUpdate(0, rawLen));
+        appendBytes(outBatch, encodeWindowUpdate(frame.streamId, rawLen));
       }
       const idx = findServerStream(streams, frame.streamId);
       if (idx >= 0) {
@@ -1806,12 +1807,22 @@ export async function handleH2ServerConnection(
             const sid = done.streamId;
             const req = buildRequestFromH2(done.headers, done.body);
             const resp = handler(req);
-            const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+            appendH2ServerResponse(outBatch, sid, resp, peerMaxFrameSize);
           }
+        }
+      }
+      if ((outBatch.length as usize) >= 16384) {
+        const fw = await writeH2RawTcp(conn, outBatch);
+        consumeBytes(outBatch, outBatch.length as usize);
+        if (!fw.ok) {
+          return;
         }
       }
       continue;
     }
+  }
+  if (outBatch.length > 0) {
+    const _fw = await writeH2RawTcp(conn, outBatch);
   }
 }
 
@@ -1837,6 +1848,7 @@ export async function handleH2ServerConnectionAsync(
     return;
   }
 
+  let outBatch: Bytes = [];
   while (!signal.aborted) {
     while (activeHandlers > 0) {
       const polled = replyCh.receiveNow();
@@ -1844,16 +1856,18 @@ export async function handleH2ServerConnectionAsync(
         break;
       }
       activeHandlers -= 1;
-      const _w = await writeH2ServerResponse(
-        conn,
-        polled.value.streamId,
-        polled.value.response,
-        peerMaxFrameSize,
-      );
+      appendH2ServerResponse(outBatch, polled.value.streamId, polled.value.response, peerMaxFrameSize);
     }
 
     let frame = tryPopH2Frame(buf);
     if (frame === null) {
+      if (outBatch.length > 0) {
+        const fw = await writeH2RawTcp(conn, outBatch);
+        consumeBytes(outBatch, outBatch.length as usize);
+        if (!fw.ok) {
+          break;
+        }
+      }
       let ev: H2ServerEvent = { kind: "abort", chunk: null, reply: null };
       if (activeHandlers > 0) {
         ev = await Promise.race([
@@ -1876,12 +1890,7 @@ export async function handleH2ServerConnectionAsync(
           if (activeHandlers > 0) {
             activeHandlers -= 1;
           }
-          const _w = await writeH2ServerResponse(
-            conn,
-            ev.reply.streamId,
-            ev.reply.response,
-            peerMaxFrameSize,
-          );
+          appendH2ServerResponse(outBatch, ev.reply.streamId, ev.reply.response, peerMaxFrameSize);
         }
         continue;
       }
@@ -1903,14 +1912,14 @@ export async function handleH2ServerConnectionAsync(
           }
           p += 6;
         }
-        const _a = await writeH2RawTcp(conn, encodeSettingsAck());
+        appendBytes(outBatch, encodeSettingsAck());
       }
       continue;
     }
 
     if (frame.frameType === FRAME_PING) {
       if ((frame.flags & FLAG_ACK) === 0) {
-        const _p = await writeH2RawTcp(conn, encodePing(frame.payload, true));
+        appendBytes(outBatch, encodePing(frame.payload, true));
       }
       continue;
     }
@@ -1993,9 +2002,8 @@ export async function handleH2ServerConnectionAsync(
       }
       const rawLen = frame.payload.length as u32;
       if (rawLen > 0) {
-        const wu = encodeWindowUpdate(0, rawLen);
-        appendBytes(wu, encodeWindowUpdate(frame.streamId, rawLen));
-        const _w = await writeH2RawTcp(conn, wu);
+        appendBytes(outBatch, encodeWindowUpdate(0, rawLen));
+        appendBytes(outBatch, encodeWindowUpdate(frame.streamId, rawLen));
       }
       const idx = findServerStream(streams, frame.streamId);
       if (idx >= 0) {

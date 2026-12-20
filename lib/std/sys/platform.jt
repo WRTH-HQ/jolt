@@ -593,10 +593,14 @@ export function platformWriteFd(fd: i32, buf: Pointer<u8>, count: usize): isize 
   return posixWriteFd(fd, buf, count);
 }
 
+@extern("C")
+declare function jolt_reactor_forget_fd(fd: i32): void;
+
 export function platformCloseFd(fd: i32): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     return winCloseFd(fd);
   }
+  unsafe jolt_reactor_forget_fd(fd);
   return posixCloseFd(fd);
 }
 
@@ -800,7 +804,13 @@ export function platformCloseSocket(fd: i32): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     return winCloseSocket(fd);
   }
+  unsafe jolt_reactor_forget_fd(fd);
   return posixCloseFd(fd);
+}
+
+export function platformSetTcpNoDelay(fd: i32, enabled: boolean): boolean {
+  let flag: i32 = enabled ? 1 : 0;
+  return platformSetsockopt(fd, 6, 1, unsafe Pointer.of(flag).cast<u8>(), 4) === 0;
 }
 
 export function platformSetNonblocking(fd: i32): i32 {
@@ -989,6 +999,37 @@ export function platformTlsLibNames(): string[] {
     ];
   }
   return ["libssl.so.3", "libssl.so.1.1", "libssl.so"];
+}
+
+export function platformCryptoLibNames(): string[] {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return ["libcrypto-3-x64.dll", "libcrypto-1_1-x64.dll", "libcrypto-3.dll"];
+  }
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return [
+      "libcrypto.3.dylib",
+      "libcrypto.dylib",
+      "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+      "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
+    ];
+  }
+  return ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"];
+}
+
+export function platformZlibLibNames(): string[] {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return ["zlib1.dll", "libz.dll"];
+  }
+  if (
+    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
+    unsafe jolt_target_os_id() === TARGET_OS_IOS
+  ) {
+    return ["libz.1.dylib", "libz.dylib"];
+  }
+  return ["libz.so.1", "libz.so"];
 }
 
 export function platformPid(): i32 {

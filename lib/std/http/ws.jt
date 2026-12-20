@@ -1,11 +1,14 @@
 import { randomBytes, toBase64 } from "std/crypto";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
+import { Atomic, Pointer } from "std/mem";
 import { TcpStream, TlsStream } from "std/net";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, malloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { platformFillRandom } from "std/sys/platform";
 import {
   HttpError,
   appendBytes,
+  consumeBytes,
   findHeaderEnd,
   parseHeaders,
   parseWsUrl,
@@ -118,42 +121,92 @@ export function computeWebSocketAccept(clientKey: string): string {
   return toBase64(sha1Bytes(combined));
 }
 
+const WS_MASK_LOCK: Atomic<u32> = new Atomic<u32>(0);
+const WS_MASK_BUF: Atomic<usize> = new Atomic<usize>(0);
+const WS_MASK_POS: Atomic<usize> = new Atomic<usize>(256);
+
+function nextWsMaskU32(): u32 {
+  while (!WS_MASK_LOCK.compareExchange(0, 1)) {}
+  let bufAddr = WS_MASK_BUF.load();
+  if (bufAddr === 0) {
+    const p = unsafe malloc(256);
+    if (p === null) {
+      WS_MASK_LOCK.store(0);
+      return 0x12345678;
+    }
+    bufAddr = p.address();
+    WS_MASK_BUF.store(bufAddr);
+  }
+  const bufPtr = unsafe Pointer.fromAddress<u8>(bufAddr);
+  let pos = WS_MASK_POS.load();
+  if (pos + 4 > 256) {
+    const _n = platformFillRandom(bufPtr, 256);
+    pos = 0;
+  }
+  const key = unsafe bufPtr.add(pos).cast<u32>().read();
+  WS_MASK_POS.store(pos + 4);
+  WS_MASK_LOCK.store(0);
+  return key;
+}
+
+function xorMaskPtr(dst: Pointer<u8>, src: Pointer<u8>, len: usize, maskU32: u32): void {
+  let i: usize = 0;
+  unsafe {
+    while (i + 4 <= len) {
+      const w = src.add(i).cast<u32>().read();
+      dst.add(i).cast<u32>().write(w ^ maskU32);
+      i += 4;
+    }
+    const m0 = (maskU32 & 0xff) as u8;
+    const m1 = ((maskU32 >> 8) & 0xff) as u8;
+    const m2 = ((maskU32 >> 16) & 0xff) as u8;
+    const m3 = ((maskU32 >> 24) & 0xff) as u8;
+    while (i < len) {
+      const r = i & 3;
+      const mb = r === 0 ? m0 : r === 1 ? m1 : r === 2 ? m2 : m3;
+      dst.add(i).write(src.add(i).read() ^ mb);
+      i += 1;
+    }
+  }
+}
+
 function encodeWsFrame(opcode: u8, payload: Bytes, mask: boolean): Bytes {
-  const out: Bytes = [];
-  out.push((0x80 | (opcode & 0x0f)) as u8);
   const len = payload.length as usize;
+  const hdrLen: usize = len <= 125 ? 2 : len <= 65535 ? 4 : 10;
+  const maskLen: usize = mask ? 4 : 0;
+  const out = bytesAlloc(hdrLen + maskLen + len);
+  const dst = out.pointer();
   const maskBit: u8 = mask ? 0x80 : 0x00;
 
-  if (len <= 125) {
-    out.push(maskBit | (len as u8));
-  } else if (len <= 65535) {
-    out.push(maskBit | 126);
-    out.push(((len >> 8) & 0xff) as u8);
-    out.push((len & 0xff) as u8);
-  } else {
-    out.push(maskBit | 127);
-    const len64 = len as u64;
-    out.push(((len64 >> 56) & 0xff) as u8);
-    out.push(((len64 >> 48) & 0xff) as u8);
-    out.push(((len64 >> 40) & 0xff) as u8);
-    out.push(((len64 >> 32) & 0xff) as u8);
-    out.push(((len64 >> 24) & 0xff) as u8);
-    out.push(((len64 >> 16) & 0xff) as u8);
-    out.push(((len64 >> 8) & 0xff) as u8);
-    out.push((len64 & 0xff) as u8);
-  }
+  unsafe {
+    dst.add(0).write((0x80 | (opcode & 0x0f)) as u8);
+    if (len <= 125) {
+      dst.add(1).write(maskBit | (len as u8));
+    } else if (len <= 65535) {
+      dst.add(1).write(maskBit | 126);
+      dst.add(2).write(((len >> 8) & 0xff) as u8);
+      dst.add(3).write((len & 0xff) as u8);
+    } else {
+      dst.add(1).write(maskBit | 127);
+      const len64 = len as u64;
+      dst.add(2).write(((len64 >> 56) & 0xff) as u8);
+      dst.add(3).write(((len64 >> 48) & 0xff) as u8);
+      dst.add(4).write(((len64 >> 40) & 0xff) as u8);
+      dst.add(5).write(((len64 >> 32) & 0xff) as u8);
+      dst.add(6).write(((len64 >> 24) & 0xff) as u8);
+      dst.add(7).write(((len64 >> 16) & 0xff) as u8);
+      dst.add(8).write(((len64 >> 8) & 0xff) as u8);
+      dst.add(9).write((len64 & 0xff) as u8);
+    }
 
-  if (mask) {
-    const maskKey = randomBytes(4);
-    for (let i: usize = 0; i < 4; i += 1) {
-      out.push(maskKey[i]);
-    }
-    for (let i: usize = 0; i < len; i += 1) {
-      out.push(payload[i] ^ maskKey[i & 3]);
-    }
-  } else {
-    for (let i: usize = 0; i < len; i += 1) {
-      out.push(payload[i]);
+    if (mask) {
+      const maskU32 = nextWsMaskU32();
+      dst.add(hdrLen).cast<u32>().write(maskU32);
+      if (len > 0) {
+        xorMaskPtr(dst.add(hdrLen + 4), payload.pointer(), len, maskU32);
+      }
+    } else if (len > 0) {
+      const _c = memcpy(dst.add(hdrLen), payload.pointer(), len);
     }
   }
   return out;
@@ -402,18 +455,17 @@ export class WebSocket {
       return Err(new HttpError("protocol", "truncated WebSocket frame payload"));
     }
 
-    const payload: Bytes = [];
-    if (masked) {
-      for (let i: usize = 0; i < payloadLen; i += 1) {
-        payload.push(this.buf[pos + i] ^ this.buf[maskOffset + (i & 3)]);
-      }
-    } else {
-      for (let i: usize = 0; i < payloadLen; i += 1) {
-        payload.push(this.buf[pos + i]);
+    const payload = bytesAlloc(payloadLen);
+    if (payloadLen > 0) {
+      if (masked) {
+        const maskU32 = unsafe this.buf.pointer().add(maskOffset).cast<u32>().read();
+        xorMaskPtr(payload.pointer(), unsafe this.buf.pointer().add(pos), payloadLen, maskU32);
+      } else {
+        const _c = unsafe memcpy(payload.pointer(), this.buf.pointer().add(pos), payloadLen);
       }
     }
 
-    this.buf = sliceBytes(this.buf, totalNeed, this.buf.length as usize);
+    consumeBytes(this.buf, totalNeed);
     return Ok({ fin, opcode, payload });
   }
 

@@ -29,7 +29,7 @@ Call `accept(): Promise<Result<TcpStream, NetError>>` in a loop to accept incomi
 
 Open an outbound connection with `TcpStream.connect(host: string, port: number): Promise<Result<TcpStream, NetError>>`.
 
-For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, NetError>>` (which returns `""` once the peer closes the stream) and `write(data: string): Promise<Result<number, NetError>>`. For binary protocols, use `readBytes(maxBytes)` and `writeBytes(data: Bytes)`. Configure per-operation deadlines with `setReadTimeout(ms)` and `setWriteTimeout(ms)`, inspect the remote endpoint with `peerAddr(): string`, or shut down early with `close()`.
+For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, NetError>>` (which returns `""` once the peer closes the stream) and `write(data: string): Promise<Result<number, NetError>>`. For binary protocols, use `readBytes(maxBytes)` and `writeBytes(data: Bytes)`. `TCP_NODELAY` is enabled by default on accepted and connected streams and can be toggled with `setNoDelay(enabled: boolean): boolean`. Configure per-operation deadlines with `setReadTimeout(ms)` and `setWriteTimeout(ms)`, inspect the remote endpoint with `peerAddr(): string`, or shut down early with `close()`.
 
 ## `UdpSocket`
 

@@ -1,6 +1,12 @@
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { NetError, TcpStream } from "std/net";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import {
+  bytesAppend,
+  bytesConsume,
+  bytesFromPtr,
+  stringFromBytes,
+  stringToBytes,
+} from "std/sys/libc";
 import { AbortSignal } from "std/time";
 
 export class HttpError {
@@ -407,17 +413,18 @@ export function parseHeaders(lines: View<string>, startIndex: number): Map<strin
 }
 
 export function appendBytes(mut dst: Bytes, src: Bytes): void {
-  for (let i: usize = 0; i < (src.length as usize); i += 1) {
-    dst.push(src[i]);
-  }
+  bytesAppend(dst, src);
 }
 
 export function sliceBytes(src: Bytes, start: usize, end: usize): Bytes {
-  const out: Bytes = [];
-  for (let i: usize = start; i < end; i += 1) {
-    out.push(src[i]);
+  if (end <= start) {
+    return [];
   }
-  return out;
+  return bytesFromPtr(unsafe src.pointer().add(start), end - start);
+}
+
+export function consumeBytes(mut dst: Bytes, count: usize): void {
+  bytesConsume(dst, count);
 }
 
 export function findHeaderEnd(buf: Bytes): i64 {

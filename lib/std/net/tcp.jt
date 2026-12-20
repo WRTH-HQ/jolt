@@ -44,6 +44,7 @@ import {
   platformRecv,
   platformSend,
   platformSetNonblocking,
+  platformSetTcpNoDelay,
   platformSetsockopt,
   platformSoError,
   platformSoReuseaddr,
@@ -161,6 +162,7 @@ export function tcpConnectBlockingFd(host: string, port: i32): Result<i32, NetEr
     const fd = platformSocket(info.family, info.socktype, info.protocol);
     if (fd >= 0) {
       if (platformConnect(fd, sockAddr, info.addrlen) === 0) {
+        const _nd = platformSetTcpNoDelay(fd, true);
         connectedFd = fd;
         break;
       }
@@ -275,6 +277,7 @@ async function acceptFd(fd: i32): Promise<Result<TcpStream, NetError>> {
         const _c = platformCloseSocket(clientFd);
         return Err(netErrorFromErrno(nbErr));
       }
+      const _nd = platformSetTcpNoDelay(clientFd, true);
       return Ok(new TcpStream(clientFd));
     }
     const err = platformSocketErrno();
@@ -378,7 +381,15 @@ export class TcpStream {
     if (connectedFd < 0) {
       return Err(netErrorFromErrno(lastErr));
     }
+    const _nd = platformSetTcpNoDelay(connectedFd, true);
     return Ok(new TcpStream(connectedFd));
+  }
+
+  setNoDelay(enabled: boolean): boolean {
+    if (this.fd < 0) {
+      return false;
+    }
+    return platformSetTcpNoDelay(this.fd, enabled);
   }
 
   async read(maxBytes: number): Promise<Result<string, NetError>> {

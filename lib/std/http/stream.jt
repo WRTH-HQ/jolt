@@ -12,6 +12,7 @@ import {
   SseEvent,
   appendBytes,
   buildRequestBytes,
+  consumeBytes,
   findCrlf,
   findHeaderEnd,
   formatHexUsize,
@@ -29,8 +30,21 @@ import {
 import { WebSocket, computeWebSocketAccept } from "std/http/ws";
 
 function stripCrBeforeLf(data: Bytes): string {
-  const out: Bytes = [];
   const len = data.length as usize;
+  let hasCrLf = false;
+  for (let i: usize = 0; i + 1 < len; i += 1) {
+    if (data[i] === 13 && data[i + 1] === 10) {
+      hasCrLf = true;
+      break;
+    }
+  }
+  if (!hasCrLf) {
+    if (!isValidUtf8Bytes(data)) {
+      return "";
+    }
+    return stringFromBytes(data);
+  }
+  const out: Bytes = [];
   for (let i: usize = 0; i < len; i += 1) {
     if (data[i] === 13 && i + 1 < len && data[i + 1] === 10) {
       continue;
@@ -107,6 +121,7 @@ export class ResponseStream {
   private tcp: TcpStream?;
   private tls: TlsStream?;
   private buf: Bytes;
+  private bufOffset: usize = 0;
   private chunked: boolean;
   private remainingLen: i64;
   private eof: boolean = false;
@@ -134,9 +149,21 @@ export class ResponseStream {
     return this.headers.get(name.toLowerCase());
   }
 
+  private compactBuf(): void {
+    const len = this.buf.length as usize;
+    if (this.bufOffset >= len) {
+      consumeBytes(this.buf, len);
+      this.bufOffset = 0;
+    } else if (this.bufOffset >= 4096) {
+      consumeBytes(this.buf, this.bufOffset);
+      this.bufOffset = 0;
+    }
+  }
+
   private async readMore(): Promise<Result<boolean, HttpError>> {
+    this.compactBuf();
     if (this.tls !== null) {
-      const res = await this.tls.readBytes(8192);
+      const res = await this.tls.readBytes(16384);
       if (!res.ok) {
         return Err(new HttpError("network", res.error.message));
       }
@@ -147,7 +174,7 @@ export class ResponseStream {
       return Ok(true);
     }
     if (this.tcp !== null) {
-      const res = await this.tcp.readBytes(8192);
+      const res = await this.tcp.readBytes(16384);
       if (!res.ok) {
         return Err(new HttpError("network", res.error.message));
       }
@@ -166,7 +193,7 @@ export class ResponseStream {
     }
 
     if (this.chunked) {
-      let crlf = findCrlf(this.buf, 0);
+      let crlf = findCrlf(this.buf, this.bufOffset);
       while (crlf < 0) {
         const got = try await this.readMore();
         if (!got) {
@@ -174,9 +201,9 @@ export class ResponseStream {
           this.close();
           return Ok(null);
         }
-        crlf = findCrlf(this.buf, 0);
+        crlf = findCrlf(this.buf, this.bufOffset);
       }
-      const sizeBytes = sliceBytes(this.buf, 0, crlf as usize);
+      const sizeBytes = sliceBytes(this.buf, this.bufOffset, crlf as usize);
       const sizeText = stringFromBytes(sizeBytes).trim();
       const semi = sizeText.indexOf(";");
       const hexPart = semi !== null ? sizeText.slice(sizeText.start, semi).trim() : sizeText;
@@ -186,24 +213,33 @@ export class ResponseStream {
         this.close();
         return Err(new HttpError("protocol", "invalid HTTP chunk size"));
       }
-      const dataStart = (crlf as usize) + 2;
+      let startPos = (crlf as usize) + 2;
       if (chunkLen === 0) {
         this.eof = true;
         this.close();
         return Ok(null);
       }
-      const need = dataStart + (chunkLen as usize) + 2;
+      let need = startPos + (chunkLen as usize) + 2;
       while ((this.buf.length as usize) < need) {
+        const beforeOff = this.bufOffset;
         const got = try await this.readMore();
+        if (this.bufOffset !== beforeOff) {
+          const delta = beforeOff - this.bufOffset;
+          startPos -= delta;
+          need -= delta;
+        }
         if (!got) {
           break;
         }
       }
       const avail = this.buf.length as usize;
-      const dataEnd = dataStart + (chunkLen as usize) <= avail ? dataStart + (chunkLen as usize) : avail;
-      const out = sliceBytes(this.buf, dataStart, dataEnd);
-      const nextPos = dataEnd + 2 <= avail ? dataEnd + 2 : avail;
-      this.buf = sliceBytes(this.buf, nextPos, avail);
+      const dataEnd = startPos + (chunkLen as usize) <= avail ? startPos + (chunkLen as usize) : avail;
+      const out = sliceBytes(this.buf, startPos, dataEnd);
+      this.bufOffset = dataEnd + 2 <= avail ? dataEnd + 2 : avail;
+      if (this.bufOffset >= avail) {
+        consumeBytes(this.buf, avail);
+        this.bufOffset = 0;
+      }
       return Ok(out);
     }
 
@@ -213,7 +249,7 @@ export class ResponseStream {
         this.close();
         return Ok(null);
       }
-      if (this.buf.length === 0) {
+      if (this.bufOffset >= (this.buf.length as usize)) {
         const got = try await this.readMore();
         if (!got) {
           this.eof = true;
@@ -221,10 +257,14 @@ export class ResponseStream {
           return Ok(null);
         }
       }
-      const avail = this.buf.length as usize;
+      const avail = (this.buf.length as usize) - this.bufOffset;
       const take = (this.remainingLen as usize) < avail ? (this.remainingLen as usize) : avail;
-      const out = sliceBytes(this.buf, 0, take);
-      this.buf = sliceBytes(this.buf, take, avail);
+      const out = sliceBytes(this.buf, this.bufOffset, this.bufOffset + take);
+      this.bufOffset += take;
+      if (this.bufOffset >= (this.buf.length as usize)) {
+        consumeBytes(this.buf, this.buf.length as usize);
+        this.bufOffset = 0;
+      }
       this.remainingLen -= take as i64;
       if (this.remainingLen === 0) {
         this.eof = true;
@@ -232,7 +272,7 @@ export class ResponseStream {
       return Ok(out);
     }
 
-    if (this.buf.length === 0) {
+    if (this.bufOffset >= (this.buf.length as usize)) {
       const got = try await this.readMore();
       if (!got) {
         this.eof = true;
@@ -240,8 +280,11 @@ export class ResponseStream {
         return Ok(null);
       }
     }
-    const out = this.buf.clone();
-    this.buf = [];
+    const out = this.bufOffset === 0
+      ? this.buf.clone()
+      : sliceBytes(this.buf, this.bufOffset, this.buf.length as usize);
+    consumeBytes(this.buf, this.buf.length as usize);
+    this.bufOffset = 0;
     return Ok(out);
   }
 
@@ -601,11 +644,15 @@ export class HttpContext {
     if (event.retryMs !== null) {
       out = out + "retry: " + `${Math.floor(event.retryMs) as i64}` + "\n";
     }
-    const lines = event.data.split("\n");
-    for (let i = 0; i < lines.length; i += 1) {
-      out = out + "data: " + lines[i] + "\n";
+    if (!event.data.includes("\n")) {
+      out = out + "data: " + event.data + "\n\n";
+    } else {
+      const lines = event.data.split("\n");
+      for (let i = 0; i < lines.length; i += 1) {
+        out = out + "data: " + lines[i] + "\n";
+      }
+      out = out + "\n";
     }
-    out = out + "\n";
     return await this.write(out);
   }
 
