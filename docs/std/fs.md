@@ -7,6 +7,7 @@ import {
   File,
   FileInfo,
   IoError,
+  Symlink,
   appendBytes,
   appendText,
   copyFile,
@@ -30,7 +31,7 @@ import {
 
 `std/fs` provides filesystem operations backed directly by native POSIX and Win32 calls. Third-party dependencies require the `fs` permission in `jolt.json` to import this module.
 
-Every operation that can fail returns `Result<T, IoError>`. `IoError` exposes three fields: `path: string` (the path passed to the call), `kind: "not-found" | "denied" | "not-text" | "other"`, and `message: string`. When reading UTF-8 text via `readText`, invalid byte sequences produce `kind === "not-text"`.
+Every operation that can fail returns `Result<T, IoError>`. `IoError` is shared with [`std/io`](io.md) and exposes `path: string`, `kind: "eof" | "broken-pipe" | "not-found" | "denied" | "not-text" | "other"`, and `message: string`. When reading UTF-8 text via `readText`, invalid byte sequences produce `kind === "not-text"`.
 
 ## Reading and writing files
 
@@ -42,15 +43,17 @@ Every operation that can fail returns `Result<T, IoError>`. `IoError` exposes th
 
 ## Streaming with `File`
 
-When working with large files, append-only logs, or random-access binary formats, open a `File` handle with `File.open(path, mode = "r")`, where `mode` is `"r"` (read-only), `"w"` (create or truncate for writing, also available as `File.create(path)`), `"a"` (append at end), or `"rw"` (read and write without truncating).
+When working with large files, append-only logs, or random-access binary formats, open a `File` handle with `File.open(path, mode = "r")`, where `mode` is `"r"` (read-only), `"w"` (create or truncate for writing, also available as `File.create(path)`), `"a"` (append at end), or `"rw"` (read and write without truncating). Change file permissions with `File.chmod(path: string, mode: number): Result<void, IoError>` (for example `0o755` or `0o600`).
 
-`File` exposes `read(maxBytes: number): Result<Bytes, IoError>` (returning an empty buffer at end of file), `readAll(): Result<Bytes, IoError>`, `write(data: Bytes): Result<void, IoError>`, `writeText(text: string): Result<void, IoError>`, `seek(offset: number, whence?: "start" | "current" | "end"): Result<number, IoError>`, `flush(): Result<void, IoError>`, and `close(): void`. Because `File` implements `[Symbol.dispose]()`, its file descriptor closes automatically when the handle goes out of scope.
+`File` implements [`Reader` and `Writer`](io.md) and exposes `read(maxBytes: number): Result<Bytes, IoError>` (returning an empty buffer at end of file), `readAll(): Result<Bytes, IoError>`, `write(data: Bytes): Result<void, IoError>`, `writeText(text: string): Result<void, IoError>`, `seek(offset: number, whence?: "start" | "current" | "end"): Result<number, IoError>`, `flush(): Result<void, IoError>`, and `close(): void`. Because `File` implements `[Symbol.dispose]()`, its file descriptor closes automatically when the handle goes out of scope.
 
-## Directories and metadata
+## Directories, symlinks, and metadata
 
-Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size and modification time, call `stat(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, and `modifiedMs: number`.
+Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size, permissions, and modification time, call `stat(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, `modifiedMs: number`, `isSymlink: boolean`, and `mode: number`.
 
-`createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `createTempDir(prefix = "jolt-"): Result<string, IoError>` creates a unique temporary directory under the OS temp folder. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `walk(path: string): Result<string[], IoError>` recursively collects all file paths under `path` in sorted order. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively.
+Use `Symlink.create(target: string, linkPath: string): Result<void, IoError>` to create a symbolic link, `Symlink.read(linkPath: string): Result<string, IoError>` to read its target path, and `Symlink.stat(linkPath: string): Result<FileInfo, IoError>` to inspect the link itself without following it (`lstat`).
+
+`createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `createTempDir(prefix = "jolt-"): Result<string, IoError>` creates a unique temporary directory under the OS temp folder. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `walk(path: string): Result<string[], IoError>` recursively collects all file paths under `path` in sorted order. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively without following directory symlinks.
 
 ```ts
 import {

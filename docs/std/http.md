@@ -12,6 +12,9 @@ import {
   HttpContext,
   HttpError,
   HttpListener,
+  Multipart,
+  MultipartEncoded,
+  MultipartPart,
   Request,
   Response,
   ResponseStream,
@@ -19,6 +22,7 @@ import {
   Router,
   ServeOptions,
   SseEvent,
+  Static,
   TlsConfig,
   Url,
   WebSocket,
@@ -31,7 +35,7 @@ import {
 } from "std/http";
 ```
 
-`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 server (both cleartext `h2c` and native TLS with ALPN `"h2"`), an HTTP `Router` and `Cookie` utilities, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 server (both cleartext `h2c` and native TLS with ALPN `"h2"`), an HTTP `Router`, `Cookie`, `Multipart`, and `Static` file helpers, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
 All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
@@ -61,13 +65,17 @@ When sending multiple requests to the same origin, open a persistent session wit
 
 On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex concurrently across streams on the single connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check liveness and `await client.close()` to shut down cleanly.
 
-## URL, routing, and cookie helpers (`Url`, `Router`, `Cookie`)
+## URL, routing, cookies, multipart, and static files
 
 Use `Url.encode(value: string): string` and `Url.decode(value: string): string` for RFC 3986 percent-encoding, and `Url.parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
 
-Use `Router` to dispatch requests by HTTP method (`get`, `post`, `put`, `patch`, `delete`, `route`) with static segments, named parameters (`:id`), and trailing wildcards (`*rest`). Each handler receives a `RouteContext` with `request`, `params`, `param(name)`, `header(name)`, and `queryParam(name)`. Unmatched methods on a known path return `405 Method Not Allowed` with an `Allow` header; customize `404` responses with `router.notFound(handler)`.
+Use `Router` to dispatch requests by HTTP method (`get`, `post`, `put`, `patch`, `delete`, `route`) with static segments, named parameters (`:id`), and trailing wildcards (`*rest`), or mount a directory directly with `router.static(prefix, rootDir)`. Each handler receives a `RouteContext` with `request`, `params`, `param(name)`, `header(name)`, and `queryParam(name)`. Unmatched methods on a known path return `405 Method Not Allowed` with an `Allow` header; customize `404` responses with `router.notFound(handler)`.
 
 Use `Cookie.parse(header)` to parse incoming `Cookie` headers into a `Map<string, string>` and `Cookie.serialize(name, value, options)` to format `Set-Cookie` headers with `path`, `domain`, `maxAge`, `expires`, `httpOnly`, `secure`, and `sameSite`.
+
+Use `Multipart.parse(req): Result<MultipartPart[], HttpError>` (or `Multipart.parseBytes(body, boundary)`) to parse `multipart/form-data` uploads into `{ name, filename, contentType, data }`, and `Multipart.encode(parts, boundary?): MultipartEncoded` to build `{ contentType, body }` for outbound uploads.
+
+Use `Static.file(filePath, req)` or `Static.dir(rootDir, req, stripPrefix?)` to serve static files with automatic MIME-type detection, `ETag` / `If-None-Match` (`304 Not Modified`), byte `Range` (`206 Partial Content` / `416`), `HEAD` support, `index.html` fallback, and path-traversal protection (`403 Forbidden`).
 
 ## Serving HTTP and HTTPS with `serve` and `serveAsync`
 
