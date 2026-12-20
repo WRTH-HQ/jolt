@@ -1,0 +1,261 @@
+import { Pointer } from "std/mem";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import {
+  NetError,
+  netErrorFromErrno,
+  tcpAcceptFd,
+  tcpCloseFd,
+  tcpReadChunk,
+  tcpWriteChunk,
+} from "std/net/tcp";
+import {
+  ERR_EINTR,
+  POLLOUT,
+  SOCK_STREAM,
+  cstrBytes,
+  stringFromBytes,
+  stringToBytes,
+} from "std/sys/libc";
+import {
+  TARGET_OS_IOS,
+  TARGET_OS_MACOS,
+  TARGET_OS_WINDOWS,
+  jolt_target_os_id,
+  platformBind,
+  platformCloseSocket,
+  platformConnect,
+  platformGetsockopt,
+  platformListen,
+  platformNetInit,
+  platformSetNonblocking,
+  platformSoError,
+  platformSocket,
+  platformSocketErrno,
+  platformSocketIsInProgress,
+  platformSolSocket,
+  platformUnlink,
+} from "std/sys/platform";
+
+declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+
+const AF_UNIX: i32 = 1;
+
+function isDarwin(): boolean {
+  const os = unsafe jolt_target_os_id();
+  return os === TARGET_OS_MACOS || os === TARGET_OS_IOS;
+}
+
+function unixMaxPathLen(): usize {
+  return isDarwin() ? 103 : 107;
+}
+
+function fillUnixAddr(pathBytes: Bytes, buf: Pointer<u8>): u32 {
+  const len = pathBytes.length as usize;
+  const addrLen = (2 + len + 1) as u32;
+  if (isDarwin()) {
+    unsafe buf.add(0).write(addrLen as u8);
+    unsafe buf.add(1).write(AF_UNIX as u8);
+  } else {
+    unsafe buf.add(0).write(AF_UNIX as u8);
+    unsafe buf.add(1).write(0);
+  }
+  for (let i: usize = 0; i < len; i += 1) {
+    unsafe buf.add(2 + i).write(pathBytes[i]);
+  }
+  unsafe buf.add(2 + len).write(0);
+  return addrLen;
+}
+
+async function unixBindFd(path: string): Promise<Result<i32, NetError>> {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+  }
+  if (path.byteLength === 0) {
+    return Err(new NetError("other", "Unix socket path must not be empty"));
+  }
+  const pathBytes = stringToBytes(path);
+  if ((pathBytes.length as usize) > unixMaxPathLen()) {
+    return Err(new NetError("other", "Unix socket path exceeds maximum length"));
+  }
+  platformNetInit();
+  const fd = platformSocket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return Err(netErrorFromErrno(platformSocketErrno()));
+  }
+  let addr: Array<u8, 112> = Array.fill(0);
+  const addrLen = fillUnixAddr(pathBytes, Pointer.of(addr[0]));
+  if (platformBind(fd, Pointer.of(addr[0]), addrLen) !== 0) {
+    const err = platformSocketErrno();
+    const _c = platformCloseSocket(fd);
+    return Err(netErrorFromErrno(err));
+  }
+  if (platformListen(fd, 128) !== 0) {
+    const err = platformSocketErrno();
+    const _c = platformCloseSocket(fd);
+    return Err(netErrorFromErrno(err));
+  }
+  const nbErr = platformSetNonblocking(fd);
+  if (nbErr !== 0) {
+    const _c = platformCloseSocket(fd);
+    return Err(netErrorFromErrno(nbErr));
+  }
+  return Ok(fd);
+}
+
+async function unixConnectFd(path: string): Promise<Result<i32, NetError>> {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+  }
+  if (path.byteLength === 0) {
+    return Err(new NetError("other", "Unix socket path must not be empty"));
+  }
+  const pathBytes = stringToBytes(path);
+  if ((pathBytes.length as usize) > unixMaxPathLen()) {
+    return Err(new NetError("other", "Unix socket path exceeds maximum length"));
+  }
+  platformNetInit();
+  const fd = platformSocket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return Err(netErrorFromErrno(platformSocketErrno()));
+  }
+  const nbErr = platformSetNonblocking(fd);
+  if (nbErr !== 0) {
+    const _c = platformCloseSocket(fd);
+    return Err(netErrorFromErrno(nbErr));
+  }
+  let addr: Array<u8, 112> = Array.fill(0);
+  const addrLen = fillUnixAddr(pathBytes, Pointer.of(addr[0]));
+  const rc = platformConnect(fd, Pointer.of(addr[0]), addrLen);
+  if (rc === 0) {
+    return Ok(fd);
+  }
+  const err = platformSocketErrno();
+  if (err === ERR_EINTR || platformSocketIsInProgress(err)) {
+    const _ready = await jolt_reactor_wait(fd, POLLOUT, -1);
+    let soErr: i32 = 0;
+    let soLen: u32 = 4;
+    if (
+      platformGetsockopt(
+        fd,
+        platformSolSocket(),
+        platformSoError(),
+        unsafe Pointer.of(soErr).cast<u8>(),
+        Pointer.of(soLen),
+      ) === 0 &&
+      soErr === 0
+    ) {
+      return Ok(fd);
+    }
+    const _c = platformCloseSocket(fd);
+    return Err(netErrorFromErrno(soErr !== 0 ? soErr : err));
+  }
+  const _c = platformCloseSocket(fd);
+  return Err(netErrorFromErrno(err));
+}
+
+async function acceptUnixStreamFd(fd: i32): Promise<Result<UnixStream, NetError>> {
+  const clientFd = try await tcpAcceptFd(fd);
+  return Ok(new UnixStream(clientFd));
+}
+
+export class UnixStream {
+  private fd: i32;
+  private readTimeoutMs: i64 = -1;
+  private writeTimeoutMs: i64 = -1;
+
+  constructor(fd: i32) {
+    this.fd = fd;
+  }
+
+  static async connect(path: string): Promise<Result<UnixStream, NetError>> {
+    const fd = try await unixConnectFd(path);
+    return Ok(new UnixStream(fd));
+  }
+
+  async read(maxBytes: number): Promise<Result<string, NetError>> {
+    const bytes = try await tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
+    if (!isValidUtf8Bytes(bytes)) {
+      return Err(new NetError("other", "stream bytes are not valid UTF-8"));
+    }
+    return Ok(stringFromBytes(bytes));
+  }
+
+  write(data: string): Promise<Result<number, NetError>> {
+    return tcpWriteChunk(this.fd, stringToBytes(data), this.writeTimeoutMs);
+  }
+
+  readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
+    return tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
+  }
+
+  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+    return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
+  }
+
+  setReadTimeout(ms: number): Result<void, NetError> {
+    if (ms - ms !== 0.0 || ms < 0.0) {
+      return Err(new NetError("other", "timeout must be a non-negative finite number"));
+    }
+    this.readTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
+    return Ok();
+  }
+
+  setWriteTimeout(ms: number): Result<void, NetError> {
+    if (ms - ms !== 0.0 || ms < 0.0) {
+      return Err(new NetError("other", "timeout must be a non-negative finite number"));
+    }
+    this.writeTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
+    return Ok();
+  }
+
+  close(): void {
+    if (this.fd >= 0) {
+      const f = this.fd;
+      this.fd = -1;
+      tcpCloseFd(f);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}
+
+export class UnixListener {
+  private fd: i32;
+  private socketPath: string;
+
+  constructor(fd: i32, socketPath: string) {
+    this.fd = fd;
+    this.socketPath = socketPath;
+  }
+
+  static async bind(path: string): Promise<Result<UnixListener, NetError>> {
+    const fd = try await unixBindFd(path);
+    return Ok(new UnixListener(fd, path));
+  }
+
+  path(): string {
+    return this.socketPath.clone();
+  }
+
+  accept(): Promise<Result<UnixStream, NetError>> {
+    return acceptUnixStreamFd(this.fd);
+  }
+
+  close(): void {
+    if (this.fd >= 0) {
+      const f = this.fd;
+      this.fd = -1;
+      tcpCloseFd(f);
+      if (this.socketPath !== "") {
+        const cpath = cstrBytes(this.socketPath);
+        const _u = platformUnlink(cpath.pointer());
+      }
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.close();
+  }
+}

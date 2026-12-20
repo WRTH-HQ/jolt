@@ -30,6 +30,14 @@ export type NativeCrypto = {
   digestSign: Pointer<u8>;
   digestVerifyInit: Pointer<u8>;
   digestVerify: Pointer<u8>;
+  pkcs5Pbkdf2Hmac: Pointer<u8>;
+  evpSha256: Pointer<u8>;
+  evpSha512: Pointer<u8>;
+  pkeyCtxNew: Pointer<u8>;
+  pkeyCtxFree: Pointer<u8>;
+  pkeyDeriveInit: Pointer<u8>;
+  pkeyDeriveSetPeer: Pointer<u8>;
+  pkeyDerive: Pointer<u8>;
 };
 
 const CRYPTO_STATE: Atomic<u32> = new Atomic<u32>(0);
@@ -85,6 +93,14 @@ export function getNativeCrypto(): Pointer<NativeCrypto> {
         digestSign: sym(handle, "EVP_DigestSign"),
         digestVerifyInit: sym(handle, "EVP_DigestVerifyInit"),
         digestVerify: sym(handle, "EVP_DigestVerify"),
+        pkcs5Pbkdf2Hmac: sym(handle, "PKCS5_PBKDF2_HMAC"),
+        evpSha256: sym(handle, "EVP_sha256"),
+        evpSha512: sym(handle, "EVP_sha512"),
+        pkeyCtxNew: sym(handle, "EVP_PKEY_CTX_new"),
+        pkeyCtxFree: sym(handle, "EVP_PKEY_CTX_free"),
+        pkeyDeriveInit: sym(handle, "EVP_PKEY_derive_init"),
+        pkeyDeriveSetPeer: sym(handle, "EVP_PKEY_derive_set_peer"),
+        pkeyDerive: sym(handle, "EVP_PKEY_derive"),
       });
     }
     CRYPTO_PTR.store(nc.address());

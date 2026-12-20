@@ -1,0 +1,65 @@
+// projects #the-standard-library: `std/crypto` provides `Pbkdf2`, `Hkdf`, and `X25519`
+import {
+  CryptoError,
+  Hex,
+  Hkdf,
+  Pbkdf2,
+  X25519,
+  secureEqual,
+} from "std/crypto";
+import { Utf8 } from "std/io";
+
+function main(): Result<void, CryptoError> {
+  const pw = Utf8.encode("password");
+  const salt = Utf8.encode("salt");
+  const p1 = try Pbkdf2.sha256(pw, salt, 1, 32);
+  const p2 = try Pbkdf2.sha256(pw, salt, 2, 32);
+  const p512 = try Pbkdf2.sha512(pw, salt, 1, 32);
+  const badIter = Pbkdf2.sha256(pw, salt, 0, 32);
+  // prints: true true 32 false
+  console.log(
+    Hex.encode(p1) === "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+    Hex.encode(p2) === "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43",
+    p512.length,
+    badIter.ok,
+  );
+
+  const ikm = try Hex.decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+  const hSalt = try Hex.decode("000102030405060708090a0b0c");
+  const info = try Hex.decode("f0f1f2f3f4f5f6f7f8f9");
+  const okm = try Hkdf.sha256(ikm, hSalt, info, 42);
+  const prk = Hkdf.extractSha256(hSalt, ikm);
+  const okm2 = try Hkdf.expandSha256(prk, info, 42);
+  const okm512 = try Hkdf.sha512(ikm, hSalt, info, 64);
+  const tooLong = Hkdf.expandSha256(prk, info, 9000);
+  // prints: true true 64 false
+  console.log(
+    Hex.encode(okm) === "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
+    secureEqual(okm, okm2),
+    okm512.length,
+    tooLong.ok,
+  );
+
+  const aPriv = try Hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+  const aPub = try X25519.publicKey(aPriv);
+  const bPriv = try Hex.decode("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+  const bPub = try X25519.publicKey(bPriv);
+  const s1 = try X25519.sharedSecret(aPriv, bPub);
+  const s2 = try X25519.sharedSecret(bPriv, aPub);
+  // prints: true true true true
+  console.log(
+    Hex.encode(aPub) === "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+    Hex.encode(bPub) === "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+    Hex.encode(s1) === "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+    secureEqual(s1, s2),
+  );
+
+  const kp1 = try X25519.generate();
+  const kp2 = try X25519.generate();
+  const sh1 = try X25519.sharedSecret(kp1.privateKey, kp2.publicKey);
+  const sh2 = try X25519.sharedSecret(kp2.privateKey, kp1.publicKey);
+  const badPub = X25519.sharedSecret(kp1.privateKey, Utf8.encode("short"));
+  // prints: 32 32 true false
+  console.log(kp1.publicKey.length, kp1.privateKey.length, secureEqual(sh1, sh2), badPub.ok);
+  return Ok();
+}
