@@ -1,0 +1,70 @@
+// projects #the-standard-library: std/cli, std/log, std/http Router & Cookie, std/fs walk & createTempDir
+import { Ansi, Cli } from "std/cli";
+import { createDir, createTempDir, removeDir, walk, writeText } from "std/fs";
+import { Cookie, Request, Response, Router } from "std/http";
+import { LogLevel, Logger, field, parseLogLevel } from "std/log";
+import { join } from "std/path";
+
+function main() {
+  const cli = new Cli("demo", "Demo CLI", "1.0.0");
+  cli.flag("verbose", "v", "Enable verbose logs");
+  cli.flag("color", "c", "Enable colors");
+  cli.option("host", "h", "Listen host", "127.0.0.1");
+  cli.intOption("port", "p", "Listen port", "8080");
+  const parsed = cli.parse(["-vc", "--port=9090", "-h", "0.0.0.0", "serve", "--", "--raw"]);
+  if (!parsed.ok) { panic(parsed.error.message); }
+  const a = parsed.value;
+  // prints: cli:true:true:0.0.0.0:9090:serve,--raw
+  console.log(`cli:${a.flag("verbose")}:${a.flag("color")}:${a.optionOr("host", "")}:${a.intOptionOr("port", 0)}:${a.positionals.join(",")}`);
+  // prints: ansi:ok
+  console.log(`ansi:${Ansi.strip(Ansi.green("ok"))}`);
+
+  const log = new Logger({ level: LogLevel.Debug, format: "json", name: "api" });
+  const reqLog = log.withFields([field("reqId", "42")]);
+  const jsonLine = reqLog.formatEntry(LogLevel.Info, "started", [field("port", "8080")]);
+  // prints: logJson:true:true:true
+  console.log(`logJson:${jsonLine.includes('"level":"info"')}:${jsonLine.includes('"reqId":"42"')}:${jsonLine.includes('"port":"8080"')}`);
+  // prints: logLvl:true
+  console.log(`logLvl:${parseLogLevel("WARN") === LogLevel.Warn}`);
+
+  const cookies = Cookie.parse("session=abc=123; theme=dark");
+  const setCookie = Cookie.serialize("session", "xyz", {
+    path: "/",
+    httpOnly: true,
+    secure: true,
+    sameSite: "Lax",
+    maxAge: 3600,
+    domain: null,
+    expires: null,
+  });
+  // prints: cookie:abc=123:dark:session=xyz; Max-Age=3600; Path=/; HttpOnly; Secure; SameSite=Lax
+  console.log(`cookie:${cookies.get("session") ?? ""}:${cookies.get("theme") ?? ""}:${setCookie}`);
+
+  const router = new Router();
+  router.get("/users/:id", (ctx) => {
+    const id = ctx.param("id") ?? "";
+    return Response.text(`user:${id}`);
+  });
+  router.get("/files/*rest", (ctx) => {
+    const rest = ctx.param("rest") ?? "";
+    return Response.text(`file:${rest}`);
+  });
+  const r1 = router.handle(new Request("GET", "/users/99", "/users/99", "", new Map<string, string>(), ""));
+  const r2 = router.handle(new Request("POST", "/users/99", "/users/99", "", new Map<string, string>(), ""));
+  const r3 = router.handle(new Request("GET", "/files/a/b/c.txt", "/files/a/b/c.txt", "", new Map<string, string>(), ""));
+  const r4 = router.handle(new Request("GET", "/missing", "/missing", "", new Map<string, string>(), ""));
+  // prints: router:200:user:99|405:GET|200:file:a/b/c.txt|404
+  console.log(`router:${r1.status}:${r1.body}|${r2.status}:${r2.header("allow") ?? ""}|${r3.status}:${r3.body}|${r4.status}`);
+
+  const td = createTempDir("jolt-walk-");
+  if (!td.ok) { panic(td.error.message); }
+  const dir = td.value;
+  createDir(join(dir, "sub")) catch {};
+  writeText(join(dir, "a.txt"), "a") catch {};
+  writeText(join(join(dir, "sub"), "b.txt"), "b") catch {};
+  const walked = walk(dir);
+  if (!walked.ok) { panic(walked.error.message); }
+  // prints: walk:2:true:true
+  console.log(`walk:${walked.value.length}:${walked.value[0].endsWith("a.txt")}:${walked.value[1].endsWith("b.txt")}`);
+  removeDir(dir) catch {};
+}

@@ -1,0 +1,155 @@
+import { Request, Response } from "std/http/types";
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export class RouteContext {
+  constructor(
+    public request: Request,
+    public params: Map<string, string>,
+  ) {}
+
+  param(name: string): string? {
+    return this.params.get(name);
+  }
+
+  header(name: string): string? {
+    return this.request.header(name);
+  }
+
+  queryParam(name: string): string? {
+    return this.request.queryParam(name);
+  }
+}
+
+type RouteEntry = {
+  method: string;
+  segments: string[];
+  handler: (ctx: RouteContext) => Response;
+};
+
+function splitPath(path: string): string[] {
+  const out: string[] = [];
+  const parts = path.split("/");
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    if (parts[i].byteLength > 0) {
+      out.push(parts[i].clone());
+    }
+  }
+  return out;
+}
+
+function stripFirstByte(s: string): string {
+  const raw = stringToBytes(s);
+  if ((raw.length as usize) <= 1) {
+    return "";
+  }
+  const out: Bytes = [];
+  for (let i: usize = 1; i < (raw.length as usize); i += 1) {
+    out.push(raw[i]);
+  }
+  return stringFromBytes(out);
+}
+
+function matchPattern(pattern: string[], actual: string[]): Map<string, string>? {
+  const params = new Map<string, string>();
+  const pLen = pattern.length as usize;
+  const aLen = actual.length as usize;
+  for (let i: usize = 0; i < pLen; i += 1) {
+    const seg = pattern[i];
+    if (seg.startsWith("*")) {
+      const rest: string[] = [];
+      for (let j = i; j < aLen; j += 1) {
+        rest.push(actual[j].clone());
+      }
+      const key = seg.byteLength > 1 ? stripFirstByte(seg) : "wildcard";
+      params.set(key, rest.join("/"));
+      return params;
+    }
+    if (i >= aLen) {
+      return null;
+    }
+    if (seg.startsWith(":") && seg.byteLength > 1) {
+      params.set(stripFirstByte(seg), actual[i].clone());
+    } else if (seg !== actual[i]) {
+      return null;
+    }
+  }
+  if (pLen !== aLen) {
+    return null;
+  }
+  return params;
+}
+
+export class Router {
+  private routes: RouteEntry[] = [];
+  private fallback: ((ctx: RouteContext) => Response)? = null;
+
+  route(method: string, pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.routes.push({
+      method: method.toUpperCase(),
+      segments: splitPath(pattern),
+      handler,
+    });
+  }
+
+  get(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("GET", pattern, handler);
+  }
+
+  post(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("POST", pattern, handler);
+  }
+
+  put(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("PUT", pattern, handler);
+  }
+
+  patch(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("PATCH", pattern, handler);
+  }
+
+  delete(pattern: string, handler: (ctx: RouteContext) => Response): void {
+    this.route("DELETE", pattern, handler);
+  }
+
+  notFound(handler: (ctx: RouteContext) => Response): void {
+    this.fallback = handler;
+  }
+
+  handle(req: Request): Response {
+    const method = req.method.toUpperCase();
+    const actual = splitPath(req.path);
+    const allowed: string[] = [];
+    for (let i: usize = 0; i < (this.routes.length as usize); i += 1) {
+      const entry = this.routes[i];
+      const matched = matchPattern(entry.segments, actual);
+      if (matched !== null) {
+        if (entry.method === method || entry.method === "*") {
+          const ctx = new RouteContext(req, matched);
+          return entry.handler(ctx);
+        }
+        let seen = false;
+        for (let j: usize = 0; j < (allowed.length as usize); j += 1) {
+          if (allowed[j] === entry.method) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          allowed.push(entry.method.clone());
+        }
+      }
+    }
+    if (allowed.length > 0) {
+      const headers = new Map<string, string>();
+      headers.set("allow", allowed.join(", "));
+      headers.set("content-type", "text/plain; charset=utf-8");
+      return new Response(405, headers, "Method Not Allowed");
+    }
+    if (this.fallback !== null) {
+      const ctx = new RouteContext(req, new Map<string, string>());
+      const fn = this.fallback;
+      return fn(ctx);
+    }
+    return Response.text("Not Found", 404);
+  }
+}

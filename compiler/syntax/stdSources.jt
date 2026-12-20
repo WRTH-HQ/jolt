@@ -1,5 +1,6 @@
 export function stdModuleNames(): string[] {
   return [
+    "std/cli",
     "std/collections",
     "std/compress",
     "std/crypto",
@@ -7,6 +8,7 @@ export function stdModuleNames(): string[] {
     "std/http",
     "std/io",
     "std/json",
+    "std/log",
     "std/math",
     "std/mem",
     "std/net",
