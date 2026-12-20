@@ -1,6 +1,6 @@
 {
   "name": "jolt",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "entry": "cli/main.jt",
   "runtime": "default",
   "unsafe": true,
