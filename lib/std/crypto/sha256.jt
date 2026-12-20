@@ -1,6 +1,36 @@
 import { wrap } from "std/math";
+import { Atomic, Pointer } from "std/mem";
 import { toHex } from "std/crypto/encoding";
-import { stringToBytes } from "std/sys/libc";
+import { bytesAlloc, cstrBytes, memcpy, stringToBytes } from "std/sys/libc";
+import { platformCryptoLibNames, platformDynOpen, platformDynSym } from "std/sys/platform";
+
+const CRYPTO_SHA256_STATE: Atomic<u32> = new Atomic<u32>(0);
+const CRYPTO_SHA256_FN: Atomic<usize> = new Atomic<usize>(0);
+
+function getNativeSha256Fn(): Pointer<u8> {
+  if (CRYPTO_SHA256_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
+  }
+  if (CRYPTO_SHA256_STATE.compareExchange(0, 1)) {
+    const names = platformCryptoLibNames();
+    const symName = cstrBytes("SHA256");
+    for (let i: usize = 0; i < (names.length as usize); i += 1) {
+      const libName = cstrBytes(names[i]);
+      const handle = platformDynOpen(libName.pointer());
+      if (handle !== null) {
+        const sym = platformDynSym(handle, symName.pointer());
+        if (sym !== null) {
+          CRYPTO_SHA256_FN.store(sym.address());
+          break;
+        }
+      }
+    }
+    CRYPTO_SHA256_STATE.store(2);
+    return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
+  }
+  while (CRYPTO_SHA256_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<u8>(CRYPTO_SHA256_FN.load());
+}
 
 const SHA256_K: Array<u32, 64> = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -17,15 +47,17 @@ function rotr32(x: u32, n: u32): u32 {
   return (x >> n) | (x << (32 - n));
 }
 
-function compressBlock(mut state: u32[], block: Bytes, offset: usize): void {
+function compressBlockPtr(state: Pointer<u32>, block: Pointer<u8>): void {
   let w: Array<u32, 64> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    const p = offset + i * 4;
-    const b0: u32 = block[p] as u32;
-    const b1: u32 = block[p + 1] as u32;
-    const b2: u32 = block[p + 2] as u32;
-    const b3: u32 = block[p + 3] as u32;
-    w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const p = i * 4;
+      const b0: u32 = block.add(p).read() as u32;
+      const b1: u32 = block.add(p + 1).read() as u32;
+      const b2: u32 = block.add(p + 2).read() as u32;
+      const b3: u32 = block.add(p + 3).read() as u32;
+      w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    }
   }
   for (let i: usize = 16; i < 64; i += 1) {
     const w15 = w[i - 15];
@@ -34,14 +66,14 @@ function compressBlock(mut state: u32[], block: Bytes, offset: usize): void {
     const s1 = rotr32(w2, 17) ^ rotr32(w2, 19) ^ (w2 >> 10);
     w[i] = wrap.add(wrap.add(w[i - 16], s0), wrap.add(w[i - 7], s1));
   }
-  let a = state[0];
-  let b = state[1];
-  let c = state[2];
-  let d = state[3];
-  let e = state[4];
-  let f = state[5];
-  let g = state[6];
-  let h = state[7];
+  let a = unsafe state.add(0).read();
+  let b = unsafe state.add(1).read();
+  let c = unsafe state.add(2).read();
+  let d = unsafe state.add(3).read();
+  let e = unsafe state.add(4).read();
+  let f = unsafe state.add(5).read();
+  let g = unsafe state.add(6).read();
+  let h = unsafe state.add(7).read();
   for (let i: usize = 0; i < 64; i += 1) {
     const s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
     const ch = (e & f) ^ (~e & g);
@@ -58,58 +90,72 @@ function compressBlock(mut state: u32[], block: Bytes, offset: usize): void {
     b = a;
     a = wrap.add(t1, t2);
   }
-  state[0] = wrap.add(state[0], a);
-  state[1] = wrap.add(state[1], b);
-  state[2] = wrap.add(state[2], c);
-  state[3] = wrap.add(state[3], d);
-  state[4] = wrap.add(state[4], e);
-  state[5] = wrap.add(state[5], f);
-  state[6] = wrap.add(state[6], g);
-  state[7] = wrap.add(state[7], h);
+  unsafe {
+    state.add(0).write(wrap.add(state.add(0).read(), a));
+    state.add(1).write(wrap.add(state.add(1).read(), b));
+    state.add(2).write(wrap.add(state.add(2).read(), c));
+    state.add(3).write(wrap.add(state.add(3).read(), d));
+    state.add(4).write(wrap.add(state.add(4).read(), e));
+    state.add(5).write(wrap.add(state.add(5).read(), f));
+    state.add(6).write(wrap.add(state.add(6).read(), g));
+    state.add(7).write(wrap.add(state.add(7).read(), h));
+  }
 }
 
-export function sha256Bytes(bytes: Bytes): Bytes {
-  const state: u32[] = [
+function sha256IntoPtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
+  const nativeFn = getNativeSha256Fn();
+  if (!nativeFn.isNull()) {
+    let emptyByte: u8 = 0;
+    const inPtr = len > 0 ? src : Pointer.of(emptyByte);
+    const _ret = unsafe nativeFn.call<Pointer<u8>>(inPtr, len, out32);
+    return;
+  }
+  let state: Array<u32, 8> = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ];
-  const len = bytes.length as usize;
+  const stPtr = Pointer.of(state[0]);
   let pos: usize = 0;
   while (pos + 64 <= len) {
-    compressBlock(state, bytes, pos);
+    compressBlockPtr(stPtr, unsafe src.add(pos));
     pos += 64;
   }
   const rem = len - pos;
-  const tail: Bytes = [];
-  for (let i: usize = 0; i < rem; i += 1) {
-    tail.push(bytes[pos + i]);
+  let tail: Array<u8, 128> = Array.fill(0);
+  if (rem > 0) {
+    const _c = unsafe memcpy(Pointer.of(tail[0]), src.add(pos), rem);
   }
-  tail.push(0x80);
-  while ((tail.length as usize) % 64 !== 56) {
-    tail.push(0);
-  }
+  tail[rem] = 0x80;
+  const totalTail: usize = rem < 56 ? 64 : 128;
   const bitLen: u64 = (len as u64) * 8;
-  tail.push(((bitLen >> 56) & 0xff) as u8);
-  tail.push(((bitLen >> 48) & 0xff) as u8);
-  tail.push(((bitLen >> 40) & 0xff) as u8);
-  tail.push(((bitLen >> 32) & 0xff) as u8);
-  tail.push(((bitLen >> 24) & 0xff) as u8);
-  tail.push(((bitLen >> 16) & 0xff) as u8);
-  tail.push(((bitLen >> 8) & 0xff) as u8);
-  tail.push((bitLen & 0xff) as u8);
-  let tpos: usize = 0;
-  while (tpos < (tail.length as usize)) {
-    compressBlock(state, tail, tpos);
-    tpos += 64;
+  tail[totalTail - 8] = ((bitLen >> 56) & 0xff) as u8;
+  tail[totalTail - 7] = ((bitLen >> 48) & 0xff) as u8;
+  tail[totalTail - 6] = ((bitLen >> 40) & 0xff) as u8;
+  tail[totalTail - 5] = ((bitLen >> 32) & 0xff) as u8;
+  tail[totalTail - 4] = ((bitLen >> 24) & 0xff) as u8;
+  tail[totalTail - 3] = ((bitLen >> 16) & 0xff) as u8;
+  tail[totalTail - 2] = ((bitLen >> 8) & 0xff) as u8;
+  tail[totalTail - 1] = (bitLen & 0xff) as u8;
+  compressBlockPtr(stPtr, Pointer.of(tail[0]));
+  if (totalTail === 128) {
+    compressBlockPtr(stPtr, unsafe Pointer.of(tail[0]).add(64));
   }
-  const digest: Bytes = [];
-  for (let i: usize = 0; i < 8; i += 1) {
-    const word = state[i];
-    digest.push(((word >> 24) & 0xff) as u8);
-    digest.push(((word >> 16) & 0xff) as u8);
-    digest.push(((word >> 8) & 0xff) as u8);
-    digest.push((word & 0xff) as u8);
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      const word = state[i];
+      const p = i * 4;
+      out32.add(p).write(((word >> 24) & 0xff) as u8);
+      out32.add(p + 1).write(((word >> 16) & 0xff) as u8);
+      out32.add(p + 2).write(((word >> 8) & 0xff) as u8);
+      out32.add(p + 3).write((word & 0xff) as u8);
+    }
   }
+}
+
+export function sha256Bytes(bytes: Bytes): Bytes {
+  const digest = bytesAlloc(32);
+  const len = bytes.length as usize;
+  sha256IntoPtr(len > 0 ? bytes.pointer() : Pointer.null<u8>(), len, digest.pointer());
   return digest;
 }
 
@@ -118,36 +164,45 @@ export function sha256(text: string): string {
 }
 
 export function hmacSha256Bytes(key: Bytes, data: Bytes): Bytes {
-  const keyBlock: Bytes = [];
-  if ((key.length as usize) > 64) {
-    const hashed = sha256Bytes(key);
-    for (let i: usize = 0; i < (hashed.length as usize); i += 1) {
-      keyBlock.push(hashed[i]);
+  let kBlock: Array<u8, 64> = Array.fill(0);
+  const keyLen = key.length as usize;
+  if (keyLen > 64) {
+    sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+  } else if (keyLen > 0) {
+    const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+  }
+
+  const dataLen = data.length as usize;
+  let innerDigest: Array<u8, 32> = Array.fill(0);
+  if (dataLen <= 448) {
+    let innerBuf: Array<u8, 512> = Array.fill(0);
+    for (let i: usize = 0; i < 64; i += 1) {
+      innerBuf[i] = kBlock[i] ^ 0x36;
     }
+    if (dataLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(64), data.pointer(), dataLen);
+    }
+    sha256IntoPtr(Pointer.of(innerBuf[0]), 64 + dataLen, Pointer.of(innerDigest[0]));
   } else {
-    for (let i: usize = 0; i < (key.length as usize); i += 1) {
-      keyBlock.push(key[i]);
+    const innerInput = bytesAlloc(64 + dataLen);
+    const dst = innerInput.pointer();
+    unsafe {
+      for (let i: usize = 0; i < 64; i += 1) {
+        dst.add(i).write(kBlock[i] ^ 0x36);
+      }
+      const _c = memcpy(dst.add(64), data.pointer(), dataLen);
     }
+    sha256IntoPtr(dst, 64 + dataLen, Pointer.of(innerDigest[0]));
   }
-  while ((keyBlock.length as usize) < 64) {
-    keyBlock.push(0);
-  }
-  const inner: Bytes = [];
+
+  let outerBuf: Array<u8, 96> = Array.fill(0);
   for (let i: usize = 0; i < 64; i += 1) {
-    inner.push((keyBlock[i] ^ 0x36) as u8);
+    outerBuf[i] = kBlock[i] ^ 0x5c;
   }
-  for (let i: usize = 0; i < (data.length as usize); i += 1) {
-    inner.push(data[i]);
-  }
-  const innerHash = sha256Bytes(inner);
-  const outer: Bytes = [];
-  for (let i: usize = 0; i < 64; i += 1) {
-    outer.push((keyBlock[i] ^ 0x5c) as u8);
-  }
-  for (let i: usize = 0; i < (innerHash.length as usize); i += 1) {
-    outer.push(innerHash[i]);
-  }
-  return sha256Bytes(outer);
+  const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(64), Pointer.of(innerDigest[0]), 32);
+  const digest = bytesAlloc(32);
+  sha256IntoPtr(Pointer.of(outerBuf[0]), 96, digest.pointer());
+  return digest;
 }
 
 export function hmacSha256(key: string, data: string): string {

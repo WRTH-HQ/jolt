@@ -1,7 +1,296 @@
+import { Atomic, Pointer, sizeOf } from "std/mem";
 import { adler32, crc32 } from "std/compress/checksum";
-import { CompressError, deflate, inflate, inflateRawSlice } from "std/compress/deflate";
+import {
+  CompressError,
+  deflate as pureDeflate,
+  inflate as pureInflate,
+  inflateRawSlice,
+} from "std/compress/deflate";
+import {
+  bytesAppendPtr,
+  bytesFromPtr,
+  calloc,
+  cstrBytes,
+  free,
+  malloc,
+} from "std/sys/libc";
+import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
+import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
 
-export { CompressError, adler32, crc32, deflate, inflate };
+export { CompressError, adler32, crc32 };
+
+@layout("C")
+type NativeZlib = {
+  ok: u8;
+  pad0: u8;
+  pad1: u16;
+  pad2: u32;
+  versionPtr: Pointer<u8>;
+  deflateInit2: Pointer<u8>;
+  deflate: Pointer<u8>;
+  deflateEnd: Pointer<u8>;
+  deflateBound: Pointer<u8>;
+  inflateInit2: Pointer<u8>;
+  inflate: Pointer<u8>;
+  inflateReset: Pointer<u8>;
+  inflateEnd: Pointer<u8>;
+};
+
+const ZLIB_STATE: Atomic<u32> = new Atomic<u32>(0);
+const ZLIB_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+const Z_OK: i32 = 0;
+const Z_STREAM_END: i32 = 1;
+const Z_BUF_ERROR: i32 = -5;
+const Z_FINISH: i32 = 4;
+const Z_NO_FLUSH: i32 = 0;
+
+function zSym(lib: Pointer<u8>, name: string): Pointer<u8> {
+  const cn = cstrBytes(name);
+  const p = platformDynSym(lib, cn.pointer());
+  return p === null ? Pointer.null<u8>() : p;
+}
+
+function getNativeZlib(): Pointer<NativeZlib> {
+  if (ZLIB_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<NativeZlib>(ZLIB_PTR.load());
+  }
+  if (ZLIB_STATE.compareExchange(0, 1)) {
+    const raw = unsafe calloc(1, sizeOf<NativeZlib>());
+    const z = unsafe (raw ?? Pointer.null<u8>()).cast<NativeZlib>();
+    const names = platformZlibLibNames();
+    let handle: Pointer<u8>? = null;
+    for (let i: usize = 0; i < (names.length as usize); i += 1) {
+      const ln = cstrBytes(names[i]);
+      handle = platformDynOpen(ln.pointer());
+      if (handle !== null) {
+        break;
+      }
+    }
+    if (handle !== null && !z.isNull()) {
+      const verFn = zSym(handle, "zlibVersion");
+      const dInit = zSym(handle, "deflateInit2_");
+      const dRun = zSym(handle, "deflate");
+      const dEnd = zSym(handle, "deflateEnd");
+      const dBound = zSym(handle, "deflateBound");
+      const iInit = zSym(handle, "inflateInit2_");
+      const iRun = zSym(handle, "inflate");
+      const iReset = zSym(handle, "inflateReset");
+      const iEnd = zSym(handle, "inflateEnd");
+      if (
+        !verFn.isNull() &&
+        !dInit.isNull() &&
+        !dRun.isNull() &&
+        !dEnd.isNull() &&
+        !dBound.isNull() &&
+        !iInit.isNull() &&
+        !iRun.isNull() &&
+        !iReset.isNull() &&
+        !iEnd.isNull()
+      ) {
+        const verPtr = unsafe verFn.call<Pointer<u8>>();
+        unsafe z.write({
+          ok: 1,
+          pad0: 0,
+          pad1: 0,
+          pad2: 0,
+          versionPtr: verPtr,
+          deflateInit2: dInit,
+          deflate: dRun,
+          deflateEnd: dEnd,
+          deflateBound: dBound,
+          inflateInit2: iInit,
+          inflate: iRun,
+          inflateReset: iReset,
+          inflateEnd: iEnd,
+        });
+      }
+    }
+    ZLIB_PTR.store(z.address());
+    ZLIB_STATE.store(2);
+    return z;
+  }
+  while (ZLIB_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<NativeZlib>(ZLIB_PTR.load());
+}
+
+function zStreamSize(): i32 {
+  return unsafe jolt_target_os_id() === TARGET_OS_WINDOWS ? 88 : 112;
+}
+
+function zWriteNextOut(zs: Pointer<u8>, ptr: Pointer<u8>, avail: u32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe {
+      zs.add(16).cast<Pointer<u8>>().write(ptr);
+      zs.add(24).cast<u32>().write(avail);
+    }
+  } else {
+    unsafe {
+      zs.add(24).cast<Pointer<u8>>().write(ptr);
+      zs.add(32).cast<u32>().write(avail);
+    }
+  }
+}
+
+function zReadAvailIn(zs: Pointer<u8>): u32 {
+  return unsafe zs.add(8).cast<u32>().read();
+}
+
+function zReadAvailOut(zs: Pointer<u8>): u32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return unsafe zs.add(24).cast<u32>().read();
+  }
+  return unsafe zs.add(32).cast<u32>().read();
+}
+
+function nativeDeflateWindow(data: Bytes, windowBits: i32): Bytes? {
+  const zp = getNativeZlib();
+  if (zp.isNull()) {
+    return null;
+  }
+  const z = unsafe zp.read();
+  if (z.ok === 0) {
+    return null;
+  }
+  let zs: Array<u8, 128> = Array.fill(0);
+  const zsPtr = Pointer.of(zs[0]);
+  const rcInit = unsafe z.deflateInit2.call<i32>(
+    zsPtr,
+    -1 as i32,
+    8 as i32,
+    windowBits,
+    8 as i32,
+    0 as i32,
+    z.versionPtr,
+    zStreamSize(),
+  );
+  if (rcInit !== Z_OK) {
+    return null;
+  }
+  const inLen = data.length as usize;
+  let bound = unsafe z.deflateBound.call<usize>(zsPtr, inLen);
+  if (bound < 64) {
+    bound = 64;
+  }
+  bound += 64;
+  const outBuf = unsafe malloc(bound);
+  if (outBuf === null) {
+    const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
+    return null;
+  }
+  let dummy: u8 = 0;
+  unsafe {
+    zsPtr.cast<Pointer<u8>>().write(inLen > 0 ? data.pointer() : Pointer.of(dummy));
+    zsPtr.add(8).cast<u32>().write(inLen as u32);
+  }
+  zWriteNextOut(zsPtr, outBuf, bound as u32);
+  const rc = unsafe z.deflate.call<i32>(zsPtr, Z_FINISH);
+  const written = bound - (zReadAvailOut(zsPtr) as usize);
+  const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
+  if (rc !== Z_STREAM_END) {
+    unsafe free(outBuf);
+    return null;
+  }
+  const out = bytesFromPtr(outBuf, written);
+  unsafe free(outBuf);
+  return out;
+}
+
+function inflateResOk(b: Bytes): Result<Bytes, CompressError> {
+  return Ok(b);
+}
+
+function inflateResErr(msg: string): Result<Bytes, CompressError> {
+  return Err(err(msg));
+}
+
+function nativeInflateWindow(
+  data: Bytes,
+  windowBits: i32,
+  allowMultiMember: boolean,
+): Result<Bytes, CompressError>? {
+  const zp = getNativeZlib();
+  if (zp.isNull()) {
+    return null;
+  }
+  const z = unsafe zp.read();
+  if (z.ok === 0) {
+    return null;
+  }
+  let zs: Array<u8, 128> = Array.fill(0);
+  const zsPtr = Pointer.of(zs[0]);
+  const rcInit = unsafe z.inflateInit2.call<i32>(
+    zsPtr,
+    windowBits,
+    z.versionPtr,
+    zStreamSize(),
+  );
+  if (rcInit !== Z_OK) {
+    return null;
+  }
+  const inLen = data.length as usize;
+  let dummy: u8 = 0;
+  unsafe {
+    zsPtr.cast<Pointer<u8>>().write(inLen > 0 ? data.pointer() : Pointer.of(dummy));
+    zsPtr.add(8).cast<u32>().write(inLen as u32);
+  }
+  const chunkCap: usize = inLen * 4 < 4096 ? 4096 : inLen * 4 > 262144 ? 262144 : inLen * 4;
+  const tmp = unsafe malloc(chunkCap);
+  if (tmp === null) {
+    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+    return inflateResErr("out of memory");
+  }
+  let out: Bytes = [];
+  while (true) {
+    zWriteNextOut(zsPtr, tmp, chunkCap as u32);
+    const rc = unsafe z.inflate.call<i32>(zsPtr, Z_NO_FLUSH);
+    const produced = chunkCap - (zReadAvailOut(zsPtr) as usize);
+    if (produced > 0) {
+      bytesAppendPtr(out, tmp, produced);
+    }
+    if (rc === Z_STREAM_END) {
+      if (allowMultiMember && zReadAvailIn(zsPtr) > 0) {
+        const rr = unsafe z.inflateReset.call<i32>(zsPtr);
+        if (rr !== Z_OK) {
+          unsafe free(tmp);
+          const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+          return inflateResErr("zlib inflateReset failed");
+        }
+        continue;
+      }
+      unsafe free(tmp);
+      const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+      return inflateResOk(out);
+    }
+    if (rc === Z_OK || (rc === Z_BUF_ERROR && produced > 0)) {
+      if (zReadAvailIn(zsPtr) === 0 && produced === 0) {
+        unsafe free(tmp);
+        const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+        return inflateResErr("truncated compressed stream");
+      }
+      continue;
+    }
+    unsafe free(tmp);
+    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+    return inflateResErr("invalid compressed stream");
+  }
+}
+
+export function deflate(data: Bytes): Bytes {
+  const native = nativeDeflateWindow(data, -15);
+  if (native !== null) {
+    return native;
+  }
+  return pureDeflate(data);
+}
+
+export function inflate(data: Bytes): Result<Bytes, CompressError> {
+  const native = nativeInflateWindow(data, -15, false);
+  if (native !== null) {
+    return native;
+  }
+  return pureInflate(data);
+}
 
 function err(message: string): CompressError {
   return { message };
@@ -38,7 +327,11 @@ function pushU32LE(mut out: Bytes, v: u32): void {
 }
 
 export function zlib(data: Bytes): Bytes {
-  const body = deflate(data);
+  const native = nativeDeflateWindow(data, 15);
+  if (native !== null) {
+    return native;
+  }
+  const body = pureDeflate(data);
   const checksum = adler32(data);
   const out: Bytes = [0x78, 0x9c];
   const bodyLen = body.length as usize;
@@ -50,6 +343,10 @@ export function zlib(data: Bytes): Bytes {
 }
 
 export function unzlib(data: Bytes): Result<Bytes, CompressError> {
+  const native = nativeInflateWindow(data, 15, false);
+  if (native !== null) {
+    return native;
+  }
   const len = data.length as usize;
   if (len < 6) {
     return Err(err("zlib stream is too short"));
@@ -85,7 +382,11 @@ export function unzlib(data: Bytes): Result<Bytes, CompressError> {
 }
 
 export function gzip(data: Bytes): Bytes {
-  const body = deflate(data);
+  const native = nativeDeflateWindow(data, 15 + 16);
+  if (native !== null) {
+    return native;
+  }
+  const body = pureDeflate(data);
   const crc = crc32(data);
   const isize = (data.length as u32) & 0xffffffff;
   const out: Bytes = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff];
@@ -111,6 +412,10 @@ function skipCString(data: Bytes, start: usize, len: usize): Result<usize, Compr
 }
 
 export function gunzip(data: Bytes): Result<Bytes, CompressError> {
+  const native = nativeInflateWindow(data, 15 + 16, true);
+  if (native !== null) {
+    return native;
+  }
   const len = data.length as usize;
   if (len < 18) {
     return Err(err("gzip stream is too short"));
