@@ -133,6 +133,46 @@ function escapeQuoted(value: string): string {
   return out.length > 0 ? stringFromPtr(out.pointer(), out.length as usize) : "";
 }
 
+function isBoundarySuffix(buf: Pointer<u8>, len: usize, afterPos: usize): boolean {
+  if (afterPos >= len) {
+    return true;
+  }
+  const b0 = unsafe buf.add(afterPos).read();
+  if (b0 === 10) {
+    return true;
+  }
+  if (b0 === 13 && afterPos + 1 < len && (unsafe buf.add(afterPos + 1).read()) === 10) {
+    return true;
+  }
+  if (b0 === 45 && afterPos + 1 < len && (unsafe buf.add(afterPos + 1).read()) === 45) {
+    return true;
+  }
+  return false;
+}
+
+function findNextBoundaryPtr(
+  buf: Pointer<u8>,
+  len: usize,
+  start: usize,
+  delim: Pointer<u8>,
+  delimLen: usize,
+): isize {
+  let cursor = start;
+  while (cursor + delimLen <= len) {
+    const hit = findNeedlePtr(buf, len, cursor, delim, delimLen);
+    if (hit < 0) {
+      return -1;
+    }
+    const at = hit as usize;
+    const lineStart = at === 0 || (unsafe buf.add(at - 1).read()) === 10;
+    if (lineStart && isBoundarySuffix(buf, len, at + delimLen)) {
+      return hit;
+    }
+    cursor = at + 1;
+  }
+  return -1;
+}
+
 export class Multipart {
   static parse(req: Request): Result<MultipartPart[], HttpError> {
     const ct = req.header("content-type");
@@ -156,7 +196,7 @@ export class Multipart {
     const bodyLen = body.length as usize;
     const bodyPtr = body.pointer();
 
-    const first = findNeedlePtr(bodyPtr, bodyLen, 0, delimPtr, delimLen);
+    const first = findNextBoundaryPtr(bodyPtr, bodyLen, 0, delimPtr, delimLen);
     if (first < 0) {
       return Err(new HttpError("protocol", "multipart opening boundary not found"));
     }
@@ -176,7 +216,7 @@ export class Multipart {
         return Err(new HttpError("protocol", "malformed multipart boundary delimiter"));
       }
 
-      const nextBoundary = findNeedlePtr(bodyPtr, bodyLen, pos, delimPtr, delimLen);
+      const nextBoundary = findNextBoundaryPtr(bodyPtr, bodyLen, pos, delimPtr, delimLen);
       if (nextBoundary < 0) {
         return Err(new HttpError("protocol", "unterminated multipart part"));
       }
