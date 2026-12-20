@@ -42,6 +42,8 @@ type OpenSsl = {
   sslRead: Pointer<u8>;
   sslWrite: Pointer<u8>;
   sslShutdown: Pointer<u8>;
+  ctxSetAlpnProtos: Pointer<u8>;
+  sslGet0AlpnSelected: Pointer<u8>;
 };
 
 const OPENSSL_STATE: Atomic<u32> = new Atomic<u32>(0);
@@ -91,6 +93,8 @@ function getOpenSsl(): Pointer<OpenSsl> {
       const rd = symOrNull(handle, "SSL_read");
       const wr = symOrNull(handle, "SSL_write");
       const sd = symOrNull(handle, "SSL_shutdown");
+      const alpnSet = symOrNull(handle, "SSL_CTX_set_alpn_protos");
+      const alpnGet = symOrNull(handle, "SSL_get0_alpn_selected");
       if (
         !m.isNull() &&
         !cn.isNull() &&
@@ -125,6 +129,8 @@ function getOpenSsl(): Pointer<OpenSsl> {
           sslRead: rd,
           sslWrite: wr,
           sslShutdown: sd,
+          ctxSetAlpnProtos: alpnSet,
+          sslGet0AlpnSelected: alpnGet,
         });
       }
     }
@@ -140,12 +146,28 @@ type TlsHandles = {
   fd: i32;
   ctxAddr: usize;
   sslAddr: usize;
+  alpn: string;
 };
+
+function encodeAlpnProtos(protos: string[]): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < (protos.length as usize); i += 1) {
+    const raw = stringToBytes(protos[i]);
+    if (raw.length > 0 && raw.length <= 255) {
+      out.push(raw.length as u8);
+      for (let j: usize = 0; j < (raw.length as usize); j += 1) {
+        out.push(raw[j]);
+      }
+    }
+  }
+  return out;
+}
 
 function tlsOpenHandlesBlocking(
   host: string,
   port: number,
   verifyCert: boolean,
+  alpnWire: Bytes,
 ): Result<TlsHandles, string> {
   const libPtr = getOpenSsl();
   if (libPtr.isNull()) {
@@ -185,6 +207,13 @@ function tlsOpenHandlesBlocking(
   } else {
     unsafe lib.ctxSetVerify.call<void>(ctx, SSL_VERIFY_NONE, Pointer.null<u8>());
   }
+  if (alpnWire.length > 0 && !lib.ctxSetAlpnProtos.isNull()) {
+    const _ap = unsafe lib.ctxSetAlpnProtos.call<i32>(
+      ctx,
+      alpnWire.pointer(),
+      alpnWire.length as u32,
+    );
+  }
   const ssl = unsafe lib.sslNew.call<Pointer<u8>>(ctx);
   if (ssl.isNull()) {
     unsafe lib.ctxFree.call<void>(ctx);
@@ -214,7 +243,23 @@ function tlsOpenHandlesBlocking(
     const _c = platformCloseSocket(fd);
     return Err(`TLS handshake failed with ${host}:${portNum}`);
   }
-  return Ok({ fd, ctxAddr: ctx.address(), sslAddr: ssl.address() });
+  let selectedAlpn = "";
+  if (!lib.sslGet0AlpnSelected.isNull()) {
+    let protoPtr = Pointer.null<u8>();
+    let protoLen: u32 = 0;
+    unsafe lib.sslGet0AlpnSelected.call<void>(
+      ssl,
+      Pointer.of(protoPtr),
+      Pointer.of(protoLen),
+    );
+    if (!protoPtr.isNull() && protoLen > 0) {
+      const protoBytes = bytesFromPtr(protoPtr, protoLen as usize);
+      if (isValidUtf8Bytes(protoBytes)) {
+        selectedAlpn = stringFromBytes(protoBytes);
+      }
+    }
+  }
+  return Ok({ fd, ctxAddr: ctx.address(), sslAddr: ssl.address(), alpn: selectedAlpn });
 }
 
 function tlsWriteBlocking(sslAddr: usize, data: Bytes): Result<number, string> {
@@ -284,11 +329,13 @@ export class TlsStream {
   private fd: i32;
   private ctxAddr: usize;
   private sslAddr: usize;
+  private alpnProto: string;
 
-  constructor(fd: i32, ctxAddr: usize, sslAddr: usize) {
+  constructor(fd: i32, ctxAddr: usize, sslAddr: usize, alpnProto: string) {
     this.fd = fd;
     this.ctxAddr = ctxAddr;
     this.sslAddr = sslAddr;
+    this.alpnProto = alpnProto;
   }
 
   static async connect(
@@ -297,11 +344,31 @@ export class TlsStream {
     verifyCert: boolean = true,
   ): Promise<Result<TlsStream, NetError>> {
     const h = host.clone();
-    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert));
+    const emptyAlpn: Bytes = [];
+    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert, emptyAlpn));
     if (!res.ok) {
       return Err(new NetError("other", res.error));
     }
-    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr));
+    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr, res.value.alpn));
+  }
+
+  static async connectAlpn(
+    host: string,
+    port: number,
+    protos: string[],
+    verifyCert: boolean = true,
+  ): Promise<Result<TlsStream, NetError>> {
+    const h = host.clone();
+    const wire = encodeAlpnProtos(protos);
+    const res = await spawn(() => tlsOpenHandlesBlocking(h, port, verifyCert, wire));
+    if (!res.ok) {
+      return Err(new NetError("other", res.error));
+    }
+    return Ok(new TlsStream(res.value.fd, res.value.ctxAddr, res.value.sslAddr, res.value.alpn));
+  }
+
+  alpn(): string {
+    return this.alpnProto.clone();
   }
 
   async readBytes(maxBytes: number = 8192): Promise<Result<Bytes, NetError>> {
@@ -371,7 +438,7 @@ function tlsExchangeBytesBlocking(
   reqBytes: Bytes,
   verifyCert: boolean,
 ): Result<Bytes, string> {
-  const opened = try tlsOpenHandlesBlocking(host, port, verifyCert);
+  const opened = try tlsOpenHandlesBlocking(host, port, verifyCert, []);
   const wrote = tlsWriteBlocking(opened.sslAddr, reqBytes);
   if (!wrote.ok) {
     tlsCloseHandles(opened.fd, opened.ctxAddr, opened.sslAddr);

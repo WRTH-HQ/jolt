@@ -1,0 +1,115 @@
+import { crc32, gzip } from "std/compress";
+import { fromHex } from "std/crypto";
+import { H2Client, HttpError, Request, Response, fetch, serveAsync } from "std/http";
+import { HpackDecoder } from "std/http/hpack";
+import { TextEncoder } from "std/io";
+import { sleep } from "std/time";
+
+async function handle(req: Request): Promise<Response> {
+  if (req.path === "/slow") {
+    await sleep(30);
+    return Response.text(`slow:${req.queryParam("id") ?? ""}`);
+  }
+  if (req.path === "/fast") {
+    return Response.text(`fast:${req.queryParam("id") ?? ""}`);
+  }
+  if (req.path === "/echo") {
+    const tag = req.header("x-trace") ?? "none";
+    return Response.text(`${req.method}:${tag}:${req.body}`);
+  }
+  if (req.path === "/large") {
+    const big = "0123456789abcdef".repeat(5120);
+    return Response.text(big);
+  }
+  if (req.path === "/gzip") {
+    const plain = TextEncoder.encode("http2-gzip-payload ".repeat(20));
+    const gz = gzip(plain);
+    const headers = new Map<string, string>();
+    headers.set("content-type", "text/plain; charset=utf-8");
+    headers.set("content-encoding", "gzip");
+    return new Response(200, headers, "", gz);
+  }
+  return Response.text("Not Found", 404);
+}
+
+function testHpackVectors(): boolean {
+  const dec = new HpackDecoder();
+  const c41 = fromHex("828684418cf1e3c2e5f23a6ba0ab90f4ff");
+  if (!c41.ok) {
+    return false;
+  }
+  const h1 = dec.decode(c41.value);
+  if (!h1.ok || h1.value.length !== 4) {
+    return false;
+  }
+  if (
+    h1.value[0].name !== ":method" ||
+    h1.value[0].value !== "GET" ||
+    h1.value[3].name !== ":authority" ||
+    h1.value[3].value !== "www.example.com"
+  ) {
+    return false;
+  }
+
+  const c42 = fromHex("828684be5886a8eb10649cbf");
+  if (!c42.ok) {
+    return false;
+  }
+  const h2 = dec.decode(c42.value);
+  if (!h2.ok || h2.value.length !== 5) {
+    return false;
+  }
+  return (
+    h2.value[3].name === ":authority" &&
+    h2.value[3].value === "www.example.com" &&
+    h2.value[4].name === "cache-control" &&
+    h2.value[4].value === "no-cache"
+  );
+}
+
+async function main(): Promise<Result<void, HttpError>> {
+  console.log(`hpackRfc=${testHpackVectors()}`);
+
+  const server = try await serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
+  const base = `http://127.0.0.1:${server.port}`;
+
+  const h1Res = try await fetch(`${base}/fast?id=h1`);
+  console.log(`http1=${h1Res.status === 200 && h1Res.body === "fast:h1"}`);
+
+  const client = try await H2Client.connect(base);
+  try await client.ping();
+  console.log("h2Ping=true");
+
+  const resps = try await Promise.all([
+    client.fetch("/slow?id=1"),
+    client.fetch("/fast?id=2"),
+    client.fetch("/fast?id=3"),
+    client.fetch("/slow?id=4"),
+  ]);
+  console.log(
+    `h2Mux=${resps.length === 4 && resps[0].body === "slow:1" && resps[1].body === "fast:2" && resps[2].body === "fast:3" && resps[3].body === "slow:4"}`,
+  );
+
+  const postHeaders = new Map<string, string>();
+  postHeaders.set("x-trace", "abc-123");
+  const postRes = try await client.fetch("/echo", {
+    method: "POST",
+    headers: postHeaders,
+    body: "hello-h2-body",
+  });
+  console.log(`h2Post=${postRes.status === 200 && postRes.body === "POST:abc-123:hello-h2-body"}`);
+
+  const largeRes = try await client.fetch("/large");
+  const expectedLarge = "0123456789abcdef".repeat(5120);
+  console.log(
+    `h2Large=${largeRes.status === 200 && largeRes.body.byteLength === 81920 && crc32(largeRes.bytes()) === crc32(TextEncoder.encode(expectedLarge))}`,
+  );
+
+  const gzRes = try await client.fetch("/gzip");
+  console.log(`h2Gzip=${gzRes.status === 200 && gzRes.body === "http2-gzip-payload ".repeat(20)}`);
+
+  await client.close();
+  await server.close();
+  console.log("h2Closed=true");
+  return Ok();
+}

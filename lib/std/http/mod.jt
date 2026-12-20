@@ -1,9 +1,16 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TcpListener, TcpStream } from "std/net";
-import { tlsExchangeBytes } from "std/net/tls";
+import { NetError, TcpListener, TcpStream, TlsStream } from "std/net";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
+import {
+  H2Client,
+  h2FetchOverTls,
+  handleH2ServerConnection,
+  handleH2ServerConnectionAsync,
+  hasFullH2Preface,
+  isH2PrefacePrefix,
+} from "std/http/h2";
 import {
   FetchOptions,
   HttpError,
@@ -12,6 +19,7 @@ import {
   Response,
   ServeOptions,
   SseEvent,
+  appendBytes,
   buildRequestBytes,
   decodeUrl,
   decodeUtf8OrEmpty,
@@ -24,6 +32,7 @@ import {
   parseQuery,
   parseRequest,
   readHttpMessageBytes,
+  readStreamChunk,
   resolveRedirectUrl,
   responseRequestsClose,
   sliceBytes,
@@ -40,6 +49,7 @@ import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
 
 export {
   FetchOptions,
+  H2Client,
   HttpContext,
   HttpError,
   HttpListener,
@@ -120,14 +130,35 @@ async function fetchSingle(
   bodyBytes: Bytes,
   verifyCert: boolean,
 ): Promise<Result<Response, HttpError>> {
-  const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
-
   if (parsed.tls) {
-    const tlsRes = await tlsExchangeBytes(parsed.host, parsed.port, rawBytes, verifyCert);
-    if (!tlsRes.ok) {
-      return Err(new HttpError("network", tlsRes.error));
+    const tls = await TlsStream.connectAlpn(
+      parsed.host,
+      parsed.port,
+      ["h2", "http/1.1"],
+      verifyCert,
+    ) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    if (tls.alpn() === "h2") {
+      const h2Res = await h2FetchOverTls(tls, parsed, method, headers, bodyBytes);
+      tls.close();
+      return h2Res;
     }
-    const payload = tlsRes.value;
+    const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
+    const wrote = await tls.writeBytes(rawBytes);
+    if (!wrote.ok) {
+      tls.close();
+      return Err(new HttpError("network", wrote.error.message));
+    }
+    const payload: Bytes = [];
+    while (true) {
+      const chunkRes = await tls.readBytes(8192);
+      if (!chunkRes.ok || chunkRes.value.length === 0) {
+        break;
+      }
+      appendBytes(payload, chunkRes.value);
+    }
+    tls.close();
     const sep = findHeaderEnd(payload);
     if (sep < 0) {
       return Err(new HttpError("protocol", "malformed HTTPS response"));
@@ -147,6 +178,7 @@ async function fetchSingle(
     return parseResponseMessage(head, resBody);
   }
 
+  const rawBytes = buildRequestBytes(method, parsed, headers, bodyBytes, true);
   const stream = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
     return Err(new HttpError("network", err.message));
   };
@@ -227,12 +259,38 @@ export async function fetch(
   return await fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
 }
 
+async function peekConnectionStart(
+  conn: TcpStream,
+  signal: AbortSignal,
+): Promise<Bytes?> {
+  const buf: Bytes = [];
+  while (!signal.aborted) {
+    const chunkRes = await readStreamChunk(conn, signal);
+    if (!chunkRes.ok || chunkRes.value.length === 0) {
+      return null;
+    }
+    appendBytes(buf, chunkRes.value);
+    if (!isH2PrefacePrefix(buf) || hasFullH2Preface(buf)) {
+      return buf;
+    }
+  }
+  return null;
+}
+
 async function handleConnection(
   conn: TcpStream,
   signal: AbortSignal,
   handler: (req: Request) => Response,
 ): Promise<void> {
-  let leftover: Bytes = [];
+  const first = await peekConnectionStart(conn, signal);
+  if (first === null) {
+    return;
+  }
+  if (hasFullH2Preface(first)) {
+    await handleH2ServerConnection(conn, first, signal, handler);
+    return;
+  }
+  let leftover: Bytes = first;
   while (!signal.aborted) {
     const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
     if (!msgRes.ok) {
@@ -258,7 +316,15 @@ async function handleConnectionAsync(
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
-  let leftover: Bytes = [];
+  const first = await peekConnectionStart(conn, signal);
+  if (first === null) {
+    return;
+  }
+  if (hasFullH2Preface(first)) {
+    await handleH2ServerConnectionAsync(conn, first, signal, handler);
+    return;
+  }
+  let leftover: Bytes = first;
   while (!signal.aborted) {
     const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
     if (!msgRes.ok) {

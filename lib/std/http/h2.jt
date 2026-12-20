@@ -1,0 +1,1674 @@
+import { gunzip, inflate, unzlib } from "std/compress";
+import { NetError, TcpStream, TlsStream } from "std/net";
+import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { AbortSignal } from "std/time";
+import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
+import {
+  FetchOptions,
+  HttpError,
+  ParsedUrl,
+  Request,
+  Response,
+  appendBytes,
+  decodeUtf8OrEmpty,
+  parseHttpUrl,
+  sliceBytes,
+  writeAllBytes,
+} from "std/http/types";
+
+export const H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+const FRAME_DATA: u8 = 0x0;
+const FRAME_HEADERS: u8 = 0x1;
+const FRAME_PRIORITY: u8 = 0x2;
+const FRAME_RST_STREAM: u8 = 0x3;
+const FRAME_SETTINGS: u8 = 0x4;
+const FRAME_PING: u8 = 0x6;
+const FRAME_GOAWAY: u8 = 0x7;
+const FRAME_WINDOW_UPDATE: u8 = 0x8;
+const FRAME_CONTINUATION: u8 = 0x9;
+
+const FLAG_END_STREAM: u8 = 0x1;
+const FLAG_ACK: u8 = 0x1;
+const FLAG_END_HEADERS: u8 = 0x4;
+const FLAG_PADDED: u8 = 0x8;
+const FLAG_PRIORITY: u8 = 0x20;
+
+const DEFAULT_MAX_FRAME_SIZE: usize = 16384;
+const INITIAL_RECV_WINDOW: u32 = 1048576;
+
+type H2Frame = {
+  frameType: u8;
+  flags: u8;
+  streamId: u32;
+  payload: Bytes;
+};
+
+export function isH2PrefacePrefix(buf: Bytes): boolean {
+  const preface = stringToBytes(H2_PREFACE);
+  const checkLen = (buf.length as usize) < 24 ? (buf.length as usize) : 24;
+  if (checkLen === 0) {
+    return false;
+  }
+  for (let i: usize = 0; i < checkLen; i += 1) {
+    if (buf[i] !== preface[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function hasFullH2Preface(buf: Bytes): boolean {
+  if ((buf.length as usize) < 24) {
+    return false;
+  }
+  return isH2PrefacePrefix(buf);
+}
+
+function encodeFrame(frameType: u8, flags: u8, streamId: u32, payload: Bytes): Bytes {
+  const len = payload.length as usize;
+  const out: Bytes = [
+    ((len >> 16) & 0xff) as u8,
+    ((len >> 8) & 0xff) as u8,
+    (len & 0xff) as u8,
+    frameType,
+    flags,
+    ((streamId >> 24) & 0x7f) as u8,
+    ((streamId >> 16) & 0xff) as u8,
+    ((streamId >> 8) & 0xff) as u8,
+    (streamId & 0xff) as u8,
+  ];
+  appendBytes(out, payload);
+  return out;
+}
+
+function pushU16BE(mut out: Bytes, v: u32): void {
+  out.push(((v >> 8) & 0xff) as u8);
+  out.push((v & 0xff) as u8);
+}
+
+function pushU32BE(mut out: Bytes, v: u32): void {
+  out.push(((v >> 24) & 0xff) as u8);
+  out.push(((v >> 16) & 0xff) as u8);
+  out.push(((v >> 8) & 0xff) as u8);
+  out.push((v & 0xff) as u8);
+}
+
+function readU16BE(data: Bytes, offset: usize): u32 {
+  return ((data[offset] as u32) << 8) | (data[offset + 1] as u32);
+}
+
+function readU32BE(data: Bytes, offset: usize): u32 {
+  const b0 = data[offset] as u32;
+  const b1 = data[offset + 1] as u32;
+  const b2 = data[offset + 2] as u32;
+  const b3 = data[offset + 3] as u32;
+  return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+}
+
+function encodeClientSettings(): Bytes {
+  const payload: Bytes = [];
+  pushU16BE(payload, 2);
+  pushU32BE(payload, 0);
+  pushU16BE(payload, 4);
+  pushU32BE(payload, INITIAL_RECV_WINDOW);
+  return encodeFrame(FRAME_SETTINGS, 0, 0, payload);
+}
+
+function encodeServerSettings(): Bytes {
+  const payload: Bytes = [];
+  pushU16BE(payload, 3);
+  pushU32BE(payload, 100);
+  pushU16BE(payload, 4);
+  pushU32BE(payload, INITIAL_RECV_WINDOW);
+  return encodeFrame(FRAME_SETTINGS, 0, 0, payload);
+}
+
+function encodeSettingsAck(): Bytes {
+  return encodeFrame(FRAME_SETTINGS, FLAG_ACK, 0, []);
+}
+
+function encodeWindowUpdate(streamId: u32, increment: u32): Bytes {
+  const payload: Bytes = [];
+  pushU32BE(payload, increment & 0x7fffffff);
+  return encodeFrame(FRAME_WINDOW_UPDATE, 0, streamId, payload);
+}
+
+function encodePing(payload8: Bytes, ack: boolean): Bytes {
+  const body: Bytes = [];
+  for (let i: usize = 0; i < 8; i += 1) {
+    body.push(i < (payload8.length as usize) ? payload8[i] : 0);
+  }
+  return encodeFrame(FRAME_PING, ack ? FLAG_ACK : 0, 0, body);
+}
+
+function encodeGoaway(lastStreamId: u32, errorCode: u32): Bytes {
+  const payload: Bytes = [];
+  pushU32BE(payload, lastStreamId & 0x7fffffff);
+  pushU32BE(payload, errorCode);
+  return encodeFrame(FRAME_GOAWAY, 0, 0, payload);
+}
+
+function encodeHeaderFrames(
+  streamId: u32,
+  headers: HpackHeader[],
+  endStream: boolean,
+  maxFrameSize: usize,
+): Bytes {
+  const block = hpackEncode(headers);
+  const total = block.length as usize;
+  const limit = maxFrameSize >= 1024 ? maxFrameSize : DEFAULT_MAX_FRAME_SIZE;
+  const out: Bytes = [];
+  if (total <= limit) {
+    let flags: u8 = FLAG_END_HEADERS;
+    if (endStream) {
+      flags |= FLAG_END_STREAM;
+    }
+    appendBytes(out, encodeFrame(FRAME_HEADERS, flags, streamId, block));
+    return out;
+  }
+  let pos: usize = 0;
+  let first = true;
+  while (pos < total) {
+    let chunkEnd = pos + limit;
+    if (chunkEnd > total) {
+      chunkEnd = total;
+    }
+    const isLast = chunkEnd >= total;
+    const chunk = sliceBytes(block, pos, chunkEnd);
+    let flags: u8 = isLast ? FLAG_END_HEADERS : 0;
+    if (first && endStream) {
+      flags |= FLAG_END_STREAM;
+    }
+    appendBytes(out, encodeFrame(first ? FRAME_HEADERS : FRAME_CONTINUATION, flags, streamId, chunk));
+    first = false;
+    pos = chunkEnd;
+  }
+  return out;
+}
+
+function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Bytes {
+  const total = body.length as usize;
+  const limit = maxFrameSize >= 1024 ? maxFrameSize : DEFAULT_MAX_FRAME_SIZE;
+  const out: Bytes = [];
+  if (total === 0) {
+    appendBytes(out, encodeFrame(FRAME_DATA, FLAG_END_STREAM, streamId, []));
+    return out;
+  }
+  let pos: usize = 0;
+  while (pos < total) {
+    let chunkEnd = pos + limit;
+    if (chunkEnd > total) {
+      chunkEnd = total;
+    }
+    const flags: u8 = chunkEnd >= total ? FLAG_END_STREAM : 0;
+    appendBytes(out, encodeFrame(FRAME_DATA, flags, streamId, sliceBytes(body, pos, chunkEnd)));
+    pos = chunkEnd;
+  }
+  return out;
+}
+
+function stripDataPayload(frame: H2Frame): Result<Bytes, HttpError> {
+  const len = frame.payload.length as usize;
+  if ((frame.flags & FLAG_PADDED) === 0) {
+    return Ok(frame.payload.clone());
+  }
+  if (len === 0) {
+    return Err(new HttpError("protocol", "padded HTTP/2 DATA frame is empty"));
+  }
+  const padLen = frame.payload[0] as usize;
+  if (1 + padLen > len) {
+    return Err(new HttpError("protocol", "HTTP/2 DATA padding exceeds payload length"));
+  }
+  return Ok(sliceBytes(frame.payload, 1, len - padLen));
+}
+
+function stripHeaderBlock(frame: H2Frame): Result<Bytes, HttpError> {
+  const len = frame.payload.length as usize;
+  let start: usize = 0;
+  let end: usize = len;
+  if ((frame.flags & FLAG_PADDED) !== 0) {
+    if (start >= end) {
+      return Err(new HttpError("protocol", "padded HTTP/2 HEADERS frame is empty"));
+    }
+    const padLen = frame.payload[start] as usize;
+    start += 1;
+    if (start + padLen > end) {
+      return Err(new HttpError("protocol", "HTTP/2 HEADERS padding exceeds payload length"));
+    }
+    end -= padLen;
+  }
+  if (frame.frameType === FRAME_HEADERS && (frame.flags & FLAG_PRIORITY) !== 0) {
+    if (start + 5 > end) {
+      return Err(new HttpError("protocol", "HTTP/2 HEADERS priority section truncated"));
+    }
+    start += 5;
+  }
+  return Ok(sliceBytes(frame.payload, start, end));
+}
+
+function decodeResponseBody(
+  headers: Map<string, string>,
+  rawBody: Bytes,
+): Result<Bytes, HttpError> {
+  if (rawBody.length === 0) {
+    return Ok(rawBody);
+  }
+  const enc = headers.get("content-encoding");
+  if (enc === null) {
+    return Ok(rawBody);
+  }
+  const lower = enc.trim().toLowerCase();
+  if (lower === "" || lower === "identity") {
+    return Ok(rawBody);
+  }
+  if (lower === "gzip" || lower === "x-gzip") {
+    const out = gunzip(rawBody);
+    if (!out.ok) {
+      return Err(new HttpError("protocol", `failed to decode gzip response: ${out.error.message}`));
+    }
+    return Ok(out.value);
+  }
+  if (lower === "deflate") {
+    const zOut = unzlib(rawBody);
+    if (zOut.ok) {
+      return Ok(zOut.value);
+    }
+    const rawOut = inflate(rawBody);
+    if (rawOut.ok) {
+      return Ok(rawOut.value);
+    }
+    return Err(
+      new HttpError("protocol", `failed to decode deflate response: ${zOut.error.message}`),
+    );
+  }
+  return Ok(rawBody);
+}
+
+function buildH2RequestHeaders(
+  method: string,
+  scheme: string,
+  authority: string,
+  target: string,
+  headers: Map<string, string>?,
+  bodyLen: usize,
+): HpackHeader[] {
+  const out: HpackHeader[] = [
+    { name: ":method", value: method.toUpperCase() },
+    { name: ":scheme", value: scheme },
+    { name: ":authority", value: authority },
+    { name: ":path", value: target.byteLength > 0 ? target : "/" },
+  ];
+  let hasAcceptEncoding = false;
+  let hasContentLength = false;
+  if (headers !== null) {
+    for (const [k, v] of headers) {
+      const lower = k.toLowerCase();
+      if (
+        lower === "host" ||
+        lower === "connection" ||
+        lower === "keep-alive" ||
+        lower === "transfer-encoding" ||
+        lower === "upgrade"
+      ) {
+        continue;
+      }
+      if (lower === "accept-encoding") {
+        hasAcceptEncoding = true;
+      } else if (lower === "content-length") {
+        hasContentLength = true;
+      }
+      out.push({ name: lower, value: v.clone() });
+    }
+  }
+  if (!hasAcceptEncoding) {
+    out.push({ name: "accept-encoding", value: "gzip, deflate" });
+  }
+  if (!hasContentLength && bodyLen > 0) {
+    out.push({ name: "content-length", value: `${bodyLen}` });
+  }
+  return out;
+}
+
+function buildH2ResponseHeaders(res: Response, bodyLen: usize): HpackHeader[] {
+  const out: HpackHeader[] = [{ name: ":status", value: `${Math.floor(res.status) as i64}` }];
+  let hasContentLength = false;
+  for (const [k, v] of res.headers) {
+    const lower = k.toLowerCase();
+    if (
+      lower === "connection" ||
+      lower === "keep-alive" ||
+      lower === "transfer-encoding" ||
+      lower === "upgrade"
+    ) {
+      continue;
+    }
+    if (lower === "content-length") {
+      hasContentLength = true;
+    }
+    out.push({ name: lower, value: v.clone() });
+  }
+  if (!hasContentLength) {
+    out.push({ name: "content-length", value: `${bodyLen}` });
+  }
+  return out;
+}
+
+function buildRequestFromH2(headers: HpackHeader[], bodyBytes: Bytes): Request {
+  let method = "GET";
+  let fullUrl = "/";
+  let authority = "";
+  const map = new Map<string, string>();
+  for (let i: usize = 0; i < (headers.length as usize); i += 1) {
+    const name = headers[i].name.toLowerCase();
+    const val = headers[i].value.clone();
+    if (name === ":method") {
+      method = val.toUpperCase();
+    } else if (name === ":path") {
+      fullUrl = val;
+    } else if (name === ":authority") {
+      authority = val;
+    } else if (!name.startsWith(":")) {
+      map.set(name, val);
+    }
+  }
+  if (authority.byteLength > 0 && !map.has("host")) {
+    map.set("host", authority);
+  }
+  const qMark = fullUrl.indexOf("?");
+  let path = fullUrl.clone();
+  let query = "";
+  if (qMark !== null) {
+    path = fullUrl.slice(fullUrl.start, qMark);
+    query = fullUrl.slice(fullUrl.next(qMark));
+  }
+  return new Request(
+    method,
+    fullUrl,
+    path,
+    query,
+    map,
+    decodeUtf8OrEmpty(bodyBytes),
+    bodyBytes,
+  );
+}
+
+function tryPopH2Frame(mut buf: Bytes): H2Frame? {
+  const avail = buf.length as usize;
+  if (avail < 9) {
+    return null;
+  }
+  const len: usize =
+    ((buf[0] as usize) << 16) |
+    ((buf[1] as usize) << 8) |
+    (buf[2] as usize);
+  const totalNeed = 9 + len;
+  if (avail < totalNeed) {
+    return null;
+  }
+  const frameType = buf[3];
+  const flags = buf[4];
+  const streamId = readU32BE(buf, 5) & 0x7fffffff;
+  const payload = sliceBytes(buf, 9, totalNeed);
+  const tail = sliceBytes(buf, totalNeed, avail);
+  while (buf.length > 0) {
+    const _ = buf.pop();
+  }
+  appendBytes(buf, tail);
+  return { frameType, flags, streamId, payload };
+}
+
+async function readH2FrameTcp(
+  tcp: TcpStream,
+  mut buf: Bytes,
+): Promise<Result<H2Frame?, HttpError>> {
+  while (true) {
+    const ready = tryPopH2Frame(buf);
+    if (ready !== null) {
+      return Ok(ready);
+    }
+    const res = await tcp.readBytes(16384);
+    if (!res.ok) {
+      return Err(new HttpError("network", res.error.message));
+    }
+    if (res.value.length === 0) {
+      if (buf.length > 0) {
+        return Err(new HttpError("protocol", "truncated HTTP/2 frame payload"));
+      }
+      return Ok(null);
+    }
+    appendBytes(buf, res.value);
+  }
+}
+
+async function readH2FrameTls(
+  tls: TlsStream,
+  mut buf: Bytes,
+): Promise<Result<H2Frame?, HttpError>> {
+  while (true) {
+    const ready = tryPopH2Frame(buf);
+    if (ready !== null) {
+      return Ok(ready);
+    }
+    const res = await tls.readBytes(16384);
+    if (!res.ok) {
+      return Err(new HttpError("network", res.error.message));
+    }
+    if (res.value.length === 0) {
+      if (buf.length > 0) {
+        return Err(new HttpError("protocol", "truncated HTTP/2 frame payload"));
+      }
+      return Ok(null);
+    }
+    appendBytes(buf, res.value);
+  }
+}
+
+async function writeH2RawTcp(tcp: TcpStream, data: Bytes): Promise<Result<void, HttpError>> {
+  if (data.length === 0) {
+    return Ok();
+  }
+  const res = await writeAllBytes(tcp, data);
+  if (!res.ok) {
+    return Err(new HttpError("network", res.error.message));
+  }
+  return Ok();
+}
+
+async function writeH2RawTls(tls: TlsStream, data: Bytes): Promise<Result<void, HttpError>> {
+  if (data.length === 0) {
+    return Ok();
+  }
+  const res = await tls.writeBytes(data);
+  if (!res.ok) {
+    return Err(new HttpError("network", res.error.message));
+  }
+  return Ok();
+}
+
+export async function h2FetchOverTls(
+  tls: TlsStream,
+  parsed: ParsedUrl,
+  method: string,
+  headers: Map<string, string>?,
+  bodyBytes: Bytes,
+): Promise<Result<Response, HttpError>> {
+  const buf: Bytes = [];
+  const decoder = new HpackDecoder();
+  let peerMaxFrameSize = DEFAULT_MAX_FRAME_SIZE;
+
+  const initBytes = stringToBytes(H2_PREFACE);
+  appendBytes(initBytes, encodeClientSettings());
+  appendBytes(initBytes, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
+  const reqHeaders = buildH2RequestHeaders(
+    method,
+    "https",
+    parsed.hostHeader,
+    parsed.target,
+    headers,
+    bodyBytes.length as usize,
+  );
+  const hasBody = bodyBytes.length > 0;
+  appendBytes(initBytes, encodeHeaderFrames(1, reqHeaders, !hasBody, peerMaxFrameSize));
+  if (hasBody) {
+    appendBytes(initBytes, encodeDataFrames(1, bodyBytes, peerMaxFrameSize));
+  }
+  try await writeH2RawTls(tls, initBytes);
+
+  let status: number = 200;
+  let respHeaders = new Map<string, string>();
+  const respBody: Bytes = [];
+  let pendingHeaderBlock: Bytes = [];
+  let inContinuation = false;
+  let contEndStream = false;
+
+  while (true) {
+    const frame = try await readH2FrameTls(tls, buf);
+    if (frame === null) {
+      return Err(new HttpError("protocol", "HTTP/2 connection closed before response completed"));
+    }
+
+    if (frame.frameType === FRAME_SETTINGS) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        let p: usize = 0;
+        while (p + 6 <= (frame.payload.length as usize)) {
+          const id = readU16BE(frame.payload, p);
+          const val = readU32BE(frame.payload, p + 2);
+          if (id === 5 && val >= 16384 && val <= 16777215) {
+            peerMaxFrameSize = val as usize;
+          }
+          p += 6;
+        }
+        try await writeH2RawTls(tls, encodeSettingsAck());
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_PING) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        try await writeH2RawTls(tls, encodePing(frame.payload, true));
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_GOAWAY) {
+      return Err(new HttpError("protocol", "HTTP/2 peer sent GOAWAY"));
+    }
+
+    if (frame.frameType === FRAME_RST_STREAM && frame.streamId === 1) {
+      return Err(new HttpError("protocol", "HTTP/2 stream reset by peer"));
+    }
+
+    if (frame.frameType === FRAME_HEADERS && frame.streamId === 1) {
+      const part = try stripHeaderBlock(frame);
+      pendingHeaderBlock = part;
+      contEndStream = (frame.flags & FLAG_END_STREAM) !== 0;
+      if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+        const decoded = try decoder.decode(pendingHeaderBlock);
+        pendingHeaderBlock = [];
+        let gotStatus: number = 0;
+        const map = new Map<string, string>();
+        for (let i: usize = 0; i < (decoded.length as usize); i += 1) {
+          if (decoded[i].name === ":status") {
+            const pStatus = u32.parse(decoded[i].value, 10);
+            if (pStatus !== null) {
+              gotStatus = pStatus as number;
+            }
+          } else if (!decoded[i].name.startsWith(":")) {
+            map.set(decoded[i].name.toLowerCase(), decoded[i].value.clone());
+          }
+        }
+        if (gotStatus < 100 || gotStatus >= 200) {
+          if (gotStatus > 0) {
+            status = gotStatus;
+          }
+          respHeaders = map;
+          if (contEndStream) {
+            break;
+          }
+        }
+      } else {
+        inContinuation = true;
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_CONTINUATION && inContinuation && frame.streamId === 1) {
+      appendBytes(pendingHeaderBlock, frame.payload);
+      if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+        inContinuation = false;
+        const decoded = try decoder.decode(pendingHeaderBlock);
+        pendingHeaderBlock = [];
+        let gotStatus: number = 0;
+        const map = new Map<string, string>();
+        for (let i: usize = 0; i < (decoded.length as usize); i += 1) {
+          if (decoded[i].name === ":status") {
+            const pStatus = u32.parse(decoded[i].value, 10);
+            if (pStatus !== null) {
+              gotStatus = pStatus as number;
+            }
+          } else if (!decoded[i].name.startsWith(":")) {
+            map.set(decoded[i].name.toLowerCase(), decoded[i].value.clone());
+          }
+        }
+        if (gotStatus < 100 || gotStatus >= 200) {
+          if (gotStatus > 0) {
+            status = gotStatus;
+          }
+          respHeaders = map;
+          if (contEndStream) {
+            break;
+          }
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_DATA && frame.streamId === 1) {
+      const chunk = try stripDataPayload(frame);
+      const rawLen = frame.payload.length as u32;
+      appendBytes(respBody, chunk);
+      if (rawLen > 0) {
+        const wu = encodeWindowUpdate(0, rawLen);
+        appendBytes(wu, encodeWindowUpdate(1, rawLen));
+        try await writeH2RawTls(tls, wu);
+      }
+      if ((frame.flags & FLAG_END_STREAM) !== 0) {
+        break;
+      }
+      continue;
+    }
+  }
+
+  const _ga = await writeH2RawTls(tls, encodeGoaway(0, 0));
+
+  const finalBody = try decodeResponseBody(respHeaders, respBody);
+  return Ok(new Response(status, respHeaders, decodeUtf8OrEmpty(finalBody), finalBody));
+}
+
+class H2ClientReqCmd {
+  constructor(
+    public kind: "req" | "ping" | "close",
+    public method: string,
+    public target: string,
+    public headers: Map<string, string>?,
+    public body: Bytes,
+    public reply: Channel<Result<Response, HttpError>>?,
+    public pingReply: Channel<Result<void, HttpError>>?,
+  ) {}
+}
+
+class PendingClientStream {
+  public streamId: u32;
+  public status: number = 200;
+  public headers: Map<string, string> = new Map<string, string>();
+  public body: Bytes = [];
+  public headerBlock: Bytes = [];
+  public endAfterHeaders: boolean = false;
+  public reply: Channel<Result<Response, HttpError>>;
+
+  constructor(streamId: u32, own reply: Channel<Result<Response, HttpError>>) {
+    this.streamId = streamId;
+    this.reply = reply;
+  }
+}
+
+function buildClientRequestWire(
+  streamId: u32,
+  scheme: string,
+  authority: string,
+  cmd: H2ClientReqCmd,
+  maxFrameSize: usize,
+): Bytes {
+  const reqHeaders = buildH2RequestHeaders(
+    cmd.method,
+    scheme,
+    authority,
+    cmd.target,
+    cmd.headers,
+    cmd.body.length as usize,
+  );
+  const hasBody = cmd.body.length > 0;
+  const raw = encodeHeaderFrames(streamId, reqHeaders, !hasBody, maxFrameSize);
+  if (hasBody) {
+    appendBytes(raw, encodeDataFrames(streamId, cmd.body, maxFrameSize));
+  }
+  return raw;
+}
+
+function findPendingStream(streams: PendingClientStream[], streamId: u32): i64 {
+  for (let i: usize = 0; i < (streams.length as usize); i += 1) {
+    if (streams[i].streamId === streamId) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+function finishClientStream(
+  mut streams: PendingClientStream[],
+  idx: usize,
+  own res: Result<Response, HttpError>,
+): void {
+  let target: PendingClientStream? = null;
+  const kept: PendingClientStream[] = [];
+  let pos: usize = 0;
+  while (streams.length > 0) {
+    const item = streams.shift();
+    if (item !== null) {
+      if (pos === idx) {
+        target = item;
+      } else {
+        kept.push(item);
+      }
+    }
+    pos += 1;
+  }
+  while (kept.length > 0) {
+    const item = kept.shift();
+    if (item !== null) {
+      streams.push(item);
+    }
+  }
+  if (target !== null) {
+    const _s = target.reply.sendNow(res);
+  }
+}
+
+function failAllClientStreams(
+  mut streams: PendingClientStream[],
+  mut pingWaiters: Channel<Result<void, HttpError>>[],
+  message: string,
+): void {
+  while (streams.length > 0) {
+    const item = streams.shift();
+    if (item !== null) {
+      const _s = item.reply.sendNow(Err(new HttpError("network", message)));
+    }
+  }
+  while (pingWaiters.length > 0) {
+    const waiter = pingWaiters.shift();
+    if (waiter !== null) {
+      const _s = waiter.sendNow(Err(new HttpError("network", message)));
+    }
+  }
+}
+
+async function h2ClientDriver(
+  parsed: ParsedUrl,
+  insecure: boolean,
+  cmds: Channel<H2ClientReqCmd>,
+  readyCh: Channel<Result<void, HttpError>>,
+): Promise<void> {
+  const scheme = parsed.tls ? "https" : "http";
+  const authority = parsed.hostHeader.clone();
+  let tcp: TcpStream? = null;
+  let tls: TlsStream? = null;
+
+  if (parsed.tls) {
+    const s = await TlsStream.connectAlpn(parsed.host, parsed.port, ["h2"], !insecure) catch (err) {
+      const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
+      return;
+    };
+    if (s.alpn() !== "h2") {
+      const gotAlpn = s.alpn();
+      s.close();
+      const _r = readyCh.sendNow(
+        Err(new HttpError("protocol", `server did not negotiate HTTP/2 (ALPN: "${gotAlpn}")`)),
+      );
+      return;
+    }
+    tls = s;
+  } else {
+    const s = await TcpStream.connect(parsed.host, parsed.port) catch (err) {
+      const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
+      return;
+    };
+    tcp = s;
+  }
+
+  const init = stringToBytes(H2_PREFACE);
+  appendBytes(init, encodeClientSettings());
+  appendBytes(init, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
+  let initWrite: Result<void, HttpError> = Ok();
+  if (tls !== null) {
+    initWrite = await writeH2RawTls(tls, init);
+  } else if (tcp !== null) {
+    initWrite = await writeH2RawTcp(tcp, init);
+  }
+  if (!initWrite.ok) {
+    const _r = readyCh.sendNow(Err(initWrite.error));
+    return;
+  }
+  const _ok = readyCh.sendNow(Ok());
+
+  const buf: Bytes = [];
+  const decoder = new HpackDecoder();
+  let peerMaxFrameSize = DEFAULT_MAX_FRAME_SIZE;
+  let nextStreamId: u32 = 1;
+  const streams: PendingClientStream[] = [];
+  const pingWaiters: Channel<Result<void, HttpError>>[] = [];
+  let continuationStreamId: u32 = 0;
+
+  while (true) {
+    let draining = true;
+    while (draining) {
+      let nextCmd: H2ClientReqCmd? = null;
+      if (streams.length === 0 && pingWaiters.length === 0) {
+        nextCmd = await cmds.receive();
+        if (nextCmd === null) {
+          if (tls !== null) {
+            const _ga = await writeH2RawTls(tls, encodeGoaway(0, 0));
+          } else if (tcp !== null) {
+            const _ga = await writeH2RawTcp(tcp, encodeGoaway(0, 0));
+          }
+          return;
+        }
+      } else {
+        const polled = cmds.receiveNow();
+        if (polled.ok) {
+          nextCmd = polled.value;
+        } else {
+          draining = false;
+          continue;
+        }
+      }
+
+      if (nextCmd === null) {
+        continue;
+      }
+      if (nextCmd.kind === "close") {
+        if (tls !== null) {
+          const _ga = await writeH2RawTls(tls, encodeGoaway(0, 0));
+        } else if (tcp !== null) {
+          const _ga = await writeH2RawTcp(tcp, encodeGoaway(0, 0));
+        }
+        failAllClientStreams(streams, pingWaiters, "HTTP/2 client closed");
+        return;
+      }
+      if (nextCmd.kind === "ping") {
+        const pingBytes: Bytes = [0x4a, 0x4f, 0x4c, 0x54, 0x50, 0x49, 0x4e, 0x47];
+        const pingWire = encodePing(pingBytes, false);
+        let wrote: Result<void, HttpError> = Ok();
+        if (tls !== null) {
+          wrote = await writeH2RawTls(tls, pingWire);
+        } else if (tcp !== null) {
+          wrote = await writeH2RawTcp(tcp, pingWire);
+        }
+        const pr = nextCmd.pingReply.take();
+        if (!wrote.ok) {
+          if (pr !== null) {
+            const _s = pr.sendNow(Err(wrote.error));
+          }
+          failAllClientStreams(streams, pingWaiters, "HTTP/2 connection write failed");
+          return;
+        }
+        if (pr !== null) {
+          pingWaiters.push(pr);
+        }
+        continue;
+      }
+
+      const sid = nextStreamId;
+      nextStreamId += 2;
+      const replyCh = nextCmd.reply.take();
+      if (replyCh === null) {
+        continue;
+      }
+      const reqWire = buildClientRequestWire(sid, scheme, authority, nextCmd, peerMaxFrameSize);
+      let wrote: Result<void, HttpError> = Ok();
+      if (tls !== null) {
+        wrote = await writeH2RawTls(tls, reqWire);
+      } else if (tcp !== null) {
+        wrote = await writeH2RawTcp(tcp, reqWire);
+      }
+      if (!wrote.ok) {
+        const _s = replyCh.sendNow(Err(wrote.error));
+        failAllClientStreams(streams, pingWaiters, "HTTP/2 connection write failed");
+        return;
+      }
+      streams.push(new PendingClientStream(sid, replyCh));
+    }
+
+    let frameRes: Result<H2Frame?, HttpError> = Ok(null);
+    if (tls !== null) {
+      frameRes = await readH2FrameTls(tls, buf);
+    } else if (tcp !== null) {
+      frameRes = await readH2FrameTcp(tcp, buf);
+    }
+    if (!frameRes.ok) {
+      failAllClientStreams(streams, pingWaiters, frameRes.error.message);
+      return;
+    }
+    const frame = frameRes.value;
+    if (frame === null) {
+      failAllClientStreams(streams, pingWaiters, "HTTP/2 connection closed by peer");
+      return;
+    }
+
+    if (frame.frameType === FRAME_SETTINGS) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        let p: usize = 0;
+        while (p + 6 <= (frame.payload.length as usize)) {
+          const id = readU16BE(frame.payload, p);
+          const val = readU32BE(frame.payload, p + 2);
+          if (id === 5 && val >= 16384 && val <= 16777215) {
+            peerMaxFrameSize = val as usize;
+          }
+          p += 6;
+        }
+        let ack: Result<void, HttpError> = Ok();
+        if (tls !== null) {
+          ack = await writeH2RawTls(tls, encodeSettingsAck());
+        } else if (tcp !== null) {
+          ack = await writeH2RawTcp(tcp, encodeSettingsAck());
+        }
+        if (!ack.ok) {
+          failAllClientStreams(streams, pingWaiters, ack.error.message);
+          return;
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_PING) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        const pong = encodePing(frame.payload, true);
+        if (tls !== null) {
+          const _p = await writeH2RawTls(tls, pong);
+        } else if (tcp !== null) {
+          const _p = await writeH2RawTcp(tcp, pong);
+        }
+      } else if (pingWaiters.length > 0) {
+        const waiter = pingWaiters.shift();
+        if (waiter !== null) {
+          const _s = waiter.sendNow(Ok());
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_GOAWAY) {
+      failAllClientStreams(streams, pingWaiters, "HTTP/2 peer sent GOAWAY");
+      return;
+    }
+
+    if (frame.frameType === FRAME_RST_STREAM) {
+      const idx = findPendingStream(streams, frame.streamId);
+      if (idx >= 0) {
+        finishClientStream(
+          streams,
+          idx as usize,
+          Err(new HttpError("protocol", `HTTP/2 stream ${frame.streamId} reset by peer`)),
+        );
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_HEADERS) {
+      const idx = findPendingStream(streams, frame.streamId);
+      const partRes = stripHeaderBlock(frame);
+      if (!partRes.ok) {
+        failAllClientStreams(streams, pingWaiters, partRes.error.message);
+        return;
+      }
+      if (idx >= 0) {
+        const i = idx as usize;
+        streams[i].headerBlock = partRes.value;
+        streams[i].endAfterHeaders = (frame.flags & FLAG_END_STREAM) !== 0;
+        if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+          const decRes = decoder.decode(streams[i].headerBlock);
+          streams[i].headerBlock = [];
+          if (!decRes.ok) {
+            failAllClientStreams(streams, pingWaiters, decRes.error.message);
+            return;
+          }
+          let gotStatus: number = 0;
+          const map = new Map<string, string>();
+          for (let h: usize = 0; h < (decRes.value.length as usize); h += 1) {
+            if (decRes.value[h].name === ":status") {
+              const ps = u32.parse(decRes.value[h].value, 10);
+              if (ps !== null) {
+                gotStatus = ps as number;
+              }
+            } else if (!decRes.value[h].name.startsWith(":")) {
+              map.set(decRes.value[h].name.toLowerCase(), decRes.value[h].value.clone());
+            }
+          }
+          if (gotStatus < 100 || gotStatus >= 200) {
+            if (gotStatus > 0) {
+              streams[i].status = gotStatus;
+            }
+            streams[i].headers = map;
+            if (streams[i].endAfterHeaders) {
+              const bodyRes = decodeResponseBody(streams[i].headers, streams[i].body.clone());
+              if (!bodyRes.ok) {
+                finishClientStream(streams, i, Err(bodyRes.error));
+              } else {
+                const body = bodyRes.value;
+                const resp = new Response(
+                  streams[i].status,
+                  streams[i].headers.clone(),
+                  decodeUtf8OrEmpty(body),
+                  body,
+                );
+                finishClientStream(streams, i, Ok(resp));
+              }
+            }
+          }
+        } else {
+          continuationStreamId = frame.streamId;
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_CONTINUATION && frame.streamId === continuationStreamId) {
+      const idx = findPendingStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].headerBlock, frame.payload);
+        if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+          continuationStreamId = 0;
+          const decRes = decoder.decode(streams[i].headerBlock);
+          streams[i].headerBlock = [];
+          if (!decRes.ok) {
+            failAllClientStreams(streams, pingWaiters, decRes.error.message);
+            return;
+          }
+          let gotStatus: number = 0;
+          const map = new Map<string, string>();
+          for (let h: usize = 0; h < (decRes.value.length as usize); h += 1) {
+            if (decRes.value[h].name === ":status") {
+              const ps = u32.parse(decRes.value[h].value, 10);
+              if (ps !== null) {
+                gotStatus = ps as number;
+              }
+            } else if (!decRes.value[h].name.startsWith(":")) {
+              map.set(decRes.value[h].name.toLowerCase(), decRes.value[h].value.clone());
+            }
+          }
+          if (gotStatus < 100 || gotStatus >= 200) {
+            if (gotStatus > 0) {
+              streams[i].status = gotStatus;
+            }
+            streams[i].headers = map;
+            if (streams[i].endAfterHeaders) {
+              const bodyRes = decodeResponseBody(streams[i].headers, streams[i].body.clone());
+              if (!bodyRes.ok) {
+                finishClientStream(streams, i, Err(bodyRes.error));
+              } else {
+                const body = bodyRes.value;
+                const resp = new Response(
+                  streams[i].status,
+                  streams[i].headers.clone(),
+                  decodeUtf8OrEmpty(body),
+                  body,
+                );
+                finishClientStream(streams, i, Ok(resp));
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_DATA) {
+      const idx = findPendingStream(streams, frame.streamId);
+      const chunkRes = stripDataPayload(frame);
+      if (!chunkRes.ok) {
+        failAllClientStreams(streams, pingWaiters, chunkRes.error.message);
+        return;
+      }
+      const rawLen = frame.payload.length as u32;
+      if (rawLen > 0) {
+        const wu = encodeWindowUpdate(0, rawLen);
+        if (idx >= 0) {
+          appendBytes(wu, encodeWindowUpdate(frame.streamId, rawLen));
+        }
+        if (tls !== null) {
+          const _w = await writeH2RawTls(tls, wu);
+        } else if (tcp !== null) {
+          const _w = await writeH2RawTcp(tcp, wu);
+        }
+      }
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].body, chunkRes.value);
+        if ((frame.flags & FLAG_END_STREAM) !== 0) {
+          const bodyRes = decodeResponseBody(streams[i].headers, streams[i].body.clone());
+          if (!bodyRes.ok) {
+            finishClientStream(streams, i, Err(bodyRes.error));
+          } else {
+            const body = bodyRes.value;
+            const resp = new Response(
+              streams[i].status,
+              streams[i].headers.clone(),
+              decodeUtf8OrEmpty(body),
+              body,
+            );
+            finishClientStream(streams, i, Ok(resp));
+          }
+        }
+      }
+      continue;
+    }
+  }
+}
+
+export class H2Client {
+  private cmds: Channel<H2ClientReqCmd>;
+  private driverTask: Promise<void>?;
+  private closed: boolean = false;
+
+  constructor(own cmds: Channel<H2ClientReqCmd>, own driverTask: Promise<void>) {
+    this.cmds = cmds;
+    this.driverTask = driverTask;
+  }
+
+  static async connect(url: string, insecure: boolean = false): Promise<Result<H2Client, HttpError>> {
+    const parsed = try parseHttpUrl(url);
+    const cmds = new Channel<H2ClientReqCmd>(64);
+    const readyCh = new Channel<Result<void, HttpError>>(1);
+    const driverTask = h2ClientDriver(parsed, insecure, cmds.clone(), readyCh.clone());
+    const ready = await readyCh.receive();
+    if (ready === null) {
+      cmds.close();
+      await driverTask;
+      return Err(new HttpError("network", "HTTP/2 connection failed"));
+    }
+    if (!ready.ok) {
+      cmds.close();
+      await driverTask;
+      return Err(ready.error);
+    }
+    return Ok(new H2Client(cmds, driverTask));
+  }
+
+  async fetch(
+    path: string,
+    options: FetchOptions? = null,
+  ): Promise<Result<Response, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "HTTP/2 client is closed"));
+    }
+    const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+    let bodyBytes: Bytes = [];
+    if (options !== null && options.bodyBytes !== null) {
+      bodyBytes = options.bodyBytes.clone();
+    } else if (options !== null && options.body !== null) {
+      bodyBytes = stringToBytes(options.body);
+    }
+    let headers: Map<string, string>? = null;
+    if (options !== null && options.headers !== null) {
+      headers = options.headers.clone();
+    }
+    const target = path.startsWith("/") ? path : `/${path}`;
+    const reply = new Channel<Result<Response, HttpError>>(1);
+    const cmd = new H2ClientReqCmd("req", method, target, headers, bodyBytes, reply.clone(), null);
+    await this.cmds.send(cmd);
+    const res = await reply.receive();
+    if (res === null) {
+      return Err(new HttpError("network", "HTTP/2 client closed before response arrived"));
+    }
+    return res;
+  }
+
+  async ping(): Promise<Result<void, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "HTTP/2 client is closed"));
+    }
+    const reply = new Channel<Result<void, HttpError>>(1);
+    const cmd = new H2ClientReqCmd("ping", "", "", null, [], null, reply.clone());
+    await this.cmds.send(cmd);
+    const res = await reply.receive();
+    if (res === null) {
+      return Err(new HttpError("network", "HTTP/2 client closed before ping completed"));
+    }
+    return res;
+  }
+
+  async close(): Promise<void> {
+    if (!this.closed) {
+      this.closed = true;
+      const cmd = new H2ClientReqCmd("close", "", "", null, [], null, null);
+      const _s = this.cmds.sendNow(cmd);
+      this.cmds.close();
+    }
+    const task = this.driverTask.take();
+    if (task !== null) {
+      await task;
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.closed = true;
+    this.cmds.close();
+  }
+}
+
+class H2ServerStream {
+  public streamId: u32;
+  public headerBlock: Bytes = [];
+  public headers: HpackHeader[] = [];
+  public body: Bytes = [];
+  public endAfterHeaders: boolean = false;
+
+  constructor(streamId: u32) {
+    this.streamId = streamId;
+  }
+}
+
+function findServerStream(streams: H2ServerStream[], streamId: u32): i64 {
+  for (let i: usize = 0; i < (streams.length as usize); i += 1) {
+    if (streams[i].streamId === streamId) {
+      return i as i64;
+    }
+  }
+  return -1;
+}
+
+function takeServerStream(mut streams: H2ServerStream[], idx: usize): H2ServerStream? {
+  let found: H2ServerStream? = null;
+  const kept: H2ServerStream[] = [];
+  let pos: usize = 0;
+  while (streams.length > 0) {
+    const item = streams.shift();
+    if (item !== null) {
+      if (pos === idx) {
+        found = item;
+      } else {
+        kept.push(item);
+      }
+    }
+    pos += 1;
+  }
+  while (kept.length > 0) {
+    const item = kept.shift();
+    if (item !== null) {
+      streams.push(item);
+    }
+  }
+  return found;
+}
+
+class H2ServerReply {
+  constructor(
+    public streamId: u32,
+    public response: Response,
+  ) {}
+}
+
+type H2ServerEvent = {
+  kind: "chunk" | "reply" | "abort";
+  chunk: Bytes?;
+  reply: H2ServerReply?;
+};
+
+async function waitH2Chunk(
+  task: Promise<Result<Bytes, NetError>>,
+): Promise<H2ServerEvent> {
+  const res = await task;
+  if (!res.ok || res.value.length === 0) {
+    return { kind: "chunk", chunk: null, reply: null };
+  }
+  return { kind: "chunk", chunk: res.value, reply: null };
+}
+
+async function waitH2Reply(ch: Channel<H2ServerReply>): Promise<H2ServerEvent> {
+  const r = await ch.receive();
+  return { kind: "reply", chunk: null, reply: r };
+}
+
+async function waitH2Abort(signal: AbortSignal): Promise<H2ServerEvent> {
+  await signal.untilAborted();
+  return { kind: "abort", chunk: null, reply: null };
+}
+
+async function writeH2ServerResponse(
+  conn: TcpStream,
+  streamId: u32,
+  res: Response,
+  maxFrameSize: usize,
+): Promise<Result<void, HttpError>> {
+  const body = res.bytes();
+  const headers = buildH2ResponseHeaders(res, body.length as usize);
+  const hasBody = body.length > 0;
+  const raw = encodeHeaderFrames(streamId, headers, !hasBody, maxFrameSize);
+  if (hasBody) {
+    appendBytes(raw, encodeDataFrames(streamId, body, maxFrameSize));
+  }
+  return await writeH2RawTcp(conn, raw);
+}
+
+async function runH2AsyncHandler(
+  streamId: u32,
+  req: Request,
+  handler: (req: Request) => Promise<Response>,
+  outCh: Channel<H2ServerReply>,
+): Promise<void> {
+  const res = await handler(req);
+  await outCh.send(new H2ServerReply(streamId, res));
+}
+
+export async function handleH2ServerConnection(
+  conn: TcpStream,
+  initial: Bytes,
+  signal: AbortSignal,
+  handler: (req: Request) => Response,
+): Promise<void> {
+  const buf = sliceBytes(initial, 24, initial.length as usize);
+  const decoder = new HpackDecoder();
+  let peerMaxFrameSize = DEFAULT_MAX_FRAME_SIZE;
+  const streams: H2ServerStream[] = [];
+  let continuationStreamId: u32 = 0;
+
+  const init = encodeServerSettings();
+  appendBytes(init, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
+  const initRes = await writeH2RawTcp(conn, init);
+  if (!initRes.ok) {
+    return;
+  }
+
+  while (!signal.aborted) {
+    let frame = tryPopH2Frame(buf);
+    while (frame === null) {
+      const ev = await Promise.race([
+        waitH2Chunk(conn.readBytes(16384)),
+        waitH2Abort(signal),
+      ]);
+      if (ev.kind === "abort" || ev.chunk === null) {
+        return;
+      }
+      appendBytes(buf, ev.chunk);
+      frame = tryPopH2Frame(buf);
+    }
+
+    if (frame.frameType === FRAME_SETTINGS) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        let p: usize = 0;
+        while (p + 6 <= (frame.payload.length as usize)) {
+          const id = readU16BE(frame.payload, p);
+          const val = readU32BE(frame.payload, p + 2);
+          if (id === 5 && val >= 16384 && val <= 16777215) {
+            peerMaxFrameSize = val as usize;
+          }
+          p += 6;
+        }
+        const _a = await writeH2RawTcp(conn, encodeSettingsAck());
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_PING) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        const _p = await writeH2RawTcp(conn, encodePing(frame.payload, true));
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_GOAWAY) {
+      break;
+    }
+
+    if (frame.frameType === FRAME_RST_STREAM) {
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const _d = takeServerStream(streams, idx as usize);
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_HEADERS) {
+      const partRes = stripHeaderBlock(frame);
+      if (!partRes.ok) {
+        break;
+      }
+      const st = new H2ServerStream(frame.streamId);
+      st.headerBlock = partRes.value;
+      st.endAfterHeaders = (frame.flags & FLAG_END_STREAM) !== 0;
+      streams.push(st);
+      const idx = (streams.length as usize) - 1;
+      if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+        const decRes = decoder.decode(streams[idx].headerBlock);
+        streams[idx].headerBlock = [];
+        if (!decRes.ok) {
+          break;
+        }
+        streams[idx].headers = decRes.value;
+        if (streams[idx].endAfterHeaders) {
+          const done = takeServerStream(streams, idx);
+          if (done !== null) {
+            const sid = done.streamId;
+            const req = buildRequestFromH2(done.headers, done.body);
+            const resp = handler(req);
+            const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+          }
+        }
+      } else {
+        continuationStreamId = frame.streamId;
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_CONTINUATION && frame.streamId === continuationStreamId) {
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].headerBlock, frame.payload);
+        if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+          continuationStreamId = 0;
+          const decRes = decoder.decode(streams[i].headerBlock);
+          streams[i].headerBlock = [];
+          if (!decRes.ok) {
+            break;
+          }
+          streams[i].headers = decRes.value;
+          if (streams[i].endAfterHeaders) {
+            const done = takeServerStream(streams, i);
+            if (done !== null) {
+              const sid = done.streamId;
+              const req = buildRequestFromH2(done.headers, done.body);
+              const resp = handler(req);
+              const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_DATA) {
+      const chunkRes = stripDataPayload(frame);
+      if (!chunkRes.ok) {
+        break;
+      }
+      const rawLen = frame.payload.length as u32;
+      if (rawLen > 0) {
+        const wu = encodeWindowUpdate(0, rawLen);
+        appendBytes(wu, encodeWindowUpdate(frame.streamId, rawLen));
+        const _w = await writeH2RawTcp(conn, wu);
+      }
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].body, chunkRes.value);
+        if ((frame.flags & FLAG_END_STREAM) !== 0) {
+          const done = takeServerStream(streams, i);
+          if (done !== null) {
+            const sid = done.streamId;
+            const req = buildRequestFromH2(done.headers, done.body);
+            const resp = handler(req);
+            const _w = await writeH2ServerResponse(conn, sid, resp, peerMaxFrameSize);
+          }
+        }
+      }
+      continue;
+    }
+  }
+}
+
+export async function handleH2ServerConnectionAsync(
+  conn: TcpStream,
+  initial: Bytes,
+  signal: AbortSignal,
+  handler: (req: Request) => Promise<Response>,
+): Promise<void> {
+  const buf = sliceBytes(initial, 24, initial.length as usize);
+  const decoder = new HpackDecoder();
+  let peerMaxFrameSize = DEFAULT_MAX_FRAME_SIZE;
+  const streams: H2ServerStream[] = [];
+  let continuationStreamId: u32 = 0;
+  const group = new TaskGroup();
+  const replyCh = new Channel<H2ServerReply>(64);
+  let activeHandlers: usize = 0;
+
+  const init = encodeServerSettings();
+  appendBytes(init, encodeWindowUpdate(0, INITIAL_RECV_WINDOW - 65535));
+  const initRes = await writeH2RawTcp(conn, init);
+  if (!initRes.ok) {
+    return;
+  }
+
+  while (!signal.aborted) {
+    while (activeHandlers > 0) {
+      const polled = replyCh.receiveNow();
+      if (!polled.ok) {
+        break;
+      }
+      activeHandlers -= 1;
+      const _w = await writeH2ServerResponse(
+        conn,
+        polled.value.streamId,
+        polled.value.response,
+        peerMaxFrameSize,
+      );
+    }
+
+    let frame = tryPopH2Frame(buf);
+    if (frame === null) {
+      let ev: H2ServerEvent = { kind: "abort", chunk: null, reply: null };
+      if (activeHandlers > 0) {
+        ev = await Promise.race([
+          waitH2Chunk(conn.readBytes(16384)),
+          waitH2Reply(replyCh.clone()),
+          waitH2Abort(signal),
+        ]);
+      } else {
+        ev = await Promise.race([
+          waitH2Chunk(conn.readBytes(16384)),
+          waitH2Abort(signal),
+        ]);
+      }
+
+      if (ev.kind === "abort") {
+        break;
+      }
+      if (ev.kind === "reply") {
+        if (ev.reply !== null) {
+          if (activeHandlers > 0) {
+            activeHandlers -= 1;
+          }
+          const _w = await writeH2ServerResponse(
+            conn,
+            ev.reply.streamId,
+            ev.reply.response,
+            peerMaxFrameSize,
+          );
+        }
+        continue;
+      }
+      if (ev.chunk === null) {
+        break;
+      }
+      appendBytes(buf, ev.chunk);
+      continue;
+    }
+
+    if (frame.frameType === FRAME_SETTINGS) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        let p: usize = 0;
+        while (p + 6 <= (frame.payload.length as usize)) {
+          const id = readU16BE(frame.payload, p);
+          const val = readU32BE(frame.payload, p + 2);
+          if (id === 5 && val >= 16384 && val <= 16777215) {
+            peerMaxFrameSize = val as usize;
+          }
+          p += 6;
+        }
+        const _a = await writeH2RawTcp(conn, encodeSettingsAck());
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_PING) {
+      if ((frame.flags & FLAG_ACK) === 0) {
+        const _p = await writeH2RawTcp(conn, encodePing(frame.payload, true));
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_GOAWAY) {
+      break;
+    }
+
+    if (frame.frameType === FRAME_RST_STREAM) {
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const _d = takeServerStream(streams, idx as usize);
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_HEADERS) {
+      const partRes = stripHeaderBlock(frame);
+      if (!partRes.ok) {
+        break;
+      }
+      const st = new H2ServerStream(frame.streamId);
+      st.headerBlock = partRes.value;
+      st.endAfterHeaders = (frame.flags & FLAG_END_STREAM) !== 0;
+      streams.push(st);
+      const idx = (streams.length as usize) - 1;
+      if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+        const decRes = decoder.decode(streams[idx].headerBlock);
+        streams[idx].headerBlock = [];
+        if (!decRes.ok) {
+          break;
+        }
+        streams[idx].headers = decRes.value;
+        if (streams[idx].endAfterHeaders) {
+          const done = takeServerStream(streams, idx);
+          if (done !== null) {
+            const sid = done.streamId;
+            const req = buildRequestFromH2(done.headers, done.body);
+            activeHandlers += 1;
+            group.add(runH2AsyncHandler(sid, req, handler.clone(), replyCh.clone()));
+          }
+        }
+      } else {
+        continuationStreamId = frame.streamId;
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_CONTINUATION && frame.streamId === continuationStreamId) {
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].headerBlock, frame.payload);
+        if ((frame.flags & FLAG_END_HEADERS) !== 0) {
+          continuationStreamId = 0;
+          const decRes = decoder.decode(streams[i].headerBlock);
+          streams[i].headerBlock = [];
+          if (!decRes.ok) {
+            break;
+          }
+          streams[i].headers = decRes.value;
+          if (streams[i].endAfterHeaders) {
+            const done = takeServerStream(streams, i);
+            if (done !== null) {
+              const sid = done.streamId;
+              const req = buildRequestFromH2(done.headers, done.body);
+              activeHandlers += 1;
+              group.add(runH2AsyncHandler(sid, req, handler.clone(), replyCh.clone()));
+            }
+          }
+        }
+      }
+      continue;
+    }
+
+    if (frame.frameType === FRAME_DATA) {
+      const chunkRes = stripDataPayload(frame);
+      if (!chunkRes.ok) {
+        break;
+      }
+      const rawLen = frame.payload.length as u32;
+      if (rawLen > 0) {
+        const wu = encodeWindowUpdate(0, rawLen);
+        appendBytes(wu, encodeWindowUpdate(frame.streamId, rawLen));
+        const _w = await writeH2RawTcp(conn, wu);
+      }
+      const idx = findServerStream(streams, frame.streamId);
+      if (idx >= 0) {
+        const i = idx as usize;
+        appendBytes(streams[i].body, chunkRes.value);
+        if ((frame.flags & FLAG_END_STREAM) !== 0) {
+          const done = takeServerStream(streams, i);
+          if (done !== null) {
+            const sid = done.streamId;
+            const req = buildRequestFromH2(done.headers, done.body);
+            activeHandlers += 1;
+            group.add(runH2AsyncHandler(sid, req, handler.clone(), replyCh.clone()));
+          }
+        }
+      }
+      continue;
+    }
+  }
+
+  await group.join();
+  replyCh.close();
+}

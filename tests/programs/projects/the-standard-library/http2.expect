@@ -1,0 +1,8 @@
+hpackRfc=true
+http1=true
+h2Ping=true
+h2Mux=true
+h2Post=true
+h2Large=true
+h2Gzip=true
+h2Closed=true

@@ -5,6 +5,7 @@
 ```ts
 import {
   FetchOptions,
+  H2Client,
   HttpContext,
   HttpError,
   HttpListener,
@@ -26,7 +27,7 @@ import {
 } from "std/http";
 ```
 
-`std/http` provides an async HTTP/1.1 client (supporting plain HTTP, HTTPS over TLS, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 server, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 (`h2c`) server, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
 All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
@@ -44,11 +45,15 @@ declare function fetchStream(
 ): Promise<Result<ResponseStream, HttpError>>;
 ```
 
-`fetch` parses `url`, opens a TCP or TLS connection asynchronously, advertises `Accept-Encoding: gzip, deflate` unless overridden in `headers`, transparently decompresses `gzip` and `deflate` response bodies via [`std/compress`](compress.md), and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, `bodyBytes: Bytes?` (for binary uploads), `insecure: boolean?`, `timeoutMs: number?`, and `maxRedirects: number?` (defaults to `10`; set `0` to return `3xx` responses directly). TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
+`fetch` parses `url`, opens a TCP or TLS connection asynchronously, negotiates HTTP/2 automatically via TLS ALPN (`"h2"`, falling back to HTTP/1.1 when the server prefers it), advertises `Accept-Encoding: gzip, deflate` unless overridden in `headers`, transparently decompresses `gzip` and `deflate` response bodies via [`std/compress`](compress.md), and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, `bodyBytes: Bytes?` (for binary uploads), `insecure: boolean?`, `timeoutMs: number?`, and `maxRedirects: number?` (defaults to `10`; set `0` to return `3xx` responses directly). TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
 
 A `Response` holds `status: number`, `headers: Map<string, string>`, `body: string`, and `bodyBytes: Bytes`, plus `header(name: string): string?` for case-insensitive lookup and `bytes(): Bytes` for raw binary payloads. On the server side, construct responses with `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, `Response.html(body, status = 200)`, `Response.bytes(body, contentType = "application/octet-stream", status = 200)`, or `Response.redirect(location, status = 302)`.
 
 When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `fetchStream`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, and automatic RAII cleanup via `[Symbol.dispose]()`.
+
+## Multiplexed HTTP/2 with `H2Client`
+
+When sending many concurrent requests to the same origin, open a persistent HTTP/2 session with `H2Client.connect(url, insecure = false)`. Over `https://`, `H2Client` negotiates `"h2"` via TLS ALPN; over `http://`, it speaks cleartext prior-knowledge HTTP/2 (`h2c`). Multiple calls to `client.fetch(path, options)` run concurrently across multiplexed HTTP/2 streams on the single underlying connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check connection liveness and `await client.close()` to send a clean `GOAWAY`.
 
 ## URL and query helpers
 
@@ -68,12 +73,12 @@ declare function serveAsync(
 ): Promise<Result<HttpServer, HttpError>>;
 ```
 
-Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an ephemeral port) and reuse HTTP/1.1 connections via `Connection: keep-alive` until the client or handler closes them. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
+Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, and `port: number`; pass `port: 0` to let the OS choose an ephemeral port) and automatically accept HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) connections on the same port. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels — on HTTP/2 connections, `serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
 
-The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle keep-alive connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
+The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
-import { HttpError, Request, Response, fetch, serveAsync } from "std/http";
+import { H2Client, HttpError, Request, Response, fetch, serveAsync } from "std/http";
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === "GET" && req.path === "/ping") {
@@ -85,12 +90,19 @@ async function handle(req: Request): Promise<Response> {
 
 async function main(): Promise<Result<void, HttpError>> {
   const server = try await serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
+  const base = `http://127.0.0.1:${server.port}`;
 
-  const res = try await fetch(`http://127.0.0.1:${server.port}/ping?name=world`, {
-    timeoutMs: 5000,
-  });
+  const res = try await fetch(`${base}/ping?name=world`, { timeoutMs: 5000 });
   console.log(`${res.status} ${res.body}`);
 
+  const h2 = try await H2Client.connect(base);
+  const replies = try await Promise.all([
+    h2.fetch("/ping?name=one"),
+    h2.fetch("/ping?name=two"),
+  ]);
+  console.log(`${replies[0].body} ${replies[1].body}`);
+
+  await h2.close();
   await server.close();
   return Ok();
 }

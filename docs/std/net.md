@@ -37,7 +37,7 @@ Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number):
 
 ## `TlsStream` and `tlsExchange`
 
-Open a persistent client TLS session with `TlsStream.connect(host: string, port: number, verifyCert = true): Promise<Result<TlsStream, NetError>>`, then exchange multiple messages over the same encrypted connection via `read(maxBytes)`, `readBytes(maxBytes)`, `write(data)`, `writeBytes(data)`, and `close()`. Keep `verifyCert` set to `true` in production so certificates and hostnames are verified against system trust roots.
+Open a persistent client TLS session with `TlsStream.connect(host: string, port: number, verifyCert = true): Promise<Result<TlsStream, NetError>>`, or negotiate application-layer protocols such as HTTP/2 via `TlsStream.connectAlpn(host, port, ["h2", "http/1.1"], verifyCert)` and inspect the server's chosen protocol with `alpn(): string`. Exchange multiple messages over the same encrypted connection via `read(maxBytes)`, `readBytes(maxBytes)`, `write(data)`, `writeBytes(data)`, and `close()`. Keep `verifyCert` set to `true` in production so certificates and hostnames are verified against system trust roots.
 
 For one-shot request/response exchanges, `tlsExchange(host, port, request, verifyCert)` and `tlsExchangeBytes(host, port, request, verifyCert)` connect, transmit, read to EOF, and close in one call.
 
