@@ -133,7 +133,7 @@ def compute_next_version(prev_tag: str, commits: list[dict[str, object]], overri
         if major >= 1:
             return f"{major + 1}.0.0"
         return f"0.{minor + 1}.0"
-    if has_feat:
+    if has_feat and major >= 1:
         return f"{major}.{minor + 1}.0"
     return f"{major}.{minor}.{patch + 1}"
 
