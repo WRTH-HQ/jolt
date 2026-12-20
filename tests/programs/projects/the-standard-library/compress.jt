@@ -1,12 +1,12 @@
 import {
   adler32,
   crc32,
-  deflateRaw,
+  deflate,
   gunzip,
   gzip,
-  inflateRaw,
-  zlibCompress,
-  zlibDecompress,
+  inflate,
+  unzlib,
+  zlib,
 } from "std/compress";
 import { fromHex } from "std/crypto";
 import { TextDecoder, TextEncoder } from "std/io";
@@ -32,8 +32,8 @@ function main(): void {
   console.log(`adler32=${adler32(wiki) === 0x11e60398}`);
 
   const empty: Bytes = [];
-  const emptyDef = deflateRaw(empty);
-  const emptyInf = inflateRaw(emptyDef);
+  const emptyDef = deflate(empty);
+  const emptyInf = inflate(emptyDef);
   console.log(`emptyRaw=${emptyInf.ok && emptyInf.value.length === 0}`);
 
   const emptyGz = gzip(empty);
@@ -47,14 +47,14 @@ function main(): void {
   repeatedText = `${repeatedText}0123456789!@#$%^&*()`;
   const repeated = TextEncoder.encode(repeatedText);
 
-  const rawComp = deflateRaw(repeated);
-  const rawDecomp = inflateRaw(rawComp);
+  const rawComp = deflate(repeated);
+  const rawDecomp = inflate(rawComp);
   console.log(
     `rawRoundtrip=${rawDecomp.ok && bytesEqual(rawDecomp.value, repeated) && rawComp.length < repeated.length}`,
   );
 
-  const zComp = zlibCompress(repeated);
-  const zDecomp = zlibDecompress(zComp);
+  const zComp = zlib(repeated);
+  const zDecomp = unzlib(zComp);
   console.log(
     `zlibRoundtrip=${zDecomp.ok && bytesEqual(zDecomp.value, repeated) && zComp.length < repeated.length}`,
   );
@@ -83,7 +83,7 @@ function main(): void {
   if (!pyZlibBytes.ok) {
     panic("bad pyZlibHex");
   }
-  const pyZlibOut = zlibDecompress(pyZlibBytes.value);
+  const pyZlibOut = unzlib(pyZlibBytes.value);
   console.log(
     `pyDynZlib=${pyZlibOut.ok && pyZlibOut.value.length === 594 && crc32(pyZlibOut.value) === 0x5b55defc}`,
   );
@@ -118,5 +118,5 @@ function main(): void {
 
   const badZ = zComp.clone();
   badZ[(badZ.length as usize) - 1] = badZ[(badZ.length as usize) - 1] ^ 0x01;
-  console.log(`badAdlerRejected=${!zlibDecompress(badZ).ok}`);
+  console.log(`badAdlerRejected=${!unzlib(badZ).ok}`);
 }

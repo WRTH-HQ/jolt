@@ -475,7 +475,7 @@ export async function fetchStream(
   return await openStreamWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
 }
 
-export class HttpExchange {
+export class HttpContext {
   public req: Request;
   private stream: TcpStream?;
   private leftover: Bytes;
@@ -625,7 +625,7 @@ export class HttpExchange {
     return res;
   }
 
-  async upgradeWebSocket(): Promise<Result<WebSocket, HttpError>> {
+  async upgrade(): Promise<Result<WebSocket, HttpError>> {
     if (this.headersSent || this.ended) {
       return Err(new HttpError("protocol", "cannot upgrade after headers have been sent"));
     }
@@ -685,7 +685,7 @@ async function waitListenerStop(signal: AbortSignal): Promise<TcpStream?> {
 async function readIncomingExchange(
   conn: TcpStream,
   signal: AbortSignal,
-  ch: Channel<HttpExchange>,
+  ch: Channel<HttpContext>,
 ): Promise<void> {
   const msgRes = await readHttpMessageBytes(conn, [], false, signal);
   if (!msgRes.ok) {
@@ -699,14 +699,14 @@ async function readIncomingExchange(
     conn.close();
     return;
   }
-  const exchange = new HttpExchange(parsed.request, conn, leftover);
+  const exchange = new HttpContext(parsed.request, conn, leftover);
   await ch.send(exchange);
 }
 
 async function runHttpListener(
   listener: TcpListener,
   signal: AbortSignal,
-  ch: Channel<HttpExchange>,
+  ch: Channel<HttpContext>,
 ): Promise<void> {
   const group = new TaskGroup();
   const readStopper = new AbortController();
@@ -729,13 +729,13 @@ async function runHttpListener(
 export class HttpListener {
   public port: number;
   private stopper: AbortController;
-  private exchanges: Channel<HttpExchange>;
+  private exchanges: Channel<HttpContext>;
   private loopTask: Promise<void>?;
 
   constructor(
     port: number,
     own stopper: AbortController,
-    own exchanges: Channel<HttpExchange>,
+    own exchanges: Channel<HttpContext>,
     own loopTask: Promise<void>,
   ) {
     this.port = port;
@@ -752,16 +752,16 @@ export class HttpListener {
     const boundPort = listener.localPort();
     const stopper = new AbortController();
     const internalSignal = stopper.signal;
-    const ch = new Channel<HttpExchange>(64);
+    const ch = new Channel<HttpContext>(64);
     const loopTask = runHttpListener(listener, internalSignal, ch.clone());
     return Ok(new HttpListener(boundPort, stopper, ch, loopTask));
   }
 
-  incoming(): Channel<HttpExchange> {
+  incoming(): Channel<HttpContext> {
     return this.exchanges.clone();
   }
 
-  async accept(): Promise<HttpExchange?> {
+  async accept(): Promise<HttpContext?> {
     return await this.exchanges.receive();
   }
 

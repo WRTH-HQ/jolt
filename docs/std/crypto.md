@@ -5,8 +5,6 @@
 ```ts
 import {
   CryptoError,
-  constantTimeEqual,
-  constantTimeEqualText,
   fromBase64,
   fromBase64Url,
   fromHex,
@@ -15,6 +13,8 @@ import {
   hmacSha512,
   hmacSha512Bytes,
   randomBytes,
+  secureEqual,
+  secureEqualText,
   sha256,
   sha256Bytes,
   sha512,
@@ -22,7 +22,7 @@ import {
   toBase64,
   toBase64Url,
   toHex,
-  uuidV4,
+  uuid,
 } from "std/crypto";
 ```
 
@@ -34,13 +34,13 @@ Use `sha256(text: string): string` (64 hex chars) or `sha512(text: string): stri
 
 For keyed message authentication codes, `hmacSha256(key: string, data: string): string` and `hmacSha512(key: string, data: string): string` return lowercase hex digests, with `hmacSha256Bytes` and `hmacSha512Bytes` operating on raw `Bytes`.
 
-When verifying signatures, API tokens, or webhook digests, compare them with `constantTimeEqual(a: Bytes, b: Bytes): boolean` or `constantTimeEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
+When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
 ## Cryptographic randomness and UUIDs
 
 `randomBytes(count: number): Bytes` fills and returns a `Bytes` buffer of length `count` sourced directly from the host OS CSPRNG: `getrandom` on Linux and Android, `arc4random_buf` on macOS and iOS, and `BCryptGenRandom` on Windows. Always use `randomBytes` rather than [`std/random`](random.md) for session tokens, API keys, salts, or nonces.
 
-`uuidV4(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) directly from `randomBytes(16)`.
+`uuid(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) directly from `randomBytes(16)`.
 
 ## Hex, Base64, and Base64URL encoding
 
@@ -51,17 +51,17 @@ When verifying signatures, API tokens, or webhook digests, compare them with `co
 ```ts
 import {
   CryptoError,
-  constantTimeEqualText,
   fromBase64Url,
   hmacSha256,
   randomBytes,
+  secureEqualText,
   sha512,
   toBase64Url,
-  uuidV4,
+  uuid,
 } from "std/crypto";
 
 function verifySignature(secret: string, payload: string, expected: string): boolean {
-  return constantTimeEqualText(hmacSha256(secret, payload), expected);
+  return secureEqualText(hmacSha256(secret, payload), expected);
 }
 
 function main(): Result<void, CryptoError> {
@@ -72,7 +72,7 @@ function main(): Result<void, CryptoError> {
   const raw = randomBytes(24);
   const encoded = toBase64Url(raw);
   const decoded = try fromBase64Url(encoded);
-  const id = uuidV4();
+  const id = uuid();
 
   console.log(`${id} hashLen=${hash.byteLength} valid=${valid} tokenBytes=${decoded.length}`);
   return Ok();

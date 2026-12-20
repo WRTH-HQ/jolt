@@ -268,7 +268,7 @@ export function fromBase64Url(text: string): Result<Bytes, CryptoError> {
   return Ok(out);
 }
 
-export function constantTimeEqual(a: Bytes, b: Bytes): boolean {
+export function secureEqual(a: Bytes, b: Bytes): boolean {
   const lenA = a.length as usize;
   const lenB = b.length as usize;
   if (lenA !== lenB) {
@@ -281,6 +281,6 @@ export function constantTimeEqual(a: Bytes, b: Bytes): boolean {
   return diff === 0;
 }
 
-export function constantTimeEqualText(a: string, b: string): boolean {
-  return constantTimeEqual(stringToBytes(a), stringToBytes(b));
+export function secureEqualText(a: string, b: string): boolean {
+  return secureEqual(stringToBytes(a), stringToBytes(b));
 }

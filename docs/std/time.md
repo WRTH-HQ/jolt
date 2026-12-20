@@ -28,9 +28,9 @@ Use `nowMs(): number` when you need the current Unix epoch timestamp in millisec
 
 ## UTC `DateTime` and ISO-8601
 
-`DateTime` represents a validated UTC timestamp with `year`, `month` (1–12), `day` (1–31), `hour` (0–23), `minute` (0–59), `second` (0–59), and `millisecond` (0–999). Construct one via `DateTime.now()`, `DateTime.fromUnixMs(ms)`, `DateTime.fromUnixSeconds(sec)`, `DateTime.fromUtc(year, month, day, hour = 0, minute = 0, second = 0, millisecond = 0): Result<DateTime, DateTimeError>`, or `DateTime.parseIso(text): Result<DateTime, DateTimeError>` (supporting RFC 3339 dates, fractional seconds, `Z`, and `±HH:MM` timezone offsets normalized to UTC).
+`DateTime` represents a validated UTC timestamp with `year`, `month` (1–12), `day` (1–31), `hour` (0–23), `minute` (0–59), `second` (0–59), and `millisecond` (0–999). Construct one via `DateTime.now()`, `DateTime.fromMs(ms)`, `DateTime.fromSeconds(sec)`, `DateTime.fromUtc(year, month, day, hour = 0, minute = 0, second = 0, millisecond = 0): Result<DateTime, DateTimeError>`, or `DateTime.parse(text): Result<DateTime, DateTimeError>` (supporting RFC 3339 dates, fractional seconds, `Z`, and `±HH:MM` timezone offsets normalized to UTC).
 
-Format timestamps with `toIso()` (RFC 3339 UTC), `toIsoMillis()` (always including milliseconds), or `toHttpDate()` (RFC 9110 IMF-fixdate for HTTP headers), convert back with `toUnixMs()` / `toUnixSeconds()` / `weekday()` (0 = Sunday), or shift by a duration with `addMs(deltaMs)` and `addSeconds(deltaSeconds)`. `isLeapYear(year)` and `daysInMonth(year, month)` are also exported directly.
+Format timestamps with `toIso()` (RFC 3339 UTC), `toIsoMs()` (always including milliseconds), or `toHttpDate()` (RFC 9110 IMF-fixdate for HTTP headers), convert back with `toMs()` / `toSeconds()` / `weekday()` (0 = Sunday), or shift by a duration with `addMs(deltaMs)` and `addSeconds(deltaSeconds)`. `isLeapYear(year)` and `daysInMonth(year, month)` are also exported directly.
 
 ## Cooperative cancellation
 

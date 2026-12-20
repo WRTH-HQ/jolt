@@ -1,4 +1,4 @@
-// projects #the-standard-library: `std/fs` supports streaming `File`, append, copy, rename, and `metadata`
+// projects #the-standard-library: `std/fs` supports streaming `File`, append, copy, rename, and `stat`
 import {
   File,
   IoError,
@@ -6,10 +6,10 @@ import {
   copyFile,
   createDir,
   exists,
-  metadata,
   readText,
   removeDir,
   rename,
+  stat,
   writeText,
 } from "std/fs";
 import { join } from "std/path";
@@ -23,7 +23,7 @@ function main(): Result<void, IoError> {
   try writeText(logPath, "line1\n");
   try appendText(logPath, "line2\n");
 
-  const info = try metadata(logPath);
+  const info = try stat(logPath);
   // prints: 12 true false true
   console.log(info.size, info.isFile, info.isDir, info.modifiedMs > 0);
 
@@ -41,7 +41,7 @@ function main(): Result<void, IoError> {
 
   const rwPath = join(dir, "stream.bin");
   {
-    const f = try File.openReadWrite(rwPath);
+    const f = try File.open(rwPath, "rw");
     try f.writeText("abcdef");
     const posEnd = try f.seek(0, "current");
     const posBack = try f.seek(2, "start");

@@ -9,11 +9,11 @@ export {
   exists,
   isDir,
   isFile,
-  metadata,
   readBytes,
   readText,
   removeFile,
   rename,
+  stat,
   writeBytes,
   writeText,
 } from "std/fs/file";

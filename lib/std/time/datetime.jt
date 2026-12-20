@@ -146,10 +146,10 @@ export class DateTime {
   ) {}
 
   static now(): DateTime {
-    return DateTime.fromUnixMs(nowMs());
+    return DateTime.fromMs(nowMs());
   }
 
-  static fromUnixMs(ms: number): DateTime {
+  static fromMs(ms: number): DateTime {
     const totalMs = Math.floor(ms) as i64;
     const totalSec = floorDiv(totalMs, 1000);
     const milli = floorMod(totalMs, 1000);
@@ -170,8 +170,8 @@ export class DateTime {
     );
   }
 
-  static fromUnixSeconds(seconds: number): DateTime {
-    return DateTime.fromUnixMs(seconds * 1000.0);
+  static fromSeconds(seconds: number): DateTime {
+    return DateTime.fromMs(seconds * 1000.0);
   }
 
   static fromUtc(
@@ -213,7 +213,7 @@ export class DateTime {
     ));
   }
 
-  static parseIso(text: string): Result<DateTime, DateTimeError> {
+  static parse(text: string): Result<DateTime, DateTimeError> {
     const trimmed = text.trim();
     const raw = stringToBytes(trimmed);
     const len = raw.length as usize;
@@ -307,7 +307,7 @@ export class DateTime {
     return Ok(base.addMs(-(offsetMinutes as number) * 60000.0));
   }
 
-  toUnixMs(): number {
+  toMs(): number {
     const days = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
     const sec =
       days * 86400 +
@@ -317,8 +317,8 @@ export class DateTime {
     return (sec * 1000 + (this.millisecond as i64)) as number;
   }
 
-  toUnixSeconds(): number {
-    return Math.floor(this.toUnixMs() / 1000.0);
+  toSeconds(): number {
+    return Math.floor(this.toMs() / 1000.0);
   }
 
   weekday(): number {
@@ -334,7 +334,7 @@ export class DateTime {
     return `${core}Z`;
   }
 
-  toIsoMillis(): string {
+  toIsoMs(): string {
     return `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}T${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)}.${pad3(this.millisecond)}Z`;
   }
 
@@ -343,7 +343,7 @@ export class DateTime {
   }
 
   addMs(deltaMs: number): DateTime {
-    return DateTime.fromUnixMs(this.toUnixMs() + deltaMs);
+    return DateTime.fromMs(this.toMs() + deltaMs);
   }
 
   addSeconds(deltaSeconds: number): DateTime {

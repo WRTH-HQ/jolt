@@ -1,13 +1,13 @@
 // projects #the-standard-library: `std/crypto` provides SHA-512, HMAC-SHA512, Base64URL, constant-time compare, and UUIDv4
 import {
   CryptoError,
-  constantTimeEqual,
-  constantTimeEqualText,
   fromBase64Url,
   hmacSha512,
+  secureEqual,
+  secureEqualText,
   sha512,
   toBase64Url,
-  uuidV4,
+  uuid,
 } from "std/crypto";
 
 function main(): Result<void, CryptoError> {
@@ -24,18 +24,18 @@ function main(): Result<void, CryptoError> {
   const encoded = toBase64Url(raw);
   const decoded = try fromBase64Url(encoded);
   // prints: -_-_PwE true true
-  console.log(encoded, constantTimeEqual(raw, decoded), !encoded.includes("="));
+  console.log(encoded, secureEqual(raw, decoded), !encoded.includes("="));
 
   const padded = try fromBase64Url("-_-_PwE=");
   // prints: true false false
   console.log(
-    constantTimeEqual(raw, padded),
-    constantTimeEqualText("secret", "secreT"),
-    constantTimeEqualText("short", "longer"),
+    secureEqual(raw, padded),
+    secureEqualText("secret", "secreT"),
+    secureEqualText("short", "longer"),
   );
 
-  const id1 = uuidV4();
-  const id2 = uuidV4();
+  const id1 = uuid();
+  const id2 = uuid();
   const parts = id1.split("-");
   // prints: 36 5 true true
   console.log(id1.byteLength, parts.length, parts[2].startsWith("4"), id1 !== id2);

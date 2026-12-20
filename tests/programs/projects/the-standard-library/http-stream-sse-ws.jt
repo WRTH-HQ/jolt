@@ -1,7 +1,7 @@
 import { crc32, gzip } from "std/compress";
 import {
+  HttpContext,
   HttpError,
-  HttpExchange,
   HttpListener,
   Response,
   WebSocket,
@@ -11,7 +11,7 @@ import {
 import { TextDecoder, TextEncoder } from "std/io";
 import { sleep } from "std/time";
 
-async function handleExchange(ctx: HttpExchange): Promise<void> {
+async function handleExchange(ctx: HttpContext): Promise<void> {
   if (ctx.req.path === "/stream") {
     const _h = await ctx.writeHead(200, null);
     const _1 = await ctx.write("alpha|");
@@ -53,7 +53,7 @@ async function handleExchange(ctx: HttpExchange): Promise<void> {
   }
 
   if (ctx.req.path === "/ws") {
-    const wsRes = await ctx.upgradeWebSocket();
+    const wsRes = await ctx.upgrade();
     if (!wsRes.ok) {
       return;
     }
@@ -76,7 +76,7 @@ async function handleExchange(ctx: HttpExchange): Promise<void> {
   const _nf = await ctx.send(Response.text("Not Found", 404));
 }
 
-async function serveLoop(incoming: Channel<HttpExchange>): Promise<void> {
+async function serveLoop(incoming: Channel<HttpContext>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
     const ex = await incoming.receive();

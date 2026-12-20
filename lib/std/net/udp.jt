@@ -55,7 +55,7 @@ type UdpAddrInfo = {
   next: Pointer<u8>;
 };
 
-export class UdpDatagram {
+export class Datagram {
   constructor(
     public data: Bytes,
     public host: string,
@@ -189,7 +189,7 @@ export class UdpSocket {
     this.readTimeoutMs = milliseconds < 0 ? -1 : (Math.floor(milliseconds) as i64);
   }
 
-  async sendTo(data: Bytes, host: string, port: number): Promise<Result<number, NetError>> {
+  async sendBytes(data: Bytes, host: string, port: number): Promise<Result<number, NetError>> {
     if (this.fd < 0) {
       return Err(new NetError("other", "UDP socket is closed"));
     }
@@ -258,11 +258,11 @@ export class UdpSocket {
     }
   }
 
-  async sendTextTo(text: string, host: string, port: number): Promise<Result<number, NetError>> {
-    return await this.sendTo(stringToBytes(text), host, port);
+  async send(text: string, host: string, port: number): Promise<Result<number, NetError>> {
+    return await this.sendBytes(stringToBytes(text), host, port);
   }
 
-  async recvFrom(maxBytes: number = 65535): Promise<Result<UdpDatagram, NetError>> {
+  async recv(maxBytes: number = 65535): Promise<Result<Datagram, NetError>> {
     if (this.fd < 0) {
       return Err(new NetError("other", "UDP socket is closed"));
     }
@@ -287,7 +287,7 @@ export class UdpSocket {
         const payload = bytesFromPtr(buf, got as usize);
         unsafe free(buf);
         const ep = parseSockaddrEndpoint(Pointer.of(srcAddr[0]));
-        return Ok(new UdpDatagram(payload, ep.host, ep.port));
+        return Ok(new Datagram(payload, ep.host, ep.port));
       }
       const err = platformSocketErrno();
       if (err === ERR_EINTR) {

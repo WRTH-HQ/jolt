@@ -21,7 +21,7 @@ export function randomBytes(count: number): Bytes {
   return out;
 }
 
-export function uuidV4(): string {
+export function uuid(): string {
   const b = randomBytes(16);
   while (b.length < 16) {
     b.push(0);

@@ -4,11 +4,11 @@
 
 ```ts
 import {
+  Datagram,
   NetError,
   TcpListener,
   TcpStream,
   TlsStream,
-  UdpDatagram,
   UdpSocket,
   tlsExchange,
   tlsExchangeBytes,
@@ -33,7 +33,7 @@ For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, Ne
 
 ## `UdpSocket`
 
-Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number): Promise<Result<UdpSocket, NetError>>` and inspect the bound port with `localPort(): number`. Send datagrams asynchronously using `sendTo(data: Bytes, host: string, port: number)` or `sendTextTo(text: string, host: string, port: number)`, and receive them with `recvFrom(maxBytes = 65535): Promise<Result<UdpDatagram, NetError>>` (configurable with `setReadTimeout(ms)`). Each `UdpDatagram` holds `data: Bytes`, `host: string`, `port: number`, and `text(): string`.
+Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number): Promise<Result<UdpSocket, NetError>>` and inspect the bound port with `localPort(): number`. Send datagrams asynchronously using `send(text: string, host: string, port: number)` or `sendBytes(data: Bytes, host: string, port: number)`, and receive them with `recv(maxBytes = 65535): Promise<Result<Datagram, NetError>>` (configurable with `setReadTimeout(ms)`). Each `Datagram` holds `data: Bytes`, `host: string`, `port: number`, and `text(): string`.
 
 ## `TlsStream` and `tlsExchange`
 

@@ -5,8 +5,8 @@
 ```ts
 import {
   FetchOptions,
+  HttpContext,
   HttpError,
-  HttpExchange,
   HttpListener,
   Request,
   Response,
@@ -16,8 +16,8 @@ import {
   WebSocket,
   WsMessage,
   WsOptions,
-  decodeUrlComponent,
-  encodeUrlComponent,
+  decodeUrl,
+  encodeUrl,
   fetch,
   fetchStream,
   parseQuery,
@@ -52,7 +52,7 @@ When consuming large downloads or incremental Server-Sent Events without bufferi
 
 ## URL and query helpers
 
-Use `encodeUrlComponent(value: string): string` and `decodeUrlComponent(value: string): string` for RFC 3986 percent-encoding, and `parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
+Use `encodeUrl(value: string): string` and `decodeUrl(value: string): string` for RFC 3986 percent-encoding, and `parseQuery(query: string): Map<string, string>` to decode query strings (with or without a leading `?`). On an incoming `Request`, call `req.queryParams()` or `req.queryParam(name)` to read decoded query parameters directly.
 
 ## Serving HTTP with `serve` and `serveAsync`
 
@@ -98,28 +98,28 @@ async function main(): Promise<Result<void, HttpError>> {
 
 ## Streaming responses, SSE, and WebSockets
 
-For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpExchange` over `listener.incoming()` (a `Channel<HttpExchange>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
+For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpContext` over `listener.incoming()` (a `Channel<HttpContext>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
 
-Each `HttpExchange` owns its incoming `req: Request` and the live client connection, offering four response styles on the same port:
+Each `HttpContext` owns its incoming `req: Request` and the live client connection, offering four response styles on the same port:
 
 - Complete responses via `send(response)` for regular REST routes.
 - Incremental chunked streaming via `writeHead(status, headers)`, `write(text)` or `writeBytes(data)`, and `end()`.
 - Server-Sent Events via `startSse(extraHeaders)` and `sendEvent({ event, data, id, retryMs })`.
-- RFC 6455 WebSocket upgrades via `upgradeWebSocket()`, which validates `Sec-WebSocket-Key`, sends `101 Switching Protocols`, and transfers the socket to a `WebSocket`.
+- RFC 6455 WebSocket upgrades via `upgrade()`, which validates `Sec-WebSocket-Key`, sends `101 Switching Protocols`, and transfers the socket to a `WebSocket`.
 
 On the client side, `WebSocket.connect(url, options)` connects to `ws://` and `wss://` endpoints and verifies the server's `Sec-WebSocket-Accept` handshake. Both client and server `WebSocket` instances expose `sendText(text)`, `sendBytes(data)`, `ping(payload)`, `receive(): Promise<Result<WsMessage?, HttpError>>` (handling masking, 16-bit and 64-bit payload lengths, fragmented continuation frames, and automatic `pong` replies to incoming pings, returning `Ok(null)` when the peer closes), `close(code, reason)`, and `closeCode`.
 
 ```ts
 import {
+  HttpContext,
   HttpError,
-  HttpExchange,
   HttpListener,
   Response,
   WebSocket,
   fetchStream,
 } from "std/http";
 
-async function handleExchange(ctx: HttpExchange): Promise<void> {
+async function handleContext(ctx: HttpContext): Promise<void> {
   if (ctx.req.path === "/events") {
     const _s = await ctx.startSse(null);
     const _e = await ctx.sendEvent({ event: "status", data: "ready", id: "1", retryMs: null });
@@ -127,7 +127,7 @@ async function handleExchange(ctx: HttpExchange): Promise<void> {
     return;
   }
   if (ctx.req.path === "/ws") {
-    const wsRes = await ctx.upgradeWebSocket();
+    const wsRes = await ctx.upgrade();
     if (!wsRes.ok) {
       return;
     }
@@ -142,14 +142,14 @@ async function handleExchange(ctx: HttpExchange): Promise<void> {
   const _ok = await ctx.send(Response.text("ok"));
 }
 
-async function serveIncoming(incoming: Channel<HttpExchange>): Promise<void> {
+async function serveIncoming(incoming: Channel<HttpContext>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
-    const ex = await incoming.receive();
-    if (ex === null) {
+    const ctx = await incoming.receive();
+    if (ctx === null) {
       break;
     }
-    group.add(handleExchange(ex));
+    group.add(handleContext(ctx));
   }
   await group.join();
 }

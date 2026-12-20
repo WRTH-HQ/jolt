@@ -73,20 +73,24 @@ export class File {
     this.path = path;
   }
 
-  static open(path: string): Result<File, IoError> {
+  static open(
+    path: string,
+    mode: "r" | "w" | "a" | "rw" = "r",
+  ): Result<File, IoError> {
+    if (mode === "w") {
+      return openWithFlags(path, O_WRONLY | platformOCreat() | platformOTrunc(), 438);
+    }
+    if (mode === "a") {
+      return openWithFlags(path, O_WRONLY | platformOCreat() | platformOAppend(), 438);
+    }
+    if (mode === "rw") {
+      return openWithFlags(path, O_RDWR | platformOCreat(), 438);
+    }
     return openWithFlags(path, O_RDONLY, 0);
   }
 
   static create(path: string): Result<File, IoError> {
-    return openWithFlags(path, O_WRONLY | platformOCreat() | platformOTrunc(), 438);
-  }
-
-  static openAppend(path: string): Result<File, IoError> {
-    return openWithFlags(path, O_WRONLY | platformOCreat() | platformOAppend(), 438);
-  }
-
-  static openReadWrite(path: string): Result<File, IoError> {
-    return openWithFlags(path, O_RDWR | platformOCreat(), 438);
+    return File.open(path, "w");
   }
 
   read(maxBytes: number): Result<Bytes, IoError> {
@@ -218,7 +222,7 @@ function openWithFlags(path: string, flags: i32, mode: u32): Result<File, IoErro
   return Ok(new File(fd, path));
 }
 
-export function metadata(path: string): Result<FileInfo, IoError> {
+export function stat(path: string): Result<FileInfo, IoError> {
   const cpath = cstrBytes(path);
   const st = platformStatInfo(cpath.pointer());
   if (!st.ok) {
@@ -258,7 +262,7 @@ export function writeText(path: string, text: string): Result<void, IoError> {
 }
 
 export function appendBytes(path: string, data: Bytes): Result<void, IoError> {
-  const file = try File.openAppend(path);
+  const file = try File.open(path, "a");
   return file.write(data);
 }
 

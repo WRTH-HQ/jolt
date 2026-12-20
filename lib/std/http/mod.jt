@@ -1,4 +1,4 @@
-import { gunzip, inflateRaw, zlibDecompress } from "std/compress";
+import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { NetError, TcpListener, TcpStream } from "std/net";
 import { tlsExchangeBytes } from "std/net/tls";
@@ -13,9 +13,9 @@ import {
   ServeOptions,
   SseEvent,
   buildRequestBytes,
-  decodeUrlComponent,
+  decodeUrl,
   decodeUtf8OrEmpty,
-  encodeUrlComponent,
+  encodeUrl,
   findHeaderEnd,
   formatResponseBytes,
   isRedirectStatus,
@@ -31,7 +31,7 @@ import {
   writeAllBytes,
 } from "std/http/types";
 import {
-  HttpExchange,
+  HttpContext,
   HttpListener,
   ResponseStream,
   fetchStream,
@@ -40,8 +40,8 @@ import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
 
 export {
   FetchOptions,
+  HttpContext,
   HttpError,
-  HttpExchange,
   HttpListener,
   Request,
   Response,
@@ -51,8 +51,8 @@ export {
   WebSocket,
   WsMessage,
   WsOptions,
-  decodeUrlComponent,
-  encodeUrlComponent,
+  decodeUrl,
+  encodeUrl,
   fetchStream,
   parseQuery,
 };
@@ -80,11 +80,11 @@ function decodeContentEncoding(
     return Ok(out.value);
   }
   if (lower === "deflate") {
-    const zOut = zlibDecompress(bodyBytes);
+    const zOut = unzlib(bodyBytes);
     if (zOut.ok) {
       return Ok(zOut.value);
     }
-    const rawOut = inflateRaw(bodyBytes);
+    const rawOut = inflate(bodyBytes);
     if (rawOut.ok) {
       return Ok(rawOut.value);
     }

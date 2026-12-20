@@ -179,7 +179,7 @@ function parseHexNibble(b: u8): i32 {
   return -1;
 }
 
-export function encodeUrlComponent(value: string): string {
+export function encodeUrl(value: string): string {
   const raw = stringToBytes(value);
   const out: Bytes = [];
   for (let i: usize = 0; i < (raw.length as usize); i += 1) {
@@ -195,7 +195,7 @@ export function encodeUrlComponent(value: string): string {
   return stringFromBytes(out);
 }
 
-export function decodeUrlComponent(value: string): string {
+export function decodeUrl(value: string): string {
   const raw = stringToBytes(value);
   const len = raw.length as usize;
   const out: Bytes = [];
@@ -227,7 +227,7 @@ function decodeFormPart(part: string): string {
       raw[i] = 32;
     }
   }
-  return decodeUrlComponent(stringFromBytes(raw));
+  return decodeUrl(stringFromBytes(raw));
 }
 
 export function parseQuery(query: string): Map<string, string> {

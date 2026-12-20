@@ -14,13 +14,13 @@ import {
   exists,
   isDir,
   isFile,
-  metadata,
   readBytes,
   readDir,
   readText,
   removeDir,
   removeFile,
   rename,
+  stat,
   writeBytes,
   writeText,
 } from "std/fs";
@@ -40,13 +40,13 @@ Every operation that can fail returns `Result<T, IoError>`. `IoError` exposes th
 
 ## Streaming with `File`
 
-When working with large files, append-only logs, or random-access binary formats, open a `File` handle with `File.open(path)` (read-only), `File.create(path)` (write, create or truncate), `File.openAppend(path)` (write at end), or `File.openReadWrite(path)` (read and write without truncating).
+When working with large files, append-only logs, or random-access binary formats, open a `File` handle with `File.open(path, mode = "r")`, where `mode` is `"r"` (read-only), `"w"` (create or truncate for writing, also available as `File.create(path)`), `"a"` (append at end), or `"rw"` (read and write without truncating).
 
 `File` exposes `read(maxBytes: number): Result<Bytes, IoError>` (returning an empty buffer at end of file), `readAll(): Result<Bytes, IoError>`, `write(data: Bytes): Result<void, IoError>`, `writeText(text: string): Result<void, IoError>`, `seek(offset: number, whence?: "start" | "current" | "end"): Result<number, IoError>`, `flush(): Result<void, IoError>`, and `close(): void`. Because `File` implements `[Symbol.dispose]()`, its file descriptor closes automatically when the handle goes out of scope.
 
 ## Directories and metadata
 
-Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size and modification time, call `metadata(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, and `modifiedMs: number`.
+Query filesystem state without failing using `exists(path: string): boolean`, `isFile(path: string): boolean`, and `isDir(path: string): boolean`. For size and modification time, call `stat(path: string): Result<FileInfo, IoError>`, where `FileInfo` carries `size: number`, `isFile: boolean`, `isDir: boolean`, and `modifiedMs: number`.
 
 `createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively.
 
@@ -56,9 +56,9 @@ import {
   IoError,
   appendText,
   createDir,
-  metadata,
   readText,
   removeDir,
+  stat,
   writeText,
 } from "std/fs";
 import { join } from "std/path";
@@ -71,7 +71,7 @@ function main(): Result<void, IoError> {
   try writeText(file, "hello from jolt\n");
   try appendText(file, "second line\n");
 
-  const info = try metadata(file);
+  const info = try stat(file);
   console.log(info.size);
 
   {

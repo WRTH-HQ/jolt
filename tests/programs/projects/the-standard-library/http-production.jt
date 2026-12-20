@@ -3,8 +3,8 @@ import {
   HttpError,
   Request,
   Response,
-  decodeUrlComponent,
-  encodeUrlComponent,
+  decodeUrl,
+  encodeUrl,
   fetch,
   parseQuery,
   serveAsync,
@@ -44,9 +44,9 @@ async function handleReq(req: Request): Promise<Response> {
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const encoded = encodeUrlComponent("hello world/a+b");
+  const encoded = encodeUrl("hello world/a+b");
   // prints: hello%20world%2Fa%2Bb hello world/a+b
-  console.log(encoded, decodeUrlComponent(encoded));
+  console.log(encoded, decodeUrl(encoded));
 
   const parsed = parseQuery("?name=Jane+Doe&tag=a%26b");
   // prints: Jane Doe a&b

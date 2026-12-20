@@ -461,7 +461,7 @@ export function inflateRawSlice(
   }
 }
 
-export function inflateRaw(data: Bytes): Result<Bytes, CompressError> {
+export function inflate(data: Bytes): Result<Bytes, CompressError> {
   const res = inflateRawSlice(data, 0, data.length as usize);
   if (!res.ok) {
     return Err(res.error);
@@ -581,7 +581,7 @@ function hash3(data: Bytes, pos: usize): usize {
   return ((b0 << 10) ^ (b1 << 5) ^ b2) & (HASH_SIZE - 1);
 }
 
-export function deflateRaw(data: Bytes): Bytes {
+export function deflate(data: Bytes): Bytes {
   const len = data.length as usize;
   if (len === 0) {
     return [0x03, 0x00];
