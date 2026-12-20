@@ -35,6 +35,14 @@ declare function fsync(fd: i32): i32;
 @extern("C")
 declare function stat(path: Pointer<u8>, buf: Pointer<u8>): i32;
 @extern("C")
+declare function lstat(path: Pointer<u8>, buf: Pointer<u8>): i32;
+@extern("C")
+declare function symlink(target: Pointer<u8>, linkpath: Pointer<u8>): i32;
+@extern("C")
+declare function readlink(path: Pointer<u8>, buf: Pointer<u8>, bufsiz: usize): isize;
+@extern("C")
+declare function chmod(path: Pointer<u8>, mode: u32): i32;
+@extern("C")
 declare function mkdir(path: Pointer<u8>, mode: u32): i32;
 @extern("C")
 declare function unlink(path: Pointer<u8>): i32;
@@ -227,6 +235,34 @@ export function posixFsync(fd: i32): i32 {
 export function posixStat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
   if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
     return unsafe stat(path, buf);
+  }
+  return -1;
+}
+
+export function posixLstat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe lstat(path, buf);
+  }
+  return -1;
+}
+
+export function posixSymlink(target: Pointer<u8>, linkpath: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe symlink(target, linkpath);
+  }
+  return -1;
+}
+
+export function posixReadlink(path: Pointer<u8>, buf: Pointer<u8>, bufsiz: usize): isize {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe readlink(path, buf, bufsiz);
+  }
+  return -1;
+}
+
+export function posixChmod(path: Pointer<u8>, mode: u32): i32 {
+  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
+    return unsafe chmod(path, mode);
   }
   return -1;
 }

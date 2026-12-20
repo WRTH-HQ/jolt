@@ -13,13 +13,14 @@ import { platformReadFd } from "std/sys/platform";
 
 export class IoError {
   constructor(
-    public kind: "eof" | "broken-pipe" | "not-text" | "other",
+    public kind: "eof" | "broken-pipe" | "not-found" | "denied" | "not-text" | "other",
     public message: string,
+    public path: string = "",
   ) {}
 }
 
 function errnoToIoError(errnum: i32): IoError {
-  const kind: "eof" | "broken-pipe" | "not-text" | "other" =
+  const kind: "eof" | "broken-pipe" | "not-found" | "denied" | "not-text" | "other" =
     errnum === ERR_EPIPE ? "broken-pipe" : "other";
   return new IoError(kind, errnoMessage(errnum));
 }

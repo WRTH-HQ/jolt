@@ -1,0 +1,71 @@
+import { Pointer } from "std/mem";
+import { FileInfo, IoError, fileInfoFromStat, fsErrorFromErrno } from "std/fs/file";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import { cstrBytes, errnoValue, free, malloc, stringFromPtr } from "std/sys/libc";
+import {
+  TARGET_OS_WINDOWS,
+  jolt_target_os_id,
+  platformLstatInfo,
+  platformReadlink,
+  platformSymlink,
+} from "std/sys/platform";
+
+export class Symlink {
+  static create(target: string, linkPath: string): Result<void, IoError> {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      return Err(new IoError("other", "symlinks are not supported on Windows", linkPath));
+    }
+    const cTarget = cstrBytes(target);
+    const cLink = cstrBytes(linkPath);
+    if (platformSymlink(cTarget.pointer(), cLink.pointer()) !== 0) {
+      return Err(fsErrorFromErrno(linkPath, errnoValue()));
+    }
+    return Ok();
+  }
+
+  static read(linkPath: string): Result<string, IoError> {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      return Err(new IoError("other", "symlinks are not supported on Windows", linkPath));
+    }
+    const cLink = cstrBytes(linkPath);
+    let cap: usize = 256;
+    while (cap <= 65536) {
+      const buf = unsafe malloc(cap);
+      if (buf === null) {
+        return Err(new IoError("other", "out of memory", linkPath));
+      }
+      const n = platformReadlink(cLink.pointer(), buf, cap);
+      if (n < 0) {
+        const err = errnoValue();
+        unsafe free(buf);
+        return Err(fsErrorFromErrno(linkPath, err));
+      }
+      const len = n as usize;
+      if (len < cap) {
+        const outBytes: Bytes = [];
+        for (let i: usize = 0; i < len; i += 1) {
+          outBytes.push(unsafe buf.add(i).read());
+        }
+        const okUtf8 = isValidUtf8Bytes(outBytes);
+        const text = okUtf8 ? stringFromPtr(buf, len) : "";
+        unsafe free(buf);
+        if (!okUtf8) {
+          return Err(new IoError("not-text", "symlink target is not valid UTF-8", linkPath));
+        }
+        return Ok(text);
+      }
+      unsafe free(buf);
+      cap *= 2;
+    }
+    return Err(new IoError("other", "symlink target exceeds maximum path length", linkPath));
+  }
+
+  static stat(linkPath: string): Result<FileInfo, IoError> {
+    const cLink = cstrBytes(linkPath);
+    const st = platformLstatInfo(cLink.pointer());
+    if (!st.ok) {
+      return Err(fsErrorFromErrno(linkPath, st.errCode));
+    }
+    return Ok(fileInfoFromStat(st));
+  }
+}
