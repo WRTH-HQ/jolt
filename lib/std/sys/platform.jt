@@ -991,11 +991,14 @@ export function platformTlsLibNames(): string[] {
     unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
     unsafe jolt_target_os_id() === TARGET_OS_IOS
   ) {
+    // Never probe unversioned libssl.dylib on Darwin: Apple's /usr/lib stub calls abort().
     return [
-      "libssl.3.dylib",
-      "libssl.dylib",
       "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
       "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
+      "libssl.3.dylib",
+      "/opt/homebrew/opt/openssl@1.1/lib/libssl.1.1.dylib",
+      "/usr/local/opt/openssl@1.1/lib/libssl.1.1.dylib",
+      "libssl.1.1.dylib",
     ];
   }
   return ["libssl.so.3", "libssl.so.1.1", "libssl.so"];
@@ -1009,11 +1012,14 @@ export function platformCryptoLibNames(): string[] {
     unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
     unsafe jolt_target_os_id() === TARGET_OS_IOS
   ) {
+    // Never probe unversioned libcrypto.dylib on Darwin: Apple's /usr/lib stub calls abort().
     return [
-      "libcrypto.3.dylib",
-      "libcrypto.dylib",
       "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
       "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
+      "libcrypto.3.dylib",
+      "/opt/homebrew/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
+      "/usr/local/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
+      "libcrypto.1.1.dylib",
     ];
   }
   return ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"];
