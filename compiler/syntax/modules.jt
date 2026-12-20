@@ -7,6 +7,7 @@ import {
   Permission,
   ProjectConfig,
   dependencyPackageDir,
+  findEnclosingWorkspace,
   findProject,
   intersectPermissions,
   parseProjectConfig,
@@ -187,6 +188,7 @@ function collectImports(tree: Tree): ImportRef[] {
 type ScopeContext = {
   dir: string;
   projectRoot: string;
+  hoistRoot: string;
   deps: Dependency[];
   packageInfo: PackageInfo?;
 };
@@ -207,6 +209,7 @@ function cloneScopeContext(ctx: ScopeContext): ScopeContext {
   return {
     dir: ctx.dir.clone(),
     projectRoot: ctx.projectRoot.clone(),
+    hoistRoot: ctx.hoistRoot.clone(),
     deps: ctx.deps.clone(),
     packageInfo: pkg,
   };
@@ -273,6 +276,7 @@ class ModuleReader {
         const childCtx: ScopeContext = {
           dir: childDir,
           projectRoot: ctx.projectRoot.clone(),
+          hoistRoot: ctx.hoistRoot.clone(),
           deps: ctx.deps.clone(),
           packageInfo: ctx.packageInfo !== null ? ctx.packageInfo.clone() : null,
         };
@@ -292,7 +296,13 @@ class ModuleReader {
         continue;
       }
       const dep = ctx.deps[depIdx];
-      const pkgDir = dependencyPackageDir(dep, ctx.projectRoot);
+      let pkgDir = dependencyPackageDir(dep, ctx.projectRoot);
+      if (!exists(pkgDir) && ctx.hoistRoot !== ctx.projectRoot) {
+        const hoisted = dependencyPackageDir(dep, ctx.hoistRoot);
+        if (exists(hoisted)) {
+          pkgDir = hoisted;
+        }
+      }
       let pkgConfig: ProjectConfig? = null;
       const manifestPath = join(pkgDir, "jolt.json");
       if (exists(manifestPath) && isFile(manifestPath)) {
@@ -336,6 +346,7 @@ class ModuleReader {
       const childCtx: ScopeContext = {
         dir: childDir,
         projectRoot: pkgDir,
+        hoistRoot: ctx.hoistRoot.clone(),
         deps: childDeps,
         packageInfo: pkgInfo,
       };
@@ -435,9 +446,15 @@ export function loadProgramModules(entry: SourceFile): Result<LoadedModules, Unr
     projectRoot = dirname(found.value.manifestPath);
     deps = found.value.config.dependencies;
   }
+  let hoistRoot = projectRoot.clone();
+  const ws = findEnclosingWorkspace(projectRoot);
+  if (ws !== null) {
+    hoistRoot = dirname(ws.manifestPath);
+  }
   const rootCtx: ScopeContext = {
     dir: folder,
     projectRoot,
+    hoistRoot,
     deps,
     packageInfo: null,
   };

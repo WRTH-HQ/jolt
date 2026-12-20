@@ -1,14 +1,17 @@
 import {
   createDir,
+  exists,
   isDir,
+  isFile,
   readDir,
   readText,
+  stat,
   writeText,
 } from "std/fs";
 import { Utf8, writeStderr, writeStdout } from "std/io";
 import { Atomic, Pointer, alloc, free } from "std/mem";
 import { args, env, exit } from "std/os";
-import { basename, ext, join } from "std/path";
+import { basename, dirname, ext, join } from "std/path";
 import { Command, pid } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
 import {
@@ -32,9 +35,22 @@ import { toCString } from "../codegen/llvm.jt";
 import { FormatErrorKind, formatSource } from "../fmt/format.jt";
 import { runLsp } from "../lsp/server.jt";
 import { isTestFile } from "../sema/pipeline.jt";
-import { RuntimeMode, findProject } from "../syntax/project.jt";
+import {
+  RuntimeMode,
+  WorkspaceMember,
+  findProject,
+  resolveWorkspaceMembers,
+} from "../syntax/project.jt";
 import { SourceFile, createSourceFile } from "../syntax/source.jt";
-import { addCommand, initCommand, installCommand, removeCommand, removeDirTree } from "./package.jt";
+import {
+  addCommand,
+  initCommand,
+  installCommand,
+  removeCommand,
+  removeDirTree,
+  treeCommand,
+  updateCommand,
+} from "./package.jt";
 import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
 
 @extern("C") declare function fork(): i32;
@@ -42,6 +58,8 @@ import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
 @extern("C") declare function waitpid(childPid: i32, status: Pointer<i32>, options: i32): i32;
 @extern("C") declare function _exit(code: i32): void;
 @extern("C") declare function fflush(stream: Pointer<u8>): i32;
+@extern("C") declare function usleep(usec: u32): i32;
+@extern("C") declare function Sleep(dwMilliseconds: u32): void;
 
 const VERSION = "0.8.3";
 
@@ -51,13 +69,16 @@ const USAGE =
   "                                              add a dependency to `jolt.json`\n" +
   "       jolt remove <name>                     remove a dependency from `jolt.json`\n" +
   "       jolt install [--frozen]                install dependencies and update `jolt.lock`\n" +
+  "       jolt update [<name>]                   update git dependencies and rewrite `jolt.lock`\n" +
+  "       jolt tree                              display the resolved dependency tree\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
-  "       jolt test [path]...                    run the tests of each `*.test.jt` file\n" +
-  "       jolt check [--runtime none] [<file>...]\n" +
+  "       jolt test [-p <pkg>] [path]...         run the tests of each `*.test.jt` file\n" +
+  "       jolt check [--runtime none] [-p <pkg>] [<file>...]\n" +
   "                                              report the errors in each file\n" +
+  "       jolt watch <check|test|run> [args...]  re-run on `.jt` file changes\n" +
   "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
   "       jolt fmt --check <file>...             list the files that `jolt fmt` would change\n" +
   "       jolt lsp                               start the Language Server on stdio\n" +
@@ -485,6 +506,53 @@ function buildStaticCommand(path: string, outOpt: string?, options: BuildOptions
   return 1;
 }
 
+function findWorkspaceMember(pkgName: string): Result<WorkspaceMember, string> {
+  const found = findProject(".");
+  if (!found.ok) {
+    return Err(found.error);
+  }
+  if (found.value === null) {
+    return Err("no `jolt.json` found");
+  }
+  const root = dirname(found.value.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  if (found.value.config.workspaces.length === 0) {
+    if (found.value.config.name !== null && found.value.config.name === pkgName) {
+      return Ok({
+        name: pkgName.clone(),
+        dir: rootDir,
+        manifestPath: found.value.manifestPath.clone(),
+        config: found.value.config,
+      });
+    }
+    return Err(`package \`${pkgName}\` not found (this project has no \`workspaces\`)`);
+  }
+  const memRes = resolveWorkspaceMembers(rootDir, found.value.config.workspaces);
+  if (!memRes.ok) {
+    return Err(memRes.error);
+  }
+  for (let i: usize = 0; i < (memRes.value.length as usize); i += 1) {
+    if (memRes.value[i].name === pkgName) {
+      return Ok(memRes.value[i]);
+    }
+  }
+  return Err(`workspace member \`${pkgName}\` not found`);
+}
+
+function memberEntryPath(mem: WorkspaceMember): string? {
+  if (mem.config.entry !== null) {
+    return mem.config.entry.clone();
+  }
+  const candidates = ["src/main.jt", "src/lib.jt", "index.jt", "lib.jt"];
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    const p = join(mem.dir, candidates[i]);
+    if (exists(p) && isFile(p)) {
+      return p;
+    }
+  }
+  return null;
+}
+
 function buildCommand(rest: string[]): i32 {
   let optimize = false;
   let emitKind = "";
@@ -493,6 +561,7 @@ function buildCommand(rest: string[]): i32 {
   let runtime: RuntimeMode? = null;
   let output: string? = null;
   let pathOpt: string? = null;
+  let pkgOpt: string? = null;
   const linkArgs: string[] = [];
   let runtimeLib: string? = null;
   let target: string? = null;
@@ -506,6 +575,10 @@ function buildCommand(rest: string[]): i32 {
     } else if (arg === "--no-cache") {
       noCache = true;
       idx += 1;
+    } else if (arg === "-p" || arg === "--package") {
+      if (idx + 1 >= len) { return usage(); }
+      pkgOpt = rest[idx + 1].clone();
+      idx += 2;
     } else if (arg === "--jobs" || arg === "-j") {
       if (idx + 1 >= len) { return usage(); }
       const parsed = u32.parse(rest[idx + 1]);
@@ -565,7 +638,21 @@ function buildCommand(rest: string[]): i32 {
   let path = "";
   let resolvedRuntime = RuntimeMode.Default;
   let allLink: string[] = [];
-  if (pathOpt !== null) {
+  if (pkgOpt !== null) {
+    const memRes = findWorkspaceMember(pkgOpt);
+    if (!memRes.ok) {
+      console.error(`error: ${memRes.error}`);
+      return 1;
+    }
+    const entry = memberEntryPath(memRes.value);
+    if (entry === null) {
+      console.error(`error: workspace member \`${pkgOpt}\` has no entry file`);
+      return 1;
+    }
+    path = entry;
+    resolvedRuntime = runtime !== null ? runtime : memRes.value.config.runtime;
+    allLink = cloneStrings(memRes.value.config.link);
+  } else if (pathOpt !== null) {
     path = pathOpt;
     const ps = resolveProjectSettings(path, runtime);
     if (!ps.ok) { return ps.code; }
@@ -640,6 +727,7 @@ function checkPaths(paths: string[], runtimeOverride: RuntimeMode?): i32 {
 
 function checkCommand(rest: string[]): i32 {
   let runtime: RuntimeMode? = null;
+  let pkgOpt: string? = null;
   let idx: usize = 0;
   const len = rest.length as usize;
   while (idx < len) {
@@ -650,13 +738,52 @@ function checkCommand(rest: string[]): i32 {
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
+    } else if (first === "-p" || first === "--package") {
+      if (idx + 1 >= len) { return usage(); }
+      pkgOpt = rest[idx + 1].clone();
+      idx += 2;
     } else if (first.startsWith("-")) {
       return usage();
     } else {
       break;
     }
   }
+  if (pkgOpt !== null) {
+    const memRes = findWorkspaceMember(pkgOpt);
+    if (!memRes.ok) {
+      console.error(`error: ${memRes.error}`);
+      return 1;
+    }
+    const entry = memberEntryPath(memRes.value);
+    if (entry === null) {
+      console.error(`error: workspace member \`${pkgOpt}\` has no entry file`);
+      return 1;
+    }
+    return checkPaths([entry], runtime);
+  }
   if (idx >= len) {
+    const found = findProject(".");
+    if (found.ok && found.value !== null && found.value.config.workspaces.length > 0 && found.value.config.entry === null) {
+      const root = dirname(found.value.manifestPath);
+      const rootDir = root.byteLength > 0 ? root : ".";
+      const memRes = resolveWorkspaceMembers(rootDir, found.value.config.workspaces);
+      if (!memRes.ok) {
+        console.error(`error: ${memRes.error}`);
+        return 1;
+      }
+      const entries: string[] = [];
+      for (let i: usize = 0; i < (memRes.value.length as usize); i += 1) {
+        const entry = memberEntryPath(memRes.value[i]);
+        if (entry !== null) {
+          entries.push(entry);
+        }
+      }
+      if (entries.length === 0) {
+        console.error("error: no workspace member has an entry file");
+        return 1;
+      }
+      return checkPaths(entries, runtime);
+    }
     const pe = projectEntryFull();
     if (!pe.ok) { return pe.code; }
     const rt = runtime !== null ? runtime : pe.runtime;
@@ -684,8 +811,33 @@ function collectTestFiles(folder: string, mut files: string[]): void {
 }
 
 function testCommand(paths: string[]): i32 {
+  let pkgOpt: string? = null;
+  const positional: string[] = [];
+  let idx: usize = 0;
+  const len = paths.length as usize;
+  while (idx < len) {
+    const arg = paths[idx];
+    if (arg === "-p" || arg === "--package") {
+      if (idx + 1 >= len) { return usage(); }
+      pkgOpt = paths[idx + 1].clone();
+      idx += 2;
+    } else {
+      positional.push(arg.clone());
+      idx += 1;
+    }
+  }
   const files: string[] = [];
-  const roots = paths.length === 0 ? ["."] : cloneStrings(paths);
+  let roots: string[] = [];
+  if (pkgOpt !== null) {
+    const memRes = findWorkspaceMember(pkgOpt);
+    if (!memRes.ok) {
+      console.error(`error: ${memRes.error}`);
+      return 1;
+    }
+    roots = [memRes.value.dir];
+  } else {
+    roots = positional.length === 0 ? ["."] : positional;
+  }
   for (let i: usize = 0; i < (roots.length as usize); i += 1) {
     const p = roots[i];
     if (isDir(p)) {
@@ -714,6 +866,102 @@ function testCommand(paths: string[]): i32 {
   const label = count === 1 ? "1 file" : `${count} files`;
   console.log(`${label}, ${failed} failed`);
   return failed === 0 ? 0 : 1;
+}
+
+function sleepMsSync(ms: u32): void {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    unsafe Sleep(ms);
+  } else {
+    const _r = unsafe usleep(ms * 1000);
+  }
+}
+
+function collectWatchSnapshot(dir: string, mut parts: string[]): void {
+  const entries = readDir(dir);
+  if (!entries.ok) {
+    return;
+  }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const name = entries.value[i];
+    if (
+      name.startsWith(".") ||
+      name === "build" ||
+      name === "target" ||
+      name === "node_modules"
+    ) {
+      continue;
+    }
+    const full = dir === "." ? name.clone() : join(dir, name);
+    if (isDir(full)) {
+      collectWatchSnapshot(full, parts);
+    } else if (name.endsWith(".jt") || name === "jolt.json") {
+      const info = stat(full);
+      if (info.ok) {
+        parts.push(`${full}:${info.value.modifiedMs}:${info.value.size}`);
+      }
+    }
+  }
+}
+
+function watchFingerprint(root: string): string {
+  const parts: string[] = [];
+  if (isDir(root)) {
+    collectWatchSnapshot(root, parts);
+  } else {
+    const info = stat(root);
+    if (info.ok) {
+      parts.push(`${root}:${info.value.modifiedMs}:${info.value.size}`);
+    }
+  }
+  parts.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  return parts.join("\n");
+}
+
+function watchCommand(rest: string[]): i32 {
+  let once = false;
+  let idx: usize = 0;
+  const len = rest.length as usize;
+  while (idx < len && rest[idx] === "--once") {
+    once = true;
+    idx += 1;
+  }
+  if (idx >= len) {
+    console.error("usage: jolt watch [--once] <check|test|run> [args...]");
+    return 2;
+  }
+  const sub = rest[idx];
+  if (sub !== "check" && sub !== "test" && sub !== "run") {
+    console.error(`error: \`jolt watch\` supports \`check\`, \`test\`, or \`run\`, not \`${sub}\``);
+    return 2;
+  }
+  const subArgs = sliceStrings(rest, idx + 1);
+  const runOnce = (): i32 => {
+    if (sub === "check") {
+      return checkCommand(subArgs);
+    }
+    if (sub === "test") {
+      return testCommand(subArgs);
+    }
+    return runCommand(subArgs);
+  };
+
+  let lastSig = watchFingerprint(".");
+  let code = runOnce();
+  if (once) {
+    return code;
+  }
+  console.log("[watch] waiting for changes...");
+  while (true) {
+    sleepMsSync(250);
+    const sig = watchFingerprint(".");
+    if (sig !== lastSig) {
+      lastSig = sig;
+      console.log(`[watch] change detected, running \`jolt ${sub}\`...`);
+      const _c = runOnce();
+      console.log("[watch] waiting for changes...");
+    }
+  }
+  return 0;
 }
 
 function formatFiles(paths: string[], write: boolean): i32 {
@@ -792,6 +1040,12 @@ function dispatch(argv: string[]): i32 {
   if (cmd === "install") {
     return installCommand(sliceStrings(argv, 1));
   }
+  if (cmd === "update") {
+    return updateCommand(sliceStrings(argv, 1));
+  }
+  if (cmd === "tree") {
+    return treeCommand(sliceStrings(argv, 1));
+  }
   if (cmd === "run") {
     return runCommand(sliceStrings(argv, 1));
   }
@@ -803,6 +1057,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "check") {
     return checkCommand(sliceStrings(argv, 1));
+  }
+  if (cmd === "watch") {
+    return watchCommand(sliceStrings(argv, 1));
   }
   if (cmd === "fmt") {
     if (argv.length >= 3 && argv[1] === "--check") {

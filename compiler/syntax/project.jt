@@ -1,6 +1,6 @@
-import { exists, isDir, isFile, readText } from "std/fs";
+import { exists, isDir, isFile, readDir, readText } from "std/fs";
 import { JsonValue, parseValue } from "std/json";
-import { dirname, isAbsolute, join } from "std/path";
+import { basename, dirname, isAbsolute, join } from "std/path";
 import { cwd } from "std/process";
 
 export enum RuntimeMode {
@@ -51,6 +51,7 @@ export enum DepSourceKind {
   None,
   Path,
   Git,
+  Workspace,
 }
 
 export type Dependency = {
@@ -70,6 +71,24 @@ export function dependencyPackageDir(dep: Dependency, projectRoot: string): stri
     }
     return join(projectRoot, dep.path);
   }
+  if (dep.sourceKind === DepSourceKind.Workspace) {
+    if (dep.path.byteLength > 0) {
+      return dep.path.clone();
+    }
+    const ws = findEnclosingWorkspace(projectRoot);
+    if (ws !== null) {
+      const wsRoot = dirname(ws.manifestPath);
+      const members = resolveWorkspaceMembers(wsRoot, ws.config.workspaces);
+      if (members.ok) {
+        for (let i: usize = 0; i < (members.value.length as usize); i += 1) {
+          if (members.value[i].name === dep.name) {
+            return members.value[i].dir.clone();
+          }
+        }
+      }
+    }
+    return join(projectRoot, dep.name);
+  }
   return join(join(join(projectRoot, ".jolt"), "packages"), dep.name);
 }
 
@@ -80,6 +99,7 @@ export type ProjectConfig = {
   runtime: RuntimeMode;
   allowUnsafe: boolean;
   link: string[];
+  workspaces: string[];
   dependencies: Dependency[];
 };
 
@@ -91,6 +111,7 @@ export function defaultProjectConfig(): ProjectConfig {
     runtime: RuntimeMode.Default,
     allowUnsafe: false,
     link: [],
+    workspaces: [],
     dependencies: [],
   };
 }
@@ -129,6 +150,7 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
   let gitUrl: string? = null;
   let gitRev: string? = null;
   let version: string? = null;
+  let isWorkspace = false;
   const allow: Permission[] = [];
 
   for (let i: usize = 0; i < (val.objectKeys.length as usize); i += 1) {
@@ -144,6 +166,11 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
         return Err(`dependency \`${name}\` \`git\` must be a string`);
       }
       gitUrl = v.stringValue.clone();
+    } else if (k === "workspace") {
+      if (v.kind !== "bool") {
+        return Err(`dependency \`${name}\` \`workspace\` must be a boolean`);
+      }
+      isWorkspace = v.boolValue;
     } else if (k === "rev" || k === "tag" || k === "branch") {
       if (v.kind !== "string") {
         return Err(`dependency \`${name}\` \`${k}\` must be a string`);
@@ -186,8 +213,9 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
   let sourceKind = DepSourceKind.None;
   let pathStr = "";
   let gitStr = "";
-  if (depPath !== null && gitUrl !== null) {
-    return Err(`dependency \`${name}\` cannot specify both \`path\` and \`git\``);
+  const sourceCount = (depPath !== null ? 1 : 0) + (gitUrl !== null ? 1 : 0) + (isWorkspace ? 1 : 0);
+  if (sourceCount > 1) {
+    return Err(`dependency \`${name}\` must specify at most one of \`path\`, \`git\`, or \`workspace\``);
   }
   if (depPath !== null) {
     sourceKind = DepSourceKind.Path;
@@ -195,6 +223,8 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
   } else if (gitUrl !== null) {
     sourceKind = DepSourceKind.Git;
     gitStr = gitUrl;
+  } else if (isWorkspace) {
+    sourceKind = DepSourceKind.Workspace;
   }
   return Ok({
     name,
@@ -258,6 +288,16 @@ export function parseProjectConfig(text: string, root: string): Result<ProjectCo
         }
         cfg.link.push(val.items[j].stringValue.clone());
       }
+    } else if (key === "workspaces") {
+      if (val.kind !== "array") {
+        return Err("`workspaces` must be an array of strings");
+      }
+      for (let j: usize = 0; j < (val.items.length as usize); j += 1) {
+        if (val.items[j].kind !== "string") {
+          return Err("`workspaces` entries must be strings");
+        }
+        cfg.workspaces.push(val.items[j].stringValue.clone());
+      }
     } else if (key === "dependencies") {
       if (val.kind !== "object") {
         return Err("`dependencies` must be an object");
@@ -275,6 +315,120 @@ export type FoundProject = {
   manifestPath: string;
   config: ProjectConfig;
 };
+
+export type WorkspaceMember = {
+  name: string;
+  dir: string;
+  manifestPath: string;
+  config: ProjectConfig;
+};
+
+function loadWorkspaceMember(dir: string): Result<WorkspaceMember, string> {
+  const manifestPath = join(dir, "jolt.json");
+  if (!exists(manifestPath) || !isFile(manifestPath)) {
+    return Err(`workspace member at \`${dir}\` is missing \`jolt.json\``);
+  }
+  const rd = readText(manifestPath);
+  if (!rd.ok) {
+    return Err(`cannot read \`${manifestPath}\`: ${rd.error.message}`);
+  }
+  const parsed = parseProjectConfig(rd.value, dir);
+  if (!parsed.ok) {
+    return Err(`invalid \`${manifestPath}\`: ${parsed.error}`);
+  }
+  const name = parsed.value.name !== null && parsed.value.name.byteLength > 0
+    ? parsed.value.name.clone()
+    : basename(dir);
+  return Ok({
+    name,
+    dir: dir.clone(),
+    manifestPath,
+    config: parsed.value,
+  });
+}
+
+function stripGlobSuffix(pattern: string): string {
+  const parts = pattern.split("/");
+  const keep: string[] = [];
+  for (let i: usize = 0; i + 1 < (parts.length as usize); i += 1) {
+    if (parts[i].byteLength > 0) {
+      keep.push(parts[i].clone());
+    }
+  }
+  return keep.length === 0 ? "." : keep.join("/");
+}
+
+export function resolveWorkspaceMembers(
+  root: string,
+  patterns: string[],
+): Result<WorkspaceMember[], string> {
+  const members: WorkspaceMember[] = [];
+  const seenDirs = new Set<string>();
+  for (let i: usize = 0; i < (patterns.length as usize); i += 1) {
+    const pat = patterns[i].replaceAll("\\", "/");
+    if (pat.endsWith("/*") || pat === "*") {
+      const baseRel = pat === "*" ? "." : stripGlobSuffix(pat);
+      const baseDir = baseRel === "." ? root.clone() : join(root, baseRel);
+      if (!isDir(baseDir)) {
+        continue;
+      }
+      const entries = readDir(baseDir);
+      if (!entries.ok) {
+        continue;
+      }
+      for (let j: usize = 0; j < (entries.value.length as usize); j += 1) {
+        const name = entries.value[j];
+        if (name.startsWith(".")) {
+          continue;
+        }
+        const child = join(baseDir, name);
+        const manifest = join(child, "jolt.json");
+        if (isDir(child) && exists(manifest) && isFile(manifest) && !seenDirs.has(child)) {
+          seenDirs.add(child.clone());
+          const mem = try loadWorkspaceMember(child);
+          members.push(mem);
+        }
+      }
+    } else {
+      const memberDir = isAbsolute(pat) ? pat.clone() : join(root, pat);
+      if (!seenDirs.has(memberDir)) {
+        seenDirs.add(memberDir.clone());
+        const mem = try loadWorkspaceMember(memberDir);
+        members.push(mem);
+      }
+    }
+  }
+  return Ok(members);
+}
+
+export function findEnclosingWorkspace(startDir: string): FoundProject? {
+  let abs = startDir;
+  if (!isAbsolute(startDir)) {
+    const cur = cwd();
+    if (!cur.ok) {
+      return null;
+    }
+    abs = join(cur.value, startDir);
+  }
+  let dir = isDir(abs) ? abs : dirname(abs);
+  while (true) {
+    const candidate = join(dir, "jolt.json");
+    if (exists(candidate) && isFile(candidate)) {
+      const text = readText(candidate);
+      if (text.ok) {
+        const parsed = parseProjectConfig(text.value, dir);
+        if (parsed.ok && parsed.value.workspaces.length > 0) {
+          return { manifestPath: candidate, config: parsed.value };
+        }
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir || parent === "") {
+      return null;
+    }
+    dir = parent;
+  }
+}
 
 export function findProject(start: string): Result<FoundProject?, string> {
   let abs = start;
