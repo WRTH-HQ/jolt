@@ -1,7 +1,7 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TlsStream } from "std/net";
-import { TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
+import { TlsStream } from "std/net/tls";
+import { NetError, TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
 import {
   bytesAppendPtr,
   bytesFromPtr,

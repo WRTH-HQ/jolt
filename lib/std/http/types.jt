@@ -1,6 +1,6 @@
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TlsStream } from "std/net";
-import { TcpConn, tcpReadNow, tcpWriteNow } from "std/net/tcp";
+import { TlsStream } from "std/net/tls";
+import { NetError, TcpConn, tcpReadNow, tcpWriteNow } from "std/net/tcp";
 import {
   bytesAppend,
   bytesAppendPtr,

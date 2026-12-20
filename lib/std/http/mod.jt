@@ -1,7 +1,7 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TlsListener, TlsStream } from "std/net";
-import { TcpBind, TcpConn } from "std/net/tcp";
+import { TlsListener, TlsStream } from "std/net/tls";
+import { NetError, TcpBind, TcpConn } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
@@ -43,7 +43,9 @@ import {
   writeAllBytes,
 } from "std/http/types";
 import { Cookie, CookieOptions } from "std/http/cookie";
+import { Multipart, MultipartEncoded, MultipartPart } from "std/http/multipart";
 import { RouteContext, Router } from "std/http/router";
+import { Static } from "std/http/static";
 import {
   HttpContext,
   HttpListener,
@@ -61,6 +63,9 @@ export {
   HttpContext,
   HttpError,
   HttpListener,
+  Multipart,
+  MultipartEncoded,
+  MultipartPart,
   Request,
   Response,
   ResponseStream,
@@ -68,6 +73,7 @@ export {
   Router,
   ServeOptions,
   SseEvent,
+  Static,
   TlsConfig,
   Url,
   WebSocket,

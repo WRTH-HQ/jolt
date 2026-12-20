@@ -1,8 +1,8 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { Pointer } from "std/mem";
-import { NetError, TlsStream } from "std/net";
-import { TcpConn, tcpReadNow, tcpWaitReadable } from "std/net/tcp";
+import { TlsStream } from "std/net/tls";
+import { NetError, TcpConn, tcpReadNow, tcpWaitReadable } from "std/net/tcp";
 import { bytesAppendPtr, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";

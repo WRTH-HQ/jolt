@@ -1,0 +1,265 @@
+import { Pointer } from "std/mem";
+import { Hex } from "std/crypto/encoding";
+import { randomBytes } from "std/crypto/random";
+import { HttpError, Request, appendBytes } from "std/http/types";
+import { bytesFromPtr, stringFromPtr, stringToBytes } from "std/sys/libc";
+
+export type MultipartPart = {
+  name: string;
+  filename: string?;
+  contentType: string?;
+  data: Bytes;
+};
+
+export type MultipartEncoded = {
+  contentType: string;
+  body: Bytes;
+};
+
+function findNeedlePtr(
+  hay: Pointer<u8>,
+  hayLen: usize,
+  start: usize,
+  needle: Pointer<u8>,
+  needleLen: usize,
+): isize {
+  if (needleLen === 0 || start + needleLen > hayLen) {
+    return -1;
+  }
+  const first = unsafe needle.read();
+  const limit = hayLen - needleLen;
+  for (let i = start; i <= limit; i += 1) {
+    if ((unsafe hay.add(i).read()) !== first) {
+      continue;
+    }
+    let match = true;
+    for (let j: usize = 1; j < needleLen; j += 1) {
+      if ((unsafe hay.add(i + j).read()) !== (unsafe needle.add(j).read())) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      return i as isize;
+    }
+  }
+  return -1;
+}
+
+function findHeaderSepPtr(buf: Pointer<u8>, start: usize, end: usize): { pos: isize; sepLen: usize } {
+  for (let i = start; i < end; i += 1) {
+    const b0 = unsafe buf.add(i).read();
+    if (b0 === 13 && i + 3 < end) {
+      if (
+        (unsafe buf.add(i + 1).read()) === 10 &&
+        (unsafe buf.add(i + 2).read()) === 13 &&
+        (unsafe buf.add(i + 3).read()) === 10
+      ) {
+        return { pos: i as isize, sepLen: 4 };
+      }
+    } else if (b0 === 10 && i + 1 < end) {
+      if ((unsafe buf.add(i + 1).read()) === 10) {
+        return { pos: i as isize, sepLen: 2 };
+      }
+    }
+  }
+  return { pos: -1, sepLen: 0 };
+}
+
+function stripQuotes(raw: string): string {
+  const b = stringToBytes(raw.trim());
+  const len = b.length as usize;
+  if (len >= 2 && b[0] === 34 && b[len - 1] === 34) {
+    return stringFromPtr(unsafe b.pointer().add(1), len - 2);
+  }
+  return raw.trim();
+}
+
+function extractBoundary(contentType: string): string? {
+  const parts = contentType.split(";");
+  for (let i: usize = 1; i < (parts.length as usize); i += 1) {
+    const seg = parts[i].trim();
+    const eq = seg.split("=");
+    if (eq.length < 2) {
+      continue;
+    }
+    if (eq[0].trim().toLowerCase() === "boundary") {
+      const rest: string[] = [];
+      for (let j: usize = 1; j < (eq.length as usize); j += 1) {
+        rest.push(eq[j]);
+      }
+      const val = stripQuotes(rest.join("="));
+      return val.byteLength > 0 ? val : null;
+    }
+  }
+  return null;
+}
+
+function parseDisposition(value: string): { name: string; filename: string? } {
+  let name = "";
+  let filename: string? = null;
+  const segments = value.split(";");
+  for (let i: usize = 1; i < (segments.length as usize); i += 1) {
+    const seg = segments[i].trim();
+    const eq = seg.split("=");
+    if (eq.length < 2) {
+      continue;
+    }
+    const key = eq[0].trim().toLowerCase();
+    const rest: string[] = [];
+    for (let j: usize = 1; j < (eq.length as usize); j += 1) {
+      rest.push(eq[j]);
+    }
+    const val = stripQuotes(rest.join("="));
+    if (key === "name") {
+      name = val;
+    } else if (key === "filename") {
+      filename = val;
+    }
+  }
+  return { name, filename };
+}
+
+function escapeQuoted(value: string): string {
+  const b = stringToBytes(value);
+  const out: Bytes = [];
+  for (let i: usize = 0; i < (b.length as usize); i += 1) {
+    const ch = b[i];
+    if (ch === 34 || ch === 13 || ch === 10) {
+      continue;
+    }
+    out.push(ch);
+  }
+  return out.length > 0 ? stringFromPtr(out.pointer(), out.length as usize) : "";
+}
+
+export class Multipart {
+  static parse(req: Request): Result<MultipartPart[], HttpError> {
+    const ct = req.header("content-type");
+    if (ct === null || !ct.toLowerCase().includes("multipart/")) {
+      return Err(new HttpError("protocol", "missing multipart Content-Type header"));
+    }
+    const boundary = extractBoundary(ct);
+    if (boundary === null) {
+      return Err(new HttpError("protocol", "missing multipart boundary parameter"));
+    }
+    return Multipart.parseBytes(req.bytes(), boundary);
+  }
+
+  static parseBytes(body: Bytes, boundary: string): Result<MultipartPart[], HttpError> {
+    if (boundary.byteLength === 0) {
+      return Err(new HttpError("protocol", "multipart boundary must not be empty"));
+    }
+    const delimBytes = stringToBytes(`--${boundary}`);
+    const delimLen = delimBytes.length as usize;
+    const delimPtr = delimBytes.pointer();
+    const bodyLen = body.length as usize;
+    const bodyPtr = body.pointer();
+
+    const first = findNeedlePtr(bodyPtr, bodyLen, 0, delimPtr, delimLen);
+    if (first < 0) {
+      return Err(new HttpError("protocol", "multipart opening boundary not found"));
+    }
+
+    const parts: MultipartPart[] = [];
+    let pos = (first as usize) + delimLen;
+
+    while (pos < bodyLen) {
+      if (pos + 2 <= bodyLen && (unsafe bodyPtr.add(pos).read()) === 45 && (unsafe bodyPtr.add(pos + 1).read()) === 45) {
+        break;
+      }
+      if (pos + 2 <= bodyLen && (unsafe bodyPtr.add(pos).read()) === 13 && (unsafe bodyPtr.add(pos + 1).read()) === 10) {
+        pos += 2;
+      } else if (pos < bodyLen && (unsafe bodyPtr.add(pos).read()) === 10) {
+        pos += 1;
+      } else {
+        return Err(new HttpError("protocol", "malformed multipart boundary delimiter"));
+      }
+
+      const nextBoundary = findNeedlePtr(bodyPtr, bodyLen, pos, delimPtr, delimLen);
+      if (nextBoundary < 0) {
+        return Err(new HttpError("protocol", "unterminated multipart part"));
+      }
+      const partEnd = nextBoundary as usize;
+      const sep = findHeaderSepPtr(bodyPtr, pos, partEnd);
+      if (sep.pos < 0) {
+        return Err(new HttpError("protocol", "malformed multipart part headers"));
+      }
+      const headerLen = (sep.pos as usize) - pos;
+      const headerText = headerLen > 0 ? stringFromPtr(unsafe bodyPtr.add(pos), headerLen) : "";
+      const dataStart = (sep.pos as usize) + sep.sepLen;
+      let dataEnd = partEnd;
+      if (
+        dataEnd >= dataStart + 2 &&
+        (unsafe bodyPtr.add(dataEnd - 2).read()) === 13 &&
+        (unsafe bodyPtr.add(dataEnd - 1).read()) === 10
+      ) {
+        dataEnd -= 2;
+      } else if (dataEnd >= dataStart + 1 && (unsafe bodyPtr.add(dataEnd - 1).read()) === 10) {
+        dataEnd -= 1;
+      }
+
+      let name = "";
+      let filename: string? = null;
+      let contentType: string? = null;
+      const hLines = headerText.split("\n");
+      for (let i: usize = 0; i < (hLines.length as usize); i += 1) {
+        const line = hLines[i].trim();
+        if (line === "") {
+          continue;
+        }
+        const colon = line.split(":");
+        if (colon.length < 2) {
+          continue;
+        }
+        const hName = colon[0].trim().toLowerCase();
+        const rest: string[] = [];
+        for (let j: usize = 1; j < (colon.length as usize); j += 1) {
+          rest.push(colon[j]);
+        }
+        const hVal = rest.join(":").trim();
+        if (hName === "content-disposition") {
+          const disp = parseDisposition(hVal);
+          name = disp.name;
+          filename = disp.filename;
+        } else if (hName === "content-type") {
+          contentType = hVal;
+        }
+      }
+
+      const dataLen = dataEnd > dataStart ? dataEnd - dataStart : 0;
+      const data: Bytes = dataLen > 0 ? bytesFromPtr(unsafe bodyPtr.add(dataStart), dataLen) : [];
+      parts.push({ name, filename, contentType, data });
+      pos = partEnd + delimLen;
+    }
+
+    return Ok(parts);
+  }
+
+  static encode(parts: MultipartPart[], boundary: string? = null): MultipartEncoded {
+    const bnd = boundary !== null && boundary.byteLength > 0
+      ? boundary
+      : `----JoltForm${Hex.encode(randomBytes(8))}`;
+    const body: Bytes = [];
+    for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+      const part = parts[i];
+      let head = `--${bnd}\r\nContent-Disposition: form-data; name="${escapeQuoted(part.name)}"`;
+      if (part.filename !== null) {
+        head = `${head}; filename="${escapeQuoted(part.filename)}"`;
+      }
+      head = `${head}\r\n`;
+      if (part.contentType !== null) {
+        head = `${head}Content-Type: ${part.contentType}\r\n`;
+      }
+      head = `${head}\r\n`;
+      appendBytes(body, stringToBytes(head));
+      appendBytes(body, part.data);
+      appendBytes(body, stringToBytes("\r\n"));
+    }
+    appendBytes(body, stringToBytes(`--${bnd}--\r\n`));
+    return {
+      contentType: `multipart/form-data; boundary=${bnd}`,
+      body,
+    };
+  }
+}

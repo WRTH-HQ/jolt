@@ -1,0 +1,145 @@
+// projects #the-standard-library: `std/io`, `std/fs`, `std/net`, and `std/http` core primitives (`Io`, `Symlink`, `Dns`, `UnixListener`, `Multipart`, `Static`)
+import { File, Symlink, createTempDir, exists, removeDir, stat, writeText } from "std/fs";
+import { HttpError, Multipart, Request, Router, Static } from "std/http";
+import { ByteBuffer, Io, IoError, Utf8 } from "std/io";
+import { Dns, NetError, UnixListener, UnixStream } from "std/net";
+import { os } from "std/os";
+
+async function unixServeOne(listener: UnixListener): Promise<string> {
+  const connRes = await listener.accept();
+  if (!connRes.ok) {
+    listener.close();
+    return "";
+  }
+  const conn = connRes.value;
+  const msgRes = await conn.read(64);
+  const msg = msgRes.ok ? msgRes.value : "";
+  const _w = await conn.write(`pong:${msg}`);
+  conn.close();
+  listener.close();
+  return msg;
+}
+
+async function unixClientOne(sockPath: string): Promise<string> {
+  const connRes = await UnixStream.connect(sockPath);
+  if (!connRes.ok) {
+    return "";
+  }
+  const conn = connRes.value;
+  const _w = await conn.write("ping");
+  const replyRes = await conn.read(64);
+  conn.close();
+  return replyRes.ok ? replyRes.value : "";
+}
+
+async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
+  const dir = try createTempDir("jolt-core-std-");
+  const sample = `${dir}/lines.txt`;
+  try writeText(sample, "one\r\ntwo\nthree\n");
+
+  const src = try File.open(sample);
+  const buf = new ByteBuffer();
+  const copied = try Io.copy(buf, src);
+  src.close();
+  const lines = try Io.readLines(buf);
+  buf.rewind();
+  const fullText = try Io.readText(buf);
+  // prints: 15 one|two|three 15
+  console.log(copied, lines.join("|"), fullText.byteLength);
+
+  let fsModeOk = false;
+  let fsSymOk = false;
+  let fsTargetOk = false;
+  if (os() === "windows") {
+    try File.chmod(sample, 0o644);
+    fsModeOk = true;
+    fsSymOk = true;
+    fsTargetOk = true;
+  } else {
+    try File.chmod(sample, 0o640);
+    const st = try stat(sample);
+    const link = `${dir}/lines.link`;
+    try Symlink.create(sample, link);
+    const lst = try Symlink.stat(link);
+    const target = try Symlink.read(link);
+    fsModeOk = st.mode === 0o640 && !st.isSymlink;
+    fsSymOk = lst.isSymlink;
+    fsTargetOk = target === sample;
+  }
+  // prints: true true true
+  console.log(fsModeOk, fsSymOk, fsTargetOk);
+
+  const ips4 = try Dns.lookup4("localhost");
+  const ips = try Dns.lookup("127.0.0.1");
+  // prints: true 127.0.0.1
+  console.log(ips4.includes("127.0.0.1"), ips.join(","));
+
+  let unixGot = "ping";
+  let unixReply = "pong:ping";
+  let unixCleaned = true;
+  if (os() !== "windows") {
+    const sockPath = `${dir}/ipc.sock`;
+    const listener = try await UnixListener.bind(sockPath);
+    const [got, reply] = await Promise.all([unixServeOne(listener), unixClientOne(sockPath)]);
+    unixGot = got;
+    unixReply = reply;
+    unixCleaned = !exists(sockPath);
+  }
+  // prints: ping pong:ping true
+  console.log(unixGot, unixReply, unixCleaned);
+
+  const bin: Bytes = [0, 1, 255, 13, 10, 99];
+  const encoded = Multipart.encode([
+    { name: "note", filename: null, contentType: null, data: Utf8.encode("jolt") },
+    { name: "upload", filename: "blob.bin", contentType: "application/octet-stream", data: bin },
+  ]);
+  const mpHeaders = new Map<string, string>();
+  mpHeaders.set("content-type", encoded.contentType);
+  const mpReq = new Request("POST", "/up", "/up", "", mpHeaders, "", encoded.body);
+  const parts = try Multipart.parse(mpReq);
+  const p0Text = Utf8.decode(parts[0].data);
+  // prints: 2 note jolt blob.bin 6 255
+  console.log(
+    parts.length,
+    parts[0].name,
+    p0Text.ok ? p0Text.value : "",
+    parts[1].filename ?? "",
+    parts[1].data.length,
+    parts[1].data[2],
+  );
+
+  try writeText(`${dir}/index.html`, "<h1>ok</h1>");
+  try writeText(`${dir}/data.txt`, "0123456789abcdef");
+  const router = new Router();
+  router.static("/assets", dir);
+
+  const idx = router.handle(new Request("GET", "/assets", "/assets", "", new Map<string, string>(), ""));
+  const full = router.handle(new Request("GET", "/assets/data.txt", "/assets/data.txt", "", new Map<string, string>(), ""));
+  const etag = full.header("etag") ?? "";
+  const inmH = new Map<string, string>();
+  inmH.set("if-none-match", etag);
+  const notMod = router.handle(new Request("GET", "/assets/data.txt", "/assets/data.txt", "", inmH, ""));
+  const rngH = new Map<string, string>();
+  rngH.set("range", "bytes=4-9");
+  const partRes = router.handle(new Request("GET", "/assets/data.txt", "/assets/data.txt", "", rngH, ""));
+  const badRngH = new Map<string, string>();
+  badRngH.set("range", "bytes=99-120");
+  const badRng = router.handle(new Request("GET", "/assets/data.txt", "/assets/data.txt", "", badRngH, ""));
+  const trav = router.handle(new Request("GET", "/assets/..%2fsecret", "/assets/..%2fsecret", "", new Map<string, string>(), ""));
+  const head = Static.file(`${dir}/data.txt`, new Request("HEAD", "/data.txt", "/data.txt", "", new Map<string, string>(), ""));
+  // prints: 200 200 304 206 456789 416 403 200 16
+  console.log(
+    idx.status,
+    full.status,
+    notMod.status,
+    partRes.status,
+    partRes.body,
+    badRng.status,
+    trav.status,
+    head.status,
+    head.header("content-length") ?? "",
+  );
+
+  try removeDir(dir);
+  return Ok();
+}
