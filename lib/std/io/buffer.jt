@@ -84,6 +84,11 @@ export class ByteBuffer implements Reader, Writer {
     return this.data.clone();
   }
 
+  takeBytes(): Bytes {
+    this.cursor = 0;
+    return this.data.drain();
+  }
+
   toText(): Result<string, IoError> {
     if (!isValidUtf8Bytes(this.data)) {
       return Err(new IoError("not-text", "buffer contains invalid UTF-8"));
@@ -96,9 +101,9 @@ export class Io {
   static copy<R extends Reader, W extends Writer>(
     dst: W,
     src: R,
-    chunkSize: number = 16384,
+    chunkSize: number = 65536,
   ): Result<number, IoError> {
-    const size = chunkSize > 0 ? chunkSize : 16384;
+    const size = chunkSize > 0 ? chunkSize : 65536;
     let total: number = 0;
     while (true) {
       const chunk = try src.read(size);
@@ -113,9 +118,9 @@ export class Io {
 
   static readAll<R extends Reader>(
     src: R,
-    chunkSize: number = 16384,
+    chunkSize: number = 65536,
   ): Result<Bytes, IoError> {
-    const size = chunkSize > 0 ? chunkSize : 16384;
+    const size = chunkSize > 0 ? chunkSize : 65536;
     const out: Bytes = [];
     while (true) {
       const chunk = try src.read(size);

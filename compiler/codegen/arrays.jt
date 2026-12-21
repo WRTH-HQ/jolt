@@ -805,10 +805,15 @@ export function copied(
   }
   switch (ty.kind) {
     case TypeKind.Array: {
+      const elemTy = prog.types.arrays.element(ty.id);
+      if (!eng.isHeld(g, prog, elemTy.clone()) && !holdsArray(g, prog, eng, elemTy.clone())) {
+        const cloned = g.call(g.runtime.arrayClonePlain, [val], "copy");
+        eng.release(g, prog, val, ty);
+        return cloned;
+      }
       const ptrTy = g.ptrType();
       const copy = g.roomOf(ptrTy);
       llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), copy);
-      const elemTy = prog.types.arrays.element(ty.id);
       const elemLlvm = g.llvmType(prog.types, elemTy.clone());
       const length = arrayLengthVal(g, prog, val);
       const elements = arrayElements(g, prog, val);

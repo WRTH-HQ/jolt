@@ -9,6 +9,10 @@ declare function jolt_bytes_alloc(length: usize): Bytes;
 @extern("C")
 declare function jolt_bytes_append_ptr(place: Pointer<Pointer<u8>>, src: Pointer<u8>, len: usize): void;
 @extern("C")
+declare function jolt_bytes_reserve_tail(place: Pointer<Pointer<u8>>, extra: usize): Pointer<u8>;
+@extern("C")
+declare function jolt_bytes_advance(place: Pointer<Pointer<u8>>, count: usize): void;
+@extern("C")
 declare function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): void;
 
 @extern("C")
@@ -88,6 +92,14 @@ export function bytesAppend(mut dst: Bytes, src: Bytes): void {
   if (len > 0) {
     unsafe jolt_bytes_append_ptr(Pointer.of(dst).cast<Pointer<u8>>(), src.pointer(), len);
   }
+}
+
+export function bytesReserveTail(mut dst: Bytes, extra: usize): Pointer<u8> {
+  return unsafe jolt_bytes_reserve_tail(Pointer.of(dst).cast<Pointer<u8>>(), extra);
+}
+
+export function bytesAdvance(mut dst: Bytes, count: usize): void {
+  unsafe jolt_bytes_advance(Pointer.of(dst).cast<Pointer<u8>>(), count);
 }
 
 export function bytesConsume(mut dst: Bytes, count: usize): void {

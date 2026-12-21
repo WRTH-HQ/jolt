@@ -243,6 +243,7 @@ export type Runtime = {
   arrayReverse: LlvmValue;
   arrayShift: LlvmValue;
   arrayRemoveAt: LlvmValue;
+  arrayClonePlain: LlvmValue;
   arrayGrowFront: LlvmValue;
   arraySortStrings: LlvmValue;
   arrayReorder: LlvmValue;
@@ -615,6 +616,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     arrayReverse: declareFn(mod, "jolt_array_reverse", nothing, [ptr, sizeTy, sizeTy]),
     arrayShift: declareFn(mod, "jolt_array_shift", byte, [ptr, ptr]),
     arrayRemoveAt: declareFn(mod, "jolt_array_remove_at", nothing, [ptr, sizeTy]),
+    arrayClonePlain: declareFn(mod, "jolt_array_clone_plain", ptr, [ptr]),
     arrayGrowFront: declareFn(mod, "jolt_array_grow_front", ptr, [ptr, sizeTy, ptr, ptr]),
     arraySortStrings: declareFn(mod, "jolt_array_sort_strings", nothing, [ptr, sizeTy]),
     arrayReorder: declareFn(mod, "jolt_array_reorder", nothing, [ptr, sizeTy, sizeTy, ptr]),
@@ -666,6 +668,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.arrayReverse,
     rt.arrayShift,
     rt.arrayRemoveAt,
+    rt.arrayClonePlain,
     rt.arraySortStrings,
     rt.arrayReorder,
     rt.arrayRetain,

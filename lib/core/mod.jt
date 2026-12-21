@@ -1,11 +1,14 @@
 import { Pointer } from "std/mem";
 import { jolt_args_count, jolt_args_get, jolt_args_init } from "./args.jt";
 import {
+  jolt_array_clone_plain,
   jolt_array_length,
   jolt_array_remove_at,
+  jolt_bytes_advance,
   jolt_bytes_alloc,
   jolt_bytes_append_ptr,
   jolt_bytes_consume,
+  jolt_bytes_reserve_tail,
 } from "./array.jt";
 import { jolt_bug, jolt_isolate_run } from "./bug.jt";
 import {
@@ -51,9 +54,12 @@ function keepCoreModules(): usize {
       jolt_args_init(0, s);
       jolt_args_get(0, s.cast<JoltString>());
       const _len = jolt_array_length(s);
+      const _cp = jolt_array_clone_plain(s);
       jolt_array_remove_at(s, 0);
       const _ba = jolt_bytes_alloc(0);
       jolt_bytes_append_ptr(s.cast<Pointer<u8>>(), s, 0);
+      const _br = jolt_bytes_reserve_tail(s.cast<Pointer<u8>>(), 0);
+      jolt_bytes_advance(s.cast<Pointer<u8>>(), 0);
       jolt_bytes_consume(s.cast<Pointer<u8>>(), 0);
       const _sh = jolt_shared_new(8, s);
       const _eq = jolt_string_equal(s, 0, s, 0);
