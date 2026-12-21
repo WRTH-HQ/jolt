@@ -1238,6 +1238,12 @@ declare function LLVMInitializeAArch64AsmParser(): void;
 declare function LLVMGetDefaultTargetTriple(): Pointer<u8>;
 
 @extern("C")
+declare function LLVMGetHostCPUName(): Pointer<u8>;
+
+@extern("C")
+declare function LLVMGetHostCPUFeatures(): Pointer<u8>;
+
+@extern("C")
 declare function LLVMNormalizeTargetTriple(triple: Pointer<u8>): Pointer<
   u8,
 >;
@@ -2837,6 +2843,14 @@ export function llvmGetDefaultTargetTriple(): string {
   return takeLlvmMessage(unsafe LLVMGetDefaultTargetTriple());
 }
 
+export function llvmGetHostCpuName(): string {
+  return takeLlvmMessage(unsafe LLVMGetHostCPUName());
+}
+
+export function llvmGetHostCpuFeatures(): string {
+  return takeLlvmMessage(unsafe LLVMGetHostCPUFeatures());
+}
+
 export function llvmNormalizeTargetTriple(triple: string): string {
   const cTriple = cstrBytes(triple);
   return takeLlvmMessage(unsafe LLVMNormalizeTargetTriple(cTriple.pointer()));
@@ -2993,9 +3007,24 @@ export function llvmLinkCoreBitcode(
     return `failed to parse LLVM bitcode \`${bitcodePath}\``;
   }
   let fn = unsafe LLVMGetFirstFunction(coreMod);
+  let coreFnSeq: usize = 0;
   while (!fn.isNull()) {
-    if ((unsafe LLVMIsDeclaration(fn)) === 0 && (unsafe LLVMGetLinkage(fn)) === (Linkage.External as u32)) {
-      unsafe LLVMSetLinkage(fn, Linkage.LinkOnceOdr as u32);
+    if ((unsafe LLVMIsDeclaration(fn)) === 0) {
+      const link = unsafe LLVMGetLinkage(fn);
+      if (
+        link === (Linkage.External as u32) ||
+        link === (Linkage.Internal as u32) ||
+        link === (Linkage.Private as u32)
+      ) {
+        if (link !== (Linkage.External as u32) && llvmGetValueName(fn).byteLength === 0) {
+          llvmSetValueName(fn, `__jolt_core_f_${coreFnSeq}`);
+          coreFnSeq += 1;
+        }
+        unsafe LLVMSetLinkage(fn, Linkage.LinkOnceOdr as u32);
+        if (link !== (Linkage.External as u32)) {
+          llvmSetVisibility(fn, Visibility.Hidden);
+        }
+      }
     }
     fn = unsafe LLVMGetNextFunction(fn);
   }

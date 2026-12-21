@@ -1354,7 +1354,7 @@ export function writeProgramObjects(
     targetRes.value,
     triple,
     targetSpec.cpu,
-    "",
+    targetSpec.features,
     level,
     reloc,
     CodeModel.Default,
@@ -1379,6 +1379,7 @@ export function writeProgramObjects(
       osId: targetSpec.osId,
       archId: targetSpec.archId,
       cpu: targetSpec.cpu.clone(),
+      features: targetSpec.features.clone(),
       isNative: targetSpec.isNative,
     },
     prog.source,
@@ -1425,7 +1426,32 @@ export function writeProgramObjects(
     cguCount = 16;
   }
 
+  let linkedCore = false;
+  if (optimize && !prog.noRuntime && coreBitcode !== null) {
+    const linkErr = llvmLinkCoreBitcode(ctx, mod, coreBitcode);
+    if (linkErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(linkErr);
+    }
+    linkedCore = true;
+  }
+
   if (cguCount > 1) {
+    if (linkedCore) {
+      const dceOpts = llvmCreatePassBuilderOptions();
+      const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);
+      llvmDisposePassBuilderOptions(dceOpts);
+      if (dceErr !== null) {
+        llvmModuleDispose(mod);
+        llvmDisposeTargetData(targetData);
+        llvmDisposeTargetMachine(machine);
+        llvmContextDispose(ctx);
+        return Err(dceErr);
+      }
+    }
     llvmDisposeTargetData(targetData);
     llvmDisposeTargetMachine(machine);
     const splitRes = emitParallelCgus(
@@ -1442,20 +1468,7 @@ export function writeProgramObjects(
     if (!splitRes.ok) {
       return Err(splitRes.error);
     }
-    return Ok({ objectPaths: splitRes.value, inlinedCore: false });
-  }
-
-  let linkedCore = false;
-  if (optimize && !prog.noRuntime && coreBitcode !== null) {
-    const linkErr = llvmLinkCoreBitcode(ctx, mod, coreBitcode);
-    if (linkErr !== null) {
-      llvmModuleDispose(mod);
-      llvmDisposeTargetData(targetData);
-      llvmDisposeTargetMachine(machine);
-      llvmContextDispose(ctx);
-      return Err(linkErr);
-    }
-    linkedCore = true;
+    return Ok({ objectPaths: splitRes.value, inlinedCore: linkedCore });
   }
 
   const passes = optimize
@@ -1512,7 +1525,7 @@ function writeModule(
     targetRes.value,
     triple,
     targetSpec.cpu,
-    "",
+    targetSpec.features,
     level,
     reloc,
     CodeModel.Default,

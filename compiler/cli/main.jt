@@ -73,7 +73,7 @@ const USAGE =
   "       jolt tree                              display the resolved dependency tree\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
   "       jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
@@ -405,6 +405,7 @@ function runCommand(rest: string[]): i32 {
     linkArgs: allLink,
     runtimeLib,
     target: null,
+    cpu: null,
     noCache,
     jobs: 0,
   };
@@ -566,6 +567,7 @@ function buildCommand(rest: string[]): i32 {
   const linkArgs: string[] = [];
   let runtimeLib: string? = null;
   let target: string? = null;
+  let cpu: string? = null;
   let idx: usize = 0;
   const len = rest.length as usize;
   while (idx < len) {
@@ -612,6 +614,10 @@ function buildCommand(rest: string[]): i32 {
     } else if (arg === "--target") {
       if (idx + 1 >= len) { return usage(); }
       target = rest[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "--cpu") {
+      if (idx + 1 >= len) { return usage(); }
+      cpu = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "-L" || arg === "-l") {
       if (idx + 1 >= len) { return usage(); }
@@ -675,6 +681,7 @@ function buildCommand(rest: string[]): i32 {
     linkArgs: allLink,
     runtimeLib,
     target,
+    cpu,
     noCache,
     jobs,
   };

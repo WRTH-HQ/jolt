@@ -42,6 +42,7 @@ export type BuildOptions = {
   linkArgs: string[];
   runtimeLib: string?;
   target: string?;
+  cpu: string?;
   noCache: boolean;
   jobs: u32;
 };
@@ -53,6 +54,7 @@ export function defaultBuildOptions(): BuildOptions {
     linkArgs: [],
     runtimeLib: null,
     target: null,
+    cpu: null,
     noCache: false,
     jobs: 0,
   };
@@ -303,7 +305,7 @@ export function buildProgram(
   output: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  const targetRes = resolveTarget(options.target);
+  const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
@@ -324,6 +326,8 @@ export function buildProgram(
         options.optimize,
         options.runtime === RuntimeMode.None,
         targetSpec.triple,
+        targetSpec.cpu,
+        targetSpec.features,
         effectiveJobs,
         coreBc,
       )
@@ -423,7 +427,7 @@ export function buildObject(
   objectPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  const targetRes = resolveTarget(options.target);
+  const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
@@ -443,7 +447,7 @@ export function buildBitcode(
   bitcodePath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  const targetRes = resolveTarget(options.target);
+  const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
@@ -463,7 +467,7 @@ export function buildShared(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  const targetRes = resolveTarget(options.target);
+  const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
@@ -517,7 +521,7 @@ export function buildStatic(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  const targetRes = resolveTarget(options.target);
+  const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }

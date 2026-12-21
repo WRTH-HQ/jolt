@@ -8,7 +8,9 @@ import {
   jolt_bytes_alloc,
   jolt_bytes_append_ptr,
   jolt_bytes_consume,
+  jolt_bytes_fill,
   jolt_bytes_reserve_tail,
+  jolt_u32_array_alloc,
 } from "./array.jt";
 import { jolt_bug, jolt_isolate_run } from "./bug.jt";
 import {
@@ -57,6 +59,8 @@ function keepCoreModules(): usize {
       const _cp = jolt_array_clone_plain(s);
       jolt_array_remove_at(s, 0);
       const _ba = jolt_bytes_alloc(0);
+      const _bf = jolt_bytes_fill(0, 0);
+      const _u32a = jolt_u32_array_alloc(0);
       jolt_bytes_append_ptr(s.cast<Pointer<u8>>(), s, 0);
       const _br = jolt_bytes_reserve_tail(s.cast<Pointer<u8>>(), 0);
       jolt_bytes_advance(s.cast<Pointer<u8>>(), 0);

@@ -13,139 +13,197 @@
 // leads to, or in the first free one after it, so a key is looked for
 // from its slot on, up to a free one. The table has a power of two of
 // slots, and at most three in four are taken.
+declare function jolt_bytes_fill(length: usize, byte: u8): u8[];
+declare function jolt_u32_array_alloc(length: usize): u32[];
+
+const SWISS_EMPTY: u8 = 0x80;
+const SWISS_DELETED: u8 = 0xfe;
+
+function swissH2(hash: u64): u8 {
+  return ((hash >> 57) & 0x7f) as u8;
+}
+
+// Bitwise 8-way SWAR match without cross-byte borrows or overflow traps.
+function swissMatchH2(word: u64, h2: u8): u64 {
+  const x = word ^ ((h2 as u64) * 0x0101_0101_0101_0101);
+  const lo = x & 0x7f7f_7f7f_7f7f_7f7f;
+  const nonZero = (lo + 0x7f7f_7f7f_7f7f_7f7f) | x;
+  return (~nonZero) & 0x8080_8080_8080_8080;
+}
+
+function swissMatchEmpty(word: u64): u64 {
+  return word & (~(word << 1)) & 0x8080_8080_8080_8080;
+}
+
+function swissMatchEmptyOrDeleted(word: u64): u64 {
+  return word & 0x8080_8080_8080_8080;
+}
+
+function swissFirstLane(mask: u64): usize {
+  let m = mask;
+  let lane: usize = 0;
+  if ((m & 0x0000_0000_ffff_ffff) === 0) {
+    lane += 4;
+    m >>= 32;
+  }
+  if ((m & 0x0000_0000_0000_ffff) === 0) {
+    lane += 2;
+    m >>= 16;
+  }
+  if ((m & 0x0000_0000_0000_00ff) === 0) {
+    lane += 1;
+  }
+  return lane;
+}
+
 class Slots {
   private hashes: u64[] = [];
-  private table: u32[] = [];
-  private size: isize = 0;
+  ctrl: u8[] = [];
+  table: u32[] = [];
+  private size: usize = 0;
+  private used: usize = 0;
 
-  // The slot to look in first for an entry with this hash. There is one
-  // only while the table has an entry.
-  first(hash: u64): isize {
-    return (hash & ((this.size - 1) as u64)) as isize;
+  groupMask(): usize {
+    return (this.size >> 3) - 1;
   }
 
-  // The slot to look in after `slot`.
-  after(slot: isize): isize {
-    return (slot + 1) & (this.size - 1);
-  }
-
-  // The number of the entry in `slot` when it has this hash, -1 when
-  // the slot is free, and -2 when its entry has another hash.
-  entry(slot: isize, hash: u64): isize {
-    const tab = this.table.pointer();
-    const raw = unsafe tab[slot as usize];
-    if (raw === 0) {
-      return -1;
-    }
-    const at = (raw - 1) as usize;
-    const hs = this.hashes.pointer();
-    if ((unsafe hs[at]) === hash) {
-      return at as isize;
-    }
-    return -2;
-  }
-
-  private place(at: isize): void {
-    const mask = (this.size - 1) as usize;
-    const tab = this.table.pointer();
-    const hs = this.hashes.pointer();
-    let slot = ((unsafe hs[at as usize]) & (mask as u64)) as usize;
-    while ((unsafe tab[slot]) !== 0) {
-      slot = (slot + 1) & mask;
-    }
-    unsafe {
-      tab[slot] = (at + 1) as u32;
+  private place(at: usize, hash: u64): void {
+    const gMask = (this.size >> 3) - 1;
+    const h2 = swissH2(hash);
+    const ctrlPtr = this.ctrl.pointer();
+    const tabPtr = this.table.pointer();
+    let g = (hash as usize) & gMask;
+    let step: usize = 0;
+    while (true) {
+      const base = g << 3;
+      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const freeMask = swissMatchEmptyOrDeleted(word);
+      if (freeMask !== 0) {
+        const slot = base + swissFirstLane(freeMask);
+        if ((unsafe ctrlPtr[slot]) === SWISS_EMPTY) {
+          this.used += 1;
+        }
+        unsafe {
+          ctrlPtr[slot] = h2;
+          tabPtr[slot] = at as u32;
+        }
+        return;
+      }
+      step += 1;
+      g = (g + step) & gMask;
     }
   }
 
-  private placeAll(): void {
+  private rebuild(nextSize: usize): void {
+    this.size = nextSize;
+    this.used = 0;
+    this.ctrl = jolt_bytes_fill(nextSize, SWISS_EMPTY);
+    this.table = jolt_u32_array_alloc(nextSize);
     const count = this.hashes.length as usize;
-    const mask = (this.size - 1) as usize;
-    const tab = this.table.pointer();
+    const gMask = (nextSize >> 3) - 1;
+    const ctrlPtr = this.ctrl.pointer();
+    const tabPtr = this.table.pointer();
     const hs = this.hashes.pointer();
     let at: usize = 0;
     while (at < count) {
-      let slot = ((unsafe hs[at]) & (mask as u64)) as usize;
-      while ((unsafe tab[slot]) !== 0) {
-        slot = (slot + 1) & mask;
-      }
-      unsafe {
-        tab[slot] = (at + 1) as u32;
+      const hash = unsafe hs[at];
+      const h2 = swissH2(hash);
+      let g = (hash as usize) & gMask;
+      let step: usize = 0;
+      while (true) {
+        const base = g << 3;
+        const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+        const freeMask = swissMatchEmpty(word);
+        if (freeMask !== 0) {
+          const slot = base + swissFirstLane(freeMask);
+          unsafe {
+            ctrlPtr[slot] = h2;
+            tabPtr[slot] = at as u32;
+          }
+          break;
+        }
+        step += 1;
+        g = (g + step) & gMask;
       }
       at += 1;
     }
+    this.used = count;
   }
 
-  // Takes in the entry that comes after the ones there are.
   add(hash: u64): void {
     this.hashes.push(hash);
-    const held = this.hashes.length as isize;
-    if (held * 4 <= this.size * 3) {
-      this.place(held - 1);
+    const held = this.hashes.length as usize;
+    if (this.size === 0 || (this.used + 1) * 8 > this.size * 7) {
+      const nextSize: usize = this.size === 0
+        ? 8
+        : held * 8 > this.size * 5
+        ? this.size * 2
+        : this.size;
+      this.rebuild(nextSize);
       return;
     }
-    this.size = this.size === 0 ? 8 : this.size * 2;
-    this.table = [];
-    while (this.table.length < this.size) {
-      this.table.push(0);
-    }
-    this.placeAll();
+    this.place(held - 1, hash);
   }
 
-  // Forgets the entry `at`. The ones after it are each one number down.
-  remove(at: isize): void {
-    const mask = (this.size - 1) as usize;
-    const tab = this.table.pointer();
-    const hs = this.hashes.pointer();
-    const target = (at + 1) as u32;
-    let hole = ((unsafe hs[at as usize]) & (mask as u64)) as usize;
-    while ((unsafe tab[hole]) !== target) {
-      hole = (hole + 1) & mask;
-    }
-    let cur = (hole + 1) & mask;
+  private findSlotFor(at: usize, hash: u64): usize {
+    const gMask = (this.size >> 3) - 1;
+    const h2 = swissH2(hash);
+    const ctrlPtr = this.ctrl.pointer();
+    const tabPtr = this.table.pointer();
+    const target = at as u32;
+    let g = (hash as usize) & gMask;
+    let step: usize = 0;
     while (true) {
-      const curVal = unsafe tab[cur];
-      if (curVal === 0) {
-        break;
-      }
-      const moved = (curVal - 1) as usize;
-      const home = ((unsafe hs[moved]) & (mask as u64)) as usize;
-      const inOrder = hole < cur
-        ? home <= hole || home > cur
-        : home <= hole && home > cur;
-      if (inOrder) {
-        unsafe {
-          tab[hole] = curVal;
+      const base = g << 3;
+      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      let matches = swissMatchH2(word, h2);
+      while (matches !== 0) {
+        const slot = base + swissFirstLane(matches);
+        if ((unsafe tabPtr[slot]) === target) {
+          return slot;
         }
-        hole = cur;
+        matches = matches & (matches - 1);
       }
-      cur = (cur + 1) & mask;
+      step += 1;
+      g = (g + step) & gMask;
     }
-    unsafe {
-      tab[hole] = 0;
+  }
+
+  remove(at: isize): void {
+    const atU = at as usize;
+    const hs = this.hashes.pointer();
+    const hash = unsafe hs[atU];
+    const slot = this.findSlotFor(atU, hash);
+    const ctrlPtr = this.ctrl.pointer();
+    const tabPtr = this.table.pointer();
+    const groupWord = unsafe ctrlPtr.add(slot & (~(7 as usize))).cast<u64>().read();
+    if (swissMatchEmpty(groupWord) !== 0) {
+      unsafe {
+        ctrlPtr[slot] = SWISS_EMPTY;
+      }
+      this.used -= 1;
+    } else {
+      unsafe {
+        ctrlPtr[slot] = SWISS_DELETED;
+      }
     }
 
-    const last = (this.hashes.length as isize) - 1;
-    if (at === last) {
+    const lastU = (this.hashes.length as usize) - 1;
+    if (atU === lastU) {
       this.hashes.pop();
       return;
     }
-    const tail = last - at;
+    const tail = lastU - atU;
     if (tail * 16 < this.size) {
-      let from = at as usize;
-      const lastU = last as usize;
+      let from = atU;
       while (from < lastU) {
         const nextHash = unsafe hs[from + 1];
         unsafe {
           hs[from] = nextHash;
         }
-        const want = (from + 2) as u32;
-        let slot = (nextHash & (mask as u64)) as usize;
-        while ((unsafe tab[slot]) !== want) {
-          slot = (slot + 1) & mask;
-        }
+        const s = this.findSlotFor(from + 1, nextHash);
         unsafe {
-          tab[slot] = (from + 1) as u32;
+          tabPtr[s] = from as u32;
         }
         from += 1;
       }
@@ -153,22 +211,24 @@ class Slots {
       return;
     }
     this.hashes.removeAt(at);
-    const limit = this.size as usize;
-    const cutoff = target;
-    let slot: usize = 0;
-    while (slot < limit) {
+    const limit = this.size;
+    const cutoff = atU as u32;
+    let i: usize = 0;
+    while (i < limit) {
       unsafe {
-        const v = tab[slot];
-        tab[slot] = v > cutoff ? v - 1 : v;
+        const v = tabPtr[i];
+        tabPtr[i] = v > cutoff ? v - 1 : v;
       }
-      slot += 1;
+      i += 1;
     }
   }
 
   clear(): void {
     this.hashes = [];
+    this.ctrl = [];
     this.table = [];
     this.size = 0;
+    this.used = 0;
   }
 }
 
@@ -185,16 +245,29 @@ export class Map<K extends Hashable, V> {
     if (this.held.length === 0) {
       return null;
     }
-    let slot = this.slots.first(hash);
-    let at = this.slots.entry(slot, hash);
-    while (at !== -1) {
-      if (at >= 0 && this.held[at].sameKey(key)) {
-        return at;
+    const gMask = this.slots.groupMask();
+    const ctrlPtr = this.slots.ctrl.pointer();
+    const tabPtr = this.slots.table.pointer();
+    const h2 = swissH2(hash);
+    let g = (hash as usize) & gMask;
+    let step: usize = 0;
+    while (true) {
+      const base = g << 3;
+      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      let matches = swissMatchH2(word, h2);
+      while (matches !== 0) {
+        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        if (this.held[at].sameKey(key)) {
+          return at;
+        }
+        matches = matches & (matches - 1);
       }
-      slot = this.slots.after(slot);
-      at = this.slots.entry(slot, hash);
+      if (swissMatchEmpty(word) !== 0) {
+        return null;
+      }
+      step += 1;
+      g = (g + step) & gMask;
     }
-    return null;
   }
 
   has(key: K): boolean {
@@ -221,8 +294,6 @@ export class Map<K extends Hashable, V> {
     }
   }
 
-  // The value kept for `key`, where the `Map` keeps it. Where the key
-  // is new, `value` is kept for it first.
   getOrInsert(key: K, value: V): V {
     const hash = key.hash();
     const known = this.find(key, hash);
@@ -281,16 +352,29 @@ export class Set<T extends Hashable> {
     if (this.held.length === 0) {
       return null;
     }
-    let slot = this.slots.first(hash);
-    let at = this.slots.entry(slot, hash);
-    while (at !== -1) {
-      if (at >= 0 && this.held[at].sameKey(value)) {
-        return at;
+    const gMask = this.slots.groupMask();
+    const ctrlPtr = this.slots.ctrl.pointer();
+    const tabPtr = this.slots.table.pointer();
+    const h2 = swissH2(hash);
+    let g = (hash as usize) & gMask;
+    let step: usize = 0;
+    while (true) {
+      const base = g << 3;
+      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      let matches = swissMatchH2(word, h2);
+      while (matches !== 0) {
+        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        if (this.held[at].sameKey(value)) {
+          return at;
+        }
+        matches = matches & (matches - 1);
       }
-      slot = this.slots.after(slot);
-      at = this.slots.entry(slot, hash);
+      if (swissMatchEmpty(word) !== 0) {
+        return null;
+      }
+      step += 1;
+      g = (g + step) & gMask;
     }
-    return null;
   }
 
   has(value: T): boolean {

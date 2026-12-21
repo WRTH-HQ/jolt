@@ -109,6 +109,8 @@ type CguJob = {
   tripleLen: usize;
   cpuPtr: Pointer<u8>;
   cpuLen: usize;
+  featuresPtr: Pointer<u8>;
+  featuresLen: usize;
   outPathPtr: Pointer<u8>;
   outPathLen: usize;
   cacheDirPtr: Pointer<u8>;
@@ -205,6 +207,9 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
   const job = unsafe jobPtr.read();
   const triple = stringFromRawBytes(job.triplePtr, job.tripleLen);
   const cpu = stringFromRawBytes(job.cpuPtr, job.cpuLen);
+  const features = job.featuresLen > 0
+    ? stringFromRawBytes(job.featuresPtr, job.featuresLen)
+    : "";
   const outPath = stringFromRawBytes(job.outPathPtr, job.outPathLen);
 
   const targetRes = llvmGetTargetFromTriple(triple);
@@ -218,7 +223,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     targetRes.value,
     triple,
     cpu,
-    "",
+    features,
     level,
     reloc,
     CodeModel.Default,
@@ -252,7 +257,8 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
   let fn = llvmGetFirstFunction(mod);
   while (!fn.isNull()) {
     if (!llvmGetFirstBasicBlock(fn).isNull()) {
-      if (cguForName(llvmGetValueName(fn), job.cguCount) !== job.cguIndex) {
+      const link = llvmGetLinkage(fn);
+      if (link !== (Linkage.LinkOnceOdr as u32) && cguForName(llvmGetValueName(fn), job.cguCount) !== job.cguIndex) {
         llvmSetSubprogram(fn, Pointer.null<u8>());
         llvmSetLinkage(fn, Linkage.AvailableExternally);
       }
@@ -260,6 +266,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     fn = llvmGetNextFunction(fn);
   }
 
+  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; LinkOnceOdr core helpers remain inlinable.
   const stripOpts = llvmCreatePassBuilderOptions();
   const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
   llvmDisposePassBuilderOptions(stripOpts);
@@ -283,6 +290,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
       job.programHasTasks !== 0,
       triple,
       cpu,
+      features,
     );
     llvmDisposeMemoryBuffer(strippedBuf);
     if (lookupCachedCgu(cacheDir, cguKey, outPath)) {
@@ -344,7 +352,11 @@ function promoteForCguSplit(mod: LlvmModule): void {
   while (!gv.isNull()) {
     if (!llvmGetInitializer(gv).isNull() && !llvmIsGlobalConstant(gv)) {
       const link = llvmGetLinkage(gv);
-      if (link === (Linkage.Internal as u32) || link === (Linkage.Private as u32)) {
+      if (
+        link === (Linkage.Internal as u32) ||
+        link === (Linkage.Private as u32) ||
+        link === (Linkage.LinkOnceOdr as u32)
+      ) {
         if (llvmGetValueName(gv).byteLength === 0) {
           llvmSetValueName(gv, `__jolt_cgu_g_${gSeq}`);
           gSeq += 1;
@@ -390,6 +402,7 @@ export function emitParallelCgus(
 
   const tripleRaw = allocRawBytes(targetSpec.triple);
   const cpuRaw = allocRawBytes(targetSpec.cpu);
+  const featuresRaw = allocRawBytes(targetSpec.features);
   let cacheDirPtr = Pointer.null<u8>();
   let cacheDirLen: usize = 0;
   if (cacheDir !== null && prepareCguCacheDir(cacheDir)) {
@@ -419,6 +432,8 @@ export function emitParallelCgus(
         tripleLen: tripleRaw.len,
         cpuPtr: cpuRaw.ptr,
         cpuLen: cpuRaw.len,
+        featuresPtr: featuresRaw.ptr,
+        featuresLen: featuresRaw.len,
         outPathPtr: outRaw.ptr,
         outPathLen: outRaw.len,
         cacheDirPtr,
@@ -513,6 +528,7 @@ export function emitParallelCgus(
   }
   unsafe free(tripleRaw.ptr);
   unsafe free(cpuRaw.ptr);
+  unsafe free(featuresRaw.ptr);
   unsafe free(jobs);
 
   if (firstErr !== null) {

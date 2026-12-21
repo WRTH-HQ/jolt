@@ -4,6 +4,7 @@ import { parseWholeLiteral } from "../syntax/literal.jt";
 import {
   Argument,
   ExprId,
+  ExprKind,
   FunctionId,
   Name,
   PatternId,
@@ -97,6 +98,7 @@ import {
 import {
   expectBool,
   forOfString,
+  forOfStringSplit,
   isCount,
   piecesInto,
   stringConstant,
@@ -994,6 +996,28 @@ export function forOf(
   if (prog.types.usedAs(iterable).kind === TypeKind.String) {
     forOfString(g, prog, eng, pattern, iterable, body);
     return;
+  }
+  const iterNode = prog.tree.expr(iterable);
+  if (
+    iterNode.kind === ExprKind.Call &&
+    iterNode.flags === 0 &&
+    prog.tree.pattern(pattern).kind === PatternKind.Name
+  ) {
+    const callee = prog.tree.expr(iterNode.a);
+    if (
+      callee.kind === ExprKind.Member &&
+      callee.flags === 0 &&
+      prog.types.usedAs(callee.a).kind === TypeKind.String
+    ) {
+      const mName = prog.tree.extraNames[callee.b as usize];
+      if (prog.tree.text(mName.symbol) === "split" && iterNode.e === 1) {
+        const arg = prog.tree.extraArgs[iterNode.d as usize];
+        if (!arg.spread) {
+          forOfStringSplit(g, prog, eng, pattern, callee.a, arg.value, body);
+          return;
+        }
+      }
+    }
   }
   const iterTy = prog.types.of(iterable);
   if (iterTy.kind === TypeKind.View || iterTy.kind === TypeKind.FixedArray) {

@@ -5,6 +5,7 @@ import {
   isNanF64,
   memcpy,
   memmove,
+  memset,
   rawAlloc,
   rawAllocAligned,
   rawRealloc,
@@ -98,6 +99,32 @@ export function jolt_bytes_alloc(length: usize): Pointer<u8> {
   const block = allocateArray(1, length, Pointer.null<u8>());
   unsafe {
     block.add(8).cast<usize>().write(length);
+  }
+  return block;
+}
+
+@extern("C")
+export function jolt_bytes_fill(length: usize, byte: u8): Pointer<u8> {
+  if (length === 0) {
+    return Pointer.null<u8>();
+  }
+  const block = allocateArray(1, length, Pointer.null<u8>());
+  unsafe {
+    block.add(8).cast<usize>().write(length);
+    memset(block.add(ELEMENTS_OFFSET), byte as i32, length);
+  }
+  return block;
+}
+
+@extern("C")
+export function jolt_u32_array_alloc(length: usize): Pointer<u8> {
+  if (length === 0) {
+    return Pointer.null<u8>();
+  }
+  const block = allocateArray(4, length, Pointer.null<u8>());
+  unsafe {
+    block.add(8).cast<usize>().write(length);
+    memset(block.add(ELEMENTS_OFFSET), 0, length * 4);
   }
   return block;
 }

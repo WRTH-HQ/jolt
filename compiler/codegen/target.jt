@@ -1,4 +1,9 @@
-import { llvmGetDefaultTargetTriple, llvmNormalizeTargetTriple } from "./llvm.jt";
+import {
+  llvmGetDefaultTargetTriple,
+  llvmGetHostCpuFeatures,
+  llvmGetHostCpuName,
+  llvmNormalizeTargetTriple,
+} from "./llvm.jt";
 
 export const TARGET_OS_LINUX: i32 = 0;
 export const TARGET_OS_MACOS: i32 = 1;
@@ -16,6 +21,7 @@ export type TargetSpec = {
   osId: i32;
   archId: i32;
   cpu: string;
+  features: string;
   isNative: boolean;
 };
 
@@ -106,7 +112,7 @@ export function defaultSharedSuffix(spec: TargetSpec): string {
   return ".so";
 }
 
-export function resolveTarget(requested: string?): Result<TargetSpec, string> {
+export function resolveTarget(requested: string?, cpuOverride: string? = null): Result<TargetSpec, string> {
   const hostRaw = llvmGetDefaultTargetTriple();
   const hostTriple = llvmNormalizeTargetTriple(hostRaw);
   const useHost = requested === null || requested.byteLength === 0;
@@ -134,13 +140,30 @@ export function resolveTarget(requested: string?): Result<TargetSpec, string> {
       hostOs !== null &&
       hostArch.archId === archInfo.archId &&
       hostOs.osId === osInfo.osId);
+  let cpu = archInfo.cpu;
+  let features = "";
+  if (cpuOverride !== null && cpuOverride.byteLength > 0) {
+    if (cpuOverride === "native") {
+      if (!isNative) {
+        return Err("`--cpu native` is only supported when compiling for the host target");
+      }
+      const hostCpu = llvmGetHostCpuName();
+      if (hostCpu.byteLength > 0) {
+        cpu = hostCpu;
+      }
+      features = llvmGetHostCpuFeatures();
+    } else {
+      cpu = cpuOverride.clone();
+    }
+  }
   return Ok({
     triple,
     os: osInfo.os,
     arch: archInfo.arch,
     osId: osInfo.osId,
     archId: archInfo.archId,
-    cpu: archInfo.cpu,
+    cpu,
+    features,
     isNative,
   });
 }
@@ -153,6 +176,7 @@ export function cloneTargetSpec(spec: TargetSpec): TargetSpec {
     osId: spec.osId,
     archId: spec.archId,
     cpu: spec.cpu.clone(),
+    features: spec.features.clone(),
     isNative: spec.isNative,
   };
 }

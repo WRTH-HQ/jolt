@@ -1949,6 +1949,59 @@ export function forOfString(
   leaveScope(g, prog, eng);
 }
 
+export function forOfStringSplit(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  pattern: PatternId,
+  strExpr: ExprId,
+  sepExpr: ExprId,
+  body: StmtId,
+): void {
+  const varId = prog.names.binding(pattern);
+  enterScope(g);
+  const strVal = eng.value(g, prog, strExpr);
+  const held = g.room(prog.types, tyString());
+  llvmBuildStore(g.builder, strVal, held);
+  own(g, prog, eng, held, tyString());
+  const sepVal = eng.value(g, prog, sepExpr);
+  const sepHeld = g.room(prog.types, tyString());
+  llvmBuildStore(g.builder, sepVal, sepHeld);
+  own(g, prog, eng, sepHeld, tyString());
+  const pieces = makePieces(g, prog, strVal, sepVal);
+  const fn = g.currentFunction();
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const round = llvmAppendBasicBlock(g.context, fn, "round");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const next = nextPiece(g, pieces);
+  llvmBuildCondBr(g.builder, next, round, end);
+
+  llvmPositionAtEnd(g.builder, round);
+  g.breakables.push({
+    hasNext: true,
+    next: test,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  enterScope(g);
+  if (varId !== null) {
+    g.variables.set(varId, pieces.piece);
+  }
+  own(g, prog, eng, pieces.piece, tyString());
+  eng.stmt(g, prog, body);
+  leaveScope(g, prog, eng);
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, test);
+  }
+
+  llvmPositionAtEnd(g.builder, end);
+  leaveScope(g, prog, eng);
+}
+
 export function newText(mut g: CodegenState, prog: Program): LlvmValue {
   const slotTy = llvmArrayType(llvmInt64Type(g.context), 19);
   const slot = g.roomOf(slotTy);
