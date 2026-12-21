@@ -74,18 +74,59 @@ class Slots {
 
   // Forgets the entry `at`. The ones after it are each one number down.
   remove(at: isize): void {
+    let hole = this.first(this.hashes[at]);
+    while (this.table[hole] !== at + 1) {
+      hole = this.after(hole);
+    }
+    let cur = this.after(hole);
+    while (this.table[cur] !== 0) {
+      const moved = this.table[cur] - 1;
+      const home = this.first(this.hashes[moved]);
+      const inOrder = hole < cur
+        ? home <= hole || home > cur
+        : home <= hole && home > cur;
+      if (inOrder) {
+        this.table[hole] = this.table[cur];
+        hole = cur;
+      }
+      cur = this.after(cur);
+    }
+    this.table[hole] = 0;
+
+    const last = (this.hashes.length as isize) - 1;
+    if (at === last) {
+      this.hashes.pop();
+      return;
+    }
+    const tail = last - at;
+    if (tail * 4 < this.size) {
+      let from = at;
+      while (from < last) {
+        const nextHash = this.hashes[from + 1];
+        this.hashes[from] = nextHash;
+        let slot = this.first(nextHash);
+        while (this.table[slot] !== from + 2) {
+          slot = this.after(slot);
+        }
+        this.table[slot] = from + 1;
+        from += 1;
+      }
+      this.hashes.pop();
+      return;
+    }
     let from = at;
-    while (from + 1 < this.hashes.length) {
+    while (from < last) {
       this.hashes[from] = this.hashes[from + 1];
       from += 1;
     }
     this.hashes.pop();
     let slot: isize = 0;
     while (slot < this.size) {
-      this.table[slot] = 0;
+      if (this.table[slot] > at + 1) {
+        this.table[slot] -= 1;
+      }
       slot += 1;
     }
-    this.placeAll();
   }
 
   clear(): void {
@@ -164,20 +205,26 @@ export class Map<K extends Hashable, V> {
       return false;
     }
     this.slots.remove(at);
-    const held: K[] = [];
-    const kept: V[] = [];
-    let index: isize = 0;
-    while (this.held.length > 0) {
-      const key = this.held.shift();
-      const value = this.kept.shift();
-      if (key !== null && value !== null && index !== at) {
-        held.push(key);
-        kept.push(value);
+    const tailHeld: K[] = [];
+    const tailKept: V[] = [];
+    while ((this.held.length as isize) > at + 1) {
+      const k = this.held.pop();
+      const v = this.kept.pop();
+      if (k !== null && v !== null) {
+        tailHeld.push(k);
+        tailKept.push(v);
       }
-      index += 1;
     }
-    this.held = held;
-    this.kept = kept;
+    this.held.pop();
+    this.kept.pop();
+    while (tailHeld.length > 0) {
+      const k = tailHeld.pop();
+      const v = tailKept.pop();
+      if (k !== null && v !== null) {
+        this.held.push(k);
+        this.kept.push(v);
+      }
+    }
     return true;
   }
 
@@ -246,16 +293,20 @@ export class Set<T extends Hashable> {
       return false;
     }
     this.slots.remove(at);
-    const held: T[] = [];
-    let index: isize = 0;
-    while (this.held.length > 0) {
-      const known = this.held.shift();
-      if (known !== null && index !== at) {
-        held.push(known);
+    const tailHeld: T[] = [];
+    while ((this.held.length as isize) > at + 1) {
+      const known = this.held.pop();
+      if (known !== null) {
+        tailHeld.push(known);
       }
-      index += 1;
     }
-    this.held = held;
+    this.held.pop();
+    while (tailHeld.length > 0) {
+      const known = tailHeld.pop();
+      if (known !== null) {
+        this.held.push(known);
+      }
+    }
     return true;
   }
 

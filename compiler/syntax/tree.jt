@@ -1101,34 +1101,58 @@ export class Tree {
     }
   }
 
-  libraryAt(offset: u32): string? {
-    let i = this.libraries.length;
-    while (i > 0) {
-      i -= 1;
-      if (offset >= this.libraries[i].offset) {
-        return this.libraries[i].name.clone();
+  libraryIndexAt(offset: u32): isize {
+    const len = this.libraries.length as usize;
+    if (len === 0 || offset < this.libraries[0].offset) {
+      return -1;
+    }
+    let lo: usize = 0;
+    let hi: usize = len;
+    while (lo + 1 < hi) {
+      const mid = lo + ((hi - lo) >> 1);
+      if (this.libraries[mid].offset <= offset) {
+        lo = mid;
+      } else {
+        hi = mid;
       }
     }
-    return null;
+    return lo as isize;
+  }
+
+  fileIndexAt(offset: u32): isize {
+    if (this.libraryIndexAt(offset) >= 0) {
+      return -1;
+    }
+    const len = this.files.length as usize;
+    if (len === 0 || offset < this.files[0].offset) {
+      return -1;
+    }
+    let lo: usize = 0;
+    let hi: usize = len;
+    while (lo + 1 < hi) {
+      const mid = lo + ((hi - lo) >> 1);
+      if (this.files[mid].offset <= offset) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo as isize;
+  }
+
+  libraryAt(offset: u32): string? {
+    const idx = this.libraryIndexAt(offset);
+    return idx >= 0 ? this.libraries[idx as usize].name.clone() : null;
   }
 
   fileAt(offset: u32): string? {
-    if (this.libraryAt(offset) !== null) {
-      return null;
-    }
-    let i = this.files.length;
-    while (i > 0) {
-      i -= 1;
-      if (offset >= this.files[i].offset) {
-        return this.files[i].name.clone();
-      }
-    }
-    return null;
+    const idx = this.fileIndexAt(offset);
+    return idx >= 0 ? this.files[idx as usize].name.clone() : null;
   }
 
   isLibrary(fnId: FunctionId): boolean {
     const f = this.functions[fnId as usize];
-    return f.hasName && this.libraryAt(f.name.span.start) !== null;
+    return f.hasName && this.libraryIndexAt(f.name.span.start) >= 0;
   }
 
   isCopy(fnId: FunctionId): boolean {
@@ -1148,33 +1172,47 @@ export class Tree {
   }
 
   rootInOrder(): StmtId[] {
-    const ordered: StmtId[] = [];
-    for (let l: usize = 0; l < this.libraries.length; l += 1) {
-      const libName = this.libraries[l].name.clone();
-      for (let i: usize = 0; i < this.root.length; i += 1) {
-        const s = this.root[i];
-        const m = this.libraryAt(this.stmtSpans[s as usize].start);
-        if (m !== null && m === libName) {
-          ordered.push(s);
-        }
-      }
+    const libCount = this.libraries.length as usize;
+    const fileCount = this.files.length as usize;
+    const libBuckets: StmtId[][] = [];
+    for (let l: usize = 0; l < libCount; l += 1) {
+      libBuckets.push([]);
     }
-    for (let f: usize = 0; f < this.files.length; f += 1) {
-      const fileName = this.files[f].name.clone();
-      for (let i: usize = 0; i < this.root.length; i += 1) {
-        const s = this.root[i];
-        const fl = this.fileAt(this.stmtSpans[s as usize].start);
-        if (fl !== null && fl === fileName) {
-          ordered.push(s);
-        }
-      }
+    const fileBuckets: StmtId[][] = [];
+    for (let f: usize = 0; f < fileCount; f += 1) {
+      fileBuckets.push([]);
     }
-    for (let i: usize = 0; i < this.root.length; i += 1) {
+    const own: StmtId[] = [];
+    for (let i: usize = 0; i < (this.root.length as usize); i += 1) {
       const s = this.root[i];
       const off = this.stmtSpans[s as usize].start;
-      if (this.libraryAt(off) === null && this.fileAt(off) === null) {
-        ordered.push(s);
+      const li = this.libraryIndexAt(off);
+      if (li >= 0) {
+        libBuckets[li as usize].push(s);
+        continue;
       }
+      const fi = this.fileIndexAt(off);
+      if (fi >= 0) {
+        fileBuckets[fi as usize].push(s);
+        continue;
+      }
+      own.push(s);
+    }
+    const ordered: StmtId[] = [];
+    for (let l: usize = 0; l < libCount; l += 1) {
+      const bucket = libBuckets[l];
+      for (let i: usize = 0; i < (bucket.length as usize); i += 1) {
+        ordered.push(bucket[i]);
+      }
+    }
+    for (let f: usize = 0; f < fileCount; f += 1) {
+      const bucket = fileBuckets[f];
+      for (let i: usize = 0; i < (bucket.length as usize); i += 1) {
+        ordered.push(bucket[i]);
+      }
+    }
+    for (let i: usize = 0; i < (own.length as usize); i += 1) {
+      ordered.push(own[i]);
     }
     return ordered;
   }

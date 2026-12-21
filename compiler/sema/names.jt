@@ -1179,16 +1179,35 @@ class Resolver {
 
   run(): void {
     const libCount = this.tree.libraries.length as usize;
+    const fileCount = this.tree.files.length as usize;
+    const libBuckets: StmtId[][] = [];
+    for (let li: usize = 0; li < libCount; li += 1) {
+      libBuckets.push([]);
+    }
+    const fileBuckets: StmtId[][] = [];
+    for (let fi: usize = 0; fi < fileCount; fi += 1) {
+      fileBuckets.push([]);
+    }
+    const own: StmtId[] = [];
+    for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
+      const s = this.tree.root[i];
+      const off = this.tree.stmtSpan(s).start;
+      const li = this.tree.libraryIndexAt(off);
+      if (li >= 0) {
+        libBuckets[li as usize].push(s);
+        continue;
+      }
+      const fi = this.tree.fileIndexAt(off);
+      if (fi >= 0) {
+        fileBuckets[fi as usize].push(s);
+        continue;
+      }
+      own.push(s);
+    }
+
     for (let li: usize = 0; li < libCount; li += 1) {
       const libName = this.tree.libraries[li].name.clone();
-      const stmts: StmtId[] = [];
-      for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
-        const s = this.tree.root[i];
-        const m = this.tree.libraryAt(this.tree.stmtSpan(s).start);
-        if (m !== null && m === libName) {
-          stmts.push(s);
-        }
-      }
+      const stmts = libBuckets[li];
       this.scopes.push();
       this.declareAhead(stmts.clone());
       for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
@@ -1199,17 +1218,9 @@ class Resolver {
       this.scopes.pop();
     }
 
-    const fileCount = this.tree.files.length as usize;
     for (let fi: usize = 0; fi < fileCount; fi += 1) {
       const fileName = this.tree.files[fi].name.clone();
-      const stmts: StmtId[] = [];
-      for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
-        const s = this.tree.root[i];
-        const f = this.tree.fileAt(this.tree.stmtSpan(s).start);
-        if (f !== null && f === fileName) {
-          stmts.push(s);
-        }
-      }
+      const stmts = fileBuckets[fi];
       this.scopes.push();
       this.declareAhead(stmts.clone());
       for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
@@ -1221,14 +1232,6 @@ class Resolver {
       this.scopes.pop();
     }
 
-    const own: StmtId[] = [];
-    for (let i: usize = 0; i < (this.tree.root.length as usize); i += 1) {
-      const s = this.tree.root[i];
-      const off = this.tree.stmtSpan(s).start;
-      if (this.tree.libraryAt(off) === null && this.tree.fileAt(off) === null) {
-        own.push(s);
-      }
-    }
     this.scopes.push();
     this.declareAhead(own.clone());
     for (let i: usize = 0; i < (own.length as usize); i += 1) {
