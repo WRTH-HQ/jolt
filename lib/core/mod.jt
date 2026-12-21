@@ -4,6 +4,7 @@ import {
   jolt_array_clone_plain,
   jolt_array_length,
   jolt_array_remove_at,
+  jolt_array_remove_at_addr,
   jolt_bytes_advance,
   jolt_bytes_alloc,
   jolt_bytes_append_ptr,
@@ -63,6 +64,7 @@ function keepCoreModules(): usize {
       const _len = jolt_array_length(s);
       const _cp = jolt_array_clone_plain(s);
       jolt_array_remove_at(s, 0);
+      jolt_array_remove_at_addr(0, 0);
       const _ba = jolt_bytes_alloc(0);
       const _bf = jolt_bytes_fill(0, 0);
       const _u32a = jolt_u32_array_alloc(0);
