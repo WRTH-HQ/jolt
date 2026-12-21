@@ -29,7 +29,7 @@ import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
 import { JoltString, jolt_string_equal } from "./string.jt";
-import { jolt_string_includes } from "./stringMethod.jt";
+import { jolt_string_includes, jolt_string_split } from "./stringMethod.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import {
@@ -64,6 +64,7 @@ function keepCoreModules(): usize {
       const _sh = jolt_shared_new(8, s);
       const _eq = jolt_string_equal(s, 0, s, 0);
       const _inc = jolt_string_includes(s, 0, s, 0);
+      const _sp = jolt_string_split(s, 0, s, s, 0, s);
       const _ch = jolt_channel_closed(s);
       const _csf = jolt_channel_send_fast(s, s, s.cast<Pointer<u8>>());
       const _crf = jolt_channel_receive_fast(s, s, 0);

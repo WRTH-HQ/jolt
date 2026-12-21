@@ -203,23 +203,10 @@ export function jolt_box_retain(payload: Pointer<u8>): void {
   if (payload.isNull()) {
     return;
   }
-  unsafe {
-    const countPtr = payload.sub(BOX_HEADER_SIZE).cast<Atomic<usize>>();
-    if (countPtr.read().load() === FREED_MARK) {
-      memoryUsedAfterFree("boxed value");
-    }
-    const hdr = payload.sub(BOX_HEADER_SIZE).cast<BoxHeader>();
-    let cur = hdr.cast<usize>().read();
-    while (true) {
-      if (cur === FREED_MARK) {
-        memoryUsedAfterFree("boxed value");
-      }
-      const next = cur + 1;
-      if (countPtr[0].compareExchange(cur, next)) {
-        break;
-      }
-      cur = countPtr[0].load();
-    }
+  const countPtr = unsafe payload.sub(BOX_HEADER_SIZE).cast<Atomic<usize>>();
+  const prev = unsafe countPtr[0].add(1);
+  if (prev === FREED_MARK) {
+    memoryUsedAfterFree("boxed value");
   }
 }
 
@@ -230,12 +217,15 @@ export function jolt_box_release(payload: Pointer<u8>): void {
   }
   const block = unsafe payload.sub(BOX_HEADER_SIZE);
   const countPtr = unsafe block.cast<Atomic<usize>>();
-  if (unsafe countPtr[0].load() === FREED_MARK) {
+  const cur = unsafe countPtr[0].load();
+  if (cur === FREED_MARK) {
     memoryUsedAfterFree("boxed value");
   }
-  const prev = unsafe countPtr[0].sub(1);
-  if (prev !== 1) {
-    return;
+  if (cur !== 1) {
+    const prev = unsafe countPtr[0].sub(1);
+    if (prev !== 1) {
+      return;
+    }
   }
   const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
   if (!dropFn.isNull()) {
@@ -277,10 +267,10 @@ export function jolt_closure_retain(block: Pointer<u8>): void {
     return;
   }
   const countPtr = unsafe block.cast<Atomic<usize>>();
-  if (unsafe countPtr[0].load() === FREED_MARK) {
+  const prev = unsafe countPtr[0].add(1);
+  if (prev === FREED_MARK) {
     memoryUsedAfterFree("closure");
   }
-  unsafe countPtr[0].add(1);
 }
 
 @extern("C")
@@ -289,12 +279,15 @@ export function jolt_closure_release(block: Pointer<u8>): void {
     return;
   }
   const countPtr = unsafe block.cast<Atomic<usize>>();
-  if (unsafe countPtr[0].load() === FREED_MARK) {
+  const cur = unsafe countPtr[0].load();
+  if (cur === FREED_MARK) {
     memoryUsedAfterFree("closure");
   }
-  const prev = unsafe countPtr[0].sub(1);
-  if (prev !== 1) {
-    return;
+  if (cur !== 1) {
+    const prev = unsafe countPtr[0].sub(1);
+    if (prev !== 1) {
+      return;
+    }
   }
   const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
   if (!dropFn.isNull()) {

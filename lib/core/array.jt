@@ -13,7 +13,7 @@ import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from ".
 import { JoltString, isSsoBuffer, joltStringCheckLive, joltStringNew, jolt_string_compare } from "./string.jt";
 
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
-const ELEMENTS_OFFSET: usize = 48;
+export const ELEMENTS_OFFSET: usize = 48;
 
 @layout("C")
 type ArrayHeader = {
@@ -24,7 +24,7 @@ type ArrayHeader = {
   dropFn: Pointer<u8>;
 };
 
-function allocateArray(element: usize, capacity: usize, dropFn: Pointer<u8>): Pointer<u8> {
+export function allocateArray(element: usize, capacity: usize, dropFn: Pointer<u8>): Pointer<u8> {
   const total = ELEMENTS_OFFSET + element * capacity;
   const block = rawAllocAligned(total, 16);
   unsafe {

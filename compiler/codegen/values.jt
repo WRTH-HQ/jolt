@@ -1661,11 +1661,13 @@ function stringMethodWithOwnership(
     if (ty.kind === TypeKind.Optional) {
       ty = prog.types.optionals.inner(ty.id);
     }
-    const ptrTy = g.ptrType();
-    const made = g.roomOf(ptrTy);
-    llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), made);
-    piecesInto(g, prog, eng, made, ty, strVal, given[0]);
-    result = llvmBuildLoad2(g.builder, ptrTy, made, "pieces");
+    const sepParts = stringParts(g, prog, given[0]);
+    const dropped = eng.runOf(g, prog, ty.id, false);
+    result = g.call(
+      sm.split,
+      [start, length, buffer, sepParts.bytes, sepParts.length, dropped],
+      "pieces",
+    );
   } else if (method === "indexOf" || method === "lastIndexOf") {
     const searched = stringParts(g, prog, given[0]);
     let found = Pointer.null<u8>();

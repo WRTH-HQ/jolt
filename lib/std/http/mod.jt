@@ -34,6 +34,8 @@ import {
   parseRequest,
   readHttpMessageBytes,
   readHttpMessageTlsBytes,
+  readHttpRequestBytes,
+  readHttpRequestTlsBytes,
   readStreamChunk,
   readTlsChunk,
   resolveRedirectUrl,
@@ -307,18 +309,16 @@ async function handleConnection(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       return;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
-      return;
-    }
-    const res = handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       return;
@@ -341,18 +341,16 @@ async function handleConnectionAsync(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       return;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
-      return;
-    }
-    const res = await handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = await handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       return;
@@ -397,18 +395,16 @@ async function handleTlsConnection(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestTlsBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       break;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
-      break;
-    }
-    const res = handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       break;
@@ -436,18 +432,16 @@ async function handleTlsConnectionAsync(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestTlsBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       break;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
-      break;
-    }
-    const res = await handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = await handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       break;

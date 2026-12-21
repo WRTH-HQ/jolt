@@ -152,6 +152,7 @@ export type StringMethods = {
   own: LlvmValue;
   pad: LlvmValue;
   replace: LlvmValue;
+  split: LlvmValue;
   splitNext: LlvmValue;
   isPosition: LlvmValue;
   indexOf: LlvmValue;
@@ -519,6 +520,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     slice: declareFn(mod, "jolt_string_slice", nothing, [ptr, sizeTy, ptr, sizeTy, sizeTy, ptr]),
     charAt: declareFn(mod, "jolt_string_char_at", nothing, [ptr, sizeTy, ptr, sizeTy, ptr]),
     step: declareFn(mod, "jolt_string_step", sizeTy, [ptr, sizeTy, sizeTy, byte]),
+    split: declareFn(mod, "jolt_string_split", ptr, [ptr, sizeTy, ptr, ptr, sizeTy, ptr]),
     splitNext: declareFn(mod, "jolt_string_split_next", byte, [ptr, sizeTy, ptr, ptr, sizeTy, ptr, ptr]),
   };
 
