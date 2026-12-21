@@ -1020,7 +1020,8 @@ def test_anomaly_and_stress_suites():
     assert p.returncode == 0, out
     assert "3 files, 0 failed" in out, out
     assert "12 tests, 0 failed, 1 skipped" in out, out
-    assert out.count("5 tests, 0 failed") >= 2, out
+    assert "5 tests, 0 failed" in out, out
+    assert "6 tests, 0 failed" in out, out
 
     stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
     pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])
