@@ -181,6 +181,16 @@ export function jolt_bytes_append_ptr(
 }
 
 @extern("C")
+export function jolt_bytes_append_string(
+  place: Pointer<Pointer<u8>>,
+  data: Pointer<u8>,
+  length: usize,
+): void {
+  joltStringCheckLive(data, length);
+  jolt_bytes_append_ptr(place, data, length);
+}
+
+@extern("C")
 export function jolt_bytes_reserve_tail(
   place: Pointer<Pointer<u8>>,
   extra: usize,

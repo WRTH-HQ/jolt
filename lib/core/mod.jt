@@ -7,6 +7,7 @@ import {
   jolt_bytes_advance,
   jolt_bytes_alloc,
   jolt_bytes_append_ptr,
+  jolt_bytes_append_string,
   jolt_bytes_consume,
   jolt_bytes_fill,
   jolt_bytes_reserve_tail,
@@ -39,7 +40,11 @@ import {
   jolt_channel_receive_fast,
   jolt_channel_send_fast,
 } from "./taskChannel.jt";
-import { jolt_reactor_forget_fd, jolt_reactor_wait } from "./taskIo.jt";
+import {
+  jolt_reactor_forget_fd,
+  jolt_reactor_wait,
+  jolt_reactor_wait_abortable,
+} from "./taskIo.jt";
 
 function keepCoreModules(): usize {
   const _a = jolt_hash_integer(0);
@@ -62,6 +67,7 @@ function keepCoreModules(): usize {
       const _bf = jolt_bytes_fill(0, 0);
       const _u32a = jolt_u32_array_alloc(0);
       jolt_bytes_append_ptr(s.cast<Pointer<u8>>(), s, 0);
+      jolt_bytes_append_string(s.cast<Pointer<u8>>(), s, 0);
       const _br = jolt_bytes_reserve_tail(s.cast<Pointer<u8>>(), 0);
       jolt_bytes_advance(s.cast<Pointer<u8>>(), 0);
       jolt_bytes_consume(s.cast<Pointer<u8>>(), 0);
@@ -73,6 +79,7 @@ function keepCoreModules(): usize {
       const _csf = jolt_channel_send_fast(s, s, s.cast<Pointer<u8>>());
       const _crf = jolt_channel_receive_fast(s, s, 0);
       const _rw = jolt_reactor_wait(0, 0, 0);
+      const _rwa = jolt_reactor_wait_abortable(0, 0, 0, 0);
       jolt_reactor_forget_fd(0);
       jolt_task_release(s);
       jolt_test_start(s, 0);

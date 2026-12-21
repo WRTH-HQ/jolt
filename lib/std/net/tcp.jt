@@ -8,8 +8,10 @@ import {
   POLLIN,
   POLLOUT,
   SOCK_STREAM,
+  bytesAdvance,
   bytesAppendPtr,
   bytesFromPtr,
+  bytesReserveTail,
   cstrBytes,
   errnoMessage,
   free,
@@ -57,6 +59,12 @@ import {
 } from "std/sys/platform";
 
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+declare function jolt_reactor_wait_abortable(
+  fd: i32,
+  events: i16,
+  timeoutMs: i64,
+  abortHandle: usize,
+): Promise<i32>;
 
 const MAX_READ_CAP: usize = 16 * 1024 * 1024;
 
@@ -275,19 +283,17 @@ export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<isi
   if (cap > 16384) {
     cap = 16384;
   }
-  const ptr = unsafe malloc(cap);
-  if (ptr === null) {
+  const ptr = bytesReserveTail(dst, cap);
+  if (ptr.isNull()) {
     return Err(new NetError("other", "out of memory"));
   }
   while (true) {
     const n = platformRecv(fd, ptr, cap, 0);
     if (n > 0) {
-      bytesAppendPtr(dst, ptr, n as usize);
-      unsafe free(ptr);
+      bytesAdvance(dst, n as usize);
       return Ok(n);
     }
     if (n === 0) {
-      unsafe free(ptr);
       return Ok(0);
     }
     const err = platformSocketErrno();
@@ -295,10 +301,8 @@ export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<isi
       continue;
     }
     if (err === platformErrEagain()) {
-      unsafe free(ptr);
       return Ok(-1);
     }
-    unsafe free(ptr);
     return Err(netErrorFromErrno(err));
   }
 }
@@ -346,6 +350,14 @@ export function tcpWriteNow(fd: i32, data: Bytes): Result<usize, NetError> {
 
 export function tcpWaitReadable(fd: i32, timeoutMs: i64): Promise<i32> {
   return jolt_reactor_wait(fd, POLLIN, timeoutMs);
+}
+
+export function tcpWaitReadableAbortable(
+  fd: i32,
+  timeoutMs: i64,
+  abortHandle: usize,
+): Promise<i32> {
+  return jolt_reactor_wait_abortable(fd, POLLIN, timeoutMs, abortHandle);
 }
 
 export function tcpCloseFd(fd: i32): void {
@@ -559,6 +571,41 @@ async function acceptStreamFd(fd: i32): Promise<Result<TcpStream, NetError>> {
 async function acceptConnFd(fd: i32): Promise<Result<TcpConn, NetError>> {
   const clientFd = try await tcpAcceptFd(fd);
   return Ok(new TcpConn(clientFd));
+}
+
+export async function tcpAcceptConnAbortable(
+  fd: i32,
+  abortHandle: usize,
+): Promise<TcpConn?> {
+  if (fd < 0) {
+    return null;
+  }
+  while (true) {
+    let addr: Array<u8, 128> = Array.fill(0);
+    let addrLen: u32 = 128;
+    const clientFd = platformAccept(fd, Pointer.of(addr[0]), Pointer.of(addrLen));
+    if (clientFd >= 0) {
+      const nbErr = platformSetNonblocking(clientFd);
+      if (nbErr !== 0) {
+        const _c = platformCloseSocket(clientFd);
+        return null;
+      }
+      const _nd = platformSetTcpNoDelay(clientFd, true);
+      return new TcpConn(clientFd);
+    }
+    const err = platformSocketErrno();
+    if (err === ERR_EINTR) {
+      continue;
+    }
+    if (err === platformErrEagain()) {
+      const ready = await jolt_reactor_wait_abortable(fd, POLLIN, -1, abortHandle);
+      if (ready <= 0) {
+        return null;
+      }
+      continue;
+    }
+    return null;
+  }
 }
 
 export class TcpConn {

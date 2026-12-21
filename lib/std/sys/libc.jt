@@ -6,6 +6,7 @@ declare function jolt_string_from_bytes(bytes: Bytes): string;
 declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize): string;
 declare function jolt_bytes_from_ptr(src: Pointer<u8>, length: usize): Bytes;
 declare function jolt_bytes_alloc(length: usize): Bytes;
+declare function jolt_bytes_append_string(place: Pointer<Pointer<u8>>, text: string): void;
 @extern("C")
 declare function jolt_bytes_append_ptr(place: Pointer<Pointer<u8>>, src: Pointer<u8>, len: usize): void;
 @extern("C")
@@ -91,6 +92,12 @@ export function bytesAppend(mut dst: Bytes, src: Bytes): void {
   const len = src.length as usize;
   if (len > 0) {
     unsafe jolt_bytes_append_ptr(Pointer.of(dst).cast<Pointer<u8>>(), src.pointer(), len);
+  }
+}
+
+export function bytesAppendString(mut dst: Bytes, text: string): void {
+  if (text.byteLength > 0) {
+    unsafe jolt_bytes_append_string(Pointer.of(dst).cast<Pointer<u8>>(), text);
   }
 }
 

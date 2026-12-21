@@ -1,3 +1,4 @@
+import { Pointer } from "std/mem";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
 export class Utf8Error {
@@ -5,11 +6,13 @@ export class Utf8Error {
 }
 
 export function isValidUtf8Bytes(bytes: Bytes): boolean {
-  const len = bytes.length as usize;
+  return isValidUtf8Ptr(bytes.pointer(), bytes.length as usize);
+}
+
+export function isValidUtf8Ptr(ptr: Pointer<u8>, len: usize): boolean {
   if (len === 0) {
     return true;
   }
-  const ptr = bytes.pointer();
   let i: usize = 0;
   while (i < len) {
     while (i + 8 <= len && (i & 7) === 0) {
