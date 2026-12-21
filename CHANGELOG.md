@@ -3,6 +3,18 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.6
+
+Release v0.8.6 includes 1 fix: eliminate WAITER_BUSY deadlock and popRunnext stuck race.
+
+fix:
+- **runtime:** eliminate WAITER_BUSY deadlock and popRunnext stuck race ([`b86641d`](https://github.com/rink3y/jolt/commit/b86641db4eaa1967a7af2f9ea4d06c2c3d4541cdd887c8576541e027aa6e14d2))
+
+docs:
+- **changelog:** update v0.8.5 notes with runtime deadlock fix ([`8d989c4`](https://github.com/rink3y/jolt/commit/8d989c406ff6556fc891450bd5521aac93c0cc6b836eebb8867c5234ec604f83))
+
+**Full Changelog**: [`v0.8.5...v0.8.6`](https://github.com/rink3y/jolt/compare/v0.8.5...v0.8.6)
+
 ## v0.8.5
 
 Release v0.8.5 expands the standard library with `Reader`/`Writer`/`ByteBuffer`, symlinks, `File.chmod`, DNS and Unix sockets, `Pbkdf2`/`Hkdf`/`X25519`, and HTTP `Multipart`/`Static`/`Router.static`, alongside async function values, narrowed `Result` inference, and an upgraded `std/test` runner. It also delivers a three-phase compiler and runtime performance overhaul—adding bitcode core inlining, SwissTable `Map`/`Set`, regex DFA, lock-free await/abort, `runnext` scheduling, O(1) reactor waiters, zero-copy HTTP, and an opt-in `--cpu` build flag.
