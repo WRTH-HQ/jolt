@@ -99,7 +99,7 @@ class Slots {
       return;
     }
     const tail = last - at;
-    if (tail * 4 < this.size) {
+    if (tail * 16 < this.size) {
       let from = at;
       while (from < last) {
         const nextHash = this.hashes[from + 1];
@@ -114,16 +114,15 @@ class Slots {
       this.hashes.pop();
       return;
     }
-    let from = at;
-    while (from < last) {
-      this.hashes[from] = this.hashes[from + 1];
-      from += 1;
-    }
-    this.hashes.pop();
-    let slot: isize = 0;
-    while (slot < this.size) {
-      if (this.table[slot] > at + 1) {
-        this.table[slot] -= 1;
+    this.hashes.removeAt(at);
+    const tab = this.table.pointer();
+    const limit = this.size as usize;
+    const cutoff = at + 1;
+    let slot: usize = 0;
+    while (slot < limit) {
+      unsafe {
+        const v = tab[slot];
+        tab[slot] = v > cutoff ? v - 1 : v;
       }
       slot += 1;
     }
@@ -205,26 +204,8 @@ export class Map<K extends Hashable, V> {
       return false;
     }
     this.slots.remove(at);
-    const tailHeld: K[] = [];
-    const tailKept: V[] = [];
-    while ((this.held.length as isize) > at + 1) {
-      const k = this.held.pop();
-      const v = this.kept.pop();
-      if (k !== null && v !== null) {
-        tailHeld.push(k);
-        tailKept.push(v);
-      }
-    }
-    this.held.pop();
-    this.kept.pop();
-    while (tailHeld.length > 0) {
-      const k = tailHeld.pop();
-      const v = tailKept.pop();
-      if (k !== null && v !== null) {
-        this.held.push(k);
-        this.kept.push(v);
-      }
-    }
+    this.held.removeAt(at);
+    this.kept.removeAt(at);
     return true;
   }
 
@@ -293,20 +274,7 @@ export class Set<T extends Hashable> {
       return false;
     }
     this.slots.remove(at);
-    const tailHeld: T[] = [];
-    while ((this.held.length as isize) > at + 1) {
-      const known = this.held.pop();
-      if (known !== null) {
-        tailHeld.push(known);
-      }
-    }
-    this.held.pop();
-    while (tailHeld.length > 0) {
-      const known = tailHeld.pop();
-      if (known !== null) {
-        this.held.push(known);
-      }
-    }
+    this.held.removeAt(at);
     return true;
   }
 

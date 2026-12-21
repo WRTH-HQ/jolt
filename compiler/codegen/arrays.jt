@@ -1852,6 +1852,12 @@ export function arrayMethodOn(
     llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), place);
     return { hasValue: true, value: held };
   }
+  if (text === "removeAt") {
+    const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
+    const idx = eng.value(g, prog, args[0].value);
+    g.call(g.runtime.arrayRemoveAt, [block, idx], "");
+    return { hasValue: false, value: Pointer.null<u8>() };
+  }
   if (text === "reverse" || text === "sort" || text === "reorder") {
     const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
     const count = arrayLengthVal(g, prog, block);

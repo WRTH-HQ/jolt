@@ -382,6 +382,29 @@ export function jolt_array_shift(block: Pointer<u8>, first: Pointer<u8>): u8 {
 }
 
 @extern("C")
+export function jolt_array_remove_at(block: Pointer<u8>, index: usize): void {
+  if (!checkLiveArray(block)) {
+    return;
+  }
+  const length = unsafe block.add(8).cast<usize>().read();
+  if (index >= length) {
+    return;
+  }
+  const element = unsafe block.add(24).cast<usize>().read();
+  const dropFn = unsafe block.add(32).cast<Pointer<u8>>().read();
+  const elements = unsafe block.add(ELEMENTS_OFFSET);
+  const slot = unsafe elements.add(index * element);
+  if (!dropFn.isNull()) {
+    unsafe dropFn.call<void>(slot, 1 as usize);
+  }
+  const tail = length - index - 1;
+  if (tail > 0) {
+    unsafe memmove(slot, slot.add(element), tail * element);
+  }
+  unsafe block.add(8).cast<usize>().write(length - 1);
+}
+
+@extern("C")
 export function jolt_array_grow_front(
   place: Pointer<Pointer<u8>>,
   element: usize,

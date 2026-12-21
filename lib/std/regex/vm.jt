@@ -1,3 +1,4 @@
+import { Pointer } from "std/mem";
 import {
   CompiledProgram,
   MAX_GROUPS,
@@ -12,9 +13,15 @@ import {
   OP_SPLIT,
   OP_START,
   OP_WORD_BOUND,
-  decodeUtf8At,
 } from "std/regex/compiler";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import {
+  bytesAppendPtr,
+  memchr,
+  memcmp,
+  stringFromBytes,
+  stringFromPtr,
+  stringToBytes,
+} from "std/sys/libc";
 
 const MAX_SLOTS: usize = 32;
 const NO_POS: usize = 0xffff_ffff_ffff_ffff;
@@ -38,12 +45,60 @@ export type RawMatch = {
   slots: Array<usize, 32>;
 };
 
+type SpanMatch = {
+  found: boolean;
+  start: usize;
+  end: usize;
+};
+
+class SpanScratch {
+  visited: u32[];
+  pcA: usize[];
+  startA: usize[];
+  pcB: usize[];
+  startB: usize[];
+  gen: u32;
+
+  constructor(instCount: usize) {
+    this.visited = [];
+    this.pcA = [];
+    this.startA = [];
+    this.pcB = [];
+    this.startB = [];
+    this.gen = 1;
+    for (let i: usize = 0; i < instCount; i += 1) {
+      this.visited.push(0);
+      this.pcA.push(0);
+      this.startA.push(0);
+      this.pcB.push(0);
+      this.startB.push(0);
+    }
+  }
+
+  nextGen(): u32 {
+    this.gen += 1;
+    if (this.gen === 0) {
+      for (let i: usize = 0; i < (this.visited.length as usize); i += 1) {
+        this.visited[i] = 0;
+      }
+      this.gen = 1;
+    }
+    return this.gen;
+  }
+}
+
 function isWordCp(cp: u32): boolean {
   return (cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || cp === 95;
 }
 
 function classMatches(prog: CompiledProgram, classId: usize, cp: u32): boolean {
   const cls = prog.classes[classId];
+  if (cp < 64) {
+    return (cls.asciiLo & ((1 as u64) << (cp as u64))) !== 0;
+  }
+  if (cp < 128) {
+    return (cls.asciiHi & ((1 as u64) << ((cp - 64) as u64))) !== 0;
+  }
   let matched = false;
   for (let i: usize = 0; i < (cls.ranges.length as usize); i += 1) {
     if (cp >= cls.ranges[i].lo && cp <= cls.ranges[i].hi) {
@@ -52,6 +107,344 @@ function classMatches(prog: CompiledProgram, classId: usize, cp: u32): boolean {
     }
   }
   return cls.negated ? !matched : matched;
+}
+
+function decodeUtf8Ptr(ptr: Pointer<u8>, len: usize, pos: usize): { cp: u32; next: usize } {
+  if (pos >= len) {
+    return { cp: 0, next: pos };
+  }
+  const b0 = (unsafe ptr[pos]) as u32;
+  if (b0 < 0x80) {
+    return { cp: b0, next: pos + 1 };
+  }
+  if ((b0 & 0xe0) === 0xc0 && pos + 1 < len) {
+    const b1 = ((unsafe ptr[pos + 1]) as u32) & 0x3f;
+    return { cp: ((b0 & 0x1f) << 6) | b1, next: pos + 2 };
+  }
+  if ((b0 & 0xf0) === 0xe0 && pos + 2 < len) {
+    const b1 = ((unsafe ptr[pos + 1]) as u32) & 0x3f;
+    const b2 = ((unsafe ptr[pos + 2]) as u32) & 0x3f;
+    return { cp: ((b0 & 0x0f) << 12) | (b1 << 6) | b2, next: pos + 3 };
+  }
+  if ((b0 & 0xf8) === 0xf0 && pos + 3 < len) {
+    const b1 = ((unsafe ptr[pos + 1]) as u32) & 0x3f;
+    const b2 = ((unsafe ptr[pos + 2]) as u32) & 0x3f;
+    const b3 = ((unsafe ptr[pos + 3]) as u32) & 0x3f;
+    return { cp: ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3, next: pos + 4 };
+  }
+  return { cp: b0, next: pos + 1 };
+}
+
+function prevWordAtPtr(ptr: Pointer<u8>, len: usize, pos: usize): boolean {
+  if (pos === 0 || pos > len) {
+    return false;
+  }
+  const prevByte = unsafe ptr[pos - 1];
+  if (prevByte < 0x80) {
+    return isWordCp(prevByte as u32);
+  }
+  let p = pos - 1;
+  let steps: usize = 0;
+  while (p > 0 && steps < 3 && (((unsafe ptr[p]) & 0xc0) === 0x80)) {
+    p -= 1;
+    steps += 1;
+  }
+  return isWordCp(decodeUtf8Ptr(ptr, len, p).cp);
+}
+
+function prefixMatchesAt(
+  ptr: Pointer<u8>,
+  len: usize,
+  pos: usize,
+  prefPtr: Pointer<u8>,
+  prefLen: usize,
+): boolean {
+  if (pos + prefLen > len) {
+    return false;
+  }
+  if (unsafe ptr[pos] !== (unsafe prefPtr[0])) {
+    return false;
+  }
+  if (prefLen === 1) {
+    return true;
+  }
+  return unsafe memcmp(ptr.add(pos + 1), prefPtr.add(1), prefLen - 1) === 0;
+}
+
+function findPrefixPtr(
+  ptr: Pointer<u8>,
+  len: usize,
+  from: usize,
+  prefPtr: Pointer<u8>,
+  prefLen: usize,
+): usize {
+  if (prefLen === 0) {
+    return from;
+  }
+  if (from + prefLen > len) {
+    return NO_POS;
+  }
+  const first = (unsafe prefPtr[0]) as i32;
+  const maxStart = len - prefLen;
+  let cur = from;
+  while (cur <= maxStart) {
+    const searchLen = (maxStart - cur) + 1;
+    const found = unsafe memchr(ptr.add(cur), first, searchLen);
+    if (found.isNull()) {
+      return NO_POS;
+    }
+    const idx = found.address() - ptr.address();
+    if (prefLen === 1 || (unsafe memcmp(ptr.add(idx + 1), prefPtr.add(1), prefLen - 1) === 0)) {
+      return idx;
+    }
+    cur = idx + 1;
+  }
+  return NO_POS;
+}
+
+function addSpanThread(
+  prog: CompiledProgram,
+  mut pcBuf: usize[],
+  mut startBuf: usize[],
+  lenIn: usize,
+  mut visited: u32[],
+  gen: u32,
+  pc: usize,
+  startPos: usize,
+  pos: usize,
+  inputLen: usize,
+  prevWord: boolean,
+  nextWord: boolean,
+): usize {
+  if (pc >= (prog.insts.length as usize)) {
+    return lenIn;
+  }
+  if (visited[pc] === gen) {
+    return lenIn;
+  }
+  visited[pc] = gen;
+  const inst = prog.insts[pc];
+  if (inst.op === OP_JUMP) {
+    return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, inst.target, startPos, pos, inputLen, prevWord, nextWord);
+  }
+  if (inst.op === OP_SPLIT) {
+    const midLen = addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, inst.target, startPos, pos, inputLen, prevWord, nextWord);
+    return addSpanThread(prog, pcBuf, startBuf, midLen, visited, gen, inst.alt, startPos, pos, inputLen, prevWord, nextWord);
+  }
+  if (inst.op === OP_SAVE) {
+    return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, pc + 1, startPos, pos, inputLen, prevWord, nextWord);
+  }
+  if (inst.op === OP_START) {
+    if (pos === 0) {
+      return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, pc + 1, startPos, pos, inputLen, prevWord, nextWord);
+    }
+    return lenIn;
+  }
+  if (inst.op === OP_END) {
+    if (pos === inputLen) {
+      return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, pc + 1, startPos, pos, inputLen, prevWord, nextWord);
+    }
+    return lenIn;
+  }
+  if (inst.op === OP_WORD_BOUND) {
+    if (prevWord !== nextWord) {
+      return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, pc + 1, startPos, pos, inputLen, prevWord, nextWord);
+    }
+    return lenIn;
+  }
+  if (inst.op === OP_NOT_WORD_BOUND) {
+    if (prevWord === nextWord) {
+      return addSpanThread(prog, pcBuf, startBuf, lenIn, visited, gen, pc + 1, startPos, pos, inputLen, prevWord, nextWord);
+    }
+    return lenIn;
+  }
+  pcBuf[lenIn] = pc;
+  startBuf[lenIn] = startPos;
+  return lenIn + 1;
+}
+
+function findSpanFrom(
+  prog: CompiledProgram,
+  ptr: Pointer<u8>,
+  inputLen: usize,
+  startPos: usize,
+  mut scratch: SpanScratch,
+): SpanMatch {
+  if (prog.anchoredStart && startPos > 0) {
+    return { found: false, start: 0, end: 0 };
+  }
+  const prefLen = prog.prefix.length as usize;
+  let prefPtr = Pointer.null<u8>();
+  if (prefLen > 0) {
+    prefPtr = prog.prefix.pointer();
+  }
+  const hasWb = prog.hasWordBound;
+
+  let curLen: usize = 0;
+  let useA = true;
+  let matched = false;
+  let bestStart: usize = 0;
+  let bestEnd: usize = 0;
+  let pos = startPos;
+  let prevWord = hasWb ? prevWordAtPtr(ptr, inputLen, pos) : false;
+
+  while (true) {
+    if (curLen === 0 && !matched) {
+      if (prog.anchoredStart && pos > 0) {
+        break;
+      }
+      if (prefLen > 0) {
+        const hit = findPrefixPtr(ptr, inputLen, pos, prefPtr, prefLen);
+        if (hit === NO_POS) {
+          break;
+        }
+        if (hit !== pos) {
+          pos = hit;
+          if (hasWb) {
+            prevWord = prevWordAtPtr(ptr, inputLen, pos);
+          }
+        }
+      }
+    }
+
+    let nextCp: u32 = 0;
+    let nextPos = pos;
+    let atEnd = true;
+    if (pos < inputLen) {
+      const b0 = unsafe ptr[pos];
+      if (b0 < 0x80) {
+        nextCp = b0 as u32;
+        nextPos = pos + 1;
+      } else {
+        const dec = decodeUtf8Ptr(ptr, inputLen, pos);
+        nextCp = dec.cp;
+        nextPos = dec.next;
+      }
+      atEnd = false;
+    }
+    const nextWord = hasWb && !atEnd && isWordCp(nextCp);
+
+    if (!matched && (!prog.anchoredStart || pos === 0)) {
+      if (prefLen === 0 || prefixMatchesAt(ptr, inputLen, pos, prefPtr, prefLen)) {
+        const addGen = scratch.nextGen();
+        if (useA) {
+          curLen = addSpanThread(
+            prog,
+            scratch.pcA,
+            scratch.startA,
+            curLen,
+            scratch.visited,
+            addGen,
+            0,
+            pos,
+            pos,
+            inputLen,
+            prevWord,
+            nextWord,
+          );
+        } else {
+          curLen = addSpanThread(
+            prog,
+            scratch.pcB,
+            scratch.startB,
+            curLen,
+            scratch.visited,
+            addGen,
+            0,
+            pos,
+            pos,
+            inputLen,
+            prevWord,
+            nextWord,
+          );
+        }
+      }
+    }
+
+    const stepGen = scratch.nextGen();
+    let afterNextWord = false;
+    if (hasWb && !atEnd && nextPos < inputLen) {
+      const nb = unsafe ptr[nextPos];
+      if (nb < 0x80) {
+        afterNextWord = isWordCp(nb as u32);
+      } else {
+        afterNextWord = isWordCp(decodeUtf8Ptr(ptr, inputLen, nextPos).cp);
+      }
+    }
+
+    let nxtLen: usize = 0;
+    for (let i: usize = 0; i < curLen; i += 1) {
+      let thPc: usize = 0;
+      let thStart: usize = 0;
+      if (useA) {
+        thPc = scratch.pcA[i];
+        thStart = scratch.startA[i];
+      } else {
+        thPc = scratch.pcB[i];
+        thStart = scratch.startB[i];
+      }
+      const inst = prog.insts[thPc];
+      if (inst.op === OP_MATCH) {
+        bestStart = thStart;
+        bestEnd = pos;
+        matched = true;
+        break;
+      }
+      if (!atEnd) {
+        let ok = false;
+        if (inst.op === OP_CHAR) {
+          ok = nextCp === inst.ch;
+        } else if (inst.op === OP_ANY) {
+          ok = nextCp !== 10;
+        } else if (inst.op === OP_CLASS) {
+          ok = classMatches(prog, inst.target, nextCp);
+        }
+        if (ok) {
+          if (useA) {
+            nxtLen = addSpanThread(
+              prog,
+              scratch.pcB,
+              scratch.startB,
+              nxtLen,
+              scratch.visited,
+              stepGen,
+              thPc + 1,
+              thStart,
+              nextPos,
+              inputLen,
+              nextWord,
+              afterNextWord,
+            );
+          } else {
+            nxtLen = addSpanThread(
+              prog,
+              scratch.pcA,
+              scratch.startA,
+              nxtLen,
+              scratch.visited,
+              stepGen,
+              thPc + 1,
+              thStart,
+              nextPos,
+              inputLen,
+              nextWord,
+              afterNextWord,
+            );
+          }
+        }
+      }
+    }
+
+    useA = !useA;
+    curLen = nxtLen;
+    if (atEnd || (matched && curLen === 0)) {
+      break;
+    }
+    prevWord = nextWord;
+    pos = nextPos;
+  }
+
+  return { found: matched, start: bestStart, end: bestEnd };
 }
 
 function addThread(
@@ -120,8 +513,13 @@ function addThread(
   list.push({ pc, slots });
 }
 
-export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
-  const inputLen = input.length as usize;
+function runCapturesAnchored(
+  prog: CompiledProgram,
+  ptr: Pointer<u8>,
+  inputLen: usize,
+  matchStart: usize,
+  matchEnd: usize,
+): RawMatch {
   const instCount = prog.insts.length as usize;
   const visited: u32[] = [];
   for (let i: usize = 0; i < instCount; i += 1) {
@@ -132,46 +530,36 @@ export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usiz
   let nextList: VmThread[] = [];
   let bestSlots: Array<usize, 32> = Array.fill(NO_POS);
   let matched = false;
+  const hasWb = prog.hasWordBound;
+  let prevWord = hasWb ? prevWordAtPtr(ptr, inputLen, matchStart) : false;
 
-  let prevWord = false;
-  if (startPos > 0) {
-    let p: usize = 0;
-    let lastCp: u32 = 0;
-    while (p < startPos) {
-      const dec = decodeUtf8At(input, p);
-      lastCp = dec.cp;
-      p = dec.next;
-    }
-    prevWord = isWordCp(lastCp);
-  }
-
-  let pos = startPos;
+  let pos = matchStart;
+  let seeded = false;
   while (true) {
     let nextCp: u32 = 0;
     let nextPos = pos;
     let atEnd = true;
     if (pos < inputLen) {
-      const dec = decodeUtf8At(input, pos);
+      const dec = decodeUtf8Ptr(ptr, inputLen, pos);
       nextCp = dec.cp;
       nextPos = dec.next;
       atEnd = false;
     }
-    const nextWord = !atEnd && isWordCp(nextCp);
+    const nextWord = hasWb && !atEnd && isWordCp(nextCp);
 
-    if (!matched) {
+    if (!seeded) {
+      seeded = true;
       const initSlots: Array<usize, 32> = Array.fill(NO_POS);
       addThread(prog, current, visited, gen, 0, initSlots, pos, inputLen, prevWord, nextWord);
     }
 
     gen += 1;
     let afterNextWord = false;
-    if (!atEnd && nextPos < inputLen) {
-      const peekDec = decodeUtf8At(input, nextPos);
-      afterNextWord = isWordCp(peekDec.cp);
+    if (hasWb && !atEnd && nextPos < inputLen) {
+      afterNextWord = isWordCp(decodeUtf8Ptr(ptr, inputLen, nextPos).cp);
     }
 
-    let i: usize = 0;
-    while (i < (current.length as usize)) {
+    for (let i: usize = 0; i < (current.length as usize); i += 1) {
       const thPc = current[i].pc;
       const thSlots = current[i].slots.clone();
       const inst = prog.insts[thPc];
@@ -180,7 +568,7 @@ export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usiz
         matched = true;
         break;
       }
-      if (!atEnd) {
+      if (!atEnd && pos < matchEnd) {
         let ok = false;
         if (inst.op === OP_CHAR) {
           ok = nextCp === inst.ch;
@@ -204,12 +592,11 @@ export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usiz
           );
         }
       }
-      i += 1;
     }
 
     current = nextList;
     nextList = [];
-    if (atEnd || (matched && current.length === 0)) {
+    if (pos >= matchEnd || atEnd || current.length === 0) {
       break;
     }
     prevWord = nextWord;
@@ -219,30 +606,63 @@ export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usiz
   return { found: matched, slots: bestSlots };
 }
 
-function sliceBytes(bytes: Bytes, start: usize, end: usize): Bytes {
-  const out: Bytes = [];
-  for (let i = start; i < end; i += 1) {
-    out.push(bytes[i]);
+function bytesPtr(b: Bytes): Pointer<u8> {
+  if (b.length === 0) {
+    return Pointer.null<u8>();
   }
-  return out;
+  return b.pointer();
+}
+
+export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
+  const inputLen = input.length as usize;
+  const ptr = bytesPtr(input);
+  const scratch = new SpanScratch(prog.insts.length as usize);
+  const span = findSpanFrom(prog, ptr, inputLen, startPos, scratch);
+  if (!span.found) {
+    return { found: false, slots: Array.fill(NO_POS) };
+  }
+  if (prog.groupCount === 0) {
+    let slots: Array<usize, 32> = Array.fill(NO_POS);
+    slots[0] = span.start;
+    slots[1] = span.end;
+    return { found: true, slots };
+  }
+  return runCapturesAnchored(prog, ptr, inputLen, span.start, span.end);
+}
+
+export function testRegex(prog: CompiledProgram, text: string): boolean {
+  const input = stringToBytes(text);
+  const len = input.length as usize;
+  const ptr = bytesPtr(input);
+  const scratch = new SpanScratch(prog.insts.length as usize);
+  return findSpanFrom(prog, ptr, len, 0, scratch).found;
+}
+
+function sliceStr(ptr: Pointer<u8>, s: usize, e: usize): string {
+  if (e <= s) {
+    return "";
+  }
+  return stringFromPtr(unsafe ptr.add(s), e - s);
 }
 
 export function matchRegex(prog: CompiledProgram, text: string): Match? {
   const input = stringToBytes(text);
+  const len = input.length as usize;
+  const ptr = bytesPtr(input);
   const res = runRegexFrom(prog, input, 0);
   if (!res.found) {
     return null;
   }
   const s = res.slots[0] === NO_POS ? (0 as usize) : res.slots[0];
   const e = res.slots[1] === NO_POS ? s : res.slots[1];
-  const matchedText = stringFromBytes(sliceBytes(input, s, e));
+  const matchedText = sliceStr(ptr, s, e);
   const groups: string[] = [];
   const capCount = prog.groupCount < MAX_GROUPS ? prog.groupCount : MAX_GROUPS - 1;
   for (let g: usize = 1; g <= capCount; g += 1) {
     const gs = res.slots[g * 2];
     const ge = res.slots[g * 2 + 1];
     if (gs !== NO_POS && ge !== NO_POS && ge >= gs) {
-      groups.push(stringFromBytes(sliceBytes(input, gs, ge)));
+      groups.push(sliceStr(ptr, gs, ge));
     } else {
       groups.push("");
     }
@@ -253,20 +673,22 @@ export function matchRegex(prog: CompiledProgram, text: string): Match? {
 export function findAllRegex(prog: CompiledProgram, text: string): string[] {
   const input = stringToBytes(text);
   const len = input.length as usize;
+  const ptr = bytesPtr(input);
+  const scratch = new SpanScratch(prog.insts.length as usize);
   const out: string[] = [];
   let pos: usize = 0;
   while (pos <= len) {
-    const res = runRegexFrom(prog, input, pos);
-    if (!res.found) {
+    const span = findSpanFrom(prog, ptr, len, pos, scratch);
+    if (!span.found) {
       break;
     }
-    const s = res.slots[0] === NO_POS ? pos : res.slots[0];
-    const e = res.slots[1] === NO_POS ? s : res.slots[1];
-    out.push(stringFromBytes(sliceBytes(input, s, e)));
+    const s = span.start;
+    const e = span.end;
+    out.push(sliceStr(ptr, s, e));
     if (e > pos) {
       pos = e;
     } else if (pos < len) {
-      pos = decodeUtf8At(input, pos).next;
+      pos = decodeUtf8Ptr(ptr, len, pos).next;
     } else {
       break;
     }
@@ -276,16 +698,17 @@ export function findAllRegex(prog: CompiledProgram, text: string): string[] {
 
 function pushReplacement(
   mut out: Bytes,
-  repBytes: Bytes,
-  input: Bytes,
+  repPtr: Pointer<u8>,
+  rlen: usize,
+  inPtr: Pointer<u8>,
   slots: Array<usize, 32>,
   groupCount: usize,
 ): void {
-  const rlen = repBytes.length as usize;
   let i: usize = 0;
   while (i < rlen) {
-    if (repBytes[i] === 36 && i + 1 < rlen) {
-      const next = repBytes[i + 1];
+    const b = unsafe repPtr[i];
+    if (b === 36 && i + 1 < rlen) {
+      const next = unsafe repPtr[i + 1];
       if (next === 36) {
         out.push(36);
         i += 2;
@@ -296,17 +719,15 @@ function pushReplacement(
         if (idx <= groupCount && idx < MAX_GROUPS) {
           const gs = slots[idx * 2];
           const ge = slots[idx * 2 + 1];
-          if (gs !== NO_POS && ge !== NO_POS && ge >= gs) {
-            for (let k = gs; k < ge; k += 1) {
-              out.push(input[k]);
-            }
+          if (gs !== NO_POS && ge !== NO_POS && ge > gs) {
+            bytesAppendPtr(out, unsafe inPtr.add(gs), ge - gs);
           }
         }
         i += 2;
         continue;
       }
     }
-    out.push(repBytes[i]);
+    out.push(b);
     i += 1;
   }
 }
@@ -320,35 +741,45 @@ export function replaceRegex(
   const input = stringToBytes(text);
   const repBytes = stringToBytes(replacement);
   const len = input.length as usize;
+  const rlen = repBytes.length as usize;
+  const inPtr = bytesPtr(input);
+  const repPtr = bytesPtr(repBytes);
+  const scratch = new SpanScratch(prog.insts.length as usize);
   const out: Bytes = [];
   let pos: usize = 0;
   while (pos <= len) {
-    const res = runRegexFrom(prog, input, pos);
-    if (!res.found) {
-      for (let i = pos; i < len; i += 1) {
-        out.push(input[i]);
+    const span = findSpanFrom(prog, inPtr, len, pos, scratch);
+    if (!span.found) {
+      if (pos < len) {
+        bytesAppendPtr(out, unsafe inPtr.add(pos), len - pos);
       }
       break;
     }
-    const s = res.slots[0] === NO_POS ? pos : res.slots[0];
-    const e = res.slots[1] === NO_POS ? s : res.slots[1];
-    for (let i = pos; i < s; i += 1) {
-      out.push(input[i]);
+    const s = span.start;
+    const e = span.end;
+    if (s > pos) {
+      bytesAppendPtr(out, unsafe inPtr.add(pos), s - pos);
     }
-    pushReplacement(out, repBytes, input, res.slots, prog.groupCount);
+    let slots: Array<usize, 32> = Array.fill(NO_POS);
+    if (prog.groupCount > 0) {
+      const cap = runCapturesAnchored(prog, inPtr, len, s, e);
+      slots = cap.slots;
+    } else {
+      slots[0] = s;
+      slots[1] = e;
+    }
+    pushReplacement(out, repPtr, rlen, inPtr, slots, prog.groupCount);
     if (!all) {
-      for (let i = e; i < len; i += 1) {
-        out.push(input[i]);
+      if (e < len) {
+        bytesAppendPtr(out, unsafe inPtr.add(e), len - e);
       }
       break;
     }
     if (e > pos) {
       pos = e;
     } else if (e < len) {
-      const next = decodeUtf8At(input, e).next;
-      for (let i = e; i < next; i += 1) {
-        out.push(input[i]);
-      }
+      const next = decodeUtf8Ptr(inPtr, len, e).next;
+      bytesAppendPtr(out, unsafe inPtr.add(e), next - e);
       pos = next;
     } else {
       break;

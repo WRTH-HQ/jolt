@@ -205,6 +205,8 @@ export type Runtime = {
   channelClosed: LlvmValue;
   channelSend: LlvmValue;
   channelReceive: LlvmValue;
+  channelSendFast: LlvmValue;
+  channelReceiveFast: LlvmValue;
   channelSendNow: LlvmValue;
   channelReceiveNow: LlvmValue;
   channelClose: LlvmValue;
@@ -240,6 +242,7 @@ export type Runtime = {
   arrayRange: LlvmValue;
   arrayReverse: LlvmValue;
   arrayShift: LlvmValue;
+  arrayRemoveAt: LlvmValue;
   arrayGrowFront: LlvmValue;
   arraySortStrings: LlvmValue;
   arrayReorder: LlvmValue;
@@ -573,6 +576,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     channelClosed: declareFn(mod, "jolt_channel_closed", byte, [ptr]),
     channelSend: declareFn(mod, "jolt_channel_send", ptr, [ptr, ptr]),
     channelReceive: declareFn(mod, "jolt_channel_receive", ptr, [ptr, sizeTy]),
+    channelSendFast: declareFn(mod, "jolt_channel_send_fast", byte, [ptr, ptr, ptr]),
+    channelReceiveFast: declareFn(mod, "jolt_channel_receive_fast", ptr, [ptr, ptr, sizeTy]),
     channelSendNow: declareFn(mod, "jolt_channel_send_now", byte, [ptr, ptr]),
     channelReceiveNow: declareFn(mod, "jolt_channel_receive_now", byte, [ptr, ptr]),
     channelClose: declareFn(mod, "jolt_channel_close", nothing, [ptr]),
@@ -609,6 +614,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     arrayRange: declareFn(mod, "jolt_array_range", sizeTy, [sizeTy, num, num, byte, ptr]),
     arrayReverse: declareFn(mod, "jolt_array_reverse", nothing, [ptr, sizeTy, sizeTy]),
     arrayShift: declareFn(mod, "jolt_array_shift", byte, [ptr, ptr]),
+    arrayRemoveAt: declareFn(mod, "jolt_array_remove_at", nothing, [ptr, sizeTy]),
     arrayGrowFront: declareFn(mod, "jolt_array_grow_front", ptr, [ptr, sizeTy, ptr, ptr]),
     arraySortStrings: declareFn(mod, "jolt_array_sort_strings", nothing, [ptr, sizeTy]),
     arrayReorder: declareFn(mod, "jolt_array_reorder", nothing, [ptr, sizeTy, sizeTy, ptr]),
@@ -659,6 +665,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.arrayShrink,
     rt.arrayReverse,
     rt.arrayShift,
+    rt.arrayRemoveAt,
     rt.arraySortStrings,
     rt.arrayReorder,
     rt.arrayRetain,

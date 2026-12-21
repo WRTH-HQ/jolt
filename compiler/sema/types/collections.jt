@@ -871,6 +871,10 @@ export function arrayMethodCall(
     eng.libraryArguments(c, tree, names, flows, body, id, name, [order], 0, args);
     keeps = false;
     result = tyVoid();
+  } else if (text === "removeAt" && tree.libraryIndexAt(name.span.start) >= 0) {
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyInteger(Integer.Isize)], 0, args);
+    keeps = false;
+    result = tyVoid();
   } else if (text === "reverse" || text === "sort") {
     if (!sortsAsWritten(c, tree, names, flows, eng, body, id, found.clone(), name.clone(), args)) {
       return tyError();

@@ -22,6 +22,10 @@ export declare function free(ptr: Pointer<u8>): void;
 @extern("C")
 export declare function memcpy(dst: Pointer<u8>, src: Pointer<u8>, n: usize): Pointer<u8>;
 @extern("C")
+export declare function memcmp(a: Pointer<u8>, b: Pointer<u8>, n: usize): i32;
+@extern("C")
+export declare function memchr(s: Pointer<u8>, c: i32, n: usize): Pointer<u8>;
+@extern("C")
 export declare function strlen(s: Pointer<u8>): usize;
 @extern("C")
 export declare function getenv(name: Pointer<u8>): Pointer<u8>?;

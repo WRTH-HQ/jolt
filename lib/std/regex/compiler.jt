@@ -26,6 +26,8 @@ export type CharRange = {
 export type CharClass = {
   negated: boolean;
   ranges: CharRange[];
+  asciiLo: u64;
+  asciiHi: u64;
 };
 
 export type Inst = {
@@ -39,6 +41,9 @@ export type CompiledProgram = {
   insts: Inst[];
   classes: CharClass[];
   groupCount: usize;
+  prefix: Bytes;
+  anchoredStart: boolean;
+  hasWordBound: boolean;
 };
 
 export type DecodedCp = {
@@ -134,9 +139,34 @@ class RegexParser {
     return idx;
   }
 
-  addClass(cls: CharClass): usize {
+  addClass(negated: boolean, ranges: CharRange[]): usize {
+    let asciiLo: u64 = 0;
+    let asciiHi: u64 = 0;
+    for (let i: usize = 0; i < (ranges.length as usize); i += 1) {
+      let lo = ranges[i].lo;
+      let hi = ranges[i].hi;
+      if (lo > 127) {
+        continue;
+      }
+      if (hi > 127) {
+        hi = 127;
+      }
+      let cp = lo;
+      while (cp <= hi) {
+        if (cp < 64) {
+          asciiLo = asciiLo | ((1 as u64) << (cp as u64));
+        } else {
+          asciiHi = asciiHi | ((1 as u64) << ((cp - 64) as u64));
+        }
+        cp += 1;
+      }
+    }
+    if (negated) {
+      asciiLo = ~asciiLo;
+      asciiHi = ~asciiHi;
+    }
     const idx = this.classes.length as usize;
-    this.classes.push(cls);
+    this.classes.push({ negated, ranges, asciiLo, asciiHi });
     return idx;
   }
 
@@ -211,7 +241,7 @@ class RegexParser {
     while (this.pos < (this.src.length as usize)) {
       if (this.src[this.pos] === 93 && !first) {
         this.pos += 1;
-        const cid = this.addClass({ negated, ranges });
+        const cid = this.addClass(negated, ranges);
         const _i = this.emit({ op: OP_CLASS, ch: 0, target: cid, alt: 0 });
         return;
       }
@@ -289,7 +319,7 @@ class RegexParser {
   emitShorthand(lowerCh: u32, negated: boolean): void {
     const ranges: CharRange[] = [];
     const _ok = addEscapeRanges(ranges, lowerCh);
-    const cid = this.addClass({ negated, ranges });
+    const cid = this.addClass(negated, ranges);
     const _i = this.emit({ op: OP_CLASS, ch: 0, target: cid, alt: 0 });
   }
 
@@ -571,6 +601,24 @@ class RegexParser {
   }
 }
 
+function pushUtf8Cp(mut out: Bytes, cp: u32): void {
+  if (cp < 0x80) {
+    out.push(cp as u8);
+  } else if (cp < 0x800) {
+    out.push((0xc0 | (cp >> 6)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  } else if (cp < 0x10000) {
+    out.push((0xe0 | (cp >> 12)) as u8);
+    out.push((0x80 | ((cp >> 6) & 0x3f)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  } else {
+    out.push((0xf0 | (cp >> 18)) as u8);
+    out.push((0x80 | ((cp >> 12) & 0x3f)) as u8);
+    out.push((0x80 | ((cp >> 6) & 0x3f)) as u8);
+    out.push((0x80 | (cp & 0x3f)) as u8);
+  }
+}
+
 export function compileRegex(pattern: string): Result<CompiledProgram, RegexError> {
   const parser = new RegexParser(stringToBytes(pattern));
   const _s0 = parser.emit({ op: OP_SAVE, ch: 0, target: 0, alt: 0 });
@@ -585,9 +633,52 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
   const _m = parser.emit({ op: OP_MATCH, ch: 0, target: 0, alt: 0 });
   const groupCount = parser.groupCount;
   const classes = parser.classes.clone();
+  const insts = parser.insts;
+  const instLen = insts.length as usize;
+
+  let hasWordBound = false;
+  for (let i: usize = 0; i < instLen; i += 1) {
+    const op = insts[i].op;
+    if (op === OP_WORD_BOUND || op === OP_NOT_WORD_BOUND) {
+      hasWordBound = true;
+      break;
+    }
+  }
+
+  const prefix: Bytes = [];
+  let anchoredStart = false;
+  let pc: usize = 0;
+  let steps: usize = 0;
+  while (pc < instLen && steps < instLen && (prefix.length as usize) < 64) {
+    steps += 1;
+    const inst = insts[pc];
+    if (inst.op === OP_SAVE) {
+      pc += 1;
+      continue;
+    }
+    if (inst.op === OP_JUMP) {
+      pc = inst.target;
+      continue;
+    }
+    if (inst.op === OP_START && prefix.length === 0) {
+      anchoredStart = true;
+      pc += 1;
+      continue;
+    }
+    if (inst.op === OP_CHAR) {
+      pushUtf8Cp(prefix, inst.ch);
+      pc += 1;
+      continue;
+    }
+    break;
+  }
+
   return Ok({
-    insts: parser.insts,
+    insts,
     classes,
     groupCount,
+    prefix,
+    anchoredStart,
+    hasWordBound,
   });
 }
