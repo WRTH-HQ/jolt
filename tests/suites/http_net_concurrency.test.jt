@@ -183,15 +183,9 @@ async function runConcurrencyStress(): Promise<void> {
   Assert.ok(sig.aborted);
 }
 
-testAsync("concurrency stress: MPSC Channel, Shared counter, and Abort/timeout", () => runConcurrencyStress());
-
-async function handleBurst(req: Request): Promise<Response> {
-  if (req.path === "/echo") {
-    const id = req.queryParam("id") ?? "";
-    return Response.text(`ok:${id}`);
-  }
-  return Response.text("missing", 404);
-}
+testAsync("concurrency stress: MPSC Channel, Shared counter, and Abort/timeout", async () => {
+  await runConcurrencyStress();
+});
 
 async function unixAcceptOne(listener: UnixListener): Promise<string> {
   const c = await listener.accept();
@@ -214,14 +208,20 @@ async function unixDialOne(sock: string): Promise<string> {
   return rep.ok ? rep.value : "";
 }
 
-async function runLiveHttpAndUnix(): Promise<void> {
+testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () => {
   const ips = Dns.lookup4("localhost");
   Assert.isOk(ips);
   if (ips.ok) {
     Assert.ok(ips.value.includes("127.0.0.1"));
   }
 
-  const srvRes = await serveAsync({ host: "127.0.0.1", port: 0, tls: null }, (req) => handleBurst(req.clone()));
+  const srvRes = await serveAsync({ host: "127.0.0.1", port: 0, tls: null }, async (req: Request) => {
+    if (req.path === "/echo") {
+      const id = req.queryParam("id") ?? "";
+      return Response.text(`ok:${id}`);
+    }
+    return Response.text("missing", 404);
+  });
   Assert.ok(srvRes.ok, "serveAsync bind should succeed");
   if (srvRes.ok) {
     const server = srvRes.value;
@@ -278,6 +278,4 @@ async function runLiveHttpAndUnix(): Promise<void> {
       const _rm = removeDir(td.value);
     }
   }
-}
-
-testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", () => runLiveHttpAndUnix());
+});

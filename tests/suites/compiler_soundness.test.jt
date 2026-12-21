@@ -1,0 +1,239 @@
+import { Assert, describe, test, testAsync } from "std/test";
+import { sleep } from "std/time";
+
+function makeTaggedResult(ok: boolean): Result<number, string> {
+  return ok ? Ok(123) : Err("failed");
+}
+
+function runSyncCallback(fn: (n: number) => Promise<number>, input: number): Promise<number> {
+  return fn(input);
+}
+
+class AsyncRegistry {
+  private handlers: ((x: number) => Promise<number>)[] = [];
+
+  add(fn: (x: number) => Promise<number>): void {
+    this.handlers.push(fn);
+  }
+
+  async runAll(x: number): Promise<number> {
+    let total = 0;
+    for (let i: usize = 0; i < (this.handlers.length as usize); i += 1) {
+      total += await this.handlers[i](x);
+    }
+    return total;
+  }
+}
+
+async function asyncTriple(n: number): Promise<number> {
+  await sleep(1);
+  return n * 3;
+}
+
+async function mapAsync(items: number[], fn: (n: number) => Promise<number>): Promise<number[]> {
+  const tasks: Promise<number>[] = [];
+  for (let i: usize = 0; i < (items.length as usize); i += 1) {
+    tasks.push(fn(items[i]));
+  }
+  return await Promise.all(tasks);
+}
+
+function joinAll(sep: string, ...parts: string[]): string {
+  return parts.join(sep);
+}
+
+class DropTracker {
+  private log: Shared<string[]>;
+  private tag: string;
+
+  constructor(log: Shared<string[]>, tag: string) {
+    this.log = log;
+    this.tag = tag;
+  }
+
+  [Symbol.dispose](): void {
+    const t = this.tag;
+    this.log.update((items) => {
+      items.push(`drop:${t}`);
+    });
+  }
+}
+
+function earlyReturnDispose(log: Shared<string[]>): number {
+  const _a = new DropTracker(log.clone(), "outer");
+  if (true) {
+    const _b = new DropTracker(log.clone(), "inner");
+    return 42;
+  }
+  return 0;
+}
+
+describe("Map and Set deletion and rehash invariants", () => {
+  test("Map preserves order, lookups, and ownership across heavy deletes and rehashes", () => {
+    const m = new Map<string, string[]>();
+    for (let i = 0; i < 600; i += 1) {
+      m.set(`k-${i}`, [`v-${i}`, `extra-${i}`]);
+    }
+    Assert.eq(m.size, 600);
+
+    for (let i = 599; i >= 500; i -= 1) {
+      Assert.ok(m.delete(`k-${i}`));
+    }
+    Assert.eq(m.size, 500);
+    Assert.ok(!m.delete("k-599"));
+
+    for (let i = 0; i < 100; i += 1) {
+      Assert.ok(m.delete(`k-${i}`));
+    }
+    Assert.eq(m.size, 400);
+
+    for (let i = 100; i < 500; i += 2) {
+      Assert.ok(m.delete(`k-${i}`));
+    }
+    Assert.eq(m.size, 200);
+
+    const keys = m.keys();
+    Assert.eq(keys.length, 200);
+    for (let idx: usize = 0; idx < 200; idx += 1) {
+      const expectedNum = 101 + (idx as number) * 2;
+      const expectedKey = `k-${expectedNum}`;
+      Assert.eq(keys[idx], expectedKey);
+      const got = m.get(expectedKey);
+      Assert.notNull(got);
+      if (got !== null) {
+        Assert.eq(got[0], `v-${expectedNum}`);
+        Assert.eq(got[1], `extra-${expectedNum}`);
+      }
+      Assert.ok(!m.has(`k-${expectedNum - 1}`));
+    }
+
+    for (let i = 0; i < 700; i += 1) {
+      m.set(`re-${i}`, [`rv-${i}`]);
+    }
+    Assert.eq(m.size, 900);
+    Assert.eq((m.get("k-251") ?? [""])[0], "v-251");
+    Assert.eq((m.get("re-699") ?? [""])[0], "rv-699");
+  });
+
+  test("Set preserves order and membership across head, middle, and tail deletes", () => {
+    const s = new Set<string>();
+    for (let i = 0; i < 400; i += 1) {
+      s.add(`item-${i}`);
+    }
+    Assert.eq(s.size, 400);
+
+    for (let i = 399; i >= 350; i -= 1) {
+      Assert.ok(s.delete(`item-${i}`));
+    }
+    for (let i = 0; i < 50; i += 1) {
+      Assert.ok(s.delete(`item-${i}`));
+    }
+    for (let i = 50; i < 350; i += 1) {
+      if (i % 3 !== 0) {
+        Assert.ok(s.delete(`item-${i}`));
+      }
+    }
+
+    const vals = s.values();
+    let expected = 51;
+    let count: usize = 0;
+    while (expected < 350) {
+      Assert.eq(vals[count], `item-${expected}`);
+      Assert.ok(s.has(`item-${expected}`));
+      Assert.ok(!s.has(`item-${expected + 1}`));
+      expected += 3;
+      count += 1;
+    }
+    Assert.eq(s.size, count as number);
+
+    s.add("item-0");
+    Assert.ok(s.has("item-0"));
+    const after = s.values();
+    Assert.eq(after[after.length - 1], "item-0");
+  });
+});
+
+describe("Narrowed Result generic inference", () => {
+  test("Assert.isOk and Assert.isErr infer T and E on narrowed Result variables", () => {
+    const okRes: Result<number, string> = Ok(99);
+    const errRes: Result<number, string> = Err("bad");
+    Assert.isOk(okRes);
+    Assert.isErr(errRes);
+
+    const dynamicOk = makeTaggedResult(true);
+    if (dynamicOk.ok) {
+      Assert.isOk(dynamicOk);
+      Assert.eq(dynamicOk.value, 123);
+    }
+
+    const dynamicErr = makeTaggedResult(false);
+    if (!dynamicErr.ok) {
+      Assert.isErr(dynamicErr);
+      Assert.eq(dynamicErr.error, "failed");
+    }
+  });
+});
+
+testAsync("Async values: inline async closure, captures, kept registry, and named async values", async () => {
+  const factor = 10;
+  const prefix = "res";
+
+  const r1 = await runSyncCallback(async (n: number) => {
+    await sleep(1);
+    return n * factor + prefix.byteLength;
+  }, 4);
+  Assert.eq(r1, 43);
+
+  const reg = new AsyncRegistry();
+  const bump = 5;
+  reg.add(async (x: number) => {
+    await sleep(1);
+    return x + bump;
+  });
+  reg.add(asyncTriple);
+  Assert.eq(await reg.runAll(10), 45);
+  Assert.eq(await reg.runAll(2), 13);
+
+  const giveU32: () => Promise<u32> = async (): Promise<u32> => 42;
+  const u: u32 = await giveU32();
+  Assert.eq(u as number, 42);
+
+  const mapped = await mapAsync([1, 2, 3, 4], asyncTriple);
+  Assert.eq(mapped.length, 4);
+  Assert.eq(mapped[0], 3);
+  Assert.eq(mapped[3], 12);
+});
+
+describe("Isolate, variadic rest parameters, and deterministic disposal", () => {
+  test("nested isolate, variable-held closures, and rest args stay memory clean", () => {
+    const tag = "captured-heap-string";
+    const okClosure = () => `${tag}:ok`;
+    const rOk = isolate(okClosure);
+    Assert.isOk(rOk);
+    if (rOk.ok) {
+      Assert.eq(rOk.value, "captured-heap-string:ok");
+    }
+
+    const outer = isolate(() => {
+      const inner = isolate(() => {
+        const leakCheck = ["a", "b", "c"];
+        panic(`boom:${leakCheck.length}`);
+      });
+      Assert.isErr(inner);
+      return "recovered";
+    });
+    Assert.isOk(outer);
+    if (outer.ok) {
+      Assert.eq(outer.value, "recovered");
+    }
+
+    Assert.eq(joinAll("-"), "");
+    Assert.eq(joinAll("-", "only"), "only");
+    Assert.eq(joinAll("-", "a", "b", "c"), "a-b-c");
+
+    const log = new Shared<string[]>([]);
+    Assert.eq(earlyReturnDispose(log.clone()), 42);
+    const trace = log.read((items) => items.join(","));
+    Assert.eq(trace, "drop:inner,drop:outer");
+  });
+});
