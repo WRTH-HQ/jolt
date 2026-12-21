@@ -37,6 +37,16 @@ export type Inst = {
   alt: usize;
 };
 
+export type DfaTable = {
+  valid: boolean;
+  numClasses: usize;
+  numStates: usize;
+  afterPrefixState: i32;
+  byteClass: u8[];
+  trans: i32[];
+  isMatch: u8[];
+};
+
 export type CompiledProgram = {
   insts: Inst[];
   classes: CharClass[];
@@ -44,6 +54,7 @@ export type CompiledProgram = {
   prefix: Bytes;
   anchoredStart: boolean;
   hasWordBound: boolean;
+  dfa: DfaTable;
 };
 
 export type DecodedCp = {
@@ -619,6 +630,255 @@ function pushUtf8Cp(mut out: Bytes, cp: u32): void {
   }
 }
 
+const MAX_DFA_STATES: usize = 256;
+
+function emptyDfa(): DfaTable {
+  return {
+    valid: false,
+    numClasses: 0,
+    numStates: 0,
+    afterPrefixState: -1,
+    byteClass: [],
+    trans: [],
+    isMatch: [],
+  };
+}
+
+function asciiInMask(lo: u64, hi: u64, b: usize): boolean {
+  if (b < 64) {
+    return (lo & ((1 as u64) << (b as u64))) !== 0;
+  }
+  return (hi & ((1 as u64) << ((b - 64) as u64))) !== 0;
+}
+
+function instMatchesAscii(insts: Inst[], classes: CharClass[], pc: usize, b: usize): boolean {
+  const inst = insts[pc];
+  if (inst.op === OP_CHAR) {
+    return inst.ch === (b as u32);
+  }
+  if (inst.op === OP_ANY) {
+    return b !== 10;
+  }
+  if (inst.op === OP_CLASS) {
+    const cls = classes[inst.target];
+    return asciiInMask(cls.asciiLo, cls.asciiHi, b);
+  }
+  return false;
+}
+
+function dfaClosure(
+  insts: Inst[],
+  pc: usize,
+  mut pcs: usize[],
+  mut seen: u8[],
+): boolean {
+  if (pc >= (insts.length as usize) || seen[pc] !== 0) {
+    return false;
+  }
+  seen[pc] = 1;
+  const inst = insts[pc];
+  if (inst.op === OP_MATCH) {
+    return true;
+  }
+  if (inst.op === OP_JUMP) {
+    return dfaClosure(insts, inst.target, pcs, seen);
+  }
+  if (inst.op === OP_SAVE || inst.op === OP_START) {
+    return dfaClosure(insts, pc + 1, pcs, seen);
+  }
+  if (inst.op === OP_SPLIT) {
+    if (dfaClosure(insts, inst.target, pcs, seen)) {
+      return true;
+    }
+    return dfaClosure(insts, inst.alt, pcs, seen);
+  }
+  pcs.push(pc);
+  return false;
+}
+
+function dfaStateKey(matched: boolean, pcs: usize[]): string {
+  let key = matched ? "M" : "N";
+  for (let i: usize = 0; i < (pcs.length as usize); i += 1) {
+    key += `,${pcs[i]}`;
+  }
+  return key;
+}
+
+function buildDfa(
+  insts: Inst[],
+  classes: CharClass[],
+  prefix: Bytes,
+  leadingStartPc: usize,
+): DfaTable {
+  const instLen = insts.length as usize;
+  for (let i: usize = 0; i < instLen; i += 1) {
+    const inst = insts[i];
+    if (inst.op === OP_END || inst.op === OP_WORD_BOUND || inst.op === OP_NOT_WORD_BOUND) {
+      return emptyDfa();
+    }
+    if (inst.op === OP_START && i !== leadingStartPc) {
+      return emptyDfa();
+    }
+    if (inst.op === OP_CHAR && inst.ch >= 128) {
+      return emptyDfa();
+    }
+  }
+
+  const byteClass: u8[] = [];
+  const hasIn: u8[] = [];
+  const hasOut: u8[] = [];
+  const splitTo: i32[] = [];
+  for (let b: usize = 0; b < 128; b += 1) {
+    byteClass.push(0);
+    hasIn.push(0);
+    hasOut.push(0);
+    splitTo.push(-1);
+  }
+  let numClasses: usize = 1;
+  for (let i: usize = 0; i < instLen; i += 1) {
+    const inst = insts[i];
+    let lo: u64 = 0;
+    let hi: u64 = 0;
+    if (inst.op === OP_CHAR) {
+      if (inst.ch < 64) {
+        lo = (1 as u64) << (inst.ch as u64);
+      } else {
+        hi = (1 as u64) << ((inst.ch - 64) as u64);
+      }
+    } else if (inst.op === OP_ANY) {
+      lo = ~((1 as u64) << 10);
+      hi = ~(0 as u64);
+    } else if (inst.op === OP_CLASS) {
+      const cls = classes[inst.target];
+      lo = cls.asciiLo;
+      hi = cls.asciiHi;
+    } else {
+      continue;
+    }
+    for (let c: usize = 0; c < numClasses; c += 1) {
+      hasIn[c] = 0;
+      hasOut[c] = 0;
+      splitTo[c] = -1;
+    }
+    for (let b: usize = 0; b < 128; b += 1) {
+      const c = byteClass[b] as usize;
+      if (asciiInMask(lo, hi, b)) {
+        hasIn[c] = 1;
+      } else {
+        hasOut[c] = 1;
+      }
+    }
+    for (let b: usize = 0; b < 128; b += 1) {
+      const c = byteClass[b] as usize;
+      if (hasIn[c] !== 0 && hasOut[c] !== 0 && asciiInMask(lo, hi, b)) {
+        if (splitTo[c] < 0) {
+          splitTo[c] = numClasses as i32;
+          numClasses += 1;
+        }
+        byteClass[b] = splitTo[c] as u8;
+      }
+    }
+  }
+
+  const repByte: usize[] = [];
+  for (let c: usize = 0; c < numClasses; c += 1) {
+    repByte.push(0);
+  }
+  const repFound: u8[] = [];
+  for (let c: usize = 0; c < numClasses; c += 1) {
+    repFound.push(0);
+  }
+  for (let b: usize = 0; b < 128; b += 1) {
+    const c = byteClass[b] as usize;
+    if (repFound[c] === 0) {
+      repFound[c] = 1;
+      repByte[c] = b;
+    }
+  }
+
+  const seen: u8[] = [];
+  for (let i: usize = 0; i < instLen; i += 1) {
+    seen.push(0);
+  }
+  const startPcs: usize[] = [];
+  const startMatched = dfaClosure(insts, 0, startPcs, seen);
+
+  const statePcs: usize[][] = [];
+  const isMatch: u8[] = [];
+  const trans: i32[] = [];
+  const stateMap = new Map<string, i32>();
+
+  stateMap.set(dfaStateKey(startMatched, startPcs), 0);
+  statePcs.push(startPcs);
+  isMatch.push(startMatched ? 1 : 0);
+
+  let curState: usize = 0;
+  while (curState < (statePcs.length as usize)) {
+    const base = trans.length as usize;
+    for (let c: usize = 0; c < numClasses; c += 1) {
+      trans.push(-1);
+    }
+    const curPcsLen = statePcs[curState].length as usize;
+    for (let c: usize = 0; c < numClasses; c += 1) {
+      const b = repByte[c];
+      for (let i: usize = 0; i < instLen; i += 1) {
+        seen[i] = 0;
+      }
+      const nextPcs: usize[] = [];
+      let nextMatched = false;
+      for (let i: usize = 0; i < curPcsLen; i += 1) {
+        const pc = statePcs[curState][i];
+        if (instMatchesAscii(insts, classes, pc, b)) {
+          if (dfaClosure(insts, pc + 1, nextPcs, seen)) {
+            nextMatched = true;
+            break;
+          }
+        }
+      }
+      if (nextPcs.length === 0 && !nextMatched) {
+        continue;
+      }
+      const key = dfaStateKey(nextMatched, nextPcs);
+      const existing = stateMap.get(key);
+      if (existing !== null) {
+        trans[base + c] = existing;
+      } else {
+        const nextId = statePcs.length as usize;
+        if (nextId >= MAX_DFA_STATES) {
+          return emptyDfa();
+        }
+        stateMap.set(key, nextId as i32);
+        statePcs.push(nextPcs);
+        isMatch.push(nextMatched ? 1 : 0);
+        trans[base + c] = nextId as i32;
+      }
+    }
+    curState += 1;
+  }
+
+  let afterPrefixState: i32 = 0;
+  for (let i: usize = 0; i < (prefix.length as usize); i += 1) {
+    const pb = prefix[i] as usize;
+    if (pb >= 128 || afterPrefixState < 0) {
+      return emptyDfa();
+    }
+    afterPrefixState = trans[(afterPrefixState as usize) * numClasses + (byteClass[pb] as usize)];
+  }
+  if (afterPrefixState < 0) {
+    return emptyDfa();
+  }
+
+  return {
+    valid: true,
+    numClasses,
+    numStates: statePcs.length as usize,
+    afterPrefixState,
+    byteClass,
+    trans,
+    isMatch,
+  };
+}
+
 export function compileRegex(pattern: string): Result<CompiledProgram, RegexError> {
   const parser = new RegexParser(stringToBytes(pattern));
   const _s0 = parser.emit({ op: OP_SAVE, ch: 0, target: 0, alt: 0 });
@@ -647,6 +907,7 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
 
   const prefix: Bytes = [];
   let anchoredStart = false;
+  let leadingStartPc: usize = instLen;
   let pc: usize = 0;
   let steps: usize = 0;
   while (pc < instLen && steps < instLen && (prefix.length as usize) < 64) {
@@ -662,6 +923,7 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
     }
     if (inst.op === OP_START && prefix.length === 0) {
       anchoredStart = true;
+      leadingStartPc = pc;
       pc += 1;
       continue;
     }
@@ -673,6 +935,8 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
     break;
   }
 
+  const dfa = buildDfa(insts, classes, prefix, leadingStartPc);
+
   return Ok({
     insts,
     classes,
@@ -680,5 +944,6 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
     prefix,
     anchoredStart,
     hasWordBound,
+    dfa,
   });
 }
