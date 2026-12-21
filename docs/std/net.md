@@ -5,18 +5,25 @@
 ```ts
 import {
   Datagram,
+  Dns,
   NetError,
   TcpListener,
   TcpStream,
   TlsListener,
   TlsStream,
   UdpSocket,
+  UnixListener,
+  UnixStream,
 } from "std/net";
 ```
 
-`std/net` provides non-blocking TCP sockets, UDP sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/net` provides DNS resolution, non-blocking TCP sockets, UDP sockets, Unix domain sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (`epoll` on Linux and Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
 
-Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, `TlsListener`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled.
+Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `TlsListener`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled.
+
+## `Dns`
+
+Resolve hostnames into deduplicated IP address strings with `Dns.lookup(host: string): Result<string[], NetError>` (both IPv4 and IPv6), `Dns.lookup4(host: string): Result<string[], NetError>` (IPv4 only), and `Dns.lookup6(host: string): Result<string[], NetError>` (IPv6 only).
 
 ## `TcpListener`
 
@@ -33,6 +40,10 @@ For UTF-8 text protocols, use `read(maxBytes: number): Promise<Result<string, Ne
 ## `UdpSocket`
 
 Bind a non-blocking UDP socket with `UdpSocket.bind(host: string, port: number): Promise<Result<UdpSocket, NetError>>` and inspect the bound port with `localPort(): number`. Send datagrams asynchronously using `send(text: string, host: string, port: number)` or `sendBytes(data: Bytes, host: string, port: number)`, and receive them with `recv(maxBytes = 65535): Promise<Result<Datagram, NetError>>` (configurable with `setReadTimeout(ms)`). Each `Datagram` holds `data: Bytes`, `host: string`, `port: number`, and `text(): string`.
+
+## `UnixListener` and `UnixStream`
+
+On POSIX systems (Linux, macOS, Android, iOS), bind a local Unix domain socket server with `UnixListener.bind(path: string): Promise<Result<UnixListener, NetError>>`, accept connections with `accept(): Promise<Result<UnixStream, NetError>>`, inspect its bound path with `path(): string`, and unlink the socket file automatically on `close()` or disposal. Connect from a client with `UnixStream.connect(path: string): Promise<Result<UnixStream, NetError>>`, which exposes the same `read`, `write`, `readBytes`, `writeBytes`, `setReadTimeout`, `setWriteTimeout`, and `close` methods as `TcpStream`.
 
 ## `TlsListener` and `TlsStream`
 

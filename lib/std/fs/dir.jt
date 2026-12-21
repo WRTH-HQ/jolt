@@ -4,6 +4,7 @@ import { tempDir } from "std/os";
 import { pid } from "std/process";
 import { ERR_EEXIST, ERR_ENOENT, cstrBytes, errnoValue } from "std/sys/libc";
 import {
+  platformLstatInfo,
   platformMkdir,
   platformReadDir,
   platformRmdir,
@@ -60,6 +61,12 @@ export function createDir(path: string): Result<void, IoError> {
   return Ok();
 }
 
+function isRealDir(path: string): boolean {
+  const cpath = cstrBytes(path);
+  const st = platformLstatInfo(cpath.pointer());
+  return st.ok && (st.mode & 0xf000) === 0x4000;
+}
+
 export function removeDir(path: string): Result<void, IoError> {
   const entries = readDir(path);
   if (entries.ok) {
@@ -68,7 +75,7 @@ export function removeDir(path: string): Result<void, IoError> {
       const child = (path.endsWith("/") || path.endsWith("\\"))
         ? `${path}${items[i]}`
         : `${path}/${items[i]}`;
-      if (isDir(child)) {
+      if (isRealDir(child)) {
         try removeDir(child);
       } else {
         try removeFile(child);
@@ -89,7 +96,7 @@ function walkInto(dir: string, mut out: string[]): Result<void, IoError> {
     const child = (dir.endsWith("/") || dir.endsWith("\\"))
       ? `${dir}${entries[i]}`
       : `${dir}/${entries[i]}`;
-    if (isDir(child)) {
+    if (isRealDir(child)) {
       try walkInto(child, out);
     } else {
       out.push(child);

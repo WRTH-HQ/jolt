@@ -31,6 +31,7 @@ import {
   tyIsNumber,
   tyNumber,
   tyObject,
+  tyPromise,
   tyUndecided,
   tyView,
   viewKindFromExtra,
@@ -982,6 +983,44 @@ export function boundByCall(
       fr = c.resolve(fr);
       if (fr.kind === TypeKind.Atomic) {
         bound.push({ param: wanted, ty: c.atomicInner(fr.id).clone() });
+      }
+      continue;
+    }
+    if (asked.kind === TypeKind.Union) {
+      const askedOc = c.outcome(asked.clone());
+      if (askedOc !== null) {
+        const reported = c.diagnostics.length as usize;
+        const found = eng.value(c, tree, names, flows, body, args[index].value);
+        truncateDiagnostics(c, reported);
+        let fr = c.resolve(found);
+        if (fr.kind === TypeKind.Optional && takesNull) {
+          fr = c.optionals.inner(fr.id);
+        }
+        fr = c.resolve(fr);
+        let foundOc = c.outcome(fr);
+        if (foundOc === null) {
+          const argDef = names.definition(args[index].value);
+          if (argDef !== null && argDef.kind === DefKind.Variable) {
+            const declTy = c.variables.get(argDef.id);
+            if (declTy !== null) {
+              let dr = c.resolve(declTy);
+              if (dr.kind === TypeKind.Optional && takesNull) {
+                dr = c.optionals.inner(dr.id);
+              }
+              foundOc = c.outcome(c.resolve(dr));
+            }
+          }
+        }
+        if (foundOc !== null) {
+          const wv = c.resolve(askedOc.value.clone());
+          if (wv.kind === TypeKind.Object && c.isTypeParameter(wv.id) && !hasBound(bound, wv.id)) {
+            bound.push({ param: wv.id, ty: foundOc.value.clone() });
+          }
+          const we = c.resolve(askedOc.error.clone());
+          if (we.kind === TypeKind.Object && c.isTypeParameter(we.id) && !hasBound(bound, we.id)) {
+            bound.push({ param: we.id, ty: foundOc.error.clone() });
+          }
+        }
       }
       continue;
     }
@@ -1953,15 +1992,11 @@ function passedFunction(
   names: Names,
   flows: Flows,
   eng: TypeEngine,
-  at: ExprId,
+  _at: ExprId,
   fnId: FunctionId,
   hasWanted: boolean,
   wanted: Ty,
 ): FunctionType? {
-  if (tree.fnNode(fnId).isAsync) {
-    c.unbuilt(tree.exprSpan(at), "an `async` function used as a value");
-    return null;
-  }
   const sig = eng.signature(c, tree, names, flows, fnId);
   if (!sig.hasParams) {
     return null;
@@ -1988,6 +2023,17 @@ export function decidedResult(
   wanted: Ty,
 ): Ty {
   const r = c.resolve(result.clone());
+  if (r.kind === TypeKind.Promise) {
+    const inner = c.resolve(c.promises.awaited(r.id));
+    if (inner.kind !== TypeKind.Undecided) {
+      return r;
+    }
+    const wantedRes = hasWanted ? c.resolve(wanted.clone()) : tyError();
+    const hasInnerWanted = hasWanted && wantedRes.kind === TypeKind.Promise;
+    const innerWanted = hasInnerWanted ? c.resolve(c.promises.awaited(wantedRes.id)) : tyError();
+    const decidedInner = decidedResult(c, inner, hasInnerWanted, innerWanted);
+    return tyPromise(c.promises.of(decidedInner));
+  }
   if (r.kind !== TypeKind.Undecided) {
     return r;
   }
@@ -2043,6 +2089,10 @@ function misfit(
       return `\`${paramName}\` is ${takesDesc}, and it is passed ${passedDesc}`;
     }
     return `this takes ${takesDesc} where it is passed ${passedDesc}`;
+  }
+  if (wanted.result.kind === TypeKind.Void && c.resolve(found.result.clone()).kind === TypeKind.Promise) {
+    const gives = c.described(tree, found.result.clone());
+    return `this gives ${gives}, which the call would drop without waiting for it`;
   }
   if (wanted.result.kind !== TypeKind.Void && !tyEquals(found.result, wanted.result)) {
     const gives = c.described(tree, found.result.clone());

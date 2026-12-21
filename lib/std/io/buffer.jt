@@ -1,0 +1,165 @@
+import { IoError } from "std/io/streams";
+import { isValidUtf8Bytes } from "std/io/utf8";
+import {
+  bytesAppend,
+  bytesFromPtr,
+  stringFromBytes,
+  stringToBytes,
+} from "std/sys/libc";
+
+export interface Reader {
+  read(mut this, maxBytes: number): Result<Bytes, IoError>;
+}
+
+export interface Writer {
+  write(mut this, data: Bytes): Result<void, IoError>;
+}
+
+export class ByteBuffer implements Reader, Writer {
+  private data: Bytes = [];
+  private cursor: usize = 0;
+
+  static fromBytes(bytes: Bytes): ByteBuffer {
+    const buf = new ByteBuffer();
+    bytesAppend(buf.data, bytes);
+    return buf;
+  }
+
+  static fromText(text: string): ByteBuffer {
+    const buf = new ByteBuffer();
+    const raw = stringToBytes(text);
+    bytesAppend(buf.data, raw);
+    return buf;
+  }
+
+  read(maxBytes: number): Result<Bytes, IoError> {
+    if (maxBytes - maxBytes !== 0.0 || maxBytes <= 0.0) {
+      return Ok([]);
+    }
+    const total = this.data.length as usize;
+    if (this.cursor >= total) {
+      return Ok([]);
+    }
+    const avail = total - this.cursor;
+    const want = Math.floor(maxBytes) as usize;
+    const count = want < avail ? want : avail;
+    const out = bytesFromPtr(unsafe this.data.pointer().add(this.cursor), count);
+    this.cursor += count;
+    return Ok(out);
+  }
+
+  write(data: Bytes): Result<void, IoError> {
+    if (data.length > 0) {
+      bytesAppend(this.data, data);
+    }
+    return Ok();
+  }
+
+  writeText(text: string): Result<void, IoError> {
+    return this.write(stringToBytes(text));
+  }
+
+  length(): number {
+    return this.data.length;
+  }
+
+  remaining(): number {
+    const total = this.data.length as usize;
+    if (this.cursor >= total) {
+      return 0;
+    }
+    return (total - this.cursor) as number;
+  }
+
+  rewind(): void {
+    this.cursor = 0;
+  }
+
+  clear(): void {
+    this.data = [];
+    this.cursor = 0;
+  }
+
+  toBytes(): Bytes {
+    return this.data.clone();
+  }
+
+  takeBytes(): Bytes {
+    this.cursor = 0;
+    return this.data.drain();
+  }
+
+  toText(): Result<string, IoError> {
+    if (!isValidUtf8Bytes(this.data)) {
+      return Err(new IoError("not-text", "buffer contains invalid UTF-8"));
+    }
+    return Ok(stringFromBytes(this.data));
+  }
+}
+
+export class Io {
+  static copy<R extends Reader, W extends Writer>(
+    dst: W,
+    src: R,
+    chunkSize: number = 65536,
+  ): Result<number, IoError> {
+    const size = chunkSize > 0 ? chunkSize : 65536;
+    let total: number = 0;
+    while (true) {
+      const chunk = try src.read(size);
+      if (chunk.length === 0) {
+        break;
+      }
+      total += chunk.length;
+      try dst.write(chunk);
+    }
+    return Ok(total);
+  }
+
+  static readAll<R extends Reader>(
+    src: R,
+    chunkSize: number = 65536,
+  ): Result<Bytes, IoError> {
+    const size = chunkSize > 0 ? chunkSize : 65536;
+    const out: Bytes = [];
+    while (true) {
+      const chunk = try src.read(size);
+      if (chunk.length === 0) {
+        break;
+      }
+      bytesAppend(out, chunk);
+    }
+    return Ok(out);
+  }
+
+  static readText<R extends Reader>(src: R): Result<string, IoError> {
+    const bytes = try Io.readAll(src);
+    if (!isValidUtf8Bytes(bytes)) {
+      return Err(new IoError("not-text", "stream contains invalid UTF-8"));
+    }
+    return Ok(stringFromBytes(bytes));
+  }
+
+  static readLines<R extends Reader>(src: R): Result<string[], IoError> {
+    const text = try Io.readText(src);
+    if (text === "") {
+      return Ok([]);
+    }
+    const raw = text.split("\n");
+    const lines: string[] = [];
+    let count = raw.length as usize;
+    if (count > 0 && raw[count - 1] === "") {
+      count -= 1;
+    }
+    for (let i: usize = 0; i < count; i += 1) {
+      let line = raw[i];
+      if (line.endsWith("\r")) {
+        const b = stringToBytes(line);
+        const trimmed = bytesFromPtr(b.pointer(), (b.length as usize) - 1);
+        line = stringFromBytes(trimmed);
+      }
+      lines.push(line);
+    }
+    return Ok(lines);
+  }
+}

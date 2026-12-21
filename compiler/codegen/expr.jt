@@ -712,6 +712,9 @@ export function ownValueOpt(
         kept.place,
         "element",
       );
+      if (llvmIsInstruction(held)) {
+        g.tagData(held);
+      }
       const val = narrowed(g, prog, eng, held, kept.ty, ty.clone());
       retain(g, prog, eng, val, ty);
       if (kept.temp.present) {
@@ -1302,8 +1305,11 @@ export function assign(
     newVal = eng.value(g, prog, valueId);
   } else {
     const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, declared.clone()), tp.place, "old");
-    if (packedTarget && llvmIsInstruction(held)) {
-      llvmSetAlignment(held, 1);
+    if (llvmIsInstruction(held)) {
+      if (packedTarget) {
+        llvmSetAlignment(held, 1);
+      }
+      g.tagData(held);
     }
     const oldVal = narrowed(g, prog, eng, held, declared.clone(), ty.clone());
     if (op === BinaryOp.Add && ty.kind === TypeKind.String) {
@@ -1327,6 +1333,7 @@ export function assign(
     if (packedTarget) {
       llvmSetAlignment(store, 1);
     }
+    g.tagData(store);
   } else if (packedTarget) {
     replacePacked(g, prog, eng, tp.place, stored, declared);
   } else {
@@ -2103,7 +2110,10 @@ function pushDirectArgument(
   taskKeeps: boolean,
 ): void {
   const passed = prog.names.functionPassed(prog.tree, valueId);
-  const keeps = taskKeeps || (hasCallee && prog.ownership.keeps(callee, index));
+  const keeps =
+    taskKeeps ||
+    (hasCallee && prog.ownership.keeps(callee, index)) ||
+    (passed !== null && prog.tree.fnNode(passed).isAsync);
   if (ty.kind === TypeKind.Function && passed !== null) {
     const fnVal = keeps
       ? keptFunction(g, prog, eng, valueId, passed, ty.id)

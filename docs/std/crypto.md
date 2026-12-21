@@ -10,8 +10,12 @@ import {
   Ed25519,
   Ed25519KeyPair,
   Hex,
+  Hkdf,
+  Pbkdf2,
   Sha256,
   Sha512,
+  X25519,
+  X25519KeyPair,
   randomBytes,
   secureEqual,
   secureEqualText,
@@ -19,7 +23,7 @@ import {
 } from "std/crypto";
 ```
 
-`std/crypto` provides SHA-256 and SHA-512 hashing, HMAC-SHA256 and HMAC-SHA512 authentication, AES-256-GCM authenticated encryption, Ed25519 digital signatures, constant-time equality, operating-system cryptographic random byte generation, RFC 4122 UUIDv4 generation, and Hex, Base64, and Base64URL codecs. SHA-256 and SHA-512 automatically accelerate through the system `libcrypto` when present and fall back transparently to pure-Jolt implementations. Fallible routines return `Result<T, CryptoError>`, where `CryptoError` carries a human-readable `message: string`.
+`std/crypto` provides SHA-256 and SHA-512 hashing, HMAC-SHA256 and HMAC-SHA512 authentication, PBKDF2 and HKDF key derivation, AES-256-GCM authenticated encryption, Ed25519 digital signatures, X25519 key agreement, constant-time equality, operating-system cryptographic random byte generation, RFC 4122 UUIDv4 generation, and Hex, Base64, and Base64URL codecs. SHA-256, SHA-512, and PBKDF2 automatically accelerate through the system `libcrypto` when present and fall back transparently to pure-Jolt implementations. Fallible routines return `Result<T, CryptoError>`, where `CryptoError` carries a human-readable `message: string`.
 
 ## Hashing, HMAC, and constant-time comparison
 
@@ -29,15 +33,23 @@ For keyed message authentication codes, `Sha256.hmac(key: string, data: string):
 
 When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
+## Key derivation (`Pbkdf2` and `Hkdf`)
+
+Derive password keys with `Pbkdf2.sha256(password: Bytes, salt: Bytes, iterations: number, length: number): Result<Bytes, CryptoError>` or `Pbkdf2.sha512(password, salt, iterations, length)`. Use a random 16-byte salt from `randomBytes` and a high iteration count (such as `600000` for PBKDF2-HMAC-SHA256) when hashing passwords.
+
+Expand high-entropy secrets (such as an X25519 shared secret) into subkeys with RFC 5869 HKDF: `Hkdf.sha256(ikm: Bytes, salt: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError>` and `Hkdf.sha512(ikm, salt, info, length)`. The separate `extractSha256`/`expandSha256` and `extractSha512`/`expandSha512` steps are also exposed when deriving multiple keys from one PRK.
+
 ## Authenticated encryption (`AesGcm`)
 
 Encrypt payloads with `AesGcm.encrypt(key: Bytes, nonce: Bytes, plaintext: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`, using a 32-byte key and a unique 12-byte nonce per message. The returned `Bytes` buffer appends the 16-byte GCM authentication tag to the ciphertext.
 
 Decrypt and verify with `AesGcm.decrypt(key: Bytes, nonce: Bytes, ciphertextAndTag: Bytes, aad: Bytes? = null): Result<Bytes, CryptoError>`. Any modification to the ciphertext, authentication tag, or associated data (`aad`) returns `Err` instead of unauthenticated plaintext.
 
-## Digital signatures (`Ed25519`)
+## Digital signatures (`Ed25519`) and key exchange (`X25519`)
 
 Generate a fresh 32-byte raw key pair with `Ed25519.generate(): Result<Ed25519KeyPair, CryptoError>` (`{ publicKey: Bytes, privateKey: Bytes }`), or derive the 32-byte public key from an existing 32-byte private seed with `Ed25519.publicKey(privateKey: Bytes)`. Sign arbitrary byte payloads with `Ed25519.sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError>` (producing a 64-byte RFC 8032 signature) and verify them with `Ed25519.verify(publicKey: Bytes, message: Bytes, signature: Bytes): Result<boolean, CryptoError>`.
+
+For Diffie-Hellman key agreement over Curve25519, generate a key pair with `X25519.generate(): Result<X25519KeyPair, CryptoError>`, derive a public key with `X25519.publicKey(privateKey: Bytes)`, and compute a 32-byte shared secret with `X25519.sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError>`. Pass the shared secret through `Hkdf.sha256` before using it as an `AesGcm` key.
 
 ## Cryptographic randomness and UUIDs
 

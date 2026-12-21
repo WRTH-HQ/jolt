@@ -431,6 +431,46 @@ export function taskEnd(
   llvmBuildRet(g.builder, handle);
 }
 
+function awaitedChannelReceiveFast(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  handle: LlvmValue,
+  releaseHandle: boolean,
+  chanTy: Ty,
+  gives: Ty,
+): CallValueResult {
+  const outPlace = g.room(prog.types, gives.clone());
+  const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, gives.clone()));
+  const sizeVal = llvmConstInt(g.sizeType, size, false);
+  const task = g.call(g.runtime.channelReceiveFast, [handle, outPlace, sizeVal], "recv_fast");
+  if (releaseHandle) {
+    eng.release(g, prog, handle, chanTy);
+  }
+  const fn = g.currentFunction();
+  const slowBb = llvmAppendBasicBlock(g.context, fn, "chan.recv.slow");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "chan.recv.done");
+  const isFast = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    task,
+    llvmConstPointerNull(g.ptrType()),
+    "fast",
+  );
+  llvmBuildCondBr(g.builder, isFast, doneBb, slowBb);
+
+  llvmPositionAtEnd(g.builder, slowBb);
+  const slowRes = waitedFor(g, prog, eng, task, gives.clone());
+  if (slowRes.hasValue) {
+    llvmBuildStore(g.builder, slowRes.value, outPlace);
+  }
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), outPlace, "received");
+  return someResult(val);
+}
+
 export function awaited(
   mut g: CodegenState,
   prog: Program,
@@ -439,7 +479,75 @@ export function awaited(
   operand: ExprId,
 ): CallValueResult {
   // concurrency #A
-  if (prog.tree.expr(operand).kind === ExprKind.Call) {
+  const opNode = prog.tree.expr(operand);
+  if (opNode.kind === ExprKind.Call) {
+    const calleeNode = prog.tree.expr(opNode.a);
+    if (calleeNode.kind === ExprKind.Member && calleeNode.flags === 0) {
+      const objTy = prog.types.of(calleeNode.a);
+      if (objTy.kind === TypeKind.Channel) {
+        const methodName = prog.tree.extraNames[calleeNode.b as usize];
+        const method = prog.tree.text(methodName.symbol);
+        const argLen = opNode.c as usize;
+        if (method === "send" && argLen === 1) {
+          const arg0 = prog.tree.extraArgs[opNode.b as usize];
+          if (!arg0.spread) {
+            const channelId = objTy.id;
+            const soFar = heldSoFar(g);
+            const handle = eng.value(g, prog, calleeNode.a);
+            holdValue(g, handle, objTy.clone());
+            const sent = eng.value(g, prog, arg0.value);
+            usedHeld(g, soFar);
+            const place = g.room(prog.types, prog.types.channels.sent(channelId));
+            llvmBuildStore(g.builder, sent, place);
+            const outTaskPlace = g.roomOf(g.ptrType());
+            const status = g.call(
+              g.runtime.channelSendFast,
+              [handle, place, outTaskPlace],
+              "send_fast",
+            );
+            eng.release(g, prog, handle, objTy);
+            const byteTy = llvmInt8Type(g.context);
+            const open = llvmBuildICmp(
+              g.builder,
+              IntPredicate.Ne,
+              status,
+              llvmConstInt(byteTy, 2, false),
+              "open",
+            );
+            eng.guard(
+              g,
+              prog,
+              open,
+              Bug.ClosedChannel,
+              prog.tree.exprSpan(operand),
+              "the channel is closed, and nothing more is sent on it",
+            );
+            const fn = g.currentFunction();
+            const slowBb = llvmAppendBasicBlock(g.context, fn, "chan.send.slow");
+            const doneBb = llvmAppendBasicBlock(g.context, fn, "chan.send.done");
+            const isFast = llvmBuildICmp(
+              g.builder,
+              IntPredicate.Eq,
+              status,
+              llvmConstNull(byteTy),
+              "fast",
+            );
+            llvmBuildCondBr(g.builder, isFast, doneBb, slowBb);
+
+            llvmPositionAtEnd(g.builder, slowBb);
+            const task = llvmBuildLoad2(g.builder, g.ptrType(), outTaskPlace, "task");
+            waitedFor(g, prog, eng, task, tyVoid());
+            llvmBuildBr(g.builder, doneBb);
+
+            llvmPositionAtEnd(g.builder, doneBb);
+            return noValue();
+          }
+        } else if (method === "receive" && argLen === 0) {
+          const handle = eng.value(g, prog, calleeNode.a);
+          return awaitedChannelReceiveFast(g, prog, eng, handle, true, objTy, prog.types.of(id));
+        }
+      }
+    }
     g.hasAwaitedCall = true;
     g.awaitedCall = operand;
   }
@@ -1565,10 +1673,7 @@ export function forAwait(
   llvmBuildBr(g.builder, round);
 
   llvmPositionAtEnd(g.builder, round);
-  const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, given.clone()));
-  const sizeVal = llvmConstInt(g.sizeType, size, false);
-  const task = g.call(g.runtime.channelReceive, [handle, sizeVal], "receiving");
-  const next = waitedFor(g, prog, eng, task, given.clone());
+  const next = awaitedChannelReceiveFast(g, prog, eng, handle, false, tyVoid(), given.clone());
   const present = eng.isPresent(g, prog, next.value, given.clone());
   llvmBuildCondBr(g.builder, present, run, end);
 
@@ -1808,14 +1913,27 @@ function isolatedSync(
     trampoline = isolatedSyncTrampolineFn(g, prog, eng, passedFn, outcome.value.clone());
   } else {
     const fnTy = prog.types.of(value);
-    const held = eng.value(g, prog, value);
+    const def = prog.names.definition(value);
+    let held = Pointer.null<u8>();
+    if (def !== null && def.kind === DefKind.Variable) {
+      const declared = prog.types.variable(def.id);
+      const raw = llvmBuildLoad2(
+        g.builder,
+        g.llvmType(prog.types, declared.clone()),
+        lookupVariable(g, def.id),
+        "function",
+      );
+      held = eng.narrowed(g, prog, raw, declared, fnTy.clone());
+    } else {
+      held = eng.value(g, prog, value);
+      hasHeldTemp = true;
+      heldTempVal = held;
+      heldTempTy = fnTy.clone();
+    }
     const env = g.room(prog.types, fnTy.clone());
     llvmBuildStore(g.builder, held, env);
     trampoline = isolatedSyncTrampolineHeld(g, prog, fnTy.id, outcome.value.clone());
     envPtr = env;
-    hasHeldTemp = true;
-    heldTempVal = held;
-    heldTempTy = fnTy;
   }
 
   const outPtr = outcome.value.kind === TypeKind.Void
@@ -2360,6 +2478,11 @@ function passedAs(
       );
     }
   }
+  if (prog.tree.fnNode(fnId).isAsync) {
+    const flagTy = llvmInt1Type(g.context);
+    values.push(llvmConstInt(flagTy, 1, false));
+    values.push(llvmConstNull(flagTy));
+  }
   const call = g.call(lookupFunction(g, fnId), values, "");
   for (let i = taken; i < (wanted.params.length as usize); i += 1) {
     const paramTy = wanted.params[i].clone();
@@ -2462,10 +2585,18 @@ function pushDirectCallableArg(
 ): void {
   const passedFn = prog.names.functionPassed(prog.tree, valueId);
   if (ty.kind === TypeKind.Function && passedFn !== null) {
-    const fnVal = lentFunction(g, prog, eng, passedFn, ty.id);
-    const p = g.room(prog.types, ty);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? keptFunction(g, prog, eng, valueId, passedFn, ty.id)
+      : lentFunction(g, prog, eng, passedFn, ty.id);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, fnVal, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      eng.holdLent(g, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (
@@ -2474,11 +2605,19 @@ function pushDirectCallableArg(
     prog.types.optionals.inner(ty.id).kind === TypeKind.Function
   ) {
     const inner = prog.types.optionals.inner(ty.id);
-    const fnVal = lentFunction(g, prog, eng, passedFn, inner.id);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? keptFunction(g, prog, eng, valueId, passedFn, inner.id)
+      : lentFunction(g, prog, eng, passedFn, inner.id);
     const wrapped = eng.someValue(g, prog, fnVal, ty.clone());
-    const p = g.room(prog.types, ty);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, wrapped, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      eng.holdLent(g, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (g.isLent(prog.types, ty.clone())) {

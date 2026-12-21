@@ -630,21 +630,117 @@ export function isDecimalBytes(start: Pointer<u8>, length: usize): boolean {
   return pos === length;
 }
 
+function pow10Exact(exp: usize): f64 {
+  const table: Array<f64, 16> = [
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+    1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  ];
+  return table[exp];
+}
+
 export function parseDecimalF64(start: Pointer<u8>, length: usize, out: Pointer<f64>): boolean {
+  if (length === 0) {
+    return false;
+  }
+  let pos: usize = 0;
+  let neg = false;
+  const first = unsafe start[0];
+  if (first === 45) {
+    neg = true;
+    pos = 1;
+  } else if (first === 43) {
+    pos = 1;
+  }
+  let mantissa: u64 = 0;
+  let wholeCount: usize = 0;
+  let sigDigits: usize = 0;
+  let overflow = false;
+  while (pos < length) {
+    const b = unsafe start[pos];
+    if (b < 48 || b > 57) {
+      break;
+    }
+    const d = (b - 48) as u64;
+    if (mantissa !== 0 || d !== 0) {
+      sigDigits += 1;
+      if (sigDigits <= 15) {
+        mantissa = mantissa * 10 + d;
+      } else {
+        overflow = true;
+      }
+    }
+    wholeCount += 1;
+    pos += 1;
+  }
+  if (wholeCount === 0) {
+    return false;
+  }
+  let fracDigits: usize = 0;
+  if (pos < length && (unsafe start[pos]) === 46) {
+    pos += 1;
+    while (pos < length) {
+      const b = unsafe start[pos];
+      if (b < 48 || b > 57) {
+        break;
+      }
+      const d = (b - 48) as u64;
+      if (mantissa !== 0 || d !== 0) {
+        sigDigits += 1;
+        if (sigDigits <= 15) {
+          mantissa = mantissa * 10 + d;
+        } else {
+          overflow = true;
+        }
+      }
+      fracDigits += 1;
+      pos += 1;
+    }
+    if (fracDigits === 0) {
+      return false;
+    }
+  }
+  // Exact single-rounding IEEE-754 path when mantissa and 10^fracDigits are both exact (< 2^53).
+  if (pos === length && !overflow && fracDigits <= 15) {
+    let val = mantissa as f64;
+    if (fracDigits > 0) {
+      val = val / pow10Exact(fracDigits);
+    }
+    if (neg) {
+      val = -val;
+    }
+    unsafe out.write(val);
+    return true;
+  }
   if (!isDecimalBytes(start, length)) {
     return false;
   }
-  const tmp = rawAlloc(length + 1);
-  unsafe {
-    for (let i: usize = 0; i < length; i += 1) {
-      tmp[i] = start[i];
+  let val: f64 = 0.0;
+  let consumed: usize = 0;
+  if (length < 64) {
+    let stackBuf: Array<u8, 64> = Array.fill(0);
+    const tmp = Pointer.of(stackBuf[0]);
+    unsafe {
+      for (let i: usize = 0; i < length; i += 1) {
+        tmp[i] = start[i];
+      }
+      tmp[length] = 0;
     }
-    tmp[length] = 0;
+    let endPtr: Pointer<u8> = Pointer.null<u8>();
+    val = unsafe strtod(tmp, Pointer.of(endPtr));
+    consumed = endPtr.address() - tmp.address();
+  } else {
+    const tmp = rawAlloc(length + 1);
+    unsafe {
+      for (let i: usize = 0; i < length; i += 1) {
+        tmp[i] = start[i];
+      }
+      tmp[length] = 0;
+    }
+    let endPtr: Pointer<u8> = Pointer.null<u8>();
+    val = unsafe strtod(tmp, Pointer.of(endPtr));
+    consumed = endPtr.address() - tmp.address();
+    unsafe free(tmp);
   }
-  let endPtr: Pointer<u8> = Pointer.null<u8>();
-  const val = unsafe strtod(tmp, Pointer.of(endPtr));
-  const consumed = endPtr.address() - tmp.address();
-  unsafe free(tmp);
   if (consumed !== length || !isFiniteF64(val)) {
     return false;
   }

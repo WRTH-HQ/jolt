@@ -27,7 +27,7 @@ type StringHeader = {
   size: usize;
 };
 
-const SSO_MAX: usize = 23;
+export const SSO_MAX: usize = 23;
 const HEADER_SIZE: usize = sizeOf<StringHeader>();
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 const FREED_BYTE: u8 = 0xff;
@@ -74,6 +74,17 @@ export function joltStringNull(): JoltString {
   };
 }
 
+export function joltStringAllocData(length: usize): Pointer<u8> {
+  const total = HEADER_SIZE + length;
+  const block = rawAllocAligned(total, 16);
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(length);
+    memoryMade();
+    return block.add(HEADER_SIZE);
+  }
+}
+
 export function joltStringNew(src: Pointer<u8>, length: usize): JoltString {
   if (length === 0) {
     const empty = getEmptyHeaderData();
@@ -87,16 +98,11 @@ export function joltStringNew(src: Pointer<u8>, length: usize): JoltString {
     raw[SSO_MAX] = (0x80 | (length as u8)) as u8;
     return unsafe Pointer.of(raw[0]).cast<JoltString>().read();
   }
-  const total = HEADER_SIZE + length;
-  const block = rawAllocAligned(total, 16);
+  const data = joltStringAllocData(length);
   unsafe {
-    block.cast<usize>().write(1);
-    block.add(8).cast<usize>().write(length);
-    const data = block.add(HEADER_SIZE);
     memcpy(data, src, length);
-    memoryMade();
-    return { start: data, length, buffer: data };
   }
+  return { start: data, length, buffer: data };
 }
 
 export function joltStringPart(

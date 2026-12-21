@@ -1,8 +1,9 @@
-import { Base64, randomBytes } from "std/crypto";
+import { Base64 } from "std/crypto/encoding";
+import { randomBytes } from "std/crypto/random";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
-import { TlsStream } from "std/net";
+import { TlsStream } from "std/net/tls";
 import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
 import { bytesAlloc, malloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";

@@ -15,7 +15,7 @@ declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 @extern("C")
 declare function link(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 
-const CACHE_SCHEMA: string = "jolt-cache-v2";
+const CACHE_SCHEMA: string = "jolt-cache-v3";
 const TEMP_SEQ = new Atomic<u32>(0);
 
 export type CachedBuild = {
@@ -64,6 +64,8 @@ export function computeBuildCacheKey(
   optimize: boolean,
   noRuntime: boolean,
   targetTriple: string,
+  targetCpu: string,
+  targetFeatures: string,
   jobs: u32,
   coreBcPath: string?,
 ): string {
@@ -80,6 +82,8 @@ export function computeBuildCacheKey(
     `${optimize ? "1" : "0"}\n` +
     `${noRuntime ? "1" : "0"}\n` +
     `${targetTriple}\n` +
+    `${targetCpu}\n` +
+    `${targetFeatures}\n` +
     `${jobs}\n` +
     `${coreSig}\n` +
     `${srcHash}`;
@@ -180,6 +184,7 @@ export function computeCguCacheKey(
   programHasTasks: boolean,
   triple: string,
   cpu: string,
+  features: string,
 ): string {
   const buf = bytesAlloc(bitcodeLen);
   if (bitcodeLen > 0) {
@@ -193,6 +198,7 @@ export function computeCguCacheKey(
     `${programHasTasks ? "1" : "0"}\n` +
     `${triple}\n` +
     `${cpu}\n` +
+    `${features}\n` +
     `${bcHash}`;
   return Sha256.hash(header);
 }

@@ -1,4 +1,5 @@
 import { Pointer } from "std/mem";
+import { Static } from "std/http/static";
 import { Request, Response } from "std/http/types";
 import { stringFromPtr, stringToBytes } from "std/sys/libc";
 
@@ -128,6 +129,21 @@ export class Router {
 
   delete(pattern: string, handler: (ctx: RouteContext) => Response): void {
     this.route("DELETE", pattern, handler);
+  }
+
+  static(prefix: string, rootDir: string): void {
+    let cleanPrefix = prefix;
+    if (cleanPrefix.endsWith("/") && cleanPrefix !== "/") {
+      const b = stringToBytes(cleanPrefix);
+      cleanPrefix = stringFromPtr(b.pointer(), (b.length as usize) - 1);
+    }
+    const pattern = cleanPrefix === "/" || cleanPrefix === "" ? "/*" : `${cleanPrefix}/*`;
+    const rootGet = rootDir.clone();
+    const prefGet = cleanPrefix.clone();
+    this.route("GET", pattern.clone(), (ctx) => Static.dir(rootGet, ctx.request, prefGet));
+    const rootHead = rootDir.clone();
+    const prefHead = cleanPrefix.clone();
+    this.route("HEAD", pattern, (ctx) => Static.dir(rootHead, ctx.request, prefHead));
   }
 
   notFound(handler: (ctx: RouteContext) => Response): void {

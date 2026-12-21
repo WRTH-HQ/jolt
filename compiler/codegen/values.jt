@@ -1661,11 +1661,13 @@ function stringMethodWithOwnership(
     if (ty.kind === TypeKind.Optional) {
       ty = prog.types.optionals.inner(ty.id);
     }
-    const ptrTy = g.ptrType();
-    const made = g.roomOf(ptrTy);
-    llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), made);
-    piecesInto(g, prog, eng, made, ty, strVal, given[0]);
-    result = llvmBuildLoad2(g.builder, ptrTy, made, "pieces");
+    const sepParts = stringParts(g, prog, given[0]);
+    const dropped = eng.runOf(g, prog, ty.id, false);
+    result = g.call(
+      sm.split,
+      [start, length, buffer, sepParts.bytes, sepParts.length, dropped],
+      "pieces",
+    );
   } else if (method === "indexOf" || method === "lastIndexOf") {
     const searched = stringParts(g, prog, given[0]);
     let found = Pointer.null<u8>();
@@ -1914,6 +1916,59 @@ export function forOfString(
   own(g, prog, eng, held, tyString());
   const everyChar = stringConstant(g, "");
   const pieces = makePieces(g, prog, strVal, everyChar);
+  const fn = g.currentFunction();
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const round = llvmAppendBasicBlock(g.context, fn, "round");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const next = nextPiece(g, pieces);
+  llvmBuildCondBr(g.builder, next, round, end);
+
+  llvmPositionAtEnd(g.builder, round);
+  g.breakables.push({
+    hasNext: true,
+    next: test,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  enterScope(g);
+  if (varId !== null) {
+    g.variables.set(varId, pieces.piece);
+  }
+  own(g, prog, eng, pieces.piece, tyString());
+  eng.stmt(g, prog, body);
+  leaveScope(g, prog, eng);
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, test);
+  }
+
+  llvmPositionAtEnd(g.builder, end);
+  leaveScope(g, prog, eng);
+}
+
+export function forOfStringSplit(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  pattern: PatternId,
+  strExpr: ExprId,
+  sepExpr: ExprId,
+  body: StmtId,
+): void {
+  const varId = prog.names.binding(pattern);
+  enterScope(g);
+  const strVal = eng.value(g, prog, strExpr);
+  const held = g.room(prog.types, tyString());
+  llvmBuildStore(g.builder, strVal, held);
+  own(g, prog, eng, held, tyString());
+  const sepVal = eng.value(g, prog, sepExpr);
+  const sepHeld = g.room(prog.types, tyString());
+  llvmBuildStore(g.builder, sepVal, sepHeld);
+  own(g, prog, eng, sepHeld, tyString());
+  const pieces = makePieces(g, prog, strVal, sepVal);
   const fn = g.currentFunction();
   const test = llvmAppendBasicBlock(g.context, fn, "test");
   const round = llvmAppendBasicBlock(g.context, fn, "round");

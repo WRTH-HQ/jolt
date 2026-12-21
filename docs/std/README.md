@@ -18,20 +18,20 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 - [`std/json`](json.md) provides compile-time typed `parse<T>` and `stringify` as well as dynamic `parseValue` and `JsonValue`.
 - [`std/log`](log.md) provides a structured leveled `Logger` (`LogLevel`, text and JSON output, `withFields`, `JOLT_LOG`). Requires the `io` permission for third-party dependencies.
 - [`std/regex`](regex.md) implements a linear-time PikeVM regular expression engine (`RegExp`, `Match`) that avoids catastrophic backtracking.
-- [`std/crypto`](crypto.md) provides SHA-256, SHA-512, HMAC, AES-256-GCM, Ed25519, constant-time comparison, UUID v4, OS cryptographic random bytes, and Hex, Base64, and Base64URL codecs.
+- [`std/crypto`](crypto.md) provides SHA-256, SHA-512, HMAC, `Pbkdf2`, `Hkdf`, AES-256-GCM, Ed25519, `X25519`, constant-time comparison, UUID v4, OS cryptographic random bytes, and Hex, Base64, and Base64URL codecs.
 
 ### Filesystem, streams, and processes
 
-- [`std/fs`](fs.md) reads and writes files, streams through RAII `File` handles, renames and copies files, recursively walks directories (`walk`), creates temp dirs (`createTempDir`), and queries metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
-- [`std/io`](io.md) covers standard input, output, and error streams alongside `Utf8` for UTF-8 conversion.
+- [`std/fs`](fs.md) reads and writes files, streams through RAII `File` handles (`File.chmod`), manages symlinks (`Symlink`), renames and copies files, recursively walks directories (`walk`), creates temp dirs (`createTempDir`), and queries metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
+- [`std/io`](io.md) covers standard input, output, and error streams, composable `Reader`/`Writer` interfaces (`Io`, `ByteBuffer`), and `Utf8` for UTF-8 conversion.
 - [`std/path`](path.md) handles cross-platform lexical path joining, normalization, and extension/directory splitting.
 - [`std/os`](os.md) exposes command-line arguments, environment variables (`os` permission for dependencies), OS signal listeners (`onSignal`, `onShutdown`), host info, process exit, and compile-time target introspection.
 - [`std/process`](process.md) spawns child processes via `Command` and `run`, streams piped stdio through `Child`, captures `Output`, and queries or changes `cwd` (`os` permission for dependencies).
 
 ### Networking and time
 
-- [`std/net`](net.md) provides non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, `TlsListener`, and `TlsStream` integrated with the native event reactor (`net` permission for dependencies).
-- [`std/http`](http.md) builds async HTTP/1.0, HTTP/1.1, and HTTP/2 clients (`fetch`, `fetchStream`, `HttpClient` with TLS ALPN, HPACK, auto-gzip, and SSE), concurrent `serve`/`HttpListener` servers, `Router` and `Cookie` helpers, and RFC 6455 `WebSocket` support on top of `std/net` (`net` permission for dependencies).
+- [`std/net`](net.md) provides `Dns` resolution and non-blocking `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `TlsListener`, and `TlsStream` integrated with the native event reactor (`net` permission for dependencies).
+- [`std/http`](http.md) builds async HTTP/1.0, HTTP/1.1, and HTTP/2 clients (`fetch`, `fetchStream`, `HttpClient` with TLS ALPN, HPACK, auto-gzip, and SSE), concurrent `serve`/`HttpListener` servers, `Router`, `Cookie`, `Multipart`, and `Static` file helpers, and RFC 6455 `WebSocket` support on top of `std/net` (`net` permission for dependencies).
 - [`std/time`](time.md) provides wall and monotonic clocks, UTC `DateTime` with ISO-8601 and HTTP date formatting, async `sleep`, `timeout`, and cooperative cancellation with `AbortController` and `AbortSignal`.
 
 ### Math, memory, randomness, and testing

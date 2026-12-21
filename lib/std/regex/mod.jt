@@ -1,6 +1,5 @@
 import { CompiledProgram, RegexError, compileRegex } from "std/regex/compiler";
-import { Match, findAllRegex, matchRegex, replaceRegex, runRegexFrom } from "std/regex/vm";
-import { stringToBytes } from "std/sys/libc";
+import { Match, findAllRegex, matchRegex, replaceRegex, testRegex } from "std/regex/vm";
 
 export { RegexError } from "std/regex/compiler";
 export { Match } from "std/regex/vm";
@@ -18,7 +17,7 @@ export class RegExp {
   }
 
   test(text: string): boolean {
-    return runRegexFrom(this.program, stringToBytes(text), 0).found;
+    return testRegex(this.program, text);
   }
 
   match(text: string): Match? {

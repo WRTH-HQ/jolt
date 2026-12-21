@@ -32,6 +32,8 @@ declare function _commit(fd: i32): i32;
 @extern("C")
 declare function _stat64(path: Pointer<u8>, buf: Pointer<u8>): i32;
 @extern("C")
+declare function _chmod(path: Pointer<u8>, pmode: i32): i32;
+@extern("C")
 declare function _unlink(path: Pointer<u8>): i32;
 @extern("C")
 declare function MoveFileExA(
@@ -344,6 +346,15 @@ export function winFsync(fd: i32): i32 {
 export function winStat(path: Pointer<u8>, buf: Pointer<u8>): i32 {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     return unsafe _stat64(path, buf);
+  }
+  return -1;
+}
+
+export function winChmod(path: Pointer<u8>, mode: u32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    // Map POSIX write bits to Windows CRT _S_IREAD (0x0100) / _S_IWRITE (0x0080).
+    const winMode: i32 = (mode & 0o222) !== 0 ? 0x0180 : 0x0100;
+    return unsafe _chmod(path, winMode);
   }
   return -1;
 }

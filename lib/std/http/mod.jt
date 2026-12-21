@@ -1,7 +1,7 @@
 import { gunzip, inflate, unzlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { NetError, TlsListener, TlsStream } from "std/net";
-import { TcpBind, TcpConn } from "std/net/tcp";
+import { TlsListener, TlsStream } from "std/net/tls";
+import { NetError, TcpBind, TcpConn, tcpAcceptConnAbortable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
@@ -14,6 +14,7 @@ import {
   isH2PrefacePrefix,
 } from "std/http/h2";
 import {
+  AbortHandle,
   FetchOptions,
   HttpError,
   ParsedUrl,
@@ -28,13 +29,16 @@ import {
   decodeUtf8OrEmpty,
   findHeaderEnd,
   formatResponseBytes,
+  formatResponseInto,
   isRedirectStatus,
   parseHeaders,
   parseHttpUrl,
   parseRequest,
   readHttpMessageBytes,
   readHttpMessageTlsBytes,
-  readStreamChunk,
+  readHttpRequestFromBuf,
+  readHttpRequestTlsBytes,
+  readIntoBuf,
   readTlsChunk,
   resolveRedirectUrl,
   responseRequestsClose,
@@ -43,7 +47,9 @@ import {
   writeAllBytes,
 } from "std/http/types";
 import { Cookie, CookieOptions } from "std/http/cookie";
+import { Multipart, MultipartEncoded, MultipartPart } from "std/http/multipart";
 import { RouteContext, Router } from "std/http/router";
+import { Static } from "std/http/static";
 import {
   HttpContext,
   HttpListener,
@@ -61,6 +67,9 @@ export {
   HttpContext,
   HttpError,
   HttpListener,
+  Multipart,
+  MultipartEncoded,
+  MultipartPart,
   Request,
   Response,
   ResponseStream,
@@ -68,6 +77,7 @@ export {
   Router,
   ServeOptions,
   SseEvent,
+  Static,
   TlsConfig,
   Url,
   WebSocket,
@@ -270,50 +280,48 @@ export async function fetch(
 
 async function peekConnectionStart(
   conn: TcpConn,
-  signal: AbortSignal,
-): Promise<Bytes?> {
-  const buf: Bytes = [];
-  while (!signal.aborted) {
-    const chunkRes = await readStreamChunk(conn, signal);
-    if (!chunkRes.ok || chunkRes.value.length === 0) {
-      return null;
+  mut buf: Bytes,
+  stop: AbortHandle,
+): Promise<boolean> {
+  while (!stop.aborted) {
+    const nRes = await readIntoBuf(conn, buf, stop.handle);
+    if (!nRes.ok || nRes.value === 0) {
+      return false;
     }
-    appendBytes(buf, chunkRes.value);
     if (!isH2PrefacePrefix(buf) || hasFullH2Preface(buf)) {
-      return buf;
+      return true;
     }
   }
-  return null;
+  return false;
 }
 
 async function handleConnection(
   conn: TcpConn,
-  signal: AbortSignal,
+  stop: AbortHandle,
   handler: (req: Request) => Response,
 ): Promise<void> {
-  const first = await peekConnectionStart(conn, signal);
-  if (first === null) {
+  let readBuf: Bytes = [];
+  if (!(await peekConnectionStart(conn, readBuf, stop))) {
     return;
   }
-  if (hasFullH2Preface(first)) {
-    await handleH2ServerConnection(conn, null, first, signal, handler);
+  if (hasFullH2Preface(readBuf)) {
+    await handleH2ServerConnection(conn, null, readBuf, stop.toSignal(), handler);
     return;
   }
-  let leftover: Bytes = first;
-  while (!signal.aborted) {
-    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
-    if (!msgRes.ok) {
+  let resBuf: Bytes = [];
+  while (!stop.aborted) {
+    const reqRes = await readHttpRequestFromBuf(conn, readBuf, stop.handle);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        formatResponseInto(resBuf, Response.text("Bad Request", 400), false);
+        const _ = await writeAllBytes(conn, resBuf);
+      }
       return;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
-      return;
-    }
-    const res = handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
-    const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
+    const res = handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !stop.aborted;
+    formatResponseInto(resBuf, res, keepAlive);
+    const written = await writeAllBytes(conn, resBuf);
     if (!written.ok || !keepAlive) {
       return;
     }
@@ -322,32 +330,31 @@ async function handleConnection(
 
 async function handleConnectionAsync(
   conn: TcpConn,
-  signal: AbortSignal,
+  stop: AbortHandle,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
-  const first = await peekConnectionStart(conn, signal);
-  if (first === null) {
+  let readBuf: Bytes = [];
+  if (!(await peekConnectionStart(conn, readBuf, stop))) {
     return;
   }
-  if (hasFullH2Preface(first)) {
-    await handleH2ServerConnectionAsync(conn, null, first, signal, handler);
+  if (hasFullH2Preface(readBuf)) {
+    await handleH2ServerConnectionAsync(conn, null, readBuf, stop.toSignal(), handler);
     return;
   }
-  let leftover: Bytes = first;
-  while (!signal.aborted) {
-    const msgRes = await readHttpMessageBytes(conn, leftover, false, signal);
-    if (!msgRes.ok) {
+  let resBuf: Bytes = [];
+  while (!stop.aborted) {
+    const reqRes = await readHttpRequestFromBuf(conn, readBuf, stop.handle);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        formatResponseInto(resBuf, Response.text("Bad Request", 400), false);
+        const _ = await writeAllBytes(conn, resBuf);
+      }
       return;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
-      return;
-    }
-    const res = await handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
-    const written = await writeAllBytes(conn, formatResponseBytes(res, keepAlive));
+    const res = await handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !stop.aborted;
+    formatResponseInto(resBuf, res, keepAlive);
+    const written = await writeAllBytes(conn, resBuf);
     if (!written.ok || !keepAlive) {
       return;
     }
@@ -391,18 +398,16 @@ async function handleTlsConnection(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestTlsBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       break;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
-      break;
-    }
-    const res = handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       break;
@@ -430,31 +435,22 @@ async function handleTlsConnectionAsync(
   }
   let leftover: Bytes = first;
   while (!signal.aborted) {
-    const msgRes = await readHttpMessageTlsBytes(conn, leftover, signal);
-    if (!msgRes.ok) {
+    const reqRes = await readHttpRequestTlsBytes(conn, leftover, signal);
+    if (!reqRes.ok) {
+      if (reqRes.error.kind === "protocol" && reqRes.error.message === "bad request") {
+        const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
+      }
       break;
     }
-    const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-    leftover = msgRes.value.leftover;
-    if (parsed === null) {
-      const _ = await conn.writeBytes(formatResponseBytes(Response.text("Bad Request", 400), false));
-      break;
-    }
-    const res = await handler(parsed.request);
-    const keepAlive = parsed.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    const res = await handler(reqRes.value.request);
+    const keepAlive = reqRes.value.keepAlive && !responseRequestsClose(res) && !signal.aborted;
+    leftover = reqRes.value.leftover;
     const written = await conn.writeBytes(formatResponseBytes(res, keepAlive));
     if (!written.ok || !keepAlive) {
       break;
     }
   }
   conn.close();
-}
-
-async function waitAccept(task: Promise<Result<TcpConn, NetError>>): Promise<TcpConn?> {
-  const conn = await task catch (_) {
-    return null;
-  };
-  return conn;
 }
 
 async function waitTlsAccept(task: Promise<Result<TlsStream, NetError>>): Promise<TlsStream?> {
@@ -464,11 +460,6 @@ async function waitTlsAccept(task: Promise<Result<TlsStream, NetError>>): Promis
   return conn;
 }
 
-async function waitStop(signal: AbortSignal): Promise<TcpConn?> {
-  await signal.untilAborted();
-  return null;
-}
-
 async function waitTlsStop(signal: AbortSignal): Promise<TlsStream?> {
   await signal.untilAborted();
   return null;
@@ -476,17 +467,17 @@ async function waitTlsStop(signal: AbortSignal): Promise<TlsStream?> {
 
 async function runServer(
   listener: TcpBind,
-  signal: AbortSignal,
+  stop: AbortHandle,
   handler: (req: Request) => Response,
 ): Promise<void> {
   const group = new TaskGroup();
-  const connStopper = new AbortController();
-  while (!signal.aborted) {
-    const conn = await Promise.race([waitAccept(listener.accept()), waitStop(signal)]);
-    if (conn === null || signal.aborted) {
+  const connStopper = AbortHandle.create();
+  while (!stop.aborted) {
+    const conn = await tcpAcceptConnAbortable(listener.fd, stop.handle);
+    if (conn === null || stop.aborted) {
       break;
     }
-    group.add(handleConnection(conn, connStopper.signal, handler.clone()));
+    group.add(handleConnection(conn, connStopper.retain(), handler.clone()));
   }
   connStopper.abort("closed");
   await group.join();
@@ -495,17 +486,17 @@ async function runServer(
 
 async function runServerAsync(
   listener: TcpBind,
-  signal: AbortSignal,
+  stop: AbortHandle,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
   const group = new TaskGroup();
-  const connStopper = new AbortController();
-  while (!signal.aborted) {
-    const conn = await Promise.race([waitAccept(listener.accept()), waitStop(signal)]);
-    if (conn === null || signal.aborted) {
+  const connStopper = AbortHandle.create();
+  while (!stop.aborted) {
+    const conn = await tcpAcceptConnAbortable(listener.fd, stop.handle);
+    if (conn === null || stop.aborted) {
       break;
     }
-    group.add(handleConnectionAsync(conn, connStopper.signal, handler.clone()));
+    group.add(handleConnectionAsync(conn, connStopper.retain(), handler.clone()));
   }
   connStopper.abort("closed");
   await group.join();
@@ -552,10 +543,10 @@ async function runTlsServerAsync(
 
 export class HttpServer {
   public port: number;
-  private stopper: AbortController;
+  private stopper: AbortHandle;
   private loopTask: Promise<void>?;
 
-  constructor(port: number, stopper: AbortController, loopTask: Promise<void>) {
+  constructor(port: number, stopper: AbortHandle, loopTask: Promise<void>) {
     this.port = port;
     this.stopper = stopper;
     this.loopTask = loopTask;
@@ -590,8 +581,8 @@ export async function serve(
       return Err(new HttpError("network", err.message));
     };
     const boundPort = listener.localPort();
-    const stopper = new AbortController();
-    const signal = stopper.signal;
+    const stopper = AbortHandle.create();
+    const signal = stopper.toSignal();
     const loopTask = runTlsServer(listener, signal, handler);
     return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
@@ -599,9 +590,8 @@ export async function serve(
     return Err(new HttpError("network", err.message));
   };
   const boundPort = listener.localPort();
-  const stopper = new AbortController();
-  const signal = stopper.signal;
-  const loopTask = runServer(listener, signal, handler);
+  const stopper = AbortHandle.create();
+  const loopTask = runServer(listener, stopper.retain(), handler);
   return Ok(new HttpServer(boundPort, stopper, loopTask));
 }
 
@@ -621,8 +611,8 @@ export async function serveAsync(
       return Err(new HttpError("network", err.message));
     };
     const boundPort = listener.localPort();
-    const stopper = new AbortController();
-    const signal = stopper.signal;
+    const stopper = AbortHandle.create();
+    const signal = stopper.toSignal();
     const loopTask = runTlsServerAsync(listener, signal, handler);
     return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
@@ -630,8 +620,7 @@ export async function serveAsync(
     return Err(new HttpError("network", err.message));
   };
   const boundPort = listener.localPort();
-  const stopper = new AbortController();
-  const signal = stopper.signal;
-  const loopTask = runServerAsync(listener, signal, handler);
+  const stopper = AbortHandle.create();
+  const loopTask = runServerAsync(listener, stopper.retain(), handler);
   return Ok(new HttpServer(boundPort, stopper, loopTask));
 }

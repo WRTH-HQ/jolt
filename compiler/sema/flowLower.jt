@@ -1336,8 +1336,12 @@ class Lowering {
       }
       const passedFn = names.functionPassed(tree, arg.value);
       if (passedFn !== null) {
-        callRec.functions.push({ arg: arg.value, fnId: passedFn, param });
-        this.uses(tree, names, methods, effects, passedFn, arg.value, callRec.passed);
+        if (tree.fnNode(passedFn).isAsync) {
+          this.kept(tree, names, methods, effects, passedFn, arg.value);
+        } else {
+          callRec.functions.push({ arg: arg.value, fnId: passedFn, param });
+          this.uses(tree, names, methods, effects, passedFn, arg.value, callRec.passed);
+        }
         continue;
       }
       const cb = this.callback(tree, names, methods, effects, arg.value);

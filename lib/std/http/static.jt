@@ -1,0 +1,262 @@
+import { File, isDir, readBytes, stat } from "std/fs/file";
+import { Request, Response, Url, decodeUtf8OrEmpty } from "std/http/types";
+import { stringFromPtr, stringToBytes } from "std/sys/libc";
+
+function mimeTypeForPath(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) { return "text/html; charset=utf-8"; }
+  if (lower.endsWith(".css")) { return "text/css; charset=utf-8"; }
+  if (lower.endsWith(".js") || lower.endsWith(".mjs")) { return "application/javascript; charset=utf-8"; }
+  if (lower.endsWith(".json")) { return "application/json; charset=utf-8"; }
+  if (lower.endsWith(".txt") || lower.endsWith(".md")) { return "text/plain; charset=utf-8"; }
+  if (lower.endsWith(".xml")) { return "application/xml; charset=utf-8"; }
+  if (lower.endsWith(".csv")) { return "text/csv; charset=utf-8"; }
+  if (lower.endsWith(".svg")) { return "image/svg+xml"; }
+  if (lower.endsWith(".png")) { return "image/png"; }
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) { return "image/jpeg"; }
+  if (lower.endsWith(".gif")) { return "image/gif"; }
+  if (lower.endsWith(".webp")) { return "image/webp"; }
+  if (lower.endsWith(".ico")) { return "image/x-icon"; }
+  if (lower.endsWith(".wasm")) { return "application/wasm"; }
+  if (lower.endsWith(".pdf")) { return "application/pdf"; }
+  if (lower.endsWith(".mp4")) { return "video/mp4"; }
+  if (lower.endsWith(".webm")) { return "video/webm"; }
+  if (lower.endsWith(".mp3")) { return "audio/mpeg"; }
+  if (lower.endsWith(".woff2")) { return "font/woff2"; }
+  if (lower.endsWith(".gz")) { return "application/gzip"; }
+  if (lower.endsWith(".zip")) { return "application/zip"; }
+  return "application/octet-stream";
+}
+
+function makeEtag(size: number, modifiedMs: number): string {
+  const s = Math.floor(size) as i64;
+  const m = Math.floor(modifiedMs) as i64;
+  return `W/"${s}-${m}"`;
+}
+
+function etagMatches(ifNoneMatch: string, etag: string): boolean {
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") {
+    return true;
+  }
+  const items = trimmed.split(",");
+  for (let i: usize = 0; i < (items.length as usize); i += 1) {
+    const item = items[i].trim();
+    if (item === etag) {
+      return true;
+    }
+    if (item.startsWith("W/") && etag.startsWith("W/") && item === etag) {
+      return true;
+    }
+    if (!item.startsWith("W/") && etag === `W/${item}`) {
+      return true;
+    }
+  }
+  return false;
+}
+
+type ByteRange = {
+  ok: boolean;
+  start: number;
+  end: number;
+};
+
+function parseByteRange(header: string, totalSize: number): ByteRange {
+  const trimmed = header.trim();
+  if (!trimmed.startsWith("bytes=") || totalSize <= 0) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  const rawBytes = stringToBytes(trimmed);
+  const spec = stringFromPtr(unsafe rawBytes.pointer().add(6), (rawBytes.length as usize) - 6).trim();
+  if (spec.includes(",")) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  const dash = spec.split("-");
+  if (dash.length !== 2) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  const left = dash[0].trim();
+  const right = dash[1].trim();
+  if (left === "" && right === "") {
+    return { ok: false, start: 0, end: 0 };
+  }
+  if (left === "") {
+    const suffix = i64.parse(right, 10);
+    if (suffix === null || suffix <= 0) {
+      return { ok: false, start: 0, end: 0 };
+    }
+    const count = (suffix as number) < totalSize ? (suffix as number) : totalSize;
+    return { ok: true, start: totalSize - count, end: totalSize - 1 };
+  }
+  const startVal = i64.parse(left, 10);
+  if (startVal === null || startVal < 0) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  const start = startVal as number;
+  if (start >= totalSize) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  if (right === "") {
+    return { ok: true, start, end: totalSize - 1 };
+  }
+  const endVal = i64.parse(right, 10);
+  if (endVal === null || endVal < 0) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  let end = endVal as number;
+  if (end < start) {
+    return { ok: false, start: 0, end: 0 };
+  }
+  if (end >= totalSize) {
+    end = totalSize - 1;
+  }
+  return { ok: true, start, end };
+}
+
+function stripLeadingPrefix(path: string, prefix: string): string? {
+  if (prefix === "" || prefix === "/") {
+    return path;
+  }
+  let norm = prefix;
+  if (norm.endsWith("/")) {
+    const b = stringToBytes(norm);
+    norm = stringFromPtr(b.pointer(), (b.length as usize) - 1);
+  }
+  if (path === norm) {
+    return "";
+  }
+  if (path.startsWith(`${norm}/`)) {
+    const pb = stringToBytes(path);
+    const nb = stringToBytes(norm);
+    const remLen = (pb.length as usize) - (nb.length as usize);
+    return stringFromPtr(unsafe pb.pointer().add(nb.length as usize), remLen);
+  }
+  return null;
+}
+
+function sanitizeRelativePath(rawPath: string): string? {
+  const decoded = Url.decode(rawPath);
+  const b = stringToBytes(decoded);
+  for (let i: usize = 0; i < (b.length as usize); i += 1) {
+    const ch = b[i];
+    if (ch === 0 || ch === 92) {
+      return null;
+    }
+  }
+  const parts = decoded.split("/");
+  const clean: string[] = [];
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    const seg = parts[i];
+    if (seg === "" || seg === ".") {
+      continue;
+    }
+    if (seg === "..") {
+      return null;
+    }
+    clean.push(seg);
+  }
+  return clean.join("/");
+}
+
+export class Static {
+  static file(filePath: string, req: Request): Response {
+    const method = req.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      const headers = new Map<string, string>();
+      headers.set("allow", "GET, HEAD");
+      headers.set("content-type", "text/plain; charset=utf-8");
+      return new Response(405, headers, "Method Not Allowed");
+    }
+
+    const stRes = stat(filePath);
+    if (!stRes.ok || !stRes.value.isFile) {
+      return Response.text("Not Found", 404);
+    }
+    const info = stRes.value;
+    const etag = makeEtag(info.size, info.modifiedMs);
+    const contentType = mimeTypeForPath(filePath);
+
+    const inm = req.header("if-none-match");
+    if (inm !== null && etagMatches(inm, etag)) {
+      const headers = new Map<string, string>();
+      headers.set("etag", etag);
+      return new Response(304, headers, "");
+    }
+
+    if (method === "HEAD") {
+      const headers = new Map<string, string>();
+      headers.set("content-type", contentType);
+      headers.set("accept-ranges", "bytes");
+      headers.set("etag", etag);
+      headers.set("content-length", `${Math.floor(info.size) as i64}`);
+      return new Response(200, headers, "");
+    }
+
+    const rangeHeader = req.header("range");
+    if (rangeHeader !== null) {
+      const range = parseByteRange(rangeHeader, info.size);
+      if (!range.ok) {
+        const headers = new Map<string, string>();
+        headers.set("content-range", `bytes */${Math.floor(info.size) as i64}`);
+        headers.set("content-type", "text/plain; charset=utf-8");
+        return new Response(416, headers, "Range Not Satisfiable");
+      }
+      const fRes = File.open(filePath, "r");
+      if (!fRes.ok) {
+        return Response.text("Not Found", 404);
+      }
+      const file = fRes.value;
+      const seekRes = file.seek(range.start, "start");
+      if (!seekRes.ok) {
+        return Response.text("Internal Server Error", 500);
+      }
+      const sliceLen = range.end - range.start + 1;
+      const chunkRes = file.read(sliceLen);
+      if (!chunkRes.ok) {
+        return Response.text("Internal Server Error", 500);
+      }
+      const bodyBytes = chunkRes.value;
+      const headers = new Map<string, string>();
+      headers.set("content-type", contentType);
+      headers.set("accept-ranges", "bytes");
+      headers.set("etag", etag);
+      headers.set(
+        "content-range",
+        `bytes ${Math.floor(range.start) as i64}-${Math.floor(range.end) as i64}/${Math.floor(info.size) as i64}`,
+      );
+      return new Response(206, headers, decodeUtf8OrEmpty(bodyBytes), bodyBytes);
+    }
+
+    const bytesRes = readBytes(filePath);
+    if (!bytesRes.ok) {
+      return Response.text("Not Found", 404);
+    }
+    const bodyBytes = bytesRes.value;
+    const headers = new Map<string, string>();
+    headers.set("content-type", contentType);
+    headers.set("accept-ranges", "bytes");
+    headers.set("etag", etag);
+    return new Response(200, headers, decodeUtf8OrEmpty(bodyBytes), bodyBytes);
+  }
+
+  static dir(rootDir: string, req: Request, stripPrefix: string = ""): Response {
+    const sub = stripLeadingPrefix(req.path, stripPrefix);
+    if (sub === null) {
+      return Response.text("Not Found", 404);
+    }
+    const cleanRel = sanitizeRelativePath(sub);
+    if (cleanRel === null) {
+      return Response.text("Forbidden", 403);
+    }
+    let root = rootDir;
+    if (root.endsWith("/") && root !== "/") {
+      const rb = stringToBytes(root);
+      root = stringFromPtr(rb.pointer(), (rb.length as usize) - 1);
+    }
+    let target = cleanRel === "" ? root : `${root}/${cleanRel}`;
+    if (isDir(target)) {
+      target = `${target}/index.html`;
+    }
+    return Static.file(target, req);
+  }
+}

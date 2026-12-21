@@ -1,7 +1,16 @@
-import { Pointer } from "std/mem";
+import { Pointer, sizeOf } from "std/mem";
+import { ELEMENTS_OFFSET, allocateArray } from "./array.jt";
 import { ByteBuf, bufFree, bufNew, bufPushByte, bufPushBytes, bufWithCapacity } from "./byteBuf.jt";
 import { isNanF64, memchr, memcmp } from "./libc.jt";
-import { JoltString, joltStringCheckLive, joltStringNew, joltStringPart } from "./string.jt";
+import {
+  JoltString,
+  SSO_MAX,
+  joltStringAllocData,
+  joltStringCheckLive,
+  joltStringNew,
+  joltStringPart,
+  jolt_string_release,
+} from "./string.jt";
 import { sysMemmem } from "./sys/mod.jt";
 
 const NOT_FOUND: usize = 0xffff_ffff_ffff_ffff;
@@ -240,6 +249,51 @@ export function jolt_string_cased(
   result: Pointer<JoltString>,
 ): void {
   joltStringCheckLive(start, length);
+  if (length === 0) {
+    unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
+    return;
+  }
+  if (length <= SSO_MAX) {
+    let raw: Array<u8, 24> = Array.fill(0);
+    let ascii = true;
+    for (let i: usize = 0; i < length; i += 1) {
+      const b = unsafe start[i];
+      if (b >= 0x80) {
+        ascii = false;
+        break;
+      }
+      if (upper === 0) {
+        raw[i] = b >= 65 && b <= 90 ? b + 32 : b;
+      } else {
+        raw[i] = b >= 97 && b <= 122 ? b - 32 : b;
+      }
+    }
+    if (ascii) {
+      raw[SSO_MAX] = (0x80 | (length as u8)) as u8;
+      unsafe result.write(Pointer.of(raw[0]).cast<JoltString>().read());
+      return;
+    }
+  } else {
+    const data = joltStringAllocData(length);
+    let ascii = true;
+    for (let i: usize = 0; i < length; i += 1) {
+      const b = unsafe start[i];
+      if (b >= 0x80) {
+        ascii = false;
+        break;
+      }
+      if (upper === 0) {
+        unsafe { data[i] = b >= 65 && b <= 90 ? b + 32 : b; }
+      } else {
+        unsafe { data[i] = b >= 97 && b <= 122 ? b - 32 : b; }
+      }
+    }
+    if (ascii) {
+      unsafe result.write({ start: data, length, buffer: data });
+      return;
+    }
+    jolt_string_release(data);
+  }
   let buf = bufWithCapacity(length);
   let pos: usize = 0;
   let prevCased = false;
@@ -646,4 +700,116 @@ export function jolt_string_split_next(
     result.write(joltStringPart(buffer, start.add(from), length - from));
   }
   return 1;
+}
+
+@extern("C")
+export function jolt_string_split(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  separator: Pointer<u8>,
+  separatorLen: usize,
+  dropFn: Pointer<u8>,
+): Pointer<u8> {
+  joltStringCheckLive(start, length);
+  joltStringCheckLive(separator, separatorLen);
+  if (separatorLen === 0) {
+    if (length === 0) {
+      return Pointer.null<u8>();
+    }
+    const count = countChars(start, length);
+    const block = allocateArray(sizeOf<JoltString>(), count, dropFn);
+    const out = unsafe block.add(ELEMENTS_OFFSET).cast<JoltString>();
+    let pos: usize = 0;
+    let idx: usize = 0;
+    while (pos < length) {
+      const size = utf8CharLen(unsafe start[pos]);
+      const bounded = pos + size <= length ? size : length - pos;
+      unsafe out.add(idx).write(joltStringPart(buffer, start.add(pos), bounded));
+      pos += bounded;
+      idx += 1;
+    }
+    unsafe block.add(8).cast<usize>().write(idx);
+    return block;
+  }
+  if (separatorLen === 1) {
+    const sepByte = unsafe separator[0];
+    let count: usize = 1;
+    if (length < 64) {
+      for (let i: usize = 0; i < length; i += 1) {
+        if ((unsafe start[i]) === sepByte) {
+          count += 1;
+        }
+      }
+    } else {
+      let p: usize = 0;
+      while (p < length) {
+        const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
+        if (hit.isNull()) {
+          break;
+        }
+        count += 1;
+        p = (hit.address() - start.address()) + 1;
+      }
+    }
+    const block = allocateArray(sizeOf<JoltString>(), count, dropFn);
+    const out = unsafe block.add(ELEMENTS_OFFSET).cast<JoltString>();
+    let idx: usize = 0;
+    let from: usize = 0;
+    if (length < 64) {
+      for (let i: usize = 0; i < length; i += 1) {
+        if ((unsafe start[i]) === sepByte) {
+          unsafe out.add(idx).write(joltStringPart(buffer, start.add(from), i - from));
+          idx += 1;
+          from = i + 1;
+        }
+      }
+    } else {
+      let p: usize = 0;
+      while (p < length) {
+        const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
+        if (hit.isNull()) {
+          break;
+        }
+        const pos = hit.address() - start.address();
+        unsafe out.add(idx).write(joltStringPart(buffer, start.add(from), pos - from));
+        idx += 1;
+        from = pos + 1;
+        p = from;
+      }
+    }
+    unsafe {
+      out.add(idx).write(joltStringPart(buffer, start.add(from), length - from));
+      block.add(8).cast<usize>().write(count);
+    }
+    return block;
+  }
+  let count: usize = 1;
+  let scan: usize = 0;
+  while (scan <= length) {
+    const found = findBytes(start, length, separator, separatorLen, scan);
+    if (found === NOT_FOUND) {
+      break;
+    }
+    count += 1;
+    scan = found + separatorLen;
+  }
+  const block = allocateArray(sizeOf<JoltString>(), count, dropFn);
+  const out = unsafe block.add(ELEMENTS_OFFSET).cast<JoltString>();
+  let idx: usize = 0;
+  let from: usize = 0;
+  while (from <= length) {
+    const found = findBytes(start, length, separator, separatorLen, from);
+    if (found === NOT_FOUND) {
+      break;
+    }
+    unsafe out.add(idx).write(joltStringPart(buffer, start.add(from), found - from));
+    idx += 1;
+    from = found + separatorLen;
+  }
+  unsafe {
+    out.add(idx).write(joltStringPart(buffer, start.add(from), length - from));
+    block.add(8).cast<usize>().write(count);
+  }
+  return block;
 }

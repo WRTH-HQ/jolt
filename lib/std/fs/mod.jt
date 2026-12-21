@@ -17,3 +17,4 @@ export {
   writeBytes,
   writeText,
 } from "std/fs/file";
+export { Symlink } from "std/fs/symlink";

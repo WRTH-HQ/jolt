@@ -1,0 +1,120 @@
+import { Pointer } from "std/mem";
+import { NetError } from "std/net/tcp";
+import {
+  AF_INET,
+  AF_UNSPEC,
+  SOCK_STREAM,
+  cstrBytes,
+  stringFromPtr,
+  strlen,
+} from "std/sys/libc";
+import {
+  platformAddrInfoAddr,
+  platformAfInet6,
+  platformFreeaddrinfo,
+  platformGaiStrerror,
+  platformGetaddrinfo,
+  platformInetNtop,
+  platformNetInit,
+  platformSockaddrFamily,
+} from "std/sys/platform";
+
+@layout("C")
+type DnsAddrInfo = {
+  flags: i32;
+  family: i32;
+  socktype: i32;
+  protocol: i32;
+  addrlen: u32;
+  pad0: u32;
+  addr: Pointer<u8>;
+  canonname: Pointer<u8>;
+  next: Pointer<u8>;
+};
+
+function formatIpFromSockaddr(addr: Pointer<u8>): string {
+  const family = platformSockaddrFamily(addr);
+  let ipBuf: Array<u8, 64> = Array.fill(0);
+  const afInet6 = platformAfInet6();
+  if (family === AF_INET) {
+    const res = platformInetNtop(AF_INET, unsafe addr.add(4), Pointer.of(ipBuf[0]), 64);
+    if (res !== null) {
+      return stringFromPtr(res, unsafe strlen(res));
+    }
+  } else if (family === afInet6) {
+    const res = platformInetNtop(afInet6, unsafe addr.add(8), Pointer.of(ipBuf[0]), 64);
+    if (res !== null) {
+      return stringFromPtr(res, unsafe strlen(res));
+    }
+  }
+  return "";
+}
+
+function resolveWithFamily(host: string, family: i32): Result<string[], NetError> {
+  if (host.byteLength === 0) {
+    return Err(new NetError("other", "host must not be empty"));
+  }
+  platformNetInit();
+  const cHost = cstrBytes(host);
+  let hints: DnsAddrInfo = {
+    flags: 0,
+    family,
+    socktype: SOCK_STREAM,
+    protocol: 0,
+    addrlen: 0,
+    pad0: 0,
+    addr: Pointer.null<u8>(),
+    canonname: Pointer.null<u8>(),
+    next: Pointer.null<u8>(),
+  };
+  let listPtr = Pointer.null<u8>();
+  const gai = platformGetaddrinfo(
+    cHost.pointer(),
+    Pointer.null<u8>(),
+    unsafe Pointer.of(hints).cast<u8>(),
+    Pointer.of(listPtr),
+  );
+  if (gai !== 0) {
+    return Err(new NetError("other", platformGaiStrerror(gai)));
+  }
+  const out: string[] = [];
+  let cur = listPtr;
+  while (!cur.isNull()) {
+    const info = unsafe cur.cast<DnsAddrInfo>().read();
+    const sockAddr = platformAddrInfoAddr(cur);
+    if (!sockAddr.isNull()) {
+      const ip = formatIpFromSockaddr(sockAddr);
+      if (ip !== "") {
+        let seen = false;
+        for (let i: usize = 0; i < (out.length as usize); i += 1) {
+          if (out[i] === ip) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          out.push(ip);
+        }
+      }
+    }
+    cur = info.next;
+  }
+  if (!listPtr.isNull()) {
+    platformFreeaddrinfo(listPtr);
+  }
+  return Ok(out);
+}
+
+export class Dns {
+  static lookup(host: string): Result<string[], NetError> {
+    return resolveWithFamily(host, AF_UNSPEC);
+  }
+
+  static lookup4(host: string): Result<string[], NetError> {
+    return resolveWithFamily(host, AF_INET);
+  }
+
+  static lookup6(host: string): Result<string[], NetError> {
+    return resolveWithFamily(host, platformAfInet6());
+  }
+}

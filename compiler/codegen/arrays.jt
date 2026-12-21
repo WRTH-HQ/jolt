@@ -4,6 +4,7 @@ import { parseWholeLiteral } from "../syntax/literal.jt";
 import {
   Argument,
   ExprId,
+  ExprKind,
   FunctionId,
   Name,
   PatternId,
@@ -97,6 +98,7 @@ import {
 import {
   expectBool,
   forOfString,
+  forOfStringSplit,
   isCount,
   piecesInto,
   stringConstant,
@@ -805,10 +807,15 @@ export function copied(
   }
   switch (ty.kind) {
     case TypeKind.Array: {
+      const elemTy = prog.types.arrays.element(ty.id);
+      if (!eng.isHeld(g, prog, elemTy.clone()) && !holdsArray(g, prog, eng, elemTy.clone())) {
+        const cloned = g.call(g.runtime.arrayClonePlain, [val], "copy");
+        eng.release(g, prog, val, ty);
+        return cloned;
+      }
       const ptrTy = g.ptrType();
       const copy = g.roomOf(ptrTy);
       llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), copy);
-      const elemTy = prog.types.arrays.element(ty.id);
       const elemLlvm = g.llvmType(prog.types, elemTy.clone());
       const length = arrayLengthVal(g, prog, val);
       const elements = arrayElements(g, prog, val);
@@ -989,6 +996,28 @@ export function forOf(
   if (prog.types.usedAs(iterable).kind === TypeKind.String) {
     forOfString(g, prog, eng, pattern, iterable, body);
     return;
+  }
+  const iterNode = prog.tree.expr(iterable);
+  if (
+    iterNode.kind === ExprKind.Call &&
+    iterNode.flags === 0 &&
+    prog.tree.pattern(pattern).kind === PatternKind.Name
+  ) {
+    const callee = prog.tree.expr(iterNode.a);
+    if (
+      callee.kind === ExprKind.Member &&
+      callee.flags === 0 &&
+      prog.types.usedAs(callee.a).kind === TypeKind.String
+    ) {
+      const mName = prog.tree.extraNames[callee.b as usize];
+      if (prog.tree.text(mName.symbol) === "split" && iterNode.e === 1) {
+        const arg = prog.tree.extraArgs[iterNode.d as usize];
+        if (!arg.spread) {
+          forOfStringSplit(g, prog, eng, pattern, callee.a, arg.value, body);
+          return;
+        }
+      }
+    }
   }
   const iterTy = prog.types.of(iterable);
   if (iterTy.kind === TypeKind.View || iterTy.kind === TypeKind.FixedArray) {
@@ -1851,6 +1880,12 @@ export function arrayMethodOn(
     const held = llvmBuildLoad2(g.builder, ptrTy, place, "drained");
     llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), place);
     return { hasValue: true, value: held };
+  }
+  if (text === "removeAt") {
+    const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
+    const idx = eng.value(g, prog, args[0].value);
+    g.call(g.runtime.arrayRemoveAt, [block, idx], "");
+    return { hasValue: false, value: Pointer.null<u8>() };
   }
   if (text === "reverse" || text === "sort" || text === "reorder") {
     const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");

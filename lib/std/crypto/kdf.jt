@@ -1,0 +1,229 @@
+import { Pointer } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
+import { getNativeCrypto } from "std/crypto/native";
+import { Sha256 } from "std/crypto/sha256";
+import { Sha512 } from "std/crypto/sha512";
+import { bytesAlloc, bytesAppend, memcpy } from "std/sys/libc";
+
+function validatePositiveInt(value: number, label: string): Result<usize, CryptoError> {
+  if (value - value !== 0.0 || value < 1.0 || Math.floor(value) !== value) {
+    return Err(new CryptoError(`${label} must be a positive integer`));
+  }
+  return Ok(value as usize);
+}
+
+function tryNativePbkdf2(
+  password: Bytes,
+  salt: Bytes,
+  iterations: i32,
+  keyLen: usize,
+  useSha512: boolean,
+): Bytes? {
+  const ncPtr = getNativeCrypto();
+  if (ncPtr.isNull()) {
+    return null;
+  }
+  const nc = unsafe ncPtr.read();
+  if (nc.ok === 0 || nc.pkcs5Pbkdf2Hmac.isNull()) {
+    return null;
+  }
+  const mdFn = useSha512 ? nc.evpSha512 : nc.evpSha256;
+  if (mdFn.isNull()) {
+    return null;
+  }
+  const md = unsafe mdFn.call<Pointer<u8>>();
+  if (md.isNull()) {
+    return null;
+  }
+  let emptyByte: u8 = 0;
+  const passPtr = password.length > 0 ? password.pointer() : Pointer.of(emptyByte);
+  const saltPtr = salt.length > 0 ? salt.pointer() : Pointer.of(emptyByte);
+  const out = bytesAlloc(keyLen);
+  const rc = unsafe nc.pkcs5Pbkdf2Hmac.call<i32>(
+    passPtr,
+    password.length as i32,
+    saltPtr,
+    salt.length as i32,
+    iterations,
+    md,
+    keyLen as i32,
+    out.pointer(),
+  );
+  if (rc !== 1) {
+    return null;
+  }
+  return out;
+}
+
+function pbkdf2Fallback(
+  password: Bytes,
+  salt: Bytes,
+  iterations: usize,
+  keyLen: usize,
+  useSha512: boolean,
+): Bytes {
+  const hashLen: usize = useSha512 ? 64 : 32;
+  const blocks: usize = Math.floor((keyLen + hashLen - 1) / hashLen) as usize;
+  const out = bytesAlloc(keyLen);
+  const outPtr = out.pointer();
+  const saltLen = salt.length as usize;
+  const saltBlock = bytesAlloc(saltLen + 4);
+  if (saltLen > 0) {
+    const _c = unsafe memcpy(saltBlock.pointer(), salt.pointer(), saltLen);
+  }
+
+  let offset: usize = 0;
+  for (let blockIdx: usize = 1; blockIdx <= blocks; blockIdx += 1) {
+    const b = blockIdx as u32;
+    saltBlock[saltLen] = ((b >> 24) & 0xff) as u8;
+    saltBlock[saltLen + 1] = ((b >> 16) & 0xff) as u8;
+    saltBlock[saltLen + 2] = ((b >> 8) & 0xff) as u8;
+    saltBlock[saltLen + 3] = (b & 0xff) as u8;
+
+    let u = useSha512
+      ? Sha512.hmacBytes(password, saltBlock)
+      : Sha256.hmacBytes(password, saltBlock);
+    const t = bytesAlloc(hashLen);
+    const _ct = unsafe memcpy(t.pointer(), u.pointer(), hashLen);
+
+    for (let iter: usize = 1; iter < iterations; iter += 1) {
+      u = useSha512
+        ? Sha512.hmacBytes(password, u)
+        : Sha256.hmacBytes(password, u);
+      const tPtr = t.pointer();
+      const uPtr = u.pointer();
+      unsafe {
+        for (let j: usize = 0; j < hashLen; j += 1) {
+          tPtr.add(j).write(tPtr.add(j).read() ^ uPtr.add(j).read());
+        }
+      }
+    }
+
+    const rem = keyLen - offset;
+    const take = rem < hashLen ? rem : hashLen;
+    const _co = unsafe memcpy(unsafe outPtr.add(offset), t.pointer(), take);
+    offset += take;
+  }
+  return out;
+}
+
+export class Pbkdf2 {
+  static sha256(
+    password: Bytes,
+    salt: Bytes,
+    iterations: number,
+    length: number,
+  ): Result<Bytes, CryptoError> {
+    const iters = try validatePositiveInt(iterations, "PBKDF2 iterations");
+    const keyLen = try validatePositiveInt(length, "PBKDF2 output length");
+    if (iters <= 2147483647 && keyLen <= 2147483647) {
+      const native = tryNativePbkdf2(password, salt, iters as i32, keyLen, false);
+      if (native !== null) {
+        return Ok(native);
+      }
+    }
+    return Ok(pbkdf2Fallback(password, salt, iters, keyLen, false));
+  }
+
+  static sha512(
+    password: Bytes,
+    salt: Bytes,
+    iterations: number,
+    length: number,
+  ): Result<Bytes, CryptoError> {
+    const iters = try validatePositiveInt(iterations, "PBKDF2 iterations");
+    const keyLen = try validatePositiveInt(length, "PBKDF2 output length");
+    if (iters <= 2147483647 && keyLen <= 2147483647) {
+      const native = tryNativePbkdf2(password, salt, iters as i32, keyLen, true);
+      if (native !== null) {
+        return Ok(native);
+      }
+    }
+    return Ok(pbkdf2Fallback(password, salt, iters, keyLen, true));
+  }
+}
+
+function hkdfExpandImpl(
+  prk: Bytes,
+  info: Bytes,
+  length: number,
+  useSha512: boolean,
+): Result<Bytes, CryptoError> {
+  const hashLen: usize = useSha512 ? 64 : 32;
+  if ((prk.length as usize) < hashLen) {
+    return Err(new CryptoError(`HKDF PRK must be at least ${hashLen} bytes`));
+  }
+  const outLen = try validatePositiveInt(length, "HKDF output length");
+  const maxLen = hashLen * 255;
+  if (outLen > maxLen) {
+    return Err(new CryptoError(`HKDF output length exceeds maximum (${maxLen} bytes)`));
+  }
+  const nBlocks: usize = Math.floor((outLen + hashLen - 1) / hashLen) as usize;
+  const out = bytesAlloc(outLen);
+  const outPtr = out.pointer();
+  let prev: Bytes = [];
+  let offset: usize = 0;
+
+  for (let i: usize = 1; i <= nBlocks; i += 1) {
+    const input: Bytes = [];
+    if (prev.length > 0) {
+      bytesAppend(input, prev);
+    }
+    if (info.length > 0) {
+      bytesAppend(input, info);
+    }
+    input.push(i as u8);
+    prev = useSha512 ? Sha512.hmacBytes(prk, input) : Sha256.hmacBytes(prk, input);
+    const rem = outLen - offset;
+    const take = rem < hashLen ? rem : hashLen;
+    const _c = unsafe memcpy(unsafe outPtr.add(offset), prev.pointer(), take);
+    offset += take;
+  }
+  return Ok(out);
+}
+
+export class Hkdf {
+  static extractSha256(salt: Bytes, ikm: Bytes): Bytes {
+    if (salt.length === 0) {
+      const zeros = bytesAlloc(32);
+      return Sha256.hmacBytes(zeros, ikm);
+    }
+    return Sha256.hmacBytes(salt, ikm);
+  }
+
+  static expandSha256(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+    return hkdfExpandImpl(prk, info, length, false);
+  }
+
+  static sha256(
+    ikm: Bytes,
+    salt: Bytes,
+    info: Bytes,
+    length: number,
+  ): Result<Bytes, CryptoError> {
+    const prk = Hkdf.extractSha256(salt, ikm);
+    return Hkdf.expandSha256(prk, info, length);
+  }
+
+  static extractSha512(salt: Bytes, ikm: Bytes): Bytes {
+    if (salt.length === 0) {
+      const zeros = bytesAlloc(64);
+      return Sha512.hmacBytes(zeros, ikm);
+    }
+    return Sha512.hmacBytes(salt, ikm);
+  }
+
+  static expandSha512(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+    return hkdfExpandImpl(prk, info, length, true);
+  }
+
+  static sha512(
+    ikm: Bytes,
+    salt: Bytes,
+    info: Bytes,
+    length: number,
+  ): Result<Bytes, CryptoError> {
+    const prk = Hkdf.extractSha512(salt, ikm);
+    return Hkdf.expandSha512(prk, info, length);
+  }
+}

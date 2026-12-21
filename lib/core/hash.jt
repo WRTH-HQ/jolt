@@ -1,11 +1,30 @@
 import { wrap } from "std/math";
 import { Pointer } from "std/mem";
-import { f64ToBits, isNanF64 } from "./libc.jt";
+import { f64ToBits, isNanF64, memcpy } from "./libc.jt";
+
+const HASH_K1: u64 = 0x517c_c1b7_2722_0a95;
+const HASH_K2: u64 = 0x9e37_79b9_7f4a_7c15;
+const HASH_MIX: u64 = 0xbf58_476d_1ce4_e5b9;
 
 function mix(bits: u64): u64 {
-  let b = wrap.mul(bits ^ (bits >> 30), 0xbf58_476d_1ce4_e5b9);
-  b = wrap.mul(b ^ (b >> 27), 0x94d0_49bb_1331_11eb);
+  const b = wrap.mul(bits ^ (bits >> 30), HASH_MIX);
   return b ^ (b >> 31);
+}
+
+function readU64Unaligned(ptr: Pointer<u8>): u64 {
+  let word: u64 = 0;
+  unsafe {
+    memcpy(Pointer.of(word).cast<u8>(), ptr, 8);
+  }
+  return word;
+}
+
+function readU32Unaligned(ptr: Pointer<u8>): u64 {
+  let word: u32 = 0;
+  unsafe {
+    memcpy(Pointer.of(word).cast<u8>(), ptr, 4);
+  }
+  return word as u64;
 }
 
 @extern("C")
@@ -26,30 +45,39 @@ export function jolt_hash_number(value: f64): u64 {
 
 @extern("C")
 export function jolt_hash_string(start: Pointer<u8>, length: usize): u64 {
-  let hash: u64 = length as u64;
+  if (length === 0) {
+    return HASH_K2;
+  }
+  if (length <= 8) {
+    let word: u64 = 0;
+    if (length >= 4) {
+      const lo = readU32Unaligned(start);
+      const hi = readU32Unaligned(unsafe start.add(length - 4));
+      word = lo | (hi << 32);
+    } else {
+      const b0 = (unsafe start[0]) as u64;
+      const b1 = (unsafe start[length >> 1]) as u64;
+      const b2 = (unsafe start[length - 1]) as u64;
+      word = b0 | (b1 << 8) | (b2 << 16);
+    }
+    return mix(word ^ wrap.mul(length as u64, HASH_K2));
+  }
+  let acc: u64 = wrap.mul(length as u64, HASH_K2);
   let offset: usize = 0;
   while (offset + 8 <= length) {
-    let word: u64 = 0;
-    for (let i: usize = 0; i < 8; i += 1) {
-      const byte: u64 = (unsafe start[offset + i]) as u64;
-      word = word | (byte << ((i * 8) as u64));
-    }
-    hash = mix(hash ^ word);
+    const word = readU64Unaligned(unsafe start.add(offset));
+    acc = wrap.mul(((acc << 5) | (acc >> 59)) ^ word, HASH_K1);
     offset += 8;
   }
-  let last: u64 = 0;
-  let shift: u64 = 0;
-  while (offset < length) {
-    const byte: u64 = (unsafe start[offset]) as u64;
-    last = last | (byte << shift);
-    shift += 8;
-    offset += 1;
+  if (offset < length) {
+    const tail = readU64Unaligned(unsafe start.add(length - 8));
+    acc = wrap.mul(((acc << 5) | (acc >> 59)) ^ tail, HASH_K1);
   }
-  return mix(hash ^ last);
+  return mix(acc);
 }
 
 @extern("C")
 export function jolt_hash_both(first: u64, second: u64): u64 {
   const rotated: u64 = (first << 23) | (first >> 41);
-  return mix(rotated ^ second ^ 0x9e37_79b9_7f4a_7c15);
+  return mix(rotated ^ second ^ HASH_K2);
 }

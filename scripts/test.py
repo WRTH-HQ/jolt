@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -1011,6 +1012,210 @@ def test_workspaces_and_dx():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_anomaly_and_stress_suites():
+    suites_dir = os.path.join(ROOT, "tests", "suites")
+    p = run([JOLT, "test", "--check-memory", "--timing", suites_dir])
+    out = p.stdout.decode() + p.stderr.decode()
+    assert p.returncode == 0, out
+    assert "3 files, 0 failed" in out, out
+    assert "12 tests, 0 failed, 1 skipped" in out, out
+    assert out.count("5 tests, 0 failed") >= 2, out
+
+    stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
+    pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])
+    fout = pf.stdout.decode() + pf.stderr.decode()
+    assert pf.returncode == 0, fout
+    assert "1 test, 0 failed" in fout and "PikeVM" in fout, fout
+
+    pb = run([JOLT, "test", "--bench", "--filter", "Sha256", stdlib_suite])
+    bout = pb.stdout.decode() + pb.stderr.decode()
+    assert pb.returncode == 0, bout
+    assert "bench Sha256" in bout and "ns/op" in bout, bout
+
+    tmp = tempfile.mkdtemp(prefix="jolt-ff-")
+    try:
+        ff_file = os.path.join(tmp, "ff.test.jt")
+        open(ff_file, "w").write(
+            'import { Assert, test } from "std/test";\n'
+            'test("first fails", () => { Assert.fail("boom"); });\n'
+            'test("second skipped by fail-fast", () => { Assert.ok(true); });\n'
+        )
+        pff = run([JOLT, "test", "--fail-fast", ff_file])
+        ffout = pff.stdout.decode() + pff.stderr.decode()
+        assert pff.returncode != 0, ffout
+        assert "1 test, 1 failed" in ffout and "second skipped" not in ffout, ffout
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_compiler_fuzz_and_soundness():
+    tmp = tempfile.mkdtemp(prefix="jolt-fuzz-")
+    try:
+        # 1. Adversarial lexer/parser/checker fuzz inputs must never crash or hang.
+        adversarial = [
+            b"",
+            b"   \n\t\r\n",
+            b"// only a comment",
+            b"/* unterminated comment",
+            b'function main() { const s = "unterminated',
+            b"function main() { const t = `hello ${1 + ",
+            b"function main() { const x = 0x; const y = 0b2; const z = 1e+; }",
+            b"function main() { const big = 999999999999999999999999999999999999999; }",
+            b'function main() { const bad = "\\xZZ\\u{110000}\\u12"; }',
+            b"function main() { " + b"(" * 80 + b"1" + b")" * 80 + b"; }",
+            b"function main() { " + b"{" * 80 + b"}" * 80 + b" }",
+            b"function main() { const a = " + b"[" * 60 + b"1" + b"]" * 60 + b"; }",
+            b"type Deep = " + b"Array<" * 32 + b"number" + b">" * 32 + b";\nfunction main() {}",
+            b"type A = B;\ntype B = A;\nfunction main() { const x: A = 1; }",
+            b"class Box<T> { inner: Box<Box<T>>?; constructor() { this.inner = null; } }\nfunction main() {}",
+            b"function f(a: number, a: string): void {}\nfunction main() { f(1); }",
+            b"enum E { A, A }\ninterface I { x: ; }\nclass C implements Unknown { constructor( }",
+            b"import { } from ;\nexport { missing } from \"std/nonexistent\";\nfunction main() {}",
+            b"function main() { async () => await try catch (e) { unsafe isolate(() => panic()); } }",
+            b"function main() { const x = 1 + " + b" + 1" * 200 + b"; }",
+            b"function main() { switch (1) { case : default: default: break; } }",
+            b"function main() { for (const [a, [b, c]] of ) { continue; } }",
+            b"@extern(\"C\") declare function (; @layout(\"C\") type T = { ; };",
+            b"function main() { const s = \"\x00\xff\xfe\"; }\n",
+            b"const x = ???; const y = a?.b?.?.c; const z = ...x;",
+            b"async function main() { const p = Promise.all([1, 2, 3]); await await p; }",
+            b"function g<T, T, >(x: T<U>): T { return x; }\nfunction main() { g<>(); }",
+            b"class A extends B {}\nclass B extends A {}\nfunction main() {}",
+            b"function main() { const o = { a: 1, a: 2, ...123, [bad]: }; }",
+            b"function main() { const r = Ok(); const e = Err(); return try r catch; }",
+            b"function main() { let x = 1; x += ; x &&= ; x ||= ; x ??= ; }",
+            b"function main() { `nested ${`inner ${`deep ${1 + 2}`}`}`; }",
+        ]
+
+        seeds = [
+            'import { sleep } from "std/time";\nasync function run(f: (x: number) => Promise<number>): Promise<number> { return await f(1); }\nasync function main() { const v = await run(async (x) => { await sleep(1); return x + 1; }); console.log(v); }\n',
+            'class Box<T> { value: T; constructor(v: T) { this.value = v; } get(): T { return this.value; } }\nfunction main() { const b = new Box<number>(42); console.log(b.get()); }\n',
+            'function main() { const m = new Map<string, number>(); m.set("a", 1); const r: Result<number, string> = Ok(2); if (r.ok) { console.log(r.value); } }\n',
+            'type Shape = { kind: "circle"; r: number } | { kind: "rect"; w: number; h: number };\nfunction area(s: Shape): number { return s.kind === "circle" ? s.r * s.r : s.w * s.h; }\nfunction main() { console.log(area({ kind: "circle", r: 3 })); }\n',
+        ]
+        tokens = [
+            "async", "await", "function", "class", "interface", "type", "enum", "const", "let",
+            "mut", "return", "try", "catch", "if", "else", "while", "for", "switch", "case",
+            "Result", "Promise", "Array", "Map", "Set", "Ok", "Err", "null", "true", "false",
+            "unsafe", "isolate", "spawn", "=>", "===", "!==", "??", "?.", "...", "<", ">",
+            "(", ")", "{", "}", "[", "]", ";", ":", ",", ".", "?", "!", "+", "-", "*", "/",
+        ]
+        rng = random.Random(0x4A017)
+        for i in range(32):
+            if i < 16:
+                src = seeds[i % len(seeds)]
+                cut = rng.randint(1, max(1, len(src) - 1))
+                mutated = src[:cut]
+                if i % 2 == 1:
+                    ins = " ".join(rng.choice(tokens) for _ in range(rng.randint(2, 8)))
+                    mutated = src[:cut] + ins + src[cut:]
+                adversarial.append(mutated.encode("utf-8"))
+            else:
+                junk = " ".join(rng.choice(tokens) for _ in range(rng.randint(8, 35)))
+                adversarial.append(junk.encode("utf-8"))
+
+        fuzz_files = []
+        for idx, data in enumerate(adversarial):
+            fp = os.path.join(tmp, f"fuzz_{idx:02d}.jt")
+            with open(fp, "wb") as f:
+                f.write(data)
+            fuzz_files.append((idx, fp))
+
+        def check_one(item):
+            idx, fp = item
+            try:
+                p = run([JOLT, "check", fp], timeout=15)
+            except subprocess.TimeoutExpired:
+                return f"fuzz_{idx:02d}: check timed out"
+            if p.returncode not in (0, 1):
+                err = p.stderr.decode("utf-8", errors="replace")[:300]
+                return f"fuzz_{idx:02d}: check crashed with rc={p.returncode}: {err}"
+            if idx < 16:
+                try:
+                    pf = run([JOLT, "fmt", "--check", fp], timeout=15)
+                except subprocess.TimeoutExpired:
+                    return f"fuzz_{idx:02d}: fmt timed out"
+                if pf.returncode not in (0, 1):
+                    err = pf.stderr.decode("utf-8", errors="replace")[:300]
+                    return f"fuzz_{idx:02d}: fmt crashed with rc={pf.returncode}: {err}"
+            return None
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            failures = [r for r in pool.map(check_one, fuzz_files) if r is not None]
+        assert not failures, "\n".join(failures)
+
+        # 2. Formatter idempotence & parse preservation across real modules and tricky syntax.
+        fmt_sources = [
+            (os.path.join(ROOT, "lib", "std", "test.jt"), False),
+            (os.path.join(ROOT, "lib", "std", "io", "buffer.jt"), False),
+            (os.path.join(ROOT, "lib", "std", "http", "multipart.jt"), False),
+            (os.path.join(ROOT, "tests", "suites", "compiler_soundness.test.jt"), False),
+        ]
+        tricky_path = os.path.join(tmp, "tricky_fmt.jt")
+        open(tricky_path, "w").write(
+            'import { sleep } from "std/time";\n'
+            'type Pair<A,B>={first:A;second:B;};\n'
+            'async function run(cb:(n:number)=>Promise<number>):Promise<number>{return await cb(7);}\n'
+            'async function main(){const p:Pair<number,string>={first:1,second:`hi ${2+3}`};'
+            'const v=await run(async(n:number)=>{await sleep(1);return n+p.first;});console.log(v);}\n'
+        )
+        fmt_sources.append((tricky_path, True))
+
+        for idx, (src_path, must_check) in enumerate(fmt_sources):
+            dst = os.path.join(tmp, f"fmt_{idx}.jt")
+            shutil.copyfile(src_path, dst)
+            p1 = run([JOLT, "fmt", dst])
+            assert p1.returncode == 0, f"fmt pass 1 failed on {src_path}: {p1.stderr.decode()}"
+            pass1 = open(dst, "r").read()
+            p2 = run([JOLT, "fmt", dst])
+            assert p2.returncode == 0, f"fmt pass 2 failed on {src_path}: {p2.stderr.decode()}"
+            pass2 = open(dst, "r").read()
+            assert pass1 == pass2, f"jolt fmt is not idempotent on {src_path}"
+            pc = run([JOLT, "fmt", "--check", dst])
+            assert pc.returncode == 0, f"fmt --check failed after formatting {src_path}: {pc.stderr.decode()}"
+            if must_check:
+                pchk = run([JOLT, "check", dst])
+                assert pchk.returncode == 0, f"jolt check failed after fmt on {src_path}: {pchk.stderr.decode()}"
+
+        # 3. Negative soundness checks: compiler must reject unsound async/view/promise patterns.
+        neg_cases = [
+            (
+                "async_to_void",
+                'function run(cb: () => void): void { cb(); }\nfunction main() { run(async () => { console.log(1); }); }\n',
+                "type-mismatch",
+            ),
+            (
+                "async_captures_view",
+                'function run(cb: () => Promise<number>): Promise<number> { return cb(); }\n'
+                'async function main() { const a = [1, 2, 3]; const v = a.slice(0, 2); const n = await run(async () => v.length); console.log(n); }\n',
+                "moved-out-of-borrow",
+            ),
+            (
+                "await_in_sync_cb",
+                'async function f(): Promise<number> { return 1; }\n'
+                'function run(cb: () => number): number { return cb(); }\n'
+                'async function main() { console.log(run(() => await f())); }\n',
+                "await-outside-async",
+            ),
+            (
+                "promise_in_generic_param",
+                'function id<T>(x: T): T { return x; }\n'
+                'async function work(): Promise<number> { return 1; }\n'
+                'async function main() { const p = id(work()); console.log(await p); }\n',
+                "not-built-yet",
+            ),
+        ]
+        for name, code, expected_err in neg_cases:
+            nf = os.path.join(tmp, f"neg_{name}.jt")
+            open(nf, "w").write(code)
+            pn = run([JOLT, "check", nf])
+            out = pn.stdout.decode() + pn.stderr.decode()
+            assert pn.returncode == 1, f"{name}: expected exit 1, got {pn.returncode}\n{out}"
+            assert expected_err in out, f"{name}: expected {expected_err!r} in output:\n{out}"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     suites = [
         ("Syntax (tests/syntax)", test_syntax),
@@ -1027,6 +1232,8 @@ def main():
         ("Cross-Compilation Targets (ELF/Mach-O/COFF)", test_cross_targets),
         ("Sysroot Stdlib + Build Cache + Parallel CGUs", test_sysroot_cache_and_cgus),
         ("Workspaces + Transitive Deps + Watch + LSP DX", test_workspaces_and_dx),
+        ("Anomaly & Stress Suites (jolt test --check-memory)", test_anomaly_and_stress_suites),
+        ("Compiler Fuzzing, Fmt Idempotence & Soundness", test_compiler_fuzz_and_soundness),
     ]
     ok_all = True
     for name, fn in suites:

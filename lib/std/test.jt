@@ -1,10 +1,14 @@
-// `std/test`: the tests of a test file, which `jolt test` runs.
-
 declare function jolt_test_start(name: string): void;
 declare function jolt_test_end(): void;
 declare function jolt_test_fail(): void;
+declare function jolt_test_skip(name: string): void;
+declare function jolt_test_group_push(name: string): void;
+declare function jolt_test_group_pop(): void;
+declare function jolt_test_should_run(name: string): i32;
+declare function jolt_test_bench_enabled(): i32;
+declare function jolt_test_now_ns(): u64;
 
-// A value that a test has, to be held against the one it should have.
+// Single-field layout must stay identical to `T` so `expect(value)` borrows in place.
 export class Expectation<T extends Equatable> {
   private value: T;
 
@@ -12,7 +16,6 @@ export class Expectation<T extends Equatable> {
     this.value = value;
   }
 
-  // The test fails unless the value equals `expected`, as `===` says.
   toBe(expected: T): void {
     if (this.value === expected) {
       return;
@@ -22,7 +25,6 @@ export class Expectation<T extends Equatable> {
     console.log("  received:", this.value);
   }
 
-  // As `toBe`: two values are equal when they hold the same.
   toEqual(expected: T): void {
     if (this.value === expected) {
       return;
@@ -31,18 +33,312 @@ export class Expectation<T extends Equatable> {
     console.log("  expected:", expected);
     console.log("  received:", this.value);
   }
+
+  toNotBe(unexpected: T): void {
+    if (this.value !== unexpected) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  expected value not to equal:", unexpected);
+  }
+
+  toNotEqual(unexpected: T): void {
+    if (this.value !== unexpected) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  expected value not to equal:", unexpected);
+  }
 }
 
-// What a test goes on to check `value` with. The value is lent: an
-// `Expectation` has it as its one field, so the two are laid out alike,
-// and the result is the value where it is kept. Nothing is copied.
 export function expect<T extends Equatable>(value: T): Expectation<T> {
   return value;
 }
 
-// Runs `body` as the test called `name`, and says whether it passed.
+export class Assert {
+  static ok(condition: boolean, message: string = "expected condition to be true"): void {
+    if (condition) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  assertion failed:", message);
+  }
+
+  static fail(message: string): void {
+    jolt_test_fail();
+    console.log("  failed:", message);
+  }
+
+  static eq<T extends Equatable>(actual: T, expected: T, message: string = ""): void {
+    if (actual === expected) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected:", expected);
+    console.log("  received:", actual);
+  }
+
+  static ne<T extends Equatable>(actual: T, unexpected: T, message: string = ""): void {
+    if (actual !== unexpected) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected value not to equal:", unexpected);
+  }
+
+  static gt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+    if (actual > bound) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected >", bound);
+    console.log("  received:  ", actual);
+  }
+
+  static gte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+    if (actual >= bound) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected >=", bound);
+    console.log("  received:   ", actual);
+  }
+
+  static lt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+    if (actual < bound) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected <", bound);
+    console.log("  received:  ", actual);
+  }
+
+  static lte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+    if (actual <= bound) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected <=", bound);
+    console.log("  received:   ", actual);
+  }
+
+  static closeTo(
+    actual: number,
+    expected: number,
+    tolerance: number = 0.000001,
+    message: string = "",
+  ): void {
+    const diff = actual >= expected ? actual - expected : expected - actual;
+    if (diff <= tolerance) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected:", expected, "±", tolerance);
+    console.log("  received:", actual);
+  }
+
+  static contains(haystack: string, needle: string, message: string = ""): void {
+    if (haystack.includes(needle)) {
+      return;
+    }
+    jolt_test_fail();
+    if (message !== "") {
+      console.log("  assertion failed:", message);
+    }
+    console.log("  expected to contain:", needle);
+    console.log("  received:           ", haystack);
+  }
+
+  static isOk<T, E>(result: Result<T, E>, message: string = "expected Ok result"): void {
+    if (result.ok) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  assertion failed:", message);
+  }
+
+  static isErr<T, E>(result: Result<T, E>, message: string = "expected Err result"): void {
+    if (!result.ok) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  assertion failed:", message);
+  }
+
+  static isNull<T>(value: T?, message: string = "expected null"): void {
+    if (value === null) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  assertion failed:", message);
+  }
+
+  static notNull<T>(value: T?, message: string = "expected non-null value"): void {
+    if (value !== null) {
+      return;
+    }
+    jolt_test_fail();
+    console.log("  assertion failed:", message);
+  }
+
+  static panics(body: () => void, expectedSubstring: string = ""): void {
+    const outcome = isolate(body);
+    if (outcome.ok) {
+      jolt_test_fail();
+      console.log("  expected panic, but function returned normally");
+      return;
+    }
+    if (expectedSubstring !== "" && !outcome.error.message.includes(expectedSubstring)) {
+      jolt_test_fail();
+      console.log("  expected panic containing:", expectedSubstring);
+      console.log("  received panic:           ", outcome.error.message);
+    }
+  }
+}
+
+export class Suite {
+  private name: string;
+  private setupFn: (() => void)? = null;
+  private teardownFn: (() => void)? = null;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  beforeEach(fn: () => void): void {
+    this.setupFn = fn;
+  }
+
+  afterEach(fn: () => void): void {
+    this.teardownFn = fn;
+  }
+
+  test(name: string, body: () => void): void {
+    jolt_test_group_push(this.name);
+    if (jolt_test_should_run(name) !== 0) {
+      jolt_test_start(name);
+      if (this.setupFn !== null) {
+        const setup = this.setupFn;
+        setup();
+      }
+      body();
+      if (this.teardownFn !== null) {
+        const teardown = this.teardownFn;
+        teardown();
+      }
+      jolt_test_end();
+    }
+    jolt_test_group_pop();
+  }
+
+  async testAsync(name: string, body: () => Promise<void>): Promise<void> {
+    jolt_test_group_push(this.name);
+    if (jolt_test_should_run(name) !== 0) {
+      jolt_test_start(name);
+      if (this.setupFn !== null) {
+        const setup = this.setupFn;
+        setup();
+      }
+      await body();
+      if (this.teardownFn !== null) {
+        const teardown = this.teardownFn;
+        teardown();
+      }
+      jolt_test_end();
+    }
+    jolt_test_group_pop();
+  }
+
+  skip(name: string, _body: () => void): void {
+    jolt_test_group_push(this.name);
+    jolt_test_skip(name);
+    jolt_test_group_pop();
+  }
+}
+
+export function describe(name: string, body: () => void): void {
+  jolt_test_group_push(name);
+  body();
+  jolt_test_group_pop();
+}
+
+export function skip(name: string, _body: () => void): void {
+  jolt_test_skip(name);
+}
+
 export function test(name: string, body: () => void): void {
+  if (jolt_test_should_run(name) === 0) {
+    return;
+  }
   jolt_test_start(name);
   body();
   jolt_test_end();
+}
+
+export async function testAsync(name: string, body: () => Promise<void>): Promise<void> {
+  if (jolt_test_should_run(name) === 0) {
+    return;
+  }
+  jolt_test_start(name);
+  await body();
+  jolt_test_end();
+}
+
+export function bench(name: string, body: () => void, minMs: number = 100): void {
+  if (jolt_test_bench_enabled() === 0) {
+    return;
+  }
+  if (jolt_test_should_run(name) === 0) {
+    return;
+  }
+  const targetNs: u64 = (minMs > 1.0 ? Math.floor(minMs) as u64 : 1) * 1000000;
+  body();
+  let iters: u64 = 1;
+  let elapsedNs: u64 = 0;
+  while (true) {
+    const t0 = jolt_test_now_ns();
+    for (let i: u64 = 0; i < iters; i += 1) {
+      body();
+    }
+    const t1 = jolt_test_now_ns();
+    elapsedNs = t1 >= t0 ? t1 - t0 : 0;
+    if (elapsedNs >= targetNs || iters >= 100000000) {
+      break;
+    }
+    if (elapsedNs === 0) {
+      iters *= 10;
+    } else {
+      const scaled = Math.floor(
+        ((iters as number) * (targetNs as number)) / (elapsedNs as number),
+      ) as u64;
+      iters = scaled > iters * 2 ? scaled : iters * 2;
+      if (iters > 100000000) {
+        iters = 100000000;
+      }
+    }
+  }
+  const nsPerOp = elapsedNs > 0 ? (elapsedNs as number) / (iters as number) : 0.0;
+  const opsPerSec = elapsedNs > 0 ? ((iters as number) * 1000000000.0) / (elapsedNs as number) : 0.0;
+  console.log(`bench ${name}  ${iters} iters  ${nsPerOp.toFixed(1)} ns/op  ${opsPerSec.toFixed(0)} ops/s`);
 }

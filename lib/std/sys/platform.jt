@@ -87,6 +87,7 @@ import {
   posixChildRead,
   posixChildWait,
   posixChildWrite,
+  posixChmod,
   posixClockMs,
   posixCloseFd,
   posixConnect,
@@ -104,12 +105,14 @@ import {
   posixInetNtop,
   posixListen,
   posixLseek,
+  posixLstat,
   posixMkdir,
   posixNetInit,
   posixOpen,
   posixPid,
   posixReadDir,
   posixReadFd,
+  posixReadlink,
   posixRecv,
   posixRecvfrom,
   posixRename,
@@ -131,6 +134,7 @@ import {
   posixSocket,
   posixSpawnCommand,
   posixStat,
+  posixSymlink,
   posixUnlink,
   posixUnsetEnv,
   posixWriteFd,
@@ -169,6 +173,7 @@ import {
   winChildRead,
   winChildWait,
   winChildWrite,
+  winChmod,
   winCloseFd,
   winCloseSocket,
   winConnect,
@@ -708,6 +713,45 @@ export function platformStatInfo(cpath: Pointer<u8>): StatInfo {
 export function platformStatPath(cpath: Pointer<u8>): i32 {
   const info = platformStatInfo(cpath);
   return info.ok ? info.mode : -1;
+}
+
+export function platformLstatInfo(cpath: Pointer<u8>): StatInfo {
+  let stBuf: Array<u8, 160> = Array.fill(0);
+  const rc = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
+    ? winStat(cpath, Pointer.of(stBuf[0]))
+    : posixLstat(cpath, Pointer.of(stBuf[0]));
+  if (rc !== 0) {
+    return { ok: false, errCode: platformErrno(), mode: 0, size: 0, mtimeSec: 0 };
+  }
+  const ptr = Pointer.of(stBuf[0]);
+  return {
+    ok: true,
+    errCode: 0,
+    mode: platformStatMode(ptr),
+    size: platformStatSize(ptr),
+    mtimeSec: platformStatMtimeSec(ptr),
+  };
+}
+
+export function platformSymlink(target: Pointer<u8>, linkPath: Pointer<u8>): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return -1;
+  }
+  return posixSymlink(target, linkPath);
+}
+
+export function platformReadlink(path: Pointer<u8>, buf: Pointer<u8>, size: usize): isize {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return -1;
+  }
+  return posixReadlink(path, buf, size);
+}
+
+export function platformChmod(cpath: Pointer<u8>, mode: u32): i32 {
+  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    return winChmod(cpath, mode);
+  }
+  return posixChmod(cpath, mode);
 }
 
 export function platformUnlink(cpath: Pointer<u8>): i32 {
