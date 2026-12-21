@@ -10,6 +10,7 @@ import {
   TASK_CODE,
   TaskHeader,
   alignUp16,
+  clearTaskWaiterLocked,
   finishedInLocked,
   jolt_task_free,
   jolt_task_room,
@@ -17,6 +18,7 @@ import {
   schedulerLock,
   schedulerUnlock,
   taskHeaderPtr,
+  taskRunAtom,
 } from "./taskCore.jt";
 
 // Keep atomic fields and ioMutex in an 80-byte prefix before AbortState so struct reads/writes never copy live sync state:
@@ -342,12 +344,9 @@ export function jolt_abort_wait(handle: usize): Pointer<u8> {
 export function abortReleaseTask(task: Pointer<u8>): void {
   const handle = (unsafe abortMetaPtr(task).read()).handle;
   schedulerLock();
+  clearTaskWaiterLocked(task);
+  unsafe taskRunAtom(task)[0].store(RUN_ENDED);
   unsafe {
-    const h = taskHeaderPtr(task);
-    let hv = h.read();
-    hv.waiter = Pointer.null<u8>();
-    hv.run = RUN_ENDED;
-    h.write(hv);
     if (handle !== 0) {
       const st = abortStatePtr(handle);
       const list = st.cast<u8>().add(24).cast<Pointer<Pointer<u8>>>().read();

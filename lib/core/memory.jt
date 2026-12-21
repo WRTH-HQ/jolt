@@ -6,10 +6,12 @@ import {
   litPtr,
   memcpy,
   rawAllocAligned,
+  rawAllocZeroed,
   rawRealloc,
   writeI64Fd,
   writeLit,
 } from "./libc.jt";
+import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
 
 const MEMORY_EXIT_CODE: i32 = 71;
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
@@ -183,14 +185,90 @@ type BoxHeader = {
 };
 
 const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
+const BOX_SLAB_BUCKETS: usize = 4;
+const BOX_SLAB_STRIDE: usize = 16;
+const BOX_SLAB_CAP: usize = 256;
+
+const BOX_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
+const BOX_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
+
+function ensureBoxTlsKey(): usize {
+  if (BOX_TLS_STATE.load() === 2) {
+    return BOX_TLS_KEY.load();
+  }
+  if (BOX_TLS_STATE.compareExchange(0, 1)) {
+    const key = sysTlsCreate();
+    BOX_TLS_KEY.store(key);
+    BOX_TLS_STATE.store(2);
+    return key;
+  }
+  while (BOX_TLS_STATE.load() !== 2) {}
+  return BOX_TLS_KEY.load();
+}
+
+function getBoxSlab(): Pointer<u8> {
+  const key = ensureBoxTlsKey();
+  const existing = sysTlsGet(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const slab = rawAllocZeroed(BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE);
+  sysTlsSet(key, slab);
+  return slab;
+}
+
+function boxSlabBucketForTotal(total: usize): isize {
+  if (total <= 48) { return 0; }
+  if (total <= 64) { return 1; }
+  if (total <= 96) { return 2; }
+  if (total <= 128) { return 3; }
+  return -1;
+}
+
+function boxSlabSizeForBucket(bucket: usize): usize {
+  if (bucket === 0) { return 48; }
+  if (bucket === 1) { return 64; }
+  if (bucket === 2) { return 96; }
+  return 128;
+}
+
+function boxSlabBucketForAlloc(allocSize: usize): isize {
+  if (allocSize === 48) { return 0; }
+  if (allocSize === 64) { return 1; }
+  if (allocSize === 96) { return 2; }
+  if (allocSize === 128) { return 3; }
+  return -1;
+}
 
 @extern("C")
 export function jolt_box_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
   const total = BOX_HEADER_SIZE + size;
-  const block = rawAllocAligned(total, 16);
+  let block = Pointer.null<u8>();
+  let storedSize = total;
+  if (!isMemoryChecked()) {
+    const bucket = boxSlabBucketForTotal(total);
+    if (bucket >= 0) {
+      storedSize = boxSlabSizeForBucket(bucket as usize);
+      const slot = unsafe getBoxSlab().add((bucket as usize) * BOX_SLAB_STRIDE);
+      const headPtr = unsafe slot.cast<Pointer<u8>>();
+      const head = unsafe headPtr.read();
+      if (!head.isNull()) {
+        unsafe {
+          const next = head.cast<Pointer<u8>>().read();
+          headPtr.write(next);
+          const countPtr = slot.add(8).cast<usize>();
+          countPtr.write(countPtr.read() - 1);
+        }
+        block = head;
+      }
+    }
+  }
+  if (block.isNull()) {
+    block = rawAllocAligned(storedSize, 16);
+  }
   unsafe {
     block.cast<usize>().write(1);
-    block.add(8).cast<usize>().write(total);
+    block.add(8).cast<usize>().write(storedSize);
     block.add(16).cast<Pointer<u8>>().write(dropFn);
     block.add(24).cast<usize>().write(0);
   }
@@ -235,6 +313,22 @@ export function jolt_box_release(payload: Pointer<u8>): void {
   if (isMemoryChecked()) {
     unsafe countPtr[0].store(FREED_MARK);
     return;
+  }
+  const allocSize = unsafe block.add(8).cast<usize>().read();
+  const bucket = boxSlabBucketForAlloc(allocSize);
+  if (bucket >= 0) {
+    const slot = unsafe getBoxSlab().add((bucket as usize) * BOX_SLAB_STRIDE);
+    const countPtr = unsafe slot.add(8).cast<usize>();
+    const count = unsafe countPtr.read();
+    if (count < BOX_SLAB_CAP) {
+      unsafe {
+        const headPtr = slot.cast<Pointer<u8>>();
+        block.cast<Pointer<u8>>().write(headPtr.read());
+        headPtr.write(block);
+        countPtr.write(count + 1);
+      }
+      return;
+    }
   }
   unsafe free(block);
 }

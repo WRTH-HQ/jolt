@@ -50,6 +50,7 @@ import {
   TASK_CODE,
   TaskHeader,
   alignUp16,
+  clearTaskWaiterLocked,
   finishedInLocked,
   finishedToWorkerLocked,
   hasReadyWorkLocked,
@@ -65,6 +66,8 @@ import {
   schedulerLock,
   schedulerUnlock,
   taskHeaderPtr,
+  taskRunAtom,
+  taskStateAtom,
   taskValuePtr,
   workerPushLocalWake,
 } from "./taskCore.jt";
@@ -1503,16 +1506,9 @@ export function ioReleaseTask(task: Pointer<u8>): void {
     if (removedFromPending && !dropCtxFn.isNull()) {
       unsafe dropCtxFn.call<void>(droppedCtx);
     }
-    schedulerLock();
-    const state = (unsafe taskHeaderPtr(task).read()).state;
-    unsafe {
-      const h = taskHeaderPtr(task);
-      let hv = h.read();
-      hv.waiter = Pointer.null<u8>();
-      hv.run = RUN_ENDED;
-      h.write(hv);
-    }
-    schedulerUnlock();
+    clearTaskWaiterLocked(task);
+    unsafe taskRunAtom(task)[0].store(RUN_ENDED);
+    const state = unsafe taskStateAtom(task)[0].load();
     if (!cancelled && state === STATE_DONE) {
       dropUnconsumedValue(meta.dropValueFn, taskValuePtr(task));
     }
@@ -1539,14 +1535,9 @@ export function ioReleaseTask(task: Pointer<u8>): void {
       schedIoPendingDecLocked();
     }
     schedulerLock();
-    const state = (unsafe taskHeaderPtr(task).read()).state;
-    unsafe {
-      const h = taskHeaderPtr(task);
-      let hv = h.read();
-      hv.waiter = Pointer.null<u8>();
-      hv.run = RUN_ENDED;
-      h.write(hv);
-    }
+    const state = unsafe taskStateAtom(task)[0].load();
+    clearTaskWaiterLocked(task);
+    unsafe taskRunAtom(task)[0].store(RUN_ENDED);
     schedulerUnlock();
     if (!cancelled && state === STATE_DONE) {
       dropUnconsumedValue(meta.dropValueFn, taskValuePtr(task));
