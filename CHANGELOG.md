@@ -3,6 +3,21 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.7
+
+Release v0.8.7 includes 1 refactor, 1 CI update: expect 6 tests in http_net_concurrency suite; remove temporary v0.8.4 bootstrap shim; tag after builds pass and add concurrency stress.
+
+refactor:
+- **std,core:** remove temporary v0.8.4 bootstrap shim ([`927679d`](https://github.com/rink3y/jolt/commit/927679def282cbfffae56c143d051c77a1abfcc0133c28abe955d3a599d10232))
+
+test:
+- **runner:** expect 6 tests in http_net_concurrency suite ([`db13aba`](https://github.com/rink3y/jolt/commit/db13aba5fb8c9f03b081db8f35fdbe0c9530bcb793e1696cd9f13cf615a1d8e7))
+
+ci:
+- **release:** tag after builds pass and add concurrency stress ([`2202244`](https://github.com/rink3y/jolt/commit/22022442ca5d7e09201d5739b48115d636618af1e8c3d4774a590745832da3bb))
+
+**Full Changelog**: [`v0.8.6...v0.8.7`](https://github.com/rink3y/jolt/compare/v0.8.6...v0.8.7)
+
 ## v0.8.6
 
 Release v0.8.6 includes 1 fix: eliminate WAITER_BUSY deadlock and popRunnext stuck race.
