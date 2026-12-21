@@ -58,8 +58,10 @@ and follow its message rules. In this repository:
        `- add jolt fmt ([`ec60822`](https://github.com/rink3y/jolt/commit/ec60822))`.
        Include a trailing `**Full Changelog**` compare link. No commit is left out.
   3. Commit as `chore(release): v0.M.R`.
-  4. Push to `main`. The `Tag releases` workflow
-     (`.github/workflows/tag-releases.yml`) then tags that commit
-     `v0.M.R`, with the notes as the tag's message. Do not make the tag
-     yourself. Check with `git ls-remote --tags origin` that it appeared,
-     and say so in your report if it did not.
+  4. Push to `main`. The `Build and publish release artifacts` workflow
+     (`.github/workflows/release.yml`) builds, tests, and packages all
+     platforms first, then tags that commit `v0.M.R` (with the notes as
+     the tag's message) and publishes the GitHub Release only after every
+     platform succeeds. Do not make the tag yourself. Check with
+     `git ls-remote --tags origin` that it appeared, and say so in your
+     report if it did not.

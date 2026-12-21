@@ -2,15 +2,13 @@ name: Build and publish release artifacts
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
-  workflow_run:
-    workflows: ["Tag releases"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build (defaults to latest v* tag)"
+        description: "Release tag to build (defaults to newest release commit on main)"
         required: false
         default: ""
 
@@ -26,35 +24,85 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      commit: ${{ steps.tag.outputs.commit }}
       should_run: ${{ steps.tag.outputs.should_run }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
-      - name: Determine release tag
+      - name: Determine release tag and verified commit
         id: tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          TAG=""
+          COMMIT=""
+          RELEASE_RE='^chore\(release\): (v[0-9]+\.[0-9]+\.[0-9]+)( \(#[0-9]+\))?$'
+
+          if [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+            if git rev-parse --quiet --verify "refs/tags/${TAG}" >/dev/null; then
+              COMMIT="$(git rev-list -n 1 "refs/tags/${TAG}")"
+            else
+              COMMIT="$(git log --format='%H %s' | awk -v tag="${TAG}" '
+                $2 == "chore(release):" && ($3 == tag || index($3, tag) == 1) { print $1; exit }
+              ')"
+            fi
+            if [ -z "${COMMIT}" ]; then
+              echo "No tag or release commit found for ${TAG}" >&2
+              exit 1
+            fi
           elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
+            COMMIT="${GITHUB_SHA}"
           else
-            TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+            for cand in HEAD HEAD^2; do
+              if ! git rev-parse --quiet --verify "${cand}" >/dev/null 2>&1; then
+                continue
+              fi
+              subj="$(git log -1 --format='%s' "${cand}")"
+              if [[ "${subj}" =~ ${RELEASE_RE} ]]; then
+                TAG="${BASH_REMATCH[1]}"
+                COMMIT="$(git rev-parse HEAD)"
+                break
+              fi
+            done
+            if [ -z "${TAG}" ]; then
+              echo "HEAD is not a release commit; skipping release build"
+              echo "should_run=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              echo "Release ${TAG} is already published; skipping release build"
+              echo "should_run=false" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
           fi
-          if [ -z "${TAG}" ]; then
-            echo "No release tag found" >&2
+
+          # Validate version and CHANGELOG before spending runner minutes on builds.
+          built_version="$(git show "${COMMIT}:compiler/jolt.json" | awk -F'"' '
+            /"version"[[:space:]]*:/ && !found { print $4; found = 1 }
+          ')"
+          if [ "v${built_version}" != "${TAG}" ]; then
+            echo "error: ${COMMIT} is named ${TAG}, but compiler/jolt.json says ${built_version}" >&2
             exit 1
           fi
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_run" ] && gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "Release ${TAG} is already published; skipping workflow_run build"
-            echo "should_run=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "should_run=true" >> "${GITHUB_OUTPUT}"
+          notes="$(git show "${COMMIT}:CHANGELOG.md" | awk -v heading="## ${TAG}" '
+            $0 == heading { in_section = 1; next }
+            in_section && /^## / { past_section = 1 }
+            in_section && !past_section { print }
+          ')"
+          if [ -z "${notes//[[:space:]]/}" ]; then
+            echo "error: CHANGELOG.md at ${COMMIT} has no notes under \"## ${TAG}\"" >&2
+            exit 1
           fi
+
+          echo "Resolved release ${TAG} at commit ${COMMIT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${COMMIT}" >> "${GITHUB_OUTPUT}"
+          echo "should_run=true" >> "${GITHUB_OUTPUT}"
 
   build-linux:
     needs: resolve-tag
@@ -63,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.resolve-tag.outputs.tag }}
+          ref: ${{ needs.resolve-tag.outputs.commit }}
           fetch-depth: 0
 
       - name: Install toolchain and cross-compilers
@@ -209,7 +257,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.resolve-tag.outputs.tag }}
+          ref: ${{ needs.resolve-tag.outputs.commit }}
           fetch-depth: 1
 
       - uses: actions/download-artifact@v8
@@ -295,7 +343,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.resolve-tag.outputs.tag }}
+          ref: ${{ needs.resolve-tag.outputs.commit }}
           fetch-depth: 1
 
       - uses: actions/download-artifact@v8
@@ -413,7 +461,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.resolve-tag.outputs.tag }}
+          ref: ${{ needs.resolve-tag.outputs.commit }}
           fetch-depth: 1
 
       - uses: actions/download-artifact@v8
@@ -529,6 +577,12 @@ jobs:
           pattern: release-*
           path: artifacts
           merge-multiple: true
+
+      - name: Tag verified release commit
+        env:
+          TAG: ${{ needs.resolve-tag.outputs.tag }}
+          COMMIT: ${{ needs.resolve-tag.outputs.commit }}
+        run: .github/scripts/tag-releases.sh --commit "${COMMIT}" --tag "${TAG}"
 
       - name: Generate SHA256SUMS and publish GitHub Release
         env:
