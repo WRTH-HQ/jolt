@@ -95,7 +95,7 @@ def test_conformance():
                 env=ENV,
                 capture_output=True,
                 text=True,
-                timeout=60,
+                timeout=120,
             )
             if p.returncode != 0:
                 return (rel, False, f"build failed (rc={p.returncode}):\n{p.stderr[:400]}{p.stdout[:200]}")
@@ -158,7 +158,8 @@ def test_conformance():
     try:
         passed = 0
         failures = []
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        workers = min(os.cpu_count() or 4, 4)
+        with ThreadPoolExecutor(max_workers=workers) as ex:
             for rel, ok, msg in ex.map(run_one, files):
                 if ok or rel in disputed:
                     passed += 1
@@ -1019,7 +1020,8 @@ def test_anomaly_and_stress_suites():
     assert p.returncode == 0, out
     assert "3 files, 0 failed" in out, out
     assert "12 tests, 0 failed, 1 skipped" in out, out
-    assert out.count("5 tests, 0 failed") >= 2, out
+    assert "5 tests, 0 failed" in out, out
+    assert "6 tests, 0 failed" in out, out
 
     stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
     pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])

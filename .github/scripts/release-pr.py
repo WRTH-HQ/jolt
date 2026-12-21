@@ -56,6 +56,24 @@ def detect_repo_slug() -> str:
 
 
 def latest_release_tag() -> str:
+    gh_res = run(
+        [
+            "gh",
+            "release",
+            "list",
+            "--limit",
+            "20",
+            "--json",
+            "tagName,isDraft",
+            "--jq",
+            "[.[] | select(.isDraft | not)][0].tagName // empty",
+        ],
+        check=False,
+    )
+    if gh_res.returncode == 0:
+        published = gh_res.stdout.strip()
+        if published and run(["git", "rev-parse", "--quiet", "--verify", f"refs/tags/{published}"], check=False).returncode == 0:
+            return published
     res = run(["git", "describe", "--tags", "--abbrev=0", "--match", "v*"], check=False)
     tag = res.stdout.strip()
     if res.returncode != 0 or not tag:
@@ -247,11 +265,18 @@ def update_changelog(next_tag: str, notes: str) -> None:
     text = changelog_path.read_text(encoding="utf-8")
     heading = f"## {next_tag}\n\n"
     section = f"{heading}{notes.strip()}\n\n"
+    existing = re.search(
+        rf"^## {re.escape(next_tag)}\s*\n.*?(?=^## v\d+\.\d+\.\d+\s*$|\Z)",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if existing:
+        updated = text[: existing.start()] + section + text[existing.end() :]
+        changelog_path.write_text(updated, encoding="utf-8")
+        return
     marker = re.search(r"^## v\d+\.\d+\.\d+\s*$", text, flags=re.MULTILINE)
     if not marker:
         raise RuntimeError("could not find existing release heading in CHANGELOG.md")
-    if f"## {next_tag}\n" in text:
-        raise RuntimeError(f"CHANGELOG.md already contains {next_tag}")
     updated = text[: marker.start()] + section + text[marker.start() :]
     changelog_path.write_text(updated, encoding="utf-8")
 
@@ -260,9 +285,10 @@ def upsert_release_pr(next_tag: str, notes: str) -> None:
     title = f"chore(release): {next_tag}"
     pr_body = (
         f"Automated release PR for **{next_tag}**.\n\n"
-        f"Merging this PR into `{BASE_BRANCH}` will automatically tag `{next_tag}`, "
-        f"build standalone bundled-LLVM archives for Linux (`x86_64`, `arm64`), "
-        f"macOS (`arm64`), and Windows (`x86_64`), and publish the GitHub Release.\n\n"
+        f"Merging this PR into `{BASE_BRANCH}` will build, test, and package "
+        f"standalone bundled-LLVM archives for Linux (`x86_64`, `arm64`), "
+        f"macOS (`arm64`), and Windows (`x86_64`), and then tag `{next_tag}` "
+        f"and publish the GitHub Release once every platform succeeds.\n\n"
         f"You can edit the summary paragraph in `CHANGELOG.md` on `{RELEASE_BRANCH}` before merging.\n\n"
         f"---\n\n"
         f"{notes.strip()}\n"

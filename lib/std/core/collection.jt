@@ -15,7 +15,6 @@
 // slots, and at most three in four are taken.
 declare function jolt_bytes_fill(length: usize, byte: u8): u8[];
 declare function jolt_u32_array_alloc(length: usize): u32[];
-declare function jolt_array_remove_at_addr(elementsAddr: usize, index: usize): void;
 
 const SWISS_EMPTY: u8 = 0x80;
 const SWISS_DELETED: u8 = 0xfe;
@@ -211,7 +210,7 @@ class Slots {
       this.hashes.pop();
       return;
     }
-    jolt_array_remove_at_addr(this.hashes.pointer().address(), atU);
+    this.hashes.removeAt(at);
     const limit = this.size;
     const cutoff = atU as u32;
     let i: usize = 0;
@@ -313,8 +312,8 @@ export class Map<K extends Hashable, V> {
       return false;
     }
     this.slots.remove(at);
-    jolt_array_remove_at_addr(this.held.pointer().address(), at as usize);
-    jolt_array_remove_at_addr(this.kept.pointer().address(), at as usize);
+    this.held.removeAt(at);
+    this.kept.removeAt(at);
     return true;
   }
 
@@ -396,7 +395,7 @@ export class Set<T extends Hashable> {
       return false;
     }
     this.slots.remove(at);
-    jolt_array_remove_at_addr(this.held.pointer().address(), at as usize);
+    this.held.removeAt(at);
     return true;
   }
 

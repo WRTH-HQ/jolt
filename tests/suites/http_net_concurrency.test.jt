@@ -187,6 +187,49 @@ testAsync("concurrency stress: MPSC Channel, Shared counter, and Abort/timeout",
   await runConcurrencyStress();
 });
 
+async function delayedValue(ms: number, val: number): Promise<number> {
+  await sleep(ms);
+  return val;
+}
+
+async function pingPongValue(val: number): Promise<number> {
+  const ch = new Channel<number>(1);
+  const s = ch.send(val);
+  const got = await ch.receive();
+  await s;
+  ch.close();
+  return got ?? 0;
+}
+
+testAsync("concurrency stress: scheduler waiter handshake, Promise.all, and Promise.race cancellation", async () => {
+  let total = 0;
+  for (let round = 0; round < 150; round += 1) {
+    const delayA = (round % 3) === 0 ? 1 : 0;
+    const delayB = (round % 5) === 0 ? 1 : 0;
+    const vals = await Promise.all([
+      delayedValue(delayA, round + 1),
+      delayedValue(delayB, round + 2),
+      pingPongValue(round + 3),
+      delayedValue(0, round + 4),
+    ]);
+    total += vals[0] + vals[1] + vals[2] + vals[3];
+  }
+  Assert.eq(total, 46200);
+
+  let raceWins = 0;
+  for (let round = 0; round < 100; round += 1) {
+    const winner = await Promise.race([
+      delayedValue(0, 1),
+      delayedValue(1, 2),
+      delayedValue(2, 3),
+      pingPongValue(1),
+    ]);
+    Assert.ok(winner >= 1 && winner <= 3);
+    raceWins += 1;
+  }
+  Assert.eq(raceWins, 100);
+});
+
 async function unixAcceptOne(listener: UnixListener): Promise<string> {
   const c = await listener.accept();
   if (!c.ok) { return ""; }
