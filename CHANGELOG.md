@@ -5,7 +5,7 @@ version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
 ## v0.8.5
 
-Release v0.8.5 includes 5 features, 3 fixes, 8 performance improvements: support async function values and narrowed Result inference; upgrade std/test, jolt test flags, and anomaly suites; add Multipart, Static, Router.static, and leaf imports.
+Release v0.8.5 expands the standard library with `Reader`/`Writer`/`ByteBuffer`, symlinks, `File.chmod`, DNS and Unix sockets, `Pbkdf2`/`Hkdf`/`X25519`, and HTTP `Multipart`/`Static`/`Router.static`, alongside async function values, narrowed `Result` inference, and an upgraded `std/test` runner. It also delivers a three-phase compiler and runtime performance overhaul—adding bitcode core inlining, SwissTable `Map`/`Set`, regex DFA, lock-free await/abort, `runnext` scheduling, O(1) reactor waiters, zero-copy HTTP, and an opt-in `--cpu` build flag.
 
 feat:
 - **compiler:** support async function values and narrowed Result inference ([`88402b2`](https://github.com/rink3y/jolt/commit/88402b2ae80caabff53af8ecf712bb1259788351f7abcafeeab3dcb07e790edb))
@@ -15,6 +15,7 @@ feat:
 - **io,fs:** add Reader/Writer/Io, ByteBuffer, Symlink, File.chmod ([`8879b80`](https://github.com/rink3y/jolt/commit/8879b80a93763f0a8f66b2b7495f53bfdfdc8788bc05b6da805892665b1ed162))
 
 fix:
+- **runtime:** eliminate WAITER_BUSY deadlock and popRunnext stuck race ([`b86641d`](https://github.com/rink3y/jolt/commit/b86641db4eaa1967a7af2f9ea4d06c2c3d4541cdd887c8576541e027aa6e14d2))
 - **std,core:** use jolt_array_remove_at_addr in prelude for v0.8.4 bootstrap ([`60b44c2`](https://github.com/rink3y/jolt/commit/60b44c2b14048eafbc40c5c223e6af62e3fb3a6f835992a54eefaf02d956260b))
 - **http:** require RFC 2046 boundary delimiters in Multipart ([`ff7e5cf`](https://github.com/rink3y/jolt/commit/ff7e5cfd2d600c11ff0af3cc25cd069ebea5d2cc3929e335644f7201f1b34501))
 - **sema,codegen:** infer Result generics and fix isolate(fn) crash ([`cceeb69`](https://github.com/rink3y/jolt/commit/cceeb69c4c22c424921168e3e9c80307f67aeb6afd3e0d59d836312024afbc81))
