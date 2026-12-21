@@ -647,10 +647,13 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       const ms = timerWaitNs.div(1_000_000);
       timerWaitMs = ms === 0 ? 1 : ms > 2147483647 ? 2147483647 : (ms as i32);
     } else if (
-      schedBusyLocked() === 0 &&
-      schedIoPendingLocked() === 0 &&
+      !until.isNull() &&
       allLocalDequesEmpty() &&
-      !until.isNull()
+      schedBusyLocked() === 0 &&
+      allLocalDequesEmpty() &&
+      schedIoPendingLocked() === 0 &&
+      schedBusyLocked() === 0 &&
+      allLocalDequesEmpty()
     ) {
       schedulerUnlock();
       taskStuck();

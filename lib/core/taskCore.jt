@@ -62,6 +62,8 @@ const SCHED_SYNC_SIZE: usize = 192;
 export const WAITER_NONE: usize = 0;
 export const WAITER_DONE: usize = 1;
 export const WAITER_BUSY: usize = 2;
+// Low bit of a 16-byte-aligned waiter pointer marks group/set waiters so finishTaskFast acquires schedulerLock before touching them.
+const WAITER_GROUP_BIT: usize = 1;
 
 export const MAX_WORKERS: usize = 64;
 // Two cache lines per worker so thief `top` (line 0) never false-shares with owner `bottom` and `runnext` (line 1).
@@ -295,14 +297,15 @@ function popRunnext(slot: Pointer<u8>): Pointer<u8> {
   if ((unsafe runnextPtr[0].load()) === 0) {
     return Pointer.null<u8>();
   }
+  schedBusyInc();
   const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
   unsafe ownerPop[0].store(1);
   const addr = unsafe runnextPtr[0].exchange(0);
   if (addr === 0) {
     unsafe ownerPop[0].store(0);
+    const _d = schedBusyDec();
     return Pointer.null<u8>();
   }
-  schedBusyInc();
   const task = unsafe Pointer.fromAddress<u8>(addr);
   const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
   const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
@@ -824,7 +827,10 @@ export function findIsolatedLocked(
       }
     }
     const nextAddr = unsafe taskWaiterAtom(cur)[0].load();
-    cur = unsafe Pointer.fromAddress<u8>(nextAddr);
+    if (nextAddr <= WAITER_BUSY) {
+      return false;
+    }
+    cur = unsafe Pointer.fromAddress<u8>(nextAddr - (nextAddr & WAITER_GROUP_BIT));
   }
   return false;
 }
@@ -854,6 +860,7 @@ export function attachGroupWaiterLocked(member: Pointer<u8>, waiter: Pointer<u8>
     return false;
   }
   const atom = taskWaiterAtom(member);
+  const tagged = waiter.address() | WAITER_GROUP_BIT;
   while (true) {
     const cur = unsafe atom[0].load();
     if (cur === WAITER_BUSY) {
@@ -862,7 +869,7 @@ export function attachGroupWaiterLocked(member: Pointer<u8>, waiter: Pointer<u8>
     if (cur === WAITER_DONE) {
       return false;
     }
-    if (unsafe atom[0].compareExchange(WAITER_NONE, waiter.address())) {
+    if (unsafe atom[0].compareExchange(WAITER_NONE, tagged)) {
       return true;
     }
   }
@@ -935,7 +942,7 @@ export function finishedInLocked(task: Pointer<u8>): void {
     }
     return;
   }
-  const waiter = unsafe Pointer.fromAddress<u8>(prev);
+  const waiter = unsafe Pointer.fromAddress<u8>(prev - (prev & WAITER_GROUP_BIT));
   const wRun = unsafe taskRunAtom(waiter)[0].load();
   if (wRun !== RUN_WAITING) {
     return;
@@ -960,7 +967,7 @@ export function finishedToWorkerLocked(task: Pointer<u8>, localWid: isize): Poin
     }
     return Pointer.null<u8>();
   }
-  const waiter = unsafe Pointer.fromAddress<u8>(prev);
+  const waiter = unsafe Pointer.fromAddress<u8>(prev - (prev & WAITER_GROUP_BIT));
   const wRunAtom = taskRunAtom(waiter);
   const wKind = unsafe taskHeaderPtr(waiter).cast<u8>().add(2).read();
   if (wKind === KIND_GROUP && (unsafe taskStateAtom(waiter)[0].load()) !== STATE_GOING) {
@@ -979,7 +986,7 @@ export function finishedToWorkerLocked(task: Pointer<u8>, localWid: isize): Poin
   return Pointer.null<u8>();
 }
 
-// Lock-free completion handshake for worker threads; falls back to schedulerLock for root/group/set waiters.
+// Lock-free completion handshake for coroutine waiters; group/set waiters acquire schedulerLock before touching the waiter so WAITER_BUSY is never held across a mutex.
 export function finishTaskFast(task: Pointer<u8>, localWid: isize): Pointer<u8> {
   if (localWid < 0 || task.address() === SCHED_ROOT_TASK.load()) {
     schedulerLock();
@@ -987,36 +994,52 @@ export function finishTaskFast(task: Pointer<u8>, localWid: isize): Pointer<u8> 
     schedulerUnlock();
     return w;
   }
-  unsafe {
-    taskStateAtom(task)[0].store(STATE_DONE);
-    taskRunAtom(task)[0].store(RUN_WAITING);
+  // Keep task.run as RUN_RUNNING until the waiter handshake completes so whenStoppedLock cannot free task mid-handshake.
+  unsafe taskStateAtom(task)[0].store(STATE_DONE);
+  const waiterAtom = taskWaiterAtom(task);
+  let wake = Pointer.null<u8>();
+  while (true) {
+    const cur = unsafe waiterAtom[0].load();
+    if (cur === WAITER_NONE) {
+      if (unsafe waiterAtom[0].compareExchange(WAITER_NONE, WAITER_DONE)) {
+        break;
+      }
+      continue;
+    }
+    if (cur <= WAITER_BUSY) {
+      break;
+    }
+    if ((cur & WAITER_GROUP_BIT) !== 0) {
+      schedulerLock();
+      const prev = unsafe waiterAtom[0].exchange(WAITER_DONE);
+      if (prev > WAITER_BUSY) {
+        const waiter = unsafe Pointer.fromAddress<u8>(prev - (prev & WAITER_GROUP_BIT));
+        const wRun = unsafe taskRunAtom(waiter)[0].load();
+        const wKind = unsafe taskHeaderPtr(waiter).cast<u8>().add(2).read();
+        if (wRun === RUN_WAITING && !(wKind === KIND_GROUP && (unsafe taskStateAtom(waiter)[0].load()) !== STATE_GOING)) {
+          queueTaskLocked(waiter);
+        }
+      }
+      schedulerUnlock();
+      break;
+    }
+    if (unsafe waiterAtom[0].compareExchange(cur, WAITER_BUSY)) {
+      const waiter = unsafe Pointer.fromAddress<u8>(cur);
+      const claimed = unsafe taskRunAtom(waiter)[0].compareExchange(RUN_WAITING, RUN_RUNNING);
+      unsafe waiterAtom[0].store(WAITER_DONE);
+      if (claimed) {
+        wake = waiter;
+      }
+      break;
+    }
   }
+  unsafe taskRunAtom(task)[0].store(RUN_WAITING);
   if (hasStopWaiters()) {
     schedulerLock();
     schedulerNotifyStop();
     schedulerUnlock();
   }
-  const waiterAtom = taskWaiterAtom(task);
-  const prev = unsafe waiterAtom[0].exchange(WAITER_BUSY);
-  if (prev <= WAITER_BUSY) {
-    unsafe waiterAtom[0].store(WAITER_DONE);
-    return Pointer.null<u8>();
-  }
-  const waiter = unsafe Pointer.fromAddress<u8>(prev);
-  const wKind = unsafe taskHeaderPtr(waiter).cast<u8>().add(2).read();
-  if (wKind === KIND_COROUTINE) {
-    const claimed = unsafe taskRunAtom(waiter)[0].compareExchange(RUN_WAITING, RUN_RUNNING);
-    unsafe waiterAtom[0].store(WAITER_DONE);
-    return claimed ? waiter : Pointer.null<u8>();
-  }
-  schedulerLock();
-  const wRun = unsafe taskRunAtom(waiter)[0].load();
-  if (wRun === RUN_WAITING && !(wKind === KIND_GROUP && (unsafe taskStateAtom(waiter)[0].load()) !== STATE_GOING)) {
-    queueTaskLocked(waiter);
-  }
-  unsafe waiterAtom[0].store(WAITER_DONE);
-  schedulerUnlock();
-  return Pointer.null<u8>();
+  return wake;
 }
 
 // Atomically claim RUN_QUEUED -> RUN_ENDED and tombstone deques before checking RUN_RUNNING.
@@ -1033,7 +1056,9 @@ export function whenStoppedLock(task: Pointer<u8>): void {
       break;
     }
     const _prev = SCHED_STOP_WAITERS.add(1);
-    sysCondWait(unsafe base.add(SCHED_STOP_COND_OFF), unsafe base.add(SCHED_MUTEX_OFF));
+    if ((unsafe runAtom[0].load()) === RUN_RUNNING) {
+      sysCondWait(unsafe base.add(SCHED_STOP_COND_OFF), unsafe base.add(SCHED_MUTEX_OFF));
+    }
     const _after = SCHED_STOP_WAITERS.sub(1);
   }
 }
