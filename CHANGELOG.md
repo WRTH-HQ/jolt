@@ -3,6 +3,43 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.5
+
+Release v0.8.5 includes 5 features, 3 fixes, 8 performance improvements: support async function values and narrowed Result inference; upgrade std/test, jolt test flags, and anomaly suites; add Multipart, Static, Router.static, and leaf imports.
+
+feat:
+- **compiler:** support async function values and narrowed Result inference ([`88402b2`](https://github.com/rink3y/jolt/commit/88402b2ae80caabff53af8ecf712bb1259788351f7abcafeeab3dcb07e790edb))
+- **test:** upgrade std/test, jolt test flags, and anomaly suites ([`063e288`](https://github.com/rink3y/jolt/commit/063e28832462805252a9fd39053e185f3312cc9e7804cfc79129a0ea37535073))
+- **http:** add Multipart, Static, Router.static, and leaf imports ([`e61aeed`](https://github.com/rink3y/jolt/commit/e61aeed7e11313d0ceffa55120bb7fae6cf6f9f5c8d4146153231adc3f91f3ba))
+- **net,crypto:** add Dns, Unix sockets, Pbkdf2, Hkdf, and X25519 ([`36a65c2`](https://github.com/rink3y/jolt/commit/36a65c257e5dd3aed3fffd477f33a1af04f7d77c395e57c40951b33723b78e9d))
+- **io,fs:** add Reader/Writer/Io, ByteBuffer, Symlink, File.chmod ([`8879b80`](https://github.com/rink3y/jolt/commit/8879b80a93763f0a8f66b2b7495f53bfdfdc8788bc05b6da805892665b1ed162))
+
+fix:
+- **std,core:** use jolt_array_remove_at_addr in prelude for v0.8.4 bootstrap ([`60b44c2`](https://github.com/rink3y/jolt/commit/60b44c2b14048eafbc40c5c223e6af62e3fb3a6f835992a54eefaf02d956260b))
+- **http:** require RFC 2046 boundary delimiters in Multipart ([`ff7e5cf`](https://github.com/rink3y/jolt/commit/ff7e5cfd2d600c11ff0af3cc25cd069ebea5d2cc3929e335644f7201f1b34501))
+- **sema,codegen:** infer Result generics and fix isolate(fn) crash ([`cceeb69`](https://github.com/rink3y/jolt/commit/cceeb69c4c22c424921168e3e9c80307f67aeb6afd3e0d59d836312024afbc81))
+
+perf:
+- **runtime:** add runnext LIFO slot, lock-free await, fast channels, box slab ([`7ab431e`](https://github.com/rink3y/jolt/commit/7ab431e402a6ebc6052e7844de80420ed62b82e1aaab9a4d80cf77b037a6fc79))
+- **runtime,http:** lock-free abort, O(1) reactor waiters, zero-copy HTTP ([`ae9ddfa`](https://github.com/rink3y/jolt/commit/ae9ddfa12ecc53283bfdbf100fae7d070f302f104b8e22b382982bb5abafa479))
+- **compiler,std:** inline core bitcode, SwissTable, split fusion ([`2af7e5e`](https://github.com/rink3y/jolt/commit/2af7e5ed370bb89d36ae33332b28d213f1e838d6cbd4b9b70bfc27480fc99262))
+- **runtime,std:** optimize split, number parse, casing, RC, UTF-8, HTTP ([`48d772f`](https://github.com/rink3y/jolt/commit/48d772f6396e6c19e99574e9d73040766efddf4d9ac2986eea6829685143085e))
+- **codegen,io:** memcpy plain array clones and direct-read File/Io ([`98ba5d0`](https://github.com/rink3y/jolt/commit/98ba5d06f99bd06a77afe2859a0c1bd5db4b02157849f49805070d62cc8fdf2d))
+- **runtime,std:** add regex DFA, per-channel lock pool, and u32 Map slots ([`60a8b04`](https://github.com/rink3y/jolt/commit/60a8b04d0b03a5b3f92ac101aee9cedecd7961522f16bcb0aed2ddb896248619))
+- **runtime,std:** optimize regex VM, channels, and Map/Set delete ([`a1fd846`](https://github.com/rink3y/jolt/commit/a1fd8467396bab5e5f6552808d8b524cf44d574c7a961e43c12883980c8ab4e1))
+- **compiler:** fix quadratic Map/Set delete and module lookup ([`b538a74`](https://github.com/rink3y/jolt/commit/b538a745487bac4033ff3830c312b49dd0a1c2566caf3cd9a710c58f4a3d064a))
+
+test:
+- **compiler:** add fuzzing, fmt idempotence, and soundness suite ([`1b51c20`](https://github.com/rink3y/jolt/commit/1b51c2057470c216575845cfd06f77550c8311103ee82c1e93609896e6d4cb6a))
+- **concurrency:** expect type-mismatch for async closure in void callback ([`a01d890`](https://github.com/rink3y/jolt/commit/a01d890997c36a18ff253ea90130d1524e4c53d6767c0acb54401ff7aa3bdf66))
+
+docs:
+- **cli:** document --cpu build flag ([`3ac8c55`](https://github.com/rink3y/jolt/commit/3ac8c5537b63d643070abac83a81dbd8d855e2927882b5b4a04dfd15f75f1c1d))
+- **test:** document upgraded std/test API and jolt test flags ([`780ad1a`](https://github.com/rink3y/jolt/commit/780ad1a6904400703fff916b7d78a83b867fe32e32c49438f0e205f6be7600c4))
+- **std:** document new io, fs, net, crypto, and http APIs ([`f32e15f`](https://github.com/rink3y/jolt/commit/f32e15ffa9a03d8f261b2ef2ec319c6536e6a17aaeea553b668cb87227e9ab8c))
+
+**Full Changelog**: [`v0.8.4...v0.8.5`](https://github.com/rink3y/jolt/compare/v0.8.4...v0.8.5)
+
 ## v0.8.4
 
 Release v0.8.4 includes 3 features, 2 performance improvements: add prepareRename, signatureHelp, inlayHint, and semanticTokens; add workspaces, transitive deps, update, tree, and watch CLI; add std/cli, std/log, HTTP Router/Cookie, and fs walk/createTempDir.
