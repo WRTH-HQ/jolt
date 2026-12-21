@@ -2373,6 +2373,11 @@ function passedAs(
       );
     }
   }
+  if (prog.tree.fnNode(fnId).isAsync) {
+    const flagTy = llvmInt1Type(g.context);
+    values.push(llvmConstInt(flagTy, 1, false));
+    values.push(llvmConstNull(flagTy));
+  }
   const call = g.call(lookupFunction(g, fnId), values, "");
   for (let i = taken; i < (wanted.params.length as usize); i += 1) {
     const paramTy = wanted.params[i].clone();
@@ -2475,10 +2480,18 @@ function pushDirectCallableArg(
 ): void {
   const passedFn = prog.names.functionPassed(prog.tree, valueId);
   if (ty.kind === TypeKind.Function && passedFn !== null) {
-    const fnVal = lentFunction(g, prog, eng, passedFn, ty.id);
-    const p = g.room(prog.types, ty);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? keptFunction(g, prog, eng, valueId, passedFn, ty.id)
+      : lentFunction(g, prog, eng, passedFn, ty.id);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, fnVal, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      eng.holdLent(g, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (
@@ -2487,11 +2500,19 @@ function pushDirectCallableArg(
     prog.types.optionals.inner(ty.id).kind === TypeKind.Function
   ) {
     const inner = prog.types.optionals.inner(ty.id);
-    const fnVal = lentFunction(g, prog, eng, passedFn, inner.id);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? keptFunction(g, prog, eng, valueId, passedFn, inner.id)
+      : lentFunction(g, prog, eng, passedFn, inner.id);
     const wrapped = eng.someValue(g, prog, fnVal, ty.clone());
-    const p = g.room(prog.types, ty);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, wrapped, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      eng.holdLent(g, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (g.isLent(prog.types, ty.clone())) {

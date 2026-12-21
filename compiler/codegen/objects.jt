@@ -2192,10 +2192,18 @@ function pushDirectInterfaceArg(
 ): void {
   const passedFn = prog.names.functionPassed(prog.tree, valueId);
   if (ty.kind === TypeKind.Function && passedFn !== null) {
-    const fnVal = eng.lentFunction(g, prog, passedFn, ty.id);
-    const p = g.room(prog.types, ty);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? eng.keptFunction(g, prog, valueId, passedFn, ty.id)
+      : eng.lentFunction(g, prog, passedFn, ty.id);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, fnVal, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      holdLent(g, eng, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (
@@ -2204,11 +2212,19 @@ function pushDirectInterfaceArg(
     prog.types.optionals.inner(ty.id).kind === TypeKind.Function
   ) {
     const inner = prog.types.optionals.inner(ty.id);
-    const fnVal = eng.lentFunction(g, prog, passedFn, inner.id);
+    const isAsync = prog.tree.fnNode(passedFn).isAsync;
+    const fnVal = isAsync
+      ? eng.keptFunction(g, prog, valueId, passedFn, inner.id)
+      : eng.lentFunction(g, prog, passedFn, inner.id);
     const wrapped = eng.someValue(g, prog, fnVal, ty.clone());
-    const p = g.room(prog.types, ty);
+    const p = g.room(prog.types, ty.clone());
     llvmBuildStore(g.builder, wrapped, p);
     values.push(p);
+    if (isAsync) {
+      const lentArg = lentTemporary(p, ty);
+      holdLent(g, eng, lentArg.clone());
+      lent.push(lentArg);
+    }
     return;
   }
   if (g.isLent(prog.types, ty.clone())) {

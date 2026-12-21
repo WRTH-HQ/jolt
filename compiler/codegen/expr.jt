@@ -2103,7 +2103,10 @@ function pushDirectArgument(
   taskKeeps: boolean,
 ): void {
   const passed = prog.names.functionPassed(prog.tree, valueId);
-  const keeps = taskKeeps || (hasCallee && prog.ownership.keeps(callee, index));
+  const keeps =
+    taskKeeps ||
+    (hasCallee && prog.ownership.keeps(callee, index)) ||
+    (passed !== null && prog.tree.fnNode(passed).isAsync);
   if (ty.kind === TypeKind.Function && passed !== null) {
     const fnVal = keeps
       ? keptFunction(g, prog, eng, valueId, passed, ty.id)
