@@ -22,7 +22,7 @@ jolt build src/main.jt -o app
 jolt build --release src/main.jt -o app
 ```
 
-Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
+Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). By default, binaries target a portable baseline CPU so they run across machines of the same architecture; pass `--cpu native` (or a specific LLVM CPU name such as `--cpu x86-64-v3`) to opt into host or microarchitecture-specific instructions. For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
 
 During development, `jolt check` runs the lexer, parser, name resolver, type checker, ownership checker, and dependency permission checks without generating code or invoking the linker:
 
@@ -114,7 +114,7 @@ jolt fmt --check src/main.jt
 | `jolt update [<name>]` | Refresh git dependencies and rewrite `jolt.lock` |
 | `jolt tree` | Display the resolved dependency tree and permissions |
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
-| `jolt build [--release] [--runtime none] [--target <triple>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
+| `jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
 | `jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and benchmarks |
 | `jolt check [--runtime none] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking |
 | `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
