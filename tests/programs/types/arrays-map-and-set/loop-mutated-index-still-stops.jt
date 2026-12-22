@@ -1,0 +1,9 @@
+// types #arrays-map-and-set: mutating the loop index inside the body still checks element bounds
+function main() {
+  const items: i32[] = [10, 20, 30];
+  for (let i = 0; i < items.length; i += 1) {
+    i += 3;
+    // stops: index-out-of-range
+    console.log(items[i]);
+  }
+}

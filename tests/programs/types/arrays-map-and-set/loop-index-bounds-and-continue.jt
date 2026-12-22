@@ -1,0 +1,46 @@
+// types #arrays-map-and-set: indexed loops over arrays with number, i64, usize, and continue
+function sumNumbers(arr: number[]): number {
+  let total: number = 0;
+  for (let i = 0; i < arr.length; i += 1) {
+    total += arr[i];
+  }
+  return total;
+}
+
+function sumEvenPositions(arr: i64[]): i64 {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < (arr.length as i64); i += 1) {
+    if ((i & 1) === 1) {
+      continue;
+    }
+    total += arr[i];
+  }
+  return total;
+}
+
+function addPairs(a: i32[], b: i32[]): i32[] {
+  const n: usize = a.length as usize;
+  const out = new Array(n).fill(0 as i32);
+  for (let i: usize = 0; i < n; i += 1) {
+    out[i] = a[i] + b[i];
+  }
+  return out;
+}
+
+function main() {
+  const nums: number[] = [1, 2, 3, 4, 5];
+  // prints: 15
+  console.log(sumNumbers(nums));
+
+  const ints: i64[] = [10, 20, 30, 40, 50];
+  // prints: 90
+  console.log(sumEvenPositions(ints));
+
+  const a: i32[] = [1, 2, 3, 4];
+  const b: i32[] = [10, 20, 30, 40];
+  const c = addPairs(a, b);
+  // prints: 11
+  console.log(c[0]);
+  // prints: 44
+  console.log(c[3]);
+}

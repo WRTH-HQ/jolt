@@ -85,6 +85,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { matchBceIndex } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -736,8 +737,14 @@ export function elementPlace(
   if (llvmIsInstruction(block)) {
     g.tagHandle(block);
   }
-  const len = arrayLengthVal(g, prog, block);
-  const idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  const bceShadow = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
+  let idx = Pointer.null<u8>();
+  if (bceShadow !== null) {
+    idx = llvmBuildLoad2(g.builder, g.sizeType, bceShadow, "bce_idx");
+  } else {
+    const len = arrayLengthVal(g, prog, block);
+    idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  }
   const elems = arrayElementsNonNull(g, block);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
   const slot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [idx], "element");

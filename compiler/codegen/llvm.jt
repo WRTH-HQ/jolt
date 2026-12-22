@@ -769,6 +769,14 @@ declare function LLVMBuildAdd(
 ): LlvmValue;
 
 @extern("C")
+declare function LLVMBuildNUWAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
 declare function LLVMBuildSub(
   b: LlvmBuilder,
   lhs: LlvmValue,
@@ -2252,6 +2260,16 @@ export function llvmBuildAdd(
 ): LlvmValue {
   const cName = cstrBytes(name);
   return unsafe LLVMBuildAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNUWAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNUWAdd(builder, lhs, rhs, cName.pointer());
 }
 
 export function llvmBuildSub(

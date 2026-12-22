@@ -69,6 +69,7 @@ import {
   llvmBuildICmp,
   llvmBuildInsertValue,
   llvmBuildLoad2,
+  llvmBuildNUWAdd,
   llvmBuildNot,
   llvmBuildPhi,
   llvmBuildStore,
@@ -106,6 +107,7 @@ import {
   llvmTypeOf,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { CanonicalForInfo, matchCanonicalForLoop } from "./opt.jt";
 import {
   CallValueResult,
   CodegenEngine,
@@ -2482,7 +2484,12 @@ export function stmt(
       if (s.a !== NO_ID) {
         eng.stmt(g, prog, s.a);
       }
-      loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+      const bce = matchCanonicalForLoop(prog, g.optInfo, s.a, s.b, s.c, s.d);
+      if (bce !== null) {
+        canonicalForLoop(g, prog, eng, s.b, s.c, s.d, bce);
+      } else {
+        loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+      }
       leaveScope(g, prog, eng);
       return;
     }
@@ -2815,6 +2822,73 @@ function loopStatement(
   if (stepExpr !== NO_ID) {
     discard(g, prog, eng, stepExpr);
   }
+  llvmBuildBr(g.builder, testBlock);
+
+  llvmPositionAtEnd(g.builder, end);
+}
+
+function canonicalForLoop(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  condition: ExprId,
+  stepExpr: ExprId,
+  body: StmtId,
+  bce: CanonicalForInfo,
+): void {
+  const fn = g.currentFunction();
+  const shadowIdx = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstInt(g.sizeType, bce.initVal, false), shadowIdx);
+  const testBlock = llvmAppendBasicBlock(g.context, fn, "test");
+  const bodyBlock = llvmAppendBasicBlock(g.context, fn, "body");
+  const stepBlock = llvmAppendBasicBlock(g.context, fn, "step");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+
+  llvmBuildBr(g.builder, testBlock);
+
+  llvmPositionAtEnd(g.builder, testBlock);
+  if (bce.hasCondArray) {
+    const condNode = prog.tree.expr(condition);
+    const rightNode = prog.tree.expr(condNode.b);
+    const lenMember = rightNode.kind === ExprKind.As ? prog.tree.expr(rightNode.a) : rightNode;
+    const len = arrayLengthSize(g, prog, eng, lenMember.a);
+    const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "bce_i");
+    const condVal = llvmBuildICmp(g.builder, IntPredicate.Ult, curShadow, len, "bce_more");
+    llvmBuildCondBr(g.builder, condVal, bodyBlock, end);
+  } else {
+    const condVal = eng.boolean(g, prog, condition);
+    llvmBuildCondBr(g.builder, condVal, bodyBlock, end);
+  }
+
+  llvmPositionAtEnd(g.builder, bodyBlock);
+  g.breakables.push({
+    hasNext: true,
+    next: stepBlock,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  g.loopBce.push({
+    idxVar: bce.idxVar,
+    shadowIdx,
+    safeArrays: bce.safeArrays,
+  });
+  scoped(g, prog, eng, body);
+  g.loopBce.pop();
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, stepBlock);
+  }
+
+  llvmPositionAtEnd(g.builder, stepBlock);
+  const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "bce_i");
+  const nextShadow = llvmBuildNUWAdd(
+    g.builder,
+    curShadow,
+    llvmConstInt(g.sizeType, 1, false),
+    "bce_next",
+  );
+  llvmBuildStore(g.builder, nextShadow, shadowIdx);
+  discard(g, prog, eng, stepExpr);
   llvmBuildBr(g.builder, testBlock);
 
   llvmPositionAtEnd(g.builder, end);

@@ -22,6 +22,7 @@ import {
 } from "../syntax/tree.jt";
 import { Builtin, DefKind, VariableId, builtinFromId } from "../sema/names.jt";
 import { CheckedProgram } from "../sema/pipeline.jt";
+import { ArrayMakeKind } from "../sema/types/tables.jt";
 import { Integer, TypeKind, integerBits, integerFromId } from "../sema/types/ty.jt";
 import { LlvmValue } from "./llvm.jt";
 
@@ -119,6 +120,9 @@ function isFreshArrayExpr(prog: CheckedProgram, id: ExprId): boolean {
   const ty = prog.types.of(id);
   if (ty.kind !== TypeKind.Array) {
     return false;
+  }
+  if (prog.types.arrayMakes.get(id) !== null) {
+    return true;
   }
   const e = prog.tree.expr(id);
   if (e.kind === ExprKind.Array) {
@@ -497,28 +501,28 @@ function recordDeclaratorInfo(
       }
       return;
     }
-    if (initNode.kind === ExprKind.Call && initNode.flags === 0 && initNode.e >= 1) {
-      const libMem = prog.names.libraryMember(prog.tree, initNode.a);
-      if (libMem !== null && libMem.object === "Array") {
-        const fnName = prog.tree.text(libMem.name.symbol);
-        if (fnName === "fill" || fnName === "from") {
-          const firstArg = prog.tree.extraArgs[initNode.d as usize];
-          if (!firstArg.spread) {
-            const lenV = varOfExpr(prog, firstArg.value);
-            if (lenV !== null) {
-              const lenTy = prog.types.of(firstArg.value);
-              if (lenTy.kind === TypeKind.Number || lenTy.kind === TypeKind.Integer) {
-                st.rawLengthPairs.push({ lenVar: lenV, arrVar: varId });
-              }
-            } else {
-              const k = wholeLiteralOf(prog, firstArg.value);
-              if (k !== null) {
-                st.rawConstLengths.push({ arrVar: varId, len: k });
-              }
-            }
-          }
+    const make = prog.types.arrayMakes.get(initId);
+    if (
+      make !== null &&
+      (make.kind === ArrayMakeKind.Fill || make.kind === ArrayMakeKind.FromLength)
+    ) {
+      let lenExpr = make.firstExpr;
+      if (lenExpr !== NO_ID && prog.tree.expr(lenExpr).kind === ExprKind.As) {
+        lenExpr = prog.tree.expr(lenExpr).a;
+      }
+      const lenV = varOfExpr(prog, lenExpr);
+      if (lenV !== null) {
+        const lenTy = prog.types.of(lenExpr);
+        if (lenTy.kind === TypeKind.Number || lenTy.kind === TypeKind.Integer) {
+          st.rawLengthPairs.push({ lenVar: lenV, arrVar: varId });
+        }
+      } else {
+        const k = wholeLiteralOf(prog, lenExpr);
+        if (k !== null) {
+          st.rawConstLengths.push({ arrVar: varId, len: k });
         }
       }
+      return;
     }
   }
 }
