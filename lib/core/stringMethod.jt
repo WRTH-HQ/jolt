@@ -1,7 +1,7 @@
 import { Pointer, sizeOf } from "std/mem";
 import { ELEMENTS_OFFSET, allocateArray } from "./array.jt";
 import { ByteBuf, bufFree, bufNew, bufPushByte, bufPushBytes, bufWithCapacity } from "./byteBuf.jt";
-import { isNanF64, memchr, memcmp } from "./libc.jt";
+import { isNanF64, memchr, memcmp, memcpy } from "./libc.jt";
 import {
   JoltString,
   SSO_MAX,
@@ -9,6 +9,7 @@ import {
   joltStringCheckLive,
   joltStringNew,
   joltStringPart,
+  joltStringRetainN,
   jolt_string_release,
 } from "./string.jt";
 import { sysMemmem } from "./sys/mod.jt";
@@ -702,6 +703,31 @@ export function jolt_string_split_next(
   return 1;
 }
 
+function writeSplitPart(
+  dst: Pointer<JoltString>,
+  buffer: Pointer<u8>,
+  src: Pointer<u8>,
+  partLen: usize,
+): usize {
+  if (partLen > SSO_MAX) {
+    unsafe dst.write({ start: src, length: partLen, buffer });
+    return 1;
+  }
+  if (partLen > 0) {
+    const raw = unsafe dst.cast<u8>();
+    unsafe {
+      raw.cast<u64>().write(0);
+      raw.add(8).cast<u64>().write(0);
+      raw.add(16).cast<u64>().write(0);
+      const _m = memcpy(raw, src, partLen);
+      raw[SSO_MAX] = (0x80 | (partLen as u8)) as u8;
+    }
+    return 0;
+  }
+  unsafe dst.write(joltStringNew(src, 0));
+  return 0;
+}
+
 @extern("C")
 export function jolt_string_split(
   start: Pointer<u8>,
@@ -734,54 +760,59 @@ export function jolt_string_split(
   }
   if (separatorLen === 1) {
     const sepByte = unsafe separator[0];
-    let count: usize = 1;
     if (length < 64) {
+      let cuts: Array<usize, 64> = Array.fill(0);
+      let cutCount: usize = 0;
       for (let i: usize = 0; i < length; i += 1) {
         if ((unsafe start[i]) === sepByte) {
-          count += 1;
+          cuts[cutCount] = i;
+          cutCount += 1;
         }
       }
-    } else {
-      let p: usize = 0;
-      while (p < length) {
-        const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
-        if (hit.isNull()) {
-          break;
-        }
-        count += 1;
-        p = (hit.address() - start.address()) + 1;
+      const count = cutCount + 1;
+      const block = allocateArray(sizeOf<JoltString>(), count, dropFn);
+      const out = unsafe block.add(ELEMENTS_OFFSET).cast<JoltString>();
+      let from: usize = 0;
+      let retained: usize = 0;
+      for (let idx: usize = 0; idx < count; idx += 1) {
+        const end = idx < cutCount ? cuts[idx] : length;
+        retained += writeSplitPart(unsafe out.add(idx), buffer, unsafe start.add(from), end - from);
+        from = end + 1;
       }
+      joltStringRetainN(buffer, retained);
+      unsafe block.add(8).cast<usize>().write(count);
+      return block;
+    }
+    let count: usize = 1;
+    let p: usize = 0;
+    while (p < length) {
+      const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
+      if (hit.isNull()) {
+        break;
+      }
+      count += 1;
+      p = (hit.address() - start.address()) + 1;
     }
     const block = allocateArray(sizeOf<JoltString>(), count, dropFn);
     const out = unsafe block.add(ELEMENTS_OFFSET).cast<JoltString>();
     let idx: usize = 0;
     let from: usize = 0;
-    if (length < 64) {
-      for (let i: usize = 0; i < length; i += 1) {
-        if ((unsafe start[i]) === sepByte) {
-          unsafe out.add(idx).write(joltStringPart(buffer, start.add(from), i - from));
-          idx += 1;
-          from = i + 1;
-        }
+    let retained: usize = 0;
+    p = 0;
+    while (p < length) {
+      const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
+      if (hit.isNull()) {
+        break;
       }
-    } else {
-      let p: usize = 0;
-      while (p < length) {
-        const hit = unsafe memchr(start.add(p), sepByte as i32, length - p);
-        if (hit.isNull()) {
-          break;
-        }
-        const pos = hit.address() - start.address();
-        unsafe out.add(idx).write(joltStringPart(buffer, start.add(from), pos - from));
-        idx += 1;
-        from = pos + 1;
-        p = from;
-      }
+      const pos = hit.address() - start.address();
+      retained += writeSplitPart(unsafe out.add(idx), buffer, unsafe start.add(from), pos - from);
+      idx += 1;
+      from = pos + 1;
+      p = from;
     }
-    unsafe {
-      out.add(idx).write(joltStringPart(buffer, start.add(from), length - from));
-      block.add(8).cast<usize>().write(count);
-    }
+    retained += writeSplitPart(unsafe out.add(idx), buffer, unsafe start.add(from), length - from);
+    joltStringRetainN(buffer, retained);
+    unsafe block.add(8).cast<usize>().write(count);
     return block;
   }
   let count: usize = 1;

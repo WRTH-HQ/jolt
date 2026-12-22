@@ -3,6 +3,10 @@ import { free, malloc, memcpy, realloc, stringFromPtr, stringToBytes } from "std
 
 @extern("C")
 declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize, out: Pointer<u8>): void;
+@extern("C")
+declare function jolt_string_from_owned_buf(block: Pointer<u8>, length: usize, out: Pointer<u8>): void;
+
+const STR_HEADER_SIZE: usize = 16;
 
 @layout("C")
 export type RawBuf = {
@@ -13,56 +17,78 @@ export type RawBuf = {
 
 export function rawBufNew(initialCap: usize): RawBuf {
   const cap: usize = initialCap < 16 ? 16 : initialCap;
-  const mem = unsafe malloc(cap);
-  const data = mem === null ? Pointer.null<u8>() : mem;
-  return { data, len: 0, cap };
+  const mem = unsafe malloc(STR_HEADER_SIZE + cap);
+  if (mem === null) {
+    return { data: Pointer.null<u8>(), len: 0, cap: 0 };
+  }
+  return { data: unsafe mem.add(STR_HEADER_SIZE), len: 0, cap };
 }
 
 export function rawBufFree(buf: Pointer<RawBuf>): void {
-  const b = unsafe buf.read();
-  if (!b.data.isNull()) {
-    unsafe free(b.data);
+  const raw = unsafe buf.cast<u8>();
+  const data = unsafe raw.cast<Pointer<u8>>().read();
+  if (!data.isNull()) {
+    unsafe free(data.sub(STR_HEADER_SIZE));
   }
   unsafe buf.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
 }
 
-export function rawBufReserve(buf: Pointer<RawBuf>, extra: usize): void {
-  let b = unsafe buf.read();
-  const need = b.len + extra;
-  if (need <= b.cap) {
-    return;
-  }
-  let nextCap: usize = b.cap === 0 ? 256 : b.cap * 2;
+function rawBufGrow(buf: Pointer<RawBuf>, need: usize): Pointer<u8> {
+  const raw = unsafe buf.cast<u8>();
+  const data = unsafe raw.cast<Pointer<u8>>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
+  let nextCap: usize = cap === 0 ? 256 : cap * 2;
   while (nextCap < need) {
     nextCap *= 2;
   }
-  const nextPtr = b.data.isNull() ? unsafe malloc(nextCap) : unsafe realloc(b.data, nextCap);
-  if (nextPtr !== null) {
-    b.data = nextPtr;
-    b.cap = nextCap;
-    unsafe buf.write(b);
+  const nextBlock = data.isNull()
+    ? unsafe malloc(STR_HEADER_SIZE + nextCap)
+    : unsafe realloc(data.sub(STR_HEADER_SIZE), STR_HEADER_SIZE + nextCap);
+  if (nextBlock === null) {
+    return data;
+  }
+  const nextData = unsafe nextBlock.add(STR_HEADER_SIZE);
+  unsafe {
+    raw.cast<Pointer<u8>>().write(nextData);
+    raw.add(16).cast<usize>().write(nextCap);
+  }
+  return nextData;
+}
+
+export function rawBufReserve(buf: Pointer<RawBuf>, extra: usize): void {
+  const raw = unsafe buf.cast<u8>();
+  const len = unsafe raw.add(8).cast<usize>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
+  if (len + extra > cap) {
+    const _d = rawBufGrow(buf, len + extra);
   }
 }
 
 export function rawBufPushByte(buf: Pointer<RawBuf>, byte: u8): void {
-  rawBufReserve(buf, 1);
-  let b = unsafe buf.read();
+  const raw = unsafe buf.cast<u8>();
+  const len = unsafe raw.add(8).cast<usize>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
+  const need = len + 1;
+  const data = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
   unsafe {
-    b.data[b.len] = byte;
+    data[len] = byte;
+    raw.add(8).cast<usize>().write(need);
   }
-  b.len += 1;
-  unsafe buf.write(b);
 }
 
-export function rawBufPushBytes(buf: Pointer<RawBuf>, src: Pointer<u8>, len: usize): void {
-  if (len === 0) {
+export function rawBufPushBytes(buf: Pointer<RawBuf>, src: Pointer<u8>, extra: usize): void {
+  if (extra === 0) {
     return;
   }
-  rawBufReserve(buf, len);
-  let b = unsafe buf.read();
-  const _m = unsafe memcpy(b.data.add(b.len), src, len);
-  b.len += len;
-  unsafe buf.write(b);
+  const raw = unsafe buf.cast<u8>();
+  const len = unsafe raw.add(8).cast<usize>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
+  const need = len + extra;
+  const data = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
+  unsafe {
+    const _m = memcpy(data.add(len), src, extra);
+    raw.add(8).cast<usize>().write(need);
+  }
 }
 
 export function rawBufPushString(buf: Pointer<RawBuf>, text: string): void {
@@ -92,29 +118,17 @@ function rawBufPushU64(buf: Pointer<RawBuf>, value: u64): void {
     pos -= 1;
     digits[pos] = (48 + (v as u8)) as u8;
   }
-  const n = 24 - pos;
-  rawBufReserve(buf, n);
-  let b = unsafe buf.read();
-  const _m = unsafe memcpy(b.data.add(b.len), Pointer.of(digits[0]).add(pos), n);
-  b.len += n;
-  unsafe buf.write(b);
+  rawBufPushBytes(buf, unsafe Pointer.of(digits[0]).add(pos), 24 - pos);
 }
 
 function rawBufPushI64(buf: Pointer<RawBuf>, value: i64): void {
   if (value < 0) {
     if (value === -9223372036854775807 - 1) {
-      rawBufReserve(buf, 20);
-      let b = unsafe buf.read();
-      const d = b.data;
-      let p = b.len;
-      unsafe {
-        d[p] = 45; d[p + 1] = 57; d[p + 2] = 50; d[p + 3] = 50; d[p + 4] = 51;
-        d[p + 5] = 51; d[p + 6] = 55; d[p + 7] = 50; d[p + 8] = 48; d[p + 9] = 51;
-        d[p + 10] = 54; d[p + 11] = 56; d[p + 12] = 53; d[p + 13] = 52; d[p + 14] = 55;
-        d[p + 15] = 55; d[p + 16] = 53; d[p + 17] = 56; d[p + 18] = 48; d[p + 19] = 56;
-      }
-      b.len = p + 20;
-      unsafe buf.write(b);
+      let minBuf: Array<u8, 20> = [
+        45, 57, 50, 50, 51, 51, 55, 50, 48, 51,
+        54, 56, 53, 52, 55, 55, 53, 56, 48, 56,
+      ];
+      rawBufPushBytes(buf, Pointer.of(minBuf[0]), 20);
       return;
     }
     rawBufPushByte(buf, 45);
@@ -125,53 +139,47 @@ function rawBufPushI64(buf: Pointer<RawBuf>, value: i64): void {
 }
 
 function rawBufPushNull(buf: Pointer<RawBuf>): void {
-  rawBufReserve(buf, 4);
-  let b = unsafe buf.read();
-  const d = b.data;
-  const p = b.len;
+  const raw = unsafe buf.cast<u8>();
+  const len = unsafe raw.add(8).cast<usize>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
+  const need = len + 4;
+  const d = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
   unsafe {
-    d[p] = 110;
-    d[p + 1] = 117;
-    d[p + 2] = 108;
-    d[p + 3] = 108;
+    d[len] = 110;
+    d[len + 1] = 117;
+    d[len + 2] = 108;
+    d[len + 3] = 108;
+    raw.add(8).cast<usize>().write(need);
   }
-  b.len = p + 4;
-  unsafe buf.write(b);
 }
 
 function rawBufPushBool(buf: Pointer<RawBuf>, value: u8): void {
+  const raw = unsafe buf.cast<u8>();
+  const len = unsafe raw.add(8).cast<usize>().read();
+  const cap = unsafe raw.add(16).cast<usize>().read();
   if (value !== 0) {
-    rawBufReserve(buf, 4);
-    let b = unsafe buf.read();
-    const d = b.data;
-    const p = b.len;
+    const need = len + 4;
+    const d = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
     unsafe {
-      d[p] = 116;
-      d[p + 1] = 114;
-      d[p + 2] = 117;
-      d[p + 3] = 101;
+      d[len] = 116;
+      d[len + 1] = 114;
+      d[len + 2] = 117;
+      d[len + 3] = 101;
+      raw.add(8).cast<usize>().write(need);
     }
-    b.len = p + 4;
-    unsafe buf.write(b);
   } else {
-    rawBufReserve(buf, 5);
-    let b = unsafe buf.read();
-    const d = b.data;
-    const p = b.len;
+    const need = len + 5;
+    const d = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
     unsafe {
-      d[p] = 102;
-      d[p + 1] = 97;
-      d[p + 2] = 108;
-      d[p + 3] = 115;
-      d[p + 4] = 101;
+      d[len] = 102;
+      d[len + 1] = 97;
+      d[len + 2] = 108;
+      d[len + 3] = 115;
+      d[len + 4] = 101;
+      raw.add(8).cast<usize>().write(need);
     }
-    b.len = p + 5;
-    unsafe buf.write(b);
   }
 }
-
-@extern("C")
-declare function floor(x: f64): f64;
 
 function rawBufPushF64(buf: Pointer<RawBuf>, value: f64): void {
   if (value - value !== 0.0) {
@@ -183,7 +191,7 @@ function rawBufPushF64(buf: Pointer<RawBuf>, value: f64): void {
     return;
   }
   if (value >= -9007199254740991.0 && value <= 9007199254740991.0) {
-    if ((unsafe floor(value)) === value) {
+    if (Math.trunc(value) === value) {
       rawBufPushI64(buf, value as i64);
       return;
     }
@@ -191,7 +199,7 @@ function rawBufPushF64(buf: Pointer<RawBuf>, value: f64): void {
   const neg = value < 0.0;
   const absVal = neg ? 0.0 - value : value;
   if (absVal >= 0.0001 && absVal < 100000000000.0) {
-    const scaled = (unsafe floor(absVal * 10000.0 + 0.5)) as u64;
+    const scaled = Math.floor(absVal * 10000.0 + 0.5) as u64;
     if ((scaled as f64) / 10000.0 === absVal) {
       if (neg) {
         rawBufPushByte(buf, 45);
@@ -211,11 +219,7 @@ function rawBufPushF64(buf: Pointer<RawBuf>, value: f64): void {
         while (flen > 2 && fbuf[flen - 1] === 48) {
           flen -= 1;
         }
-        rawBufReserve(buf, flen);
-        let b = unsafe buf.read();
-        const _m = unsafe memcpy(b.data.add(b.len), Pointer.of(fbuf[0]), flen);
-        b.len += flen;
-        unsafe buf.write(b);
+        rawBufPushBytes(buf, Pointer.of(fbuf[0]), flen);
       }
       return;
     }
@@ -237,20 +241,19 @@ function pushEscaped(buf: Pointer<RawBuf>, start: Pointer<u8>, length: usize): v
     i += 1;
   }
   if (i === length) {
-    rawBufReserve(buf, length + 2);
-    let b = unsafe buf.read();
-    const p = b.len;
+    const raw = unsafe buf.cast<u8>();
+    const len = unsafe raw.add(8).cast<usize>().read();
+    const cap = unsafe raw.add(16).cast<usize>().read();
+    const need = len + length + 2;
+    const d = need <= cap ? (unsafe raw.cast<Pointer<u8>>().read()) : rawBufGrow(buf, need);
     unsafe {
-      b.data[p] = 34;
+      d[len] = 34;
+      if (length > 0) {
+        const _m = memcpy(d.add(len + 1), start, length);
+      }
+      d[len + 1 + length] = 34;
+      raw.add(8).cast<usize>().write(need);
     }
-    if (length > 0) {
-      const _m = unsafe memcpy(b.data.add(p + 1), start, length);
-    }
-    unsafe {
-      b.data[p + 1 + length] = 34;
-    }
-    b.len = p + 2 + length;
-    unsafe buf.write(b);
     return;
   }
   rawBufPushByte(buf, 34);
@@ -380,8 +383,8 @@ export function jolt_json_write_string(writer: usize, start: Pointer<u8>, length
 export function jolt_json_writer_finish(writer: usize, out: Pointer<u8>): void {
   const bufPtr = unsafe Pointer.fromAddress<RawBuf>(writer);
   const b = unsafe bufPtr.read();
-  unsafe jolt_string_from_ptr(b.data, b.len, out);
-  rawBufFree(bufPtr);
+  const block = b.data.isNull() ? Pointer.null<u8>() : (unsafe b.data.sub(STR_HEADER_SIZE));
+  unsafe jolt_string_from_owned_buf(block, b.len, out);
   unsafe free(bufPtr.cast<u8>());
 }
 

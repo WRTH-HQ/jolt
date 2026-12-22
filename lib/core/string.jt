@@ -156,8 +156,38 @@ export function jolt_string_from_ptr(
 }
 
 @extern("C")
-export function jolt_string_retain(buffer: Pointer<u8>): void {
-  if (buffer.isNull() || isSsoBuffer(buffer)) {
+export function jolt_string_from_owned_buf(
+  block: Pointer<u8>,
+  length: usize,
+  result: Pointer<JoltString>,
+): void {
+  if (block.isNull() || length === 0) {
+    if (!block.isNull()) {
+      unsafe free(block);
+    }
+    const empty = getEmptyHeaderData();
+    unsafe result.write({ start: empty, length: 0, buffer: empty });
+    return;
+  }
+  const data = unsafe block.add(HEADER_SIZE);
+  if (length <= SSO_MAX) {
+    const sso = joltStringNew(data, length);
+    unsafe {
+      free(block);
+      result.write(sso);
+    }
+    return;
+  }
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(length);
+    memoryMade();
+    result.write({ start: data, length, buffer: data });
+  }
+}
+
+export function joltStringRetainN(buffer: Pointer<u8>, delta: usize): void {
+  if (delta === 0 || buffer.isNull() || isSsoBuffer(buffer)) {
     return;
   }
   const countPtr = unsafe buffer.sub(HEADER_SIZE).cast<Atomic<usize>>();
@@ -168,7 +198,12 @@ export function jolt_string_retain(buffer: Pointer<u8>): void {
   if (cur === FREED_MARK) {
     memoryUsedAfterFree("string");
   }
-  unsafe countPtr[0].add(1);
+  unsafe countPtr[0].add(delta);
+}
+
+@extern("C")
+export function jolt_string_retain(buffer: Pointer<u8>): void {
+  joltStringRetainN(buffer, 1);
 }
 
 @extern("C")
