@@ -1250,12 +1250,11 @@ export function member(
     fp.place,
     "value",
   );
-  if (
-    objTy.kind === TypeKind.Object &&
-    prog.types.objects.layout(objTy.id).packed &&
-    llvmIsInstruction(held)
-  ) {
-    llvmSetAlignment(held, 1);
+  if (llvmIsInstruction(held)) {
+    if (objTy.kind === TypeKind.Object && prog.types.objects.layout(objTy.id).packed) {
+      llvmSetAlignment(held, 1);
+    }
+    g.tagTyped(held, fp.ty.clone());
   }
   const val = eng.narrowed(g, prog, held, fp.ty.clone(), ty.clone());
   const takes =

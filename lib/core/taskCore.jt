@@ -134,8 +134,7 @@ const SCHED_ROOT_TASK: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
-const WORKER_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
-const WORKER_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
+const JOLT_TLS_WORKER_ID: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKER_FL_PTR: Atomic<usize> = new Atomic<usize>(0);
 
@@ -179,23 +178,8 @@ function getSched(): Pointer<Scheduler> {
   return unsafe getSchedBase().add(SCHED_SYNC_SIZE).cast<Scheduler>();
 }
 
-function ensureWorkerTlsKey(): usize {
-  if (WORKER_TLS_STATE.load() === 2) {
-    return WORKER_TLS_KEY.load();
-  }
-  if (WORKER_TLS_STATE.compareExchange(0, 1)) {
-    const key = sysTlsCreate();
-    WORKER_TLS_KEY.store(key);
-    WORKER_TLS_STATE.store(2);
-    return key;
-  }
-  while (WORKER_TLS_STATE.load() !== 2) {}
-  return WORKER_TLS_KEY.load();
-}
-
 export function initWorkerDeques(count: usize): void {
   const n = count > MAX_WORKERS ? MAX_WORKERS : count < 1 ? 1 : count;
-  const _k = ensureWorkerTlsKey();
   if (WORKERS_TABLE_PTR.load() === 0) {
     const raw = rawAllocZeroed(MAX_WORKERS * WORKER_STRIDE);
     if (!WORKERS_TABLE_PTR.compareExchange(0, raw.address())) {
@@ -206,19 +190,11 @@ export function initWorkerDeques(count: usize): void {
 }
 
 export function setCurrentWorkerId(wid: usize): void {
-  const key = ensureWorkerTlsKey();
-  sysTlsSet(key, unsafe Pointer.fromAddress<u8>(wid + 1));
+  JOLT_TLS_WORKER_ID.store(wid + 1);
 }
 
 export function currentWorkerId(): isize {
-  if (WORKER_TLS_STATE.load() !== 2) {
-    return -1;
-  }
-  const val = sysTlsGet(WORKER_TLS_KEY.load());
-  if (val === null) {
-    return -1;
-  }
-  const addr = val.address();
+  const addr = JOLT_TLS_WORKER_ID.load();
   return addr === 0 ? -1 : (addr - 1) as isize;
 }
 

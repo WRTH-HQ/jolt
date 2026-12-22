@@ -961,6 +961,20 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
+  for (let i: usize = 0; i < (written.length as usize); i += 1) {
+    if (written[i].ty.kind !== TypeKind.Optional && g.isLent(prog.types, written[i].ty)) {
+      g.markBorrowParam(fnVal, i as u32, prog.types, written[i].ty);
+    }
+  }
+  let extraIdx = written.length as u32;
+  if (recv !== null) {
+    g.markNonNullParam(fnVal, extraIdx);
+    extraIdx += 1;
+  }
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    g.markNonNullParam(fnVal, extraIdx);
+    extraIdx += 1;
+  }
   g.functions.set(id, fnVal);
 }
 

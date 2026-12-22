@@ -897,6 +897,8 @@ export class CodegenState {
   tbaaI16: LlvmValue;
   tbaaI8: LlvmValue;
   tbaaHandle: LlvmValue;
+  nonnullAttr: LlvmValue;
+  derefKindId: u32;
   runtime: Runtime;
   target: LlvmTargetData;
   targetSpec: TargetSpec;
@@ -1013,6 +1015,8 @@ export class CodegenState {
     const tbaaHandleTy = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_handle"), tbaaDataTy, zeroI64]);
     const tbaaHandle = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHandleTy, tbaaHandleTy, zeroI64]));
     const tbaaKind = llvmGetMdKindId(ctx, "tbaa");
+    const nonnullAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nonnull"), 0);
+    const derefKindId = llvmGetEnumAttributeKind("dereferenceable");
 
     this.context = ctx;
     this.module = mod;
@@ -1033,6 +1037,8 @@ export class CodegenState {
     this.tbaaI16 = tbaaI16;
     this.tbaaI8 = tbaaI8;
     this.tbaaHandle = tbaaHandle;
+    this.nonnullAttr = nonnullAttr;
+    this.derefKindId = derefKindId;
     this.runtime = rt;
     this.target = target;
     this.targetSpec = targetSpec;
@@ -1341,6 +1347,19 @@ export class CodegenState {
     llvmSetMetadata(instr, this.tbaaKind, this.tbaaHandle);
   }
 
+  markNonNullParam(fnVal: LlvmValue, paramIdx: u32): void {
+    llvmAddParamAttribute(fnVal, paramIdx, this.nonnullAttr);
+  }
+
+  markBorrowParam(fnVal: LlvmValue, paramIdx: u32, types: Types, ty: Ty): void {
+    llvmAddParamAttribute(fnVal, paramIdx, this.nonnullAttr);
+    const sz = sizeOf(types, ty);
+    if (sz > 0) {
+      const deref = llvmCreateEnumAttribute(this.context, this.derefKindId, sz);
+      llvmAddParamAttribute(fnVal, paramIdx, deref);
+    }
+  }
+
   tagTyped(instr: LlvmValue, ty: Ty): void {
     switch (ty.kind) {
       case TypeKind.Number:
@@ -1353,6 +1372,11 @@ export class CodegenState {
         llvmSetMetadata(instr, this.tbaaKind, this.tbaaI8);
         return;
       case TypeKind.Array:
+      case TypeKind.Shared:
+      case TypeKind.Weak:
+      case TypeKind.Channel:
+      case TypeKind.Promise:
+      case TypeKind.TaskGroup:
         llvmSetMetadata(instr, this.tbaaKind, this.tbaaHandle);
         return;
       case TypeKind.Integer: {
