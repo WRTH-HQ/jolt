@@ -1,6 +1,8 @@
 import { Pointer } from "std/mem";
 import {
   CompiledProgram,
+  DFA_MATCH_BIT,
+  DFA_STATE_MASK,
   MAX_GROUPS,
   OP_ANY,
   OP_CHAR,
@@ -20,7 +22,8 @@ import {
   memcmp,
   stringFromBytes,
   stringFromPtr,
-  stringToBytes,
+  stringViewLen,
+  stringViewPtr,
 } from "std/sys/libc";
 
 const MAX_SLOTS: usize = 32;
@@ -283,30 +286,36 @@ type DfaSpanResult = {
 function dfaMatchAnchored(
   ptr: Pointer<u8>,
   inputLen: usize,
-  startState: i32,
+  startEntry: i32,
   fromPos: usize,
   classPtr: Pointer<u8>,
   transPtr: Pointer<i32>,
-  matchPtr: Pointer<u8>,
-  numClasses: usize,
+  stopOnFirst: boolean,
 ): DfaAnchoredResult {
-  let state = startState;
-  let lastMatch: usize = (unsafe matchPtr[state as usize]) !== 0 ? fromPos : NO_POS;
+  let stateOff = (startEntry & DFA_STATE_MASK) as usize;
+  let lastMatch: usize = (startEntry & DFA_MATCH_BIT) !== 0 ? fromPos : NO_POS;
+  if (stopOnFirst && lastMatch !== NO_POS) {
+    return { status: 1, end: lastMatch };
+  }
   let p = fromPos;
   while (p < inputLen) {
     const b = unsafe ptr[p];
     if (b >= 128) {
       return { status: 2, end: 0 };
     }
-    const cls = (unsafe classPtr[b as usize]) as usize;
-    const next = unsafe transPtr[(state as usize) * numClasses + cls];
-    if (next < 0) {
+    const entry = unsafe transPtr[stateOff + ((unsafe classPtr[b as usize]) as usize)];
+    if (entry < 0) {
       break;
     }
-    state = next;
     p += 1;
-    if ((unsafe matchPtr[state as usize]) !== 0) {
+    if ((entry & DFA_MATCH_BIT) !== 0) {
+      if (stopOnFirst) {
+        return { status: 1, end: p };
+      }
       lastMatch = p;
+      stateOff = (entry & DFA_STATE_MASK) as usize;
+    } else {
+      stateOff = entry as usize;
     }
   }
   if (lastMatch !== NO_POS) {
@@ -320,12 +329,13 @@ function findSpanDfa(
   ptr: Pointer<u8>,
   inputLen: usize,
   startPos: usize,
+  stopOnFirst: boolean,
 ): DfaSpanResult {
-  const numClasses = prog.dfa.numClasses;
   const classPtr = prog.dfa.byteClass.pointer();
   const transPtr = prog.dfa.trans.pointer();
   const matchPtr = prog.dfa.isMatch.pointer();
   const prefLen = prog.prefix.length as usize;
+  const s0Entry: i32 = (unsafe matchPtr[0]) !== 0 ? DFA_MATCH_BIT : 0;
 
   if (prog.anchoredStart) {
     if (startPos > 0) {
@@ -336,10 +346,10 @@ function findSpanDfa(
       if (!prefixMatchesAt(ptr, inputLen, 0, prefPtr, prefLen)) {
         return { status: 0, start: 0, end: 0 };
       }
-      const r = dfaMatchAnchored(ptr, inputLen, prog.dfa.afterPrefixState, prefLen, classPtr, transPtr, matchPtr, numClasses);
+      const r = dfaMatchAnchored(ptr, inputLen, prog.dfa.afterPrefixState, prefLen, classPtr, transPtr, stopOnFirst);
       return { status: r.status, start: 0, end: r.end };
     }
-    const r = dfaMatchAnchored(ptr, inputLen, 0, 0, classPtr, transPtr, matchPtr, numClasses);
+    const r = dfaMatchAnchored(ptr, inputLen, s0Entry, 0, classPtr, transPtr, stopOnFirst);
     return { status: r.status, start: 0, end: r.end };
   }
 
@@ -352,7 +362,7 @@ function findSpanDfa(
       if (cand === NO_POS) {
         return { status: 0, start: 0, end: 0 };
       }
-      const r = dfaMatchAnchored(ptr, inputLen, afterPref, cand + prefLen, classPtr, transPtr, matchPtr, numClasses);
+      const r = dfaMatchAnchored(ptr, inputLen, afterPref, cand + prefLen, classPtr, transPtr, stopOnFirst);
       if (r.status === 1) {
         return { status: 1, start: cand, end: r.end };
       }
@@ -364,9 +374,34 @@ function findSpanDfa(
     return { status: 0, start: 0, end: 0 };
   }
 
-  if ((unsafe matchPtr[0]) !== 0) {
-    const r = dfaMatchAnchored(ptr, inputLen, 0, startPos, classPtr, transPtr, matchPtr, numClasses);
+  if (s0Entry !== 0) {
+    if (stopOnFirst) {
+      return { status: 1, start: startPos, end: startPos };
+    }
+    const r = dfaMatchAnchored(ptr, inputLen, s0Entry, startPos, classPtr, transPtr, false);
     return { status: r.status, start: startPos, end: r.end };
+  }
+
+  const startByte = prog.dfa.startByte;
+  if (startByte >= 0) {
+    const s1 = unsafe transPtr[(unsafe classPtr[startByte as usize]) as usize];
+    let cand = startPos;
+    while (cand < inputLen) {
+      const found = unsafe memchr(ptr.add(cand), startByte, inputLen - cand);
+      if (found.isNull()) {
+        return { status: 0, start: 0, end: 0 };
+      }
+      const pos = found.address() - ptr.address();
+      const r = dfaMatchAnchored(ptr, inputLen, s1, pos + 1, classPtr, transPtr, stopOnFirst);
+      if (r.status === 1) {
+        return { status: 1, start: pos, end: r.end };
+      }
+      if (r.status === 2) {
+        return { status: 2, start: 0, end: 0 };
+      }
+      cand = pos + 1;
+    }
+    return { status: 0, start: 0, end: 0 };
   }
 
   let cand = startPos;
@@ -380,7 +415,7 @@ function findSpanDfa(
       cand += 1;
       continue;
     }
-    const r = dfaMatchAnchored(ptr, inputLen, s1, cand + 1, classPtr, transPtr, matchPtr, numClasses);
+    const r = dfaMatchAnchored(ptr, inputLen, s1, cand + 1, classPtr, transPtr, stopOnFirst);
     if (r.status === 1) {
       return { status: 1, start: cand, end: r.end };
     }
@@ -403,7 +438,7 @@ function findSpanFrom(
     return { found: false, start: 0, end: 0 };
   }
   if (prog.dfa.valid) {
-    const dfaRes = findSpanDfa(prog, ptr, inputLen, startPos);
+    const dfaRes = findSpanDfa(prog, ptr, inputLen, startPos, false);
     if (dfaRes.status === 1) {
       return { found: true, start: dfaRes.start, end: dfaRes.end };
     }
@@ -752,11 +787,30 @@ function bytesPtr(b: Bytes): Pointer<u8> {
   return b.pointer();
 }
 
-export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
-  const inputLen = input.length as usize;
-  const ptr = bytesPtr(input);
-  const scratch = new SpanScratch();
-  const span = findSpanFrom(prog, ptr, inputLen, startPos, scratch);
+function runRegexPtrFrom(
+  prog: CompiledProgram,
+  ptr: Pointer<u8>,
+  inputLen: usize,
+  startPos: usize,
+): RawMatch {
+  let span: SpanMatch = { found: false, start: 0, end: 0 };
+  if (prog.anchoredStart && startPos > 0) {
+    return { found: false, slots: Array.fill(NO_POS) };
+  }
+  let resolved = false;
+  if (prog.dfa.valid) {
+    const dfaRes = findSpanDfa(prog, ptr, inputLen, startPos, false);
+    if (dfaRes.status === 1) {
+      span = { found: true, start: dfaRes.start, end: dfaRes.end };
+      resolved = true;
+    } else if (dfaRes.status === 0) {
+      resolved = true;
+    }
+  }
+  if (!resolved) {
+    const scratch = new SpanScratch();
+    span = findSpanFrom(prog, ptr, inputLen, startPos, scratch);
+  }
   if (!span.found) {
     return { found: false, slots: Array.fill(NO_POS) };
   }
@@ -769,10 +823,23 @@ export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usiz
   return runCapturesAnchored(prog, ptr, inputLen, span.start, span.end);
 }
 
+export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
+  return runRegexPtrFrom(prog, bytesPtr(input), input.length as usize, startPos);
+}
+
 export function testRegex(prog: CompiledProgram, text: string): boolean {
-  const input = stringToBytes(text);
-  const len = input.length as usize;
-  const ptr = bytesPtr(input);
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  const ptr = len > 0 ? stringViewPtr(slot) : Pointer.null<u8>();
+  if (prog.dfa.valid) {
+    const dfaRes = findSpanDfa(prog, ptr, len, 0, true);
+    if (dfaRes.status === 1) {
+      return true;
+    }
+    if (dfaRes.status === 0) {
+      return false;
+    }
+  }
   const scratch = new SpanScratch();
   return findSpanFrom(prog, ptr, len, 0, scratch).found;
 }
@@ -785,10 +852,10 @@ function sliceStr(ptr: Pointer<u8>, s: usize, e: usize): string {
 }
 
 export function matchRegex(prog: CompiledProgram, text: string): Match? {
-  const input = stringToBytes(text);
-  const len = input.length as usize;
-  const ptr = bytesPtr(input);
-  const res = runRegexFrom(prog, input, 0);
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  const ptr = len > 0 ? stringViewPtr(slot) : Pointer.null<u8>();
+  const res = runRegexPtrFrom(prog, ptr, len, 0);
   if (!res.found) {
     return null;
   }
@@ -810,14 +877,34 @@ export function matchRegex(prog: CompiledProgram, text: string): Match? {
 }
 
 export function findAllRegex(prog: CompiledProgram, text: string): string[] {
-  const input = stringToBytes(text);
-  const len = input.length as usize;
-  const ptr = bytesPtr(input);
-  const scratch = new SpanScratch();
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  const ptr = len > 0 ? stringViewPtr(slot) : Pointer.null<u8>();
+  let scratch: SpanScratch? = null;
   const out: string[] = [];
   let pos: usize = 0;
   while (pos <= len) {
-    const span = findSpanFrom(prog, ptr, len, pos, scratch);
+    let span: SpanMatch = { found: false, start: 0, end: 0 };
+    let resolved = false;
+    if (prog.anchoredStart && pos > 0) {
+      resolved = true;
+    } else if (prog.dfa.valid) {
+      const dfaRes = findSpanDfa(prog, ptr, len, pos, false);
+      if (dfaRes.status === 1) {
+        span = { found: true, start: dfaRes.start, end: dfaRes.end };
+        resolved = true;
+      } else if (dfaRes.status === 0) {
+        resolved = true;
+      }
+    }
+    if (!resolved) {
+      if (scratch === null) {
+        scratch = new SpanScratch();
+      }
+      if (scratch !== null) {
+        span = findSpanFrom(prog, ptr, len, pos, scratch);
+      }
+    }
     if (!span.found) {
       break;
     }
@@ -877,17 +964,37 @@ export function replaceRegex(
   replacement: string,
   all: boolean,
 ): string {
-  const input = stringToBytes(text);
-  const repBytes = stringToBytes(replacement);
-  const len = input.length as usize;
-  const rlen = repBytes.length as usize;
-  const inPtr = bytesPtr(input);
-  const repPtr = bytesPtr(repBytes);
-  const scratch = new SpanScratch();
+  const tSlot = unsafe Pointer.of(text).cast<u8>();
+  const rSlot = unsafe Pointer.of(replacement).cast<u8>();
+  const len = stringViewLen(tSlot);
+  const rlen = stringViewLen(rSlot);
+  const inPtr = len > 0 ? stringViewPtr(tSlot) : Pointer.null<u8>();
+  const repPtr = rlen > 0 ? stringViewPtr(rSlot) : Pointer.null<u8>();
+  let scratch: SpanScratch? = null;
   const out: Bytes = [];
   let pos: usize = 0;
   while (pos <= len) {
-    const span = findSpanFrom(prog, inPtr, len, pos, scratch);
+    let span: SpanMatch = { found: false, start: 0, end: 0 };
+    let resolved = false;
+    if (prog.anchoredStart && pos > 0) {
+      resolved = true;
+    } else if (prog.dfa.valid) {
+      const dfaRes = findSpanDfa(prog, inPtr, len, pos, false);
+      if (dfaRes.status === 1) {
+        span = { found: true, start: dfaRes.start, end: dfaRes.end };
+        resolved = true;
+      } else if (dfaRes.status === 0) {
+        resolved = true;
+      }
+    }
+    if (!resolved) {
+      if (scratch === null) {
+        scratch = new SpanScratch();
+      }
+      if (scratch !== null) {
+        span = findSpanFrom(prog, inPtr, len, pos, scratch);
+      }
+    }
     if (!span.found) {
       if (pos < len) {
         bytesAppendPtr(out, unsafe inPtr.add(pos), len - pos);

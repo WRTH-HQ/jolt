@@ -2,15 +2,18 @@ import { wrap } from "std/math";
 import { Pointer } from "std/mem";
 import { Hex } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
-import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, memcpy, stringFromPtr, stringViewLen, stringViewPtr } from "std/sys/libc";
 
 function getNativeSha256Fn(): Pointer<u8> {
   const ncPtr = getNativeCrypto();
   if (ncPtr.isNull()) {
     return Pointer.null<u8>();
   }
-  const nc = unsafe ncPtr.read();
-  return nc.ok !== 0 ? nc.sha256 : Pointer.null<u8>();
+  const raw = unsafe ncPtr.cast<u8>();
+  if ((unsafe raw.read()) === 0) {
+    return Pointer.null<u8>();
+  }
+  return unsafe raw.add(8).cast<Pointer<u8>>().read();
 }
 
 const SHA256_K: Array<u32, 64> = [
@@ -133,6 +136,63 @@ function sha256IntoPtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
   }
 }
 
+function digestToHexString(digest: Pointer<u8>): string {
+  const hexChars = "0123456789abcdef";
+  const hexSlot = unsafe Pointer.of(hexChars).cast<u8>();
+  const hexPtr = stringViewPtr(hexSlot);
+  let out: Array<u8, 64> = Array.fill(0);
+  for (let i: usize = 0; i < 32; i += 1) {
+    const b = (unsafe digest[i]) as usize;
+    out[i * 2] = unsafe hexPtr[b >> 4];
+    out[i * 2 + 1] = unsafe hexPtr[b & 15];
+  }
+  return stringFromPtr(Pointer.of(out[0]), 64);
+}
+
+function hmacIntoPtr(
+  keyPtr: Pointer<u8>,
+  keyLen: usize,
+  dataPtr: Pointer<u8>,
+  dataLen: usize,
+  outDigest: Pointer<u8>,
+): void {
+  let kBlock: Array<u8, 64> = Array.fill(0);
+  if (keyLen > 64) {
+    sha256IntoPtr(keyPtr, keyLen, Pointer.of(kBlock[0]));
+  } else if (keyLen > 0) {
+    const _c = unsafe memcpy(Pointer.of(kBlock[0]), keyPtr, keyLen);
+  }
+
+  let innerDigest: Array<u8, 32> = Array.fill(0);
+  if (dataLen <= 448) {
+    let innerBuf: Array<u8, 512> = Array.fill(0);
+    for (let i: usize = 0; i < 64; i += 1) {
+      innerBuf[i] = kBlock[i] ^ 0x36;
+    }
+    if (dataLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(64), dataPtr, dataLen);
+    }
+    sha256IntoPtr(Pointer.of(innerBuf[0]), 64 + dataLen, Pointer.of(innerDigest[0]));
+  } else {
+    const innerInput = bytesAlloc(64 + dataLen);
+    const dst = innerInput.pointer();
+    unsafe {
+      for (let i: usize = 0; i < 64; i += 1) {
+        dst.add(i).write(kBlock[i] ^ 0x36);
+      }
+      const _c = memcpy(dst.add(64), dataPtr, dataLen);
+    }
+    sha256IntoPtr(dst, 64 + dataLen, Pointer.of(innerDigest[0]));
+  }
+
+  let outerBuf: Array<u8, 96> = Array.fill(0);
+  for (let i: usize = 0; i < 64; i += 1) {
+    outerBuf[i] = kBlock[i] ^ 0x5c;
+  }
+  const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(64), Pointer.of(innerDigest[0]), 32);
+  sha256IntoPtr(Pointer.of(outerBuf[0]), 96, outDigest);
+}
+
 export class Sha256 {
   static bytes(data: Bytes): Bytes {
     const digest = bytesAlloc(32);
@@ -142,52 +202,40 @@ export class Sha256 {
   }
 
   static hash(text: string): string {
-    return Hex.encode(Sha256.bytes(stringToBytes(text)));
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    let digest: Array<u8, 32> = Array.fill(0);
+    sha256IntoPtr(len > 0 ? stringViewPtr(slot) : Pointer.null<u8>(), len, Pointer.of(digest[0]));
+    return digestToHexString(Pointer.of(digest[0]));
   }
 
   static hmacBytes(key: Bytes, data: Bytes): Bytes {
-    let kBlock: Array<u8, 64> = Array.fill(0);
-    const keyLen = key.length as usize;
-    if (keyLen > 64) {
-      sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
-    } else if (keyLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
-    }
-
-    const dataLen = data.length as usize;
-    let innerDigest: Array<u8, 32> = Array.fill(0);
-    if (dataLen <= 448) {
-      let innerBuf: Array<u8, 512> = Array.fill(0);
-      for (let i: usize = 0; i < 64; i += 1) {
-        innerBuf[i] = kBlock[i] ^ 0x36;
-      }
-      if (dataLen > 0) {
-        const _c = unsafe memcpy(Pointer.of(innerBuf[0]).add(64), data.pointer(), dataLen);
-      }
-      sha256IntoPtr(Pointer.of(innerBuf[0]), 64 + dataLen, Pointer.of(innerDigest[0]));
-    } else {
-      const innerInput = bytesAlloc(64 + dataLen);
-      const dst = innerInput.pointer();
-      unsafe {
-        for (let i: usize = 0; i < 64; i += 1) {
-          dst.add(i).write(kBlock[i] ^ 0x36);
-        }
-        const _c = memcpy(dst.add(64), data.pointer(), dataLen);
-      }
-      sha256IntoPtr(dst, 64 + dataLen, Pointer.of(innerDigest[0]));
-    }
-
-    let outerBuf: Array<u8, 96> = Array.fill(0);
-    for (let i: usize = 0; i < 64; i += 1) {
-      outerBuf[i] = kBlock[i] ^ 0x5c;
-    }
-    const _c2 = unsafe memcpy(Pointer.of(outerBuf[0]).add(64), Pointer.of(innerDigest[0]), 32);
     const digest = bytesAlloc(32);
-    sha256IntoPtr(Pointer.of(outerBuf[0]), 96, digest.pointer());
+    const keyLen = key.length as usize;
+    const dataLen = data.length as usize;
+    hmacIntoPtr(
+      keyLen > 0 ? key.pointer() : Pointer.null<u8>(),
+      keyLen,
+      dataLen > 0 ? data.pointer() : Pointer.null<u8>(),
+      dataLen,
+      digest.pointer(),
+    );
     return digest;
   }
 
   static hmac(key: string, data: string): string {
-    return Hex.encode(Sha256.hmacBytes(stringToBytes(key), stringToBytes(data)));
+    const kSlot = unsafe Pointer.of(key).cast<u8>();
+    const dSlot = unsafe Pointer.of(data).cast<u8>();
+    const kLen = stringViewLen(kSlot);
+    const dLen = stringViewLen(dSlot);
+    let digest: Array<u8, 32> = Array.fill(0);
+    hmacIntoPtr(
+      kLen > 0 ? stringViewPtr(kSlot) : Pointer.null<u8>(),
+      kLen,
+      dLen > 0 ? stringViewPtr(dSlot) : Pointer.null<u8>(),
+      dLen,
+      Pointer.of(digest[0]),
+    );
+    return digestToHexString(Pointer.of(digest[0]));
   }
 }

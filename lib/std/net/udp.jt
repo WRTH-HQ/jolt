@@ -8,13 +8,13 @@ import {
   POLLIN,
   POLLOUT,
   SOCK_DGRAM,
+  bytesAlloc,
   bytesFromPtr,
   cstrBytes,
-  free,
-  malloc,
   stringFromBytes,
   stringFromPtr,
-  stringToBytes,
+  stringViewLen,
+  stringViewPtr,
   strlen,
 } from "std/sys/libc";
 import {
@@ -84,10 +84,22 @@ function parseSockaddrEndpoint(addr: Pointer<u8>): Endpoint {
   let ipBuf: Array<u8, 64> = Array.fill(0);
   const afInet6 = platformAfInet6();
   if (family === AF_INET) {
-    const res = platformInetNtop(AF_INET, unsafe addr.add(4), Pointer.of(ipBuf[0]), 64);
-    if (res !== null) {
-      return { host: stringFromPtr(res, unsafe strlen(res)), port };
-    }
+    const o0 = unsafe addr.add(4).read();
+    const o1 = unsafe addr.add(5).read();
+    const o2 = unsafe addr.add(6).read();
+    const o3 = unsafe addr.add(7).read();
+    let p: usize = 0;
+    p = writeU8Dec(Pointer.of(ipBuf[0]), p, o0);
+    ipBuf[p] = 46;
+    p += 1;
+    p = writeU8Dec(Pointer.of(ipBuf[0]), p, o1);
+    ipBuf[p] = 46;
+    p += 1;
+    p = writeU8Dec(Pointer.of(ipBuf[0]), p, o2);
+    ipBuf[p] = 46;
+    p += 1;
+    p = writeU8Dec(Pointer.of(ipBuf[0]), p, o3);
+    return { host: stringFromPtr(Pointer.of(ipBuf[0]), p), port };
   } else if (family === afInet6) {
     const res = platformInetNtop(afInet6, unsafe addr.add(8), Pointer.of(ipBuf[0]), 64);
     if (res !== null) {
@@ -97,18 +109,40 @@ function parseSockaddrEndpoint(addr: Pointer<u8>): Endpoint {
   return { host: "", port };
 }
 
+function writeU8Dec(dst: Pointer<u8>, pos: usize, v: u8): usize {
+  let p = pos;
+  if (v >= 100) {
+    unsafe dst.add(p).write((48 + v.div(100)) as u8);
+    p += 1;
+    const rem = v % 100;
+    unsafe dst.add(p).write((48 + rem.div(10)) as u8);
+    p += 1;
+    unsafe dst.add(p).write((48 + (rem % 10)) as u8);
+    return p + 1;
+  }
+  if (v >= 10) {
+    unsafe dst.add(p).write((48 + v.div(10)) as u8);
+    p += 1;
+    unsafe dst.add(p).write((48 + (v % 10)) as u8);
+    return p + 1;
+  }
+  unsafe dst.add(p).write((48 + v) as u8);
+  return p + 1;
+}
+
 function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolean {
-  const bytes = stringToBytes(host);
-  const len = bytes.length as usize;
+  const slot = unsafe Pointer.of(host).cast<u8>();
+  const len = stringViewLen(slot);
   if (len < 7 || len > 15) {
     return false;
   }
+  const ptr = stringViewPtr(slot);
   let octets: Array<u8, 4> = [0, 0, 0, 0];
   let part: usize = 0;
   let val: u32 = 0;
   let digits: usize = 0;
   for (let i: usize = 0; i < len; i += 1) {
-    const ch = bytes[i];
+    const ch = unsafe ptr[i];
     if (ch >= 48 && ch <= 57) {
       val = val * 10 + ((ch - 48) as u32);
       digits += 1;
@@ -133,9 +167,8 @@ function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolea
   octets[3] = val as u8;
 
   unsafe {
-    for (let i: usize = 0; i < 16; i += 1) {
-      out.add(i).write(0);
-    }
+    out.cast<u64>().write(0);
+    out.add(8).cast<u64>().write(0);
     const osId = jolt_target_os_id();
     if (osId === TARGET_OS_MACOS || osId === TARGET_OS_IOS) {
       out.add(0).write(16);
@@ -156,6 +189,7 @@ function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolea
 export class UdpSocket {
   private fd: i32;
   private readTimeoutMs: i64 = -1;
+  private recvBuf: Bytes = [];
 
   constructor(fd: i32) {
     this.fd = fd;
@@ -246,7 +280,12 @@ export class UdpSocket {
     this.readTimeoutMs = milliseconds < 0 ? -1 : (Math.floor(milliseconds) as i64);
   }
 
-  async sendBytes(data: Bytes, host: string, port: number): Promise<Result<number, NetError>> {
+  private async sendPtr(
+    ptr: Pointer<u8>,
+    len: usize,
+    host: string,
+    port: number,
+  ): Promise<Result<number, NetError>> {
     if (this.fd < 0) {
       return Err(new NetError("other", "UDP socket is closed"));
     }
@@ -260,8 +299,8 @@ export class UdpSocket {
       while (true) {
         const sent = platformSendto(
           this.fd,
-          data.length > 0 ? data.pointer() : Pointer.null<u8>(),
-          data.length as usize,
+          len > 0 ? ptr : Pointer.null<u8>(),
+          len,
           0,
           Pointer.of(v4Addr[0]),
           16,
@@ -317,8 +356,8 @@ export class UdpSocket {
     while (true) {
       const sent = platformSendto(
         this.fd,
-        data.length > 0 ? data.pointer() : Pointer.null<u8>(),
-        data.length as usize,
+        len > 0 ? ptr : Pointer.null<u8>(),
+        len,
         0,
         destAddr,
         destLen,
@@ -344,8 +383,18 @@ export class UdpSocket {
     }
   }
 
+  async sendBytes(data: Bytes, host: string, port: number): Promise<Result<number, NetError>> {
+    return await this.sendPtr(
+      data.length > 0 ? data.pointer() : Pointer.null<u8>(),
+      data.length as usize,
+      host,
+      port,
+    );
+  }
+
   async send(text: string, host: string, port: number): Promise<Result<number, NetError>> {
-    return await this.sendBytes(stringToBytes(text), host, port);
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    return await this.sendPtr(stringViewPtr(slot), stringViewLen(slot), host, port);
   }
 
   async recv(maxBytes: number = 65535): Promise<Result<Datagram, NetError>> {
@@ -353,10 +402,10 @@ export class UdpSocket {
       return Err(new NetError("other", "UDP socket is closed"));
     }
     const want: usize = maxBytes <= 0 ? 1 : (maxBytes > 65535 ? 65535 : (Math.floor(maxBytes) as usize));
-    const buf = unsafe malloc(want);
-    if (buf === null) {
-      return Err(new NetError("other", "out of memory"));
+    if ((this.recvBuf.length as usize) < want) {
+      this.recvBuf = bytesAlloc(want);
     }
+    const buf = this.recvBuf.pointer();
     const eagain = platformErrEagain();
     let srcAddr: Array<u8, 128> = Array.fill(0);
     while (true) {
@@ -371,7 +420,6 @@ export class UdpSocket {
       );
       if (got >= 0) {
         const payload = bytesFromPtr(buf, got as usize);
-        unsafe free(buf);
         const ep = parseSockaddrEndpoint(Pointer.of(srcAddr[0]));
         return Ok(new Datagram(payload, ep.host, ep.port));
       }
@@ -382,12 +430,10 @@ export class UdpSocket {
       if (err === eagain || err === 11) {
         const rev = await jolt_reactor_wait(this.fd, POLLIN, this.readTimeoutMs);
         if (rev === 0) {
-          unsafe free(buf);
           return Err(new NetError("timed-out", "UDP receive timed out"));
         }
         continue;
       }
-      unsafe free(buf);
       return Err(netErrorFromErrno(err));
     }
   }

@@ -7,12 +7,11 @@ import {
   inflateRawSlice,
 } from "std/compress/deflate";
 import {
-  bytesAppendPtr,
-  bytesFromPtr,
+  bytesAdvance,
+  bytesReserveTail,
   calloc,
   cstrBytes,
   free,
-  malloc,
 } from "std/sys/libc";
 import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
 import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
@@ -28,6 +27,7 @@ type NativeZlib = {
   versionPtr: Pointer<u8>;
   deflateInit2: Pointer<u8>;
   deflate: Pointer<u8>;
+  deflateReset: Pointer<u8>;
   deflateEnd: Pointer<u8>;
   deflateBound: Pointer<u8>;
   inflateInit2: Pointer<u8>;
@@ -38,6 +38,14 @@ type NativeZlib = {
 
 const ZLIB_STATE: Atomic<u32> = new Atomic<u32>(0);
 const ZLIB_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+// Lock-free 1-slot caches per windowBits mode (-15 raw, 15 zlib, 31 gzip) so repeated calls use deflateReset/inflateReset.
+const DEF_CACHE_RAW: Atomic<usize> = new Atomic<usize>(0);
+const DEF_CACHE_ZLIB: Atomic<usize> = new Atomic<usize>(0);
+const DEF_CACHE_GZIP: Atomic<usize> = new Atomic<usize>(0);
+const INF_CACHE_RAW: Atomic<usize> = new Atomic<usize>(0);
+const INF_CACHE_ZLIB: Atomic<usize> = new Atomic<usize>(0);
+const INF_CACHE_GZIP: Atomic<usize> = new Atomic<usize>(0);
 
 const Z_OK: i32 = 0;
 const Z_STREAM_END: i32 = 1;
@@ -71,6 +79,7 @@ function getNativeZlib(): Pointer<NativeZlib> {
       const verFn = zSym(handle, "zlibVersion");
       const dInit = zSym(handle, "deflateInit2_");
       const dRun = zSym(handle, "deflate");
+      const dReset = zSym(handle, "deflateReset");
       const dEnd = zSym(handle, "deflateEnd");
       const dBound = zSym(handle, "deflateBound");
       const iInit = zSym(handle, "inflateInit2_");
@@ -81,6 +90,7 @@ function getNativeZlib(): Pointer<NativeZlib> {
         !verFn.isNull() &&
         !dInit.isNull() &&
         !dRun.isNull() &&
+        !dReset.isNull() &&
         !dEnd.isNull() &&
         !dBound.isNull() &&
         !iInit.isNull() &&
@@ -97,6 +107,7 @@ function getNativeZlib(): Pointer<NativeZlib> {
           versionPtr: verPtr,
           deflateInit2: dInit,
           deflate: dRun,
+          deflateReset: dReset,
           deflateEnd: dEnd,
           deflateBound: dBound,
           inflateInit2: iInit,
@@ -143,19 +154,29 @@ function zReadAvailOut(zs: Pointer<u8>): u32 {
   return unsafe zs.add(32).cast<u32>().read();
 }
 
-function nativeDeflateWindow(data: Bytes, windowBits: i32): Bytes? {
-  const zp = getNativeZlib();
-  if (zp.isNull()) {
-    return null;
+function takeDeflateStream(z: NativeZlib, windowBits: i32): Pointer<u8> {
+  let cached: usize = 0;
+  if (windowBits === -15) {
+    cached = DEF_CACHE_RAW.exchange(0);
+  } else if (windowBits === 15) {
+    cached = DEF_CACHE_ZLIB.exchange(0);
+  } else if (windowBits === 31) {
+    cached = DEF_CACHE_GZIP.exchange(0);
   }
-  const z = unsafe zp.read();
-  if (z.ok === 0) {
-    return null;
+  if (cached !== 0) {
+    const zsPtr = unsafe Pointer.fromAddress<u8>(cached);
+    if ((unsafe z.deflateReset.call<i32>(zsPtr)) === Z_OK) {
+      return zsPtr;
+    }
+    const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
+    unsafe free(zsPtr);
   }
-  let zs: Array<u8, 128> = Array.fill(0);
-  const zsPtr = Pointer.of(zs[0]);
+  const raw = unsafe calloc(1, 128);
+  if (raw === null) {
+    return Pointer.null<u8>();
+  }
   const rcInit = unsafe z.deflateInit2.call<i32>(
-    zsPtr,
+    raw,
     -1 as i32,
     8 as i32,
     windowBits,
@@ -165,6 +186,89 @@ function nativeDeflateWindow(data: Bytes, windowBits: i32): Bytes? {
     zStreamSize(),
   );
   if (rcInit !== Z_OK) {
+    unsafe free(raw);
+    return Pointer.null<u8>();
+  }
+  return raw;
+}
+
+function releaseDeflateStream(z: NativeZlib, windowBits: i32, zsPtr: Pointer<u8>): void {
+  const addr = zsPtr.address();
+  let stored = false;
+  if (windowBits === -15) {
+    stored = DEF_CACHE_RAW.compareExchange(0, addr);
+  } else if (windowBits === 15) {
+    stored = DEF_CACHE_ZLIB.compareExchange(0, addr);
+  } else if (windowBits === 31) {
+    stored = DEF_CACHE_GZIP.compareExchange(0, addr);
+  }
+  if (!stored) {
+    const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
+    unsafe free(zsPtr);
+  }
+}
+
+function takeInflateStream(z: NativeZlib, windowBits: i32): Pointer<u8> {
+  let cached: usize = 0;
+  if (windowBits === -15) {
+    cached = INF_CACHE_RAW.exchange(0);
+  } else if (windowBits === 15) {
+    cached = INF_CACHE_ZLIB.exchange(0);
+  } else if (windowBits === 31) {
+    cached = INF_CACHE_GZIP.exchange(0);
+  }
+  if (cached !== 0) {
+    const zsPtr = unsafe Pointer.fromAddress<u8>(cached);
+    if ((unsafe z.inflateReset.call<i32>(zsPtr)) === Z_OK) {
+      return zsPtr;
+    }
+    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+    unsafe free(zsPtr);
+  }
+  const raw = unsafe calloc(1, 128);
+  if (raw === null) {
+    return Pointer.null<u8>();
+  }
+  const rcInit = unsafe z.inflateInit2.call<i32>(
+    raw,
+    windowBits,
+    z.versionPtr,
+    zStreamSize(),
+  );
+  if (rcInit !== Z_OK) {
+    unsafe free(raw);
+    return Pointer.null<u8>();
+  }
+  return raw;
+}
+
+function releaseInflateStream(z: NativeZlib, windowBits: i32, zsPtr: Pointer<u8>): void {
+  const addr = zsPtr.address();
+  let stored = false;
+  if (windowBits === -15) {
+    stored = INF_CACHE_RAW.compareExchange(0, addr);
+  } else if (windowBits === 15) {
+    stored = INF_CACHE_ZLIB.compareExchange(0, addr);
+  } else if (windowBits === 31) {
+    stored = INF_CACHE_GZIP.compareExchange(0, addr);
+  }
+  if (!stored) {
+    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+    unsafe free(zsPtr);
+  }
+}
+
+function nativeDeflateWindow(data: Bytes, windowBits: i32): Bytes? {
+  const zp = getNativeZlib();
+  if (zp.isNull()) {
+    return null;
+  }
+  const z = unsafe zp.read();
+  if (z.ok === 0) {
+    return null;
+  }
+  const zsPtr = takeDeflateStream(z, windowBits);
+  if (zsPtr.isNull()) {
     return null;
   }
   const inLen = data.length as usize;
@@ -173,26 +277,21 @@ function nativeDeflateWindow(data: Bytes, windowBits: i32): Bytes? {
     bound = 64;
   }
   bound += 64;
-  const outBuf = unsafe malloc(bound);
-  if (outBuf === null) {
-    const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
-    return null;
-  }
+  const out: Bytes = [];
+  const dst = bytesReserveTail(out, bound);
   let dummy: u8 = 0;
   unsafe {
     zsPtr.cast<Pointer<u8>>().write(inLen > 0 ? data.pointer() : Pointer.of(dummy));
     zsPtr.add(8).cast<u32>().write(inLen as u32);
   }
-  zWriteNextOut(zsPtr, outBuf, bound as u32);
+  zWriteNextOut(zsPtr, dst, bound as u32);
   const rc = unsafe z.deflate.call<i32>(zsPtr, Z_FINISH);
   const written = bound - (zReadAvailOut(zsPtr) as usize);
-  const _e = unsafe z.deflateEnd.call<i32>(zsPtr);
+  releaseDeflateStream(z, windowBits, zsPtr);
   if (rc !== Z_STREAM_END) {
-    unsafe free(outBuf);
     return null;
   }
-  const out = bytesFromPtr(outBuf, written);
-  unsafe free(outBuf);
+  bytesAdvance(out, written);
   return out;
 }
 
@@ -217,15 +316,8 @@ function nativeInflateWindow(
   if (z.ok === 0) {
     return null;
   }
-  let zs: Array<u8, 128> = Array.fill(0);
-  const zsPtr = Pointer.of(zs[0]);
-  const rcInit = unsafe z.inflateInit2.call<i32>(
-    zsPtr,
-    windowBits,
-    z.versionPtr,
-    zStreamSize(),
-  );
-  if (rcInit !== Z_OK) {
+  const zsPtr = takeInflateStream(z, windowBits);
+  if (zsPtr.isNull()) {
     return null;
   }
   const inLen = data.length as usize;
@@ -234,44 +326,39 @@ function nativeInflateWindow(
     zsPtr.cast<Pointer<u8>>().write(inLen > 0 ? data.pointer() : Pointer.of(dummy));
     zsPtr.add(8).cast<u32>().write(inLen as u32);
   }
-  const chunkCap: usize = inLen * 4 < 4096 ? 4096 : inLen * 4 > 262144 ? 262144 : inLen * 4;
-  const tmp = unsafe malloc(chunkCap);
-  if (tmp === null) {
-    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
-    return inflateResErr("out of memory");
-  }
-  let out: Bytes = [];
+  let chunkCap: usize = inLen * 4 < 4096 ? 4096 : inLen * 4 > 262144 ? 262144 : inLen * 4;
+  const out: Bytes = [];
   while (true) {
-    zWriteNextOut(zsPtr, tmp, chunkCap as u32);
+    const dst = bytesReserveTail(out, chunkCap);
+    zWriteNextOut(zsPtr, dst, chunkCap as u32);
     const rc = unsafe z.inflate.call<i32>(zsPtr, Z_NO_FLUSH);
     const produced = chunkCap - (zReadAvailOut(zsPtr) as usize);
     if (produced > 0) {
-      bytesAppendPtr(out, tmp, produced);
+      bytesAdvance(out, produced);
     }
     if (rc === Z_STREAM_END) {
       if (allowMultiMember && zReadAvailIn(zsPtr) > 0) {
         const rr = unsafe z.inflateReset.call<i32>(zsPtr);
         if (rr !== Z_OK) {
-          unsafe free(tmp);
-          const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+          releaseInflateStream(z, windowBits, zsPtr);
           return inflateResErr("zlib inflateReset failed");
         }
         continue;
       }
-      unsafe free(tmp);
-      const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+      releaseInflateStream(z, windowBits, zsPtr);
       return inflateResOk(out);
     }
     if (rc === Z_OK || (rc === Z_BUF_ERROR && produced > 0)) {
       if (zReadAvailIn(zsPtr) === 0 && produced === 0) {
-        unsafe free(tmp);
-        const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+        releaseInflateStream(z, windowBits, zsPtr);
         return inflateResErr("truncated compressed stream");
+      }
+      if (chunkCap < 262144) {
+        chunkCap = chunkCap * 2 > 262144 ? 262144 : chunkCap * 2;
       }
       continue;
     }
-    unsafe free(tmp);
-    const _e = unsafe z.inflateEnd.call<i32>(zsPtr);
+    releaseInflateStream(z, windowBits, zsPtr);
     return inflateResErr("invalid compressed stream");
   }
 }
