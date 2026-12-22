@@ -548,16 +548,11 @@ place, or is a compile error that says what to write.
 - **No step of the table.** `jolt.json`, a dependency under a bare name,
   `jolt new` and `jolt add`, `import * as`, an export list, and an
   embedded file. A program names the file it starts in until then.
-- **Smaller things, known and not done.** A `mut` view as a result.
-  `join` and the methods that search on a lazy view. An element of a view
-  that has no name, changed where it is: `counts.values()[0].times += 1`
-  is refused, and a `const` for the view makes it work. A borrowed `T?`
-  that is passed, before it is checked for `null`, to a function that
-  changes it. A loop that keeps the elements of the array it goes
-  through. Comparing with `<` an object of a class that says how. An
-  error the checker finds inside the library's own code is shown at the
-  end of the file, where it should be shown at the call; the built-in
-  interfaces now stop the known cases before they get there.
+- **Smaller things, known and not done.** An element of a view that has
+  no name, changed where it is: `counts.values()[0].times += 1` is
+  refused, and a `const` for the view makes it work. A borrowed `T?` that
+  is passed, before it is checked for `null`, to a function that changes
+  it. A loop that keeps the elements of the array it goes through.
 
 ### What step 5 leaves
 
