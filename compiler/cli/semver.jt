@@ -1,0 +1,164 @@
+export type SemVer = {
+  major: u32;
+  minor: u32;
+  patch: u32;
+  prerelease: string;
+};
+
+function stripLeadingV(text: string): string {
+  const t = text.trim();
+  if (t.startsWith("v") || t.startsWith("V")) {
+    return t.slice(t.next(t.start), t.end);
+  }
+  return t;
+}
+
+export function parseSemVer(text: string): SemVer? {
+  const cleaned = stripLeadingV(text);
+  if (cleaned.byteLength === 0) {
+    return null;
+  }
+  const withoutBuild = cleaned.split("+")[0];
+  const dashIdx = withoutBuild.indexOf("-");
+  let core = withoutBuild.clone();
+  let prerelease = "";
+  if (dashIdx !== null) {
+    core = withoutBuild.slice(withoutBuild.start, dashIdx);
+    prerelease = withoutBuild.slice(withoutBuild.next(dashIdx), withoutBuild.end);
+    if (prerelease.byteLength === 0) {
+      return null;
+    }
+  }
+  const parts = core.split(".");
+  if (parts.length !== 3) {
+    return null;
+  }
+  const major = u32.parse(parts[0], 10);
+  const minor = u32.parse(parts[1], 10);
+  const patch = u32.parse(parts[2], 10);
+  if (major === null || minor === null || patch === null) {
+    return null;
+  }
+  return { major, minor, patch, prerelease };
+}
+
+export function compareSemVer(a: SemVer, b: SemVer): i32 {
+  if (a.major !== b.major) { return a.major < b.major ? -1 : 1; }
+  if (a.minor !== b.minor) { return a.minor < b.minor ? -1 : 1; }
+  if (a.patch !== b.patch) { return a.patch < b.patch ? -1 : 1; }
+  const aPre = a.prerelease.byteLength > 0;
+  const bPre = b.prerelease.byteLength > 0;
+  if (!aPre && !bPre) { return 0; }
+  if (!aPre && bPre) { return 1; }
+  if (aPre && !bPre) { return -1; }
+  if (a.prerelease === b.prerelease) { return 0; }
+  return a.prerelease < b.prerelease ? -1 : 1;
+}
+
+function skipBytes(s: string, count: usize): string {
+  let p = s.start;
+  let i: usize = 0;
+  while (i < count && p !== s.end) {
+    p = s.next(p);
+    i += 1;
+  }
+  return s.slice(p, s.end);
+}
+
+function matchesComparator(version: SemVer, raw: string): boolean {
+  const clause = raw.trim();
+  if (clause.byteLength === 0 || clause === "*" || clause === "latest") {
+    return true;
+  }
+  if (clause.startsWith("^")) {
+    const base = parseSemVer(skipBytes(clause, 1));
+    if (base === null) { return false; }
+    if (compareSemVer(version, base) < 0) { return false; }
+    let upper: SemVer = { major: base.major + 1, minor: 0, patch: 0, prerelease: "" };
+    if (base.major === 0) {
+      if (base.minor > 0) {
+        upper = { major: 0, minor: base.minor + 1, patch: 0, prerelease: "" };
+      } else {
+        upper = { major: 0, minor: 0, patch: base.patch + 1, prerelease: "" };
+      }
+    }
+    return compareSemVer(version, upper) < 0;
+  }
+  if (clause.startsWith("~")) {
+    const base = parseSemVer(skipBytes(clause, 1));
+    if (base === null) { return false; }
+    if (compareSemVer(version, base) < 0) { return false; }
+    const upper: SemVer = { major: base.major, minor: base.minor + 1, patch: 0, prerelease: "" };
+    return compareSemVer(version, upper) < 0;
+  }
+  if (clause.startsWith(">=")) {
+    const base = parseSemVer(skipBytes(clause, 2));
+    return base !== null && compareSemVer(version, base) >= 0;
+  }
+  if (clause.startsWith("<=")) {
+    const base = parseSemVer(skipBytes(clause, 2));
+    return base !== null && compareSemVer(version, base) <= 0;
+  }
+  if (clause.startsWith(">")) {
+    const base = parseSemVer(skipBytes(clause, 1));
+    return base !== null && compareSemVer(version, base) > 0;
+  }
+  if (clause.startsWith("<")) {
+    const base = parseSemVer(skipBytes(clause, 1));
+    return base !== null && compareSemVer(version, base) < 0;
+  }
+  if (clause.startsWith("=")) {
+    const base = parseSemVer(skipBytes(clause, 1));
+    return base !== null && compareSemVer(version, base) === 0;
+  }
+  const exact = parseSemVer(clause);
+  return exact !== null && compareSemVer(version, exact) === 0;
+}
+
+function matchesAndGroup(version: SemVer, group: string): boolean {
+  const normalized = group.replaceAll(",", " ").trim();
+  if (normalized.byteLength === 0 || normalized === "*" || normalized === "latest") {
+    return true;
+  }
+  const tokens = normalized.split(" ");
+  let any = false;
+  for (let i: usize = 0; i < (tokens.length as usize); i += 1) {
+    const tok = tokens[i].trim();
+    if (tok.byteLength === 0) { continue; }
+    any = true;
+    if (!matchesComparator(version, tok)) {
+      return false;
+    }
+  }
+  return any;
+}
+
+export function matchesRange(version: SemVer, range: string): boolean {
+  const trimmed = range.trim();
+  if (trimmed.byteLength === 0 || trimmed === "*" || trimmed === "latest") {
+    return true;
+  }
+  const branches = trimmed.split("||");
+  for (let i: usize = 0; i < (branches.length as usize); i += 1) {
+    if (matchesAndGroup(version, branches[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function selectHighestVersion(versions: string[], range: string): string? {
+  let bestText: string? = null;
+  let bestVer: SemVer? = null;
+  for (let i: usize = 0; i < (versions.length as usize); i += 1) {
+    const raw = versions[i];
+    const parsed = parseSemVer(raw);
+    if (parsed === null) { continue; }
+    if (!matchesRange(parsed, range)) { continue; }
+    if (bestVer === null || compareSemVer(parsed, bestVer) > 0) {
+      bestVer = parsed;
+      bestText = raw.clone();
+    }
+  }
+  return bestText;
+}

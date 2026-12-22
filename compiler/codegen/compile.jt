@@ -11,8 +11,11 @@ import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.j
 import {
   cacheDirectory,
   computeBuildCacheKey,
+  computeCheckCacheKey,
   lookupCachedBuild,
+  lookupCachedCheck,
   storeCachedBuild,
+  storeCachedCheck,
 } from "./cache.jt";
 import { writeBitcode, writeObject, writeProgramObjects } from "./generator.jt";
 import {
@@ -150,13 +153,31 @@ function prepareProgram(
   return prepareFromWhole(wp.value, source, runtime, requireMain);
 }
 
-export function checkSourceWith(source: SourceFile, runtime: RuntimeMode): Diagnostic[] {
+export function checkSourceWith(
+  source: SourceFile,
+  runtime: RuntimeMode,
+  noCache: boolean = false,
+): Diagnostic[] {
   const wp = wholeProgram(source);
   if (!wp.ok) {
     return wp.error;
   }
+  const cacheDir = cacheDirectory(noCache);
+  const checkKey = cacheDir !== null
+    ? computeCheckCacheKey(
+        wp.value.whole.text,
+        wp.value.parts.embedded,
+        runtime === RuntimeMode.None,
+      )
+    : "";
+  if (cacheDir !== null && lookupCachedCheck(cacheDir, checkKey)) {
+    return [];
+  }
   const chk = checked(wp.value.whole, wp.value.parts, runtime);
   if (chk.ok) {
+    if (cacheDir !== null) {
+      storeCachedCheck(cacheDir, checkKey);
+    }
     return [];
   }
   return ofFiles(chk.error, wp.value.parts);
@@ -185,6 +206,7 @@ export function buildProgram(
   const cacheKey = cacheDir !== null
     ? computeBuildCacheKey(
         wp.value.whole.text,
+        wp.value.parts.embedded,
         options.optimize,
         options.runtime === RuntimeMode.None,
         targetSpec.triple,

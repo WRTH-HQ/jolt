@@ -126,6 +126,7 @@ def test_conformance():
         p = subprocess.run(
             [JOLT, "check", rel],
             cwd=TESTS_DIR,
+            env=ENV,
             capture_output=True,
             text=True,
             timeout=30,
@@ -597,6 +598,82 @@ test("strings", () => {
         open(os.path.join(perm_app, "src", "main.jt"), "w").write('import { check } from "mid";\nfunction main() { console.log(check("x")); }\n')
         p = run([JOLT, "check"], cwd=perm_app)
         assert p.returncode != 0 and "permission-denied" in p.stderr.decode(), p.stderr.decode()
+
+        # Package registry: publish (--dry-run + local file://), semver range add, frozen install, sha256 tamper check
+        reg_dir = os.path.join(tmp, "registry")
+        os.makedirs(reg_dir)
+        reg_url = f"file://{reg_dir}"
+
+        pub_pkg = os.path.join(tmp, "mathkit")
+        os.makedirs(os.path.join(pub_pkg, "src"))
+        open(os.path.join(pub_pkg, "jolt.json"), "w").write(
+            '{"name":"mathkit","version":"1.2.0","entry":"src/lib.jt"}\n'
+        )
+        open(os.path.join(pub_pkg, "src", "lib.jt"), "w").write(
+            "export function triple(n: number): number { return n * 3; }\n"
+        )
+        p_dry = run([JOLT, "publish", "--dry-run"], cwd=pub_pkg)
+        assert p_dry.returncode == 0 and "dry-run: packaged" in p_dry.stdout.decode(), p_dry.stderr.decode()
+        p_pub1 = run([JOLT, "publish", "--registry", reg_url], cwd=pub_pkg)
+        assert p_pub1.returncode == 0, p_pub1.stderr.decode()
+        # Re-publishing the same version must fail
+        assert run([JOLT, "publish", "--registry", reg_url], cwd=pub_pkg).returncode != 0
+
+        # Publish v1.3.0 and v2.0.0 to verify semver range resolution (`^1.2.0` -> `1.3.0`, not `2.0.0`)
+        open(os.path.join(pub_pkg, "jolt.json"), "w").write(
+            '{"name":"mathkit","version":"1.3.0","entry":"src/lib.jt"}\n'
+        )
+        open(os.path.join(pub_pkg, "src", "lib.jt"), "w").write(
+            "export function triple(n: number): number { return n * 3 + 1; }\n"
+        )
+        assert run([JOLT, "publish", "--registry", reg_url], cwd=pub_pkg).returncode == 0
+        open(os.path.join(pub_pkg, "jolt.json"), "w").write(
+            '{"name":"mathkit","version":"2.0.0","entry":"src/lib.jt"}\n'
+        )
+        open(os.path.join(pub_pkg, "src", "lib.jt"), "w").write(
+            "export function triple(n: number): number { return n * 30; }\n"
+        )
+        assert run([JOLT, "publish", "--registry", reg_url], cwd=pub_pkg).returncode == 0
+
+        reg_app = os.path.join(tmp, "reg_app")
+        os.makedirs(reg_app)
+        assert run([JOLT, "init", "reg_app"], cwd=reg_app).returncode == 0
+        p_add = run([JOLT, "add", "mathkit@^1.2.0", "--registry", reg_url], cwd=reg_app)
+        assert p_add.returncode == 0, p_add.stderr.decode()
+        lock_txt = open(os.path.join(reg_app, "jolt.lock")).read()
+        assert '"kind": "registry"' in lock_txt and '"1.3.0@' in lock_txt, lock_txt
+        open(os.path.join(reg_app, "src", "main.jt"), "w").write(
+            'import { triple } from "mathkit";\nfunction main() { console.log(triple(10)); }\n'
+        )
+        p_run = run([JOLT, "run"], cwd=reg_app, env={"JOLT_CHECK_MEMORY": "1"})
+        assert p_run.returncode == 0 and p_run.stdout.decode().strip() == "31", p_run.stderr.decode()
+        p_tree = run([JOLT, "tree"], cwd=reg_app)
+        assert p_tree.returncode == 0 and "mathkit v1.3.0" in p_tree.stdout.decode(), p_tree.stdout.decode()
+        assert run([JOLT, "install", "--frozen"], cwd=reg_app).returncode == 0
+
+        # Tampering with tarball in registry must fail sha256 verification
+        tar_path = os.path.join(reg_dir, "tarballs", "mathkit-1.3.0.tar.gz")
+        with open(tar_path, "ab") as tf:
+            tf.write(b"tamper")
+        assert run([JOLT, "install", "--frozen"], cwd=reg_app).returncode != 0
+
+        # Incremental check cache: clean check populates .jolt/cache/check and invalidates on edit
+        chk_env = {"JOLT_NO_CACHE": ""}
+        p_chk1 = run([JOLT, "check"], cwd=reg_app, env=chk_env)
+        assert p_chk1.returncode == 0, p_chk1.stderr.decode()
+        check_cache = os.path.join(reg_app, ".jolt", "cache", "check")
+        assert os.path.isdir(check_cache) and len(os.listdir(check_cache)) >= 1
+        p_chk2 = run([JOLT, "check"], cwd=reg_app, env=chk_env)
+        assert p_chk2.returncode == 0, p_chk2.stderr.decode()
+        open(os.path.join(reg_app, "src", "main.jt"), "w").write(
+            'function main() { const x: number = "bad"; console.log(x); }\n'
+        )
+        assert run([JOLT, "check"], cwd=reg_app, env=chk_env).returncode != 0
+
+        # VS Code .vsix packager produces a valid archive
+        vsix_out = os.path.join(tmp, "jolt.vsix")
+        p_vsix = run(["python3", os.path.join(ROOT, "scripts", "package_vscode.py"), "-o", vsix_out])
+        assert p_vsix.returncode == 0 and os.path.isfile(vsix_out), p_vsix.stderr.decode()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1071,9 +1148,9 @@ def test_anomaly_and_stress_suites():
     out = p.stdout.decode() + p.stderr.decode()
     assert p.returncode == 0, out
     assert "3 files, 0 failed" in out, out
-    assert "12 tests, 0 failed, 1 skipped" in out, out
+    assert "13 tests, 0 failed, 1 skipped" in out, out
     assert "5 tests, 0 failed" in out, out
-    assert "6 tests, 0 failed" in out, out
+    assert "7 tests, 0 failed" in out, out
 
     stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
     pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])

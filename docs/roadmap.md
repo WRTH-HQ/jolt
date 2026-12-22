@@ -237,6 +237,19 @@ bootstrap for both `libjolt_core.a` and the `jolt` compiler binary, with all
 conformance, documentation, freestanding, showcase, HTTPS/TLS, C ABI, DWARF,
 package manager, formatter, and LSP tests passing under `JOLT_CHECK_MEMORY=1`.
 
+Post-self-hosting (`0.8.x`) adds `number.toString(radix)` (bases 2–36 for floats
+and exact 64-bit integers), compile-time embedded files
+(`import x from "./file" with { type: "text" | "bytes" }`), module-level `const`
+dynamic arrays and objects in `.rodata`, compound assignment through getter +
+setter, getters returning borrows, spread arguments into generic rest functions,
+generic methods on generic classes, generic interfaces with methods in generic
+functions, `std/time` calendar arithmetic plus `TimeZone` (UTC, fixed offsets,
+local, IANA TZif v2/v3, POSIX TZ rules) and `ZonedDateTime`, `std/http`
+WebSocket client/server and HTTP/2 client/server, content-addressed frontend
+check caching (`jolt check`) and incremental CGU caching, a semver package
+registry client with SHA-256 verification and `jolt publish`, and zero-dependency
+VS Code `.vsix` packaging (`make vsix`).
+
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied, every row of it: program arguments, text to
