@@ -38,6 +38,7 @@ import {
   readHttpMessageTlsBytes,
   readHttpRequestFromBuf,
   readHttpRequestTlsBytes,
+  readHttpResponseDirect,
   readIntoBuf,
   readTlsChunk,
   resolveRedirectUrl,
@@ -207,8 +208,10 @@ async function fetchSingle(
     return Err(new HttpError("network", sent.error.message));
   }
 
-  const msg = try await readHttpMessageBytes(stream, [], true, null);
-  return parseResponseMessage(msg.head, msg.bodyBytes);
+  let raw = try await readHttpResponseDirect(stream);
+  const status = raw.status;
+  const decoded = try decodeContentEncoding(raw.headers, raw.bodyBytes.drain());
+  return Ok(new Response(status, raw.headers, decodeUtf8OrEmpty(decoded), decoded));
 }
 
 async function fetchWithRedirects(

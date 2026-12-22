@@ -12,7 +12,7 @@ import {
   randomBytes,
   secureEqual,
 } from "std/crypto";
-import { ByteBuffer, Io, Utf8 } from "std/io";
+import { BufReader, ByteBuffer, Io, Utf8 } from "std/io";
 import { parseValue } from "std/json";
 import { RegExp } from "std/regex";
 import { Assert, Suite, bench, describe, expect, skip, test } from "std/test";
@@ -352,6 +352,35 @@ describe("std/time calendar and timezone", () => {
         Assert.eq(z.abbreviation, "EDT");
       }
     }
+  });
+});
+
+describe("std/io BufReader and streaming lines", () => {
+  test("Io.readLine and Io.forEachLine handle chunk splits, CRLF, and invalid UTF-8", () => {
+    const src = ByteBuffer.fromText("alpha\r\nbeta\n\ngamma");
+    const br = new BufReader(3);
+    const out: string[] = [];
+    while (true) {
+      const lineRes = Io.readLine(br, src);
+      Assert.isOk(lineRes);
+      if (!lineRes.ok || lineRes.value === null) {
+        break;
+      }
+      out.push(lineRes.value);
+    }
+    expect(out).toEqual(["alpha", "beta", "", "gamma"]);
+
+    const src2 = ByteBuffer.fromText("one\ntwo\r\nthree\n");
+    const streamed: string[] = [];
+    const r2 = Io.forEachLine(src2, (line: string) => {
+      streamed.push(line);
+    }, 4);
+    Assert.isOk(r2);
+    expect(streamed).toEqual(["one", "two", "three"]);
+
+    const bad = ByteBuffer.fromBytes([0xff, 0xfe, 10]);
+    const badBr = new BufReader(8);
+    Assert.isErr(Io.readLine(badBr, bad));
   });
 });
 

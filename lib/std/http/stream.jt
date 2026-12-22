@@ -13,6 +13,7 @@ import {
 } from "std/net/tcp";
 import {
   bytesAppendPtr,
+  bytesAppendString,
   bytesFromPtr,
   memchr,
   memcpy,
@@ -22,7 +23,7 @@ import {
   stringViewLen,
   stringViewPtr,
 } from "std/sys/libc";
-import { AbortController, AbortSignal, timeout } from "std/time";
+import { timeout } from "std/time";
 import {
   AbortHandle,
   FetchOptions,
@@ -42,8 +43,7 @@ import {
   isRedirectStatus,
   parseHeaders,
   parseHttpUrl,
-  parseRequest,
-  readHttpMessageBytes,
+  readHttpRequestFromBuf,
   resolveRedirectUrl,
   sliceBytes,
   statusReason,
@@ -678,6 +678,7 @@ export class HttpContext {
   public req: Request;
   private stream: TcpConn?;
   private leftover: Bytes;
+  private writeBuf: Bytes = [];
   private headersSent: boolean = false;
   private chunked: boolean = false;
   private ended: boolean = false;
@@ -710,6 +711,32 @@ export class HttpContext {
     return Ok();
   }
 
+  async flush(): Promise<Result<void, HttpError>> {
+    if (this.writeBuf.length === 0) {
+      return Ok();
+    }
+    if (this.stream === null) {
+      return Err(new HttpError("other", "response stream is closed"));
+    }
+    const total = this.writeBuf.length as usize;
+    const fast = tcpWriteNow(this.stream.fd, this.writeBuf);
+    if (!fast.ok) {
+      consumeBytes(this.writeBuf, total);
+      return Err(new HttpError("network", fast.error.message));
+    }
+    if (fast.value >= total) {
+      consumeBytes(this.writeBuf, total);
+      return Ok();
+    }
+    const rest = sliceBytes(this.writeBuf, fast.value, total);
+    consumeBytes(this.writeBuf, total);
+    const res = await writeAllBytes(this.stream, rest);
+    if (!res.ok) {
+      return Err(new HttpError("network", res.error.message));
+    }
+    return Ok();
+  }
+
   async send(response: Response): Promise<Result<void, HttpError>> {
     if (this.headersSent) {
       return Err(new HttpError("protocol", "response headers already sent"));
@@ -729,7 +756,11 @@ export class HttpContext {
     if (this.headersSent) {
       return Err(new HttpError("protocol", "response headers already sent"));
     }
-    let out = "HTTP/1.1 " + `${status}` + " " + statusReason(status) + "\r\n";
+    bytesAppendString(this.writeBuf, "HTTP/1.1 ");
+    bytesAppendString(this.writeBuf, `${status}`);
+    bytesAppendString(this.writeBuf, " ");
+    bytesAppendString(this.writeBuf, statusReason(status));
+    bytesAppendString(this.writeBuf, "\r\n");
     let hasContentLength = false;
     let hasTransferEncoding = false;
     let hasConnection = false;
@@ -743,21 +774,24 @@ export class HttpContext {
         } else if (lower === "connection") {
           hasConnection = true;
         }
-        out = out + k + ": " + v + "\r\n";
+        bytesAppendString(this.writeBuf, k);
+        bytesAppendString(this.writeBuf, ": ");
+        bytesAppendString(this.writeBuf, v);
+        bytesAppendString(this.writeBuf, "\r\n");
       }
     }
     if (!hasContentLength && !hasTransferEncoding) {
-      out = out + "Transfer-Encoding: chunked\r\n";
+      bytesAppendString(this.writeBuf, "Transfer-Encoding: chunked\r\n");
       this.chunked = true;
     } else if (hasTransferEncoding) {
       this.chunked = true;
     }
     if (!hasConnection) {
-      out = out + "Connection: close\r\n";
+      bytesAppendString(this.writeBuf, "Connection: close\r\n");
     }
-    out = out + "\r\n";
+    bytesAppendString(this.writeBuf, "\r\n");
     this.headersSent = true;
-    return await this.writeRaw(stringToBytes(out));
+    return Ok();
   }
 
   async writeBytes(data: Bytes): Promise<Result<void, HttpError>> {
@@ -771,21 +805,54 @@ export class HttpContext {
       return Ok();
     }
     if (this.chunked) {
-      const prefix = formatHexUsize(data.length as usize) + "\r\n";
-      const frame = stringToBytes(prefix);
-      appendBytes(frame, data);
-      frame.push(13);
-      frame.push(10);
-      return await this.writeRaw(frame);
+      bytesAppendString(this.writeBuf, formatHexUsize(data.length as usize));
+      bytesAppendString(this.writeBuf, "\r\n");
+      appendBytes(this.writeBuf, data);
+      bytesAppendString(this.writeBuf, "\r\n");
+    } else {
+      appendBytes(this.writeBuf, data);
     }
-    return await this.writeRaw(data);
+    if ((this.writeBuf.length as usize) >= 4096) {
+      return await this.flush();
+    }
+    return Ok();
   }
 
   async write(text: string): Promise<Result<void, HttpError>> {
-    return await this.writeBytes(stringToBytes(text));
+    if (this.ended) {
+      return Err(new HttpError("protocol", "response stream has already ended"));
+    }
+    if (!this.headersSent) {
+      try await this.writeHead(200, null);
+    }
+    const len = text.byteLength as usize;
+    if (len === 0) {
+      return Ok();
+    }
+    if (this.chunked) {
+      bytesAppendString(this.writeBuf, formatHexUsize(len));
+      bytesAppendString(this.writeBuf, "\r\n");
+      bytesAppendString(this.writeBuf, text);
+      bytesAppendString(this.writeBuf, "\r\n");
+    } else {
+      bytesAppendString(this.writeBuf, text);
+    }
+    if ((this.writeBuf.length as usize) >= 4096) {
+      return await this.flush();
+    }
+    return Ok();
   }
 
   async startSse(extraHeaders: Map<string, string>? = null): Promise<Result<void, HttpError>> {
+    if (extraHeaders === null && !this.headersSent) {
+      bytesAppendString(
+        this.writeBuf,
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream; charset=utf-8\r\ncache-control: no-cache\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+      );
+      this.chunked = true;
+      this.headersSent = true;
+      return Ok();
+    }
     const headers = new Map<string, string>();
     headers.set("content-type", "text/event-stream; charset=utf-8");
     headers.set("cache-control", "no-cache");
@@ -808,7 +875,7 @@ export class HttpContext {
       return Err(new HttpError("other", "response stream is closed"));
     }
 
-    // Fast path: format small single-line SSE events directly into a stack buffer.
+    // Fast path: format small single-line SSE events directly into a stack buffer and coalesce in writeBuf.
     const estLen =
       (event.id !== null ? (event.id.byteLength as usize) + 5 : 0) +
       (event.event !== null ? (event.event.byteLength as usize) + 8 : 0) +
@@ -909,19 +976,9 @@ export class HttpContext {
           rem = rem >> 4;
         }
       }
-      const total = p - startIdx;
-      const sendPtr = unsafe basePtr.add(startIdx);
-      const fast = tcpWritePtrNow(this.stream.fd, sendPtr, total);
-      if (!fast.ok) {
-        return Err(new HttpError("network", fast.error.message));
-      }
-      if (fast.value >= total) {
-        return Ok();
-      }
-      const rest = bytesFromPtr(unsafe sendPtr.add(fast.value), total - fast.value);
-      const res = await writeAllBytes(this.stream, rest);
-      if (!res.ok) {
-        return Err(new HttpError("network", res.error.message));
+      bytesAppendPtr(this.writeBuf, unsafe basePtr.add(startIdx), p - startIdx);
+      if ((this.writeBuf.length as usize) >= 4096) {
+        return await this.flush();
       }
       return Ok();
     }
@@ -945,30 +1002,20 @@ export class HttpContext {
       }
       out = out + "\n";
     }
-    const payload = stringToBytes(out);
-    if (payload.length === 0) {
+    const len = out.byteLength as usize;
+    if (len === 0) {
       return Ok();
     }
-    let wire: Bytes = [];
     if (this.chunked) {
-      wire = stringToBytes(formatHexUsize(payload.length as usize) + "\r\n");
-      appendBytes(wire, payload);
-      wire.push(13);
-      wire.push(10);
+      bytesAppendString(this.writeBuf, formatHexUsize(len));
+      bytesAppendString(this.writeBuf, "\r\n");
+      bytesAppendString(this.writeBuf, out);
+      bytesAppendString(this.writeBuf, "\r\n");
     } else {
-      wire = payload;
+      bytesAppendString(this.writeBuf, out);
     }
-    const total = wire.length as usize;
-    const fast = tcpWriteNow(this.stream.fd, wire);
-    if (!fast.ok) {
-      return Err(new HttpError("network", fast.error.message));
-    }
-    if (fast.value >= total) {
-      return Ok();
-    }
-    const res = await writeAllBytes(this.stream, sliceBytes(wire, fast.value, total));
-    if (!res.ok) {
-      return Err(new HttpError("network", res.error.message));
+    if ((this.writeBuf.length as usize) >= 4096) {
+      return await this.flush();
     }
     return Ok();
   }
@@ -981,10 +1028,10 @@ export class HttpContext {
       try await this.writeHead(200, null);
     }
     this.ended = true;
-    let res: Result<void, HttpError> = Ok();
     if (this.chunked) {
-      res = await this.writeRaw(stringToBytes("0\r\n\r\n"));
+      bytesAppendString(this.writeBuf, "0\r\n\r\n");
     }
+    const res = await this.flush();
     this.close();
     return res;
   }
@@ -1036,22 +1083,19 @@ export class HttpContext {
 
 async function readIncomingExchange(
   conn: TcpConn,
-  signal: AbortSignal,
+  stopHandle: usize,
   ch: Channel<HttpContext>,
 ): Promise<void> {
-  const msgRes = await readHttpMessageBytes(conn, [], false, signal);
-  if (!msgRes.ok) {
+  let readBuf: Bytes = [];
+  const parsedRes = await readHttpRequestFromBuf(conn, readBuf, stopHandle);
+  if (!parsedRes.ok) {
+    if (parsedRes.error.kind === "protocol" && parsedRes.error.message === "bad request") {
+      const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
+    }
     conn.close();
     return;
   }
-  const parsed = parseRequest(msgRes.value.head, msgRes.value.bodyBytes.clone());
-  const leftover = msgRes.value.leftover;
-  if (parsed === null) {
-    const _ = await writeAllBytes(conn, formatResponseBytes(Response.text("Bad Request", 400), false));
-    conn.close();
-    return;
-  }
-  const exchange = new HttpContext(parsed.request, conn, leftover);
+  const exchange = new HttpContext(parsedRes.value.request, conn, readBuf);
   await ch.send(exchange);
 }
 
@@ -1061,15 +1105,13 @@ async function runHttpListener(
   ch: Channel<HttpContext>,
 ): Promise<void> {
   const group = new TaskGroup();
-  const readStopper = new AbortController();
   while (!stop.aborted) {
     const conn = await tcpAcceptConnAbortable(listener.fd, stop.handle);
     if (conn === null || stop.aborted) {
       break;
     }
-    group.add(readIncomingExchange(conn, readStopper.signal, ch.clone()));
+    group.add(readIncomingExchange(conn, stop.handle, ch.clone()));
   }
-  readStopper.abort("closed");
   ch.close();
   await group.join();
   listener.close();
