@@ -13,11 +13,13 @@
 // leads to, or in the first free one after it, so a key is looked for
 // from its slot on, up to a free one. The table has a power of two of
 // slots, and at most three in four are taken.
-declare function jolt_bytes_fill(length: usize, byte: u8): u8[];
 declare function jolt_u32_array_alloc(length: usize): u32[];
 
 const SWISS_EMPTY: u8 = 0x80;
 const SWISS_DELETED: u8 = 0xfe;
+const SWISS_EMPTY_WORD: u64 = 0x8080_8080_8080_8080;
+// Each 8-slot group packs 8 control bytes (2 u32 words) + 8 entry indices (8 u32 words) in 40 bytes.
+const GROUP_STRIDE: usize = 10;
 
 function swissH2(hash: u64): u8 {
   return ((hash >> 57) & 0x7f) as u8;
@@ -47,14 +49,26 @@ function swissFirstLane(mask: u64): usize {
   return b4 | b2 | b1;
 }
 
+function allocEmptyGroups(slotCap: usize): u32[] {
+  const numGroups = slotCap >> 3;
+  const groups = jolt_u32_array_alloc(numGroups * GROUP_STRIDE);
+  const gp = groups.pointer();
+  let off: usize = 0;
+  const limit = numGroups * GROUP_STRIDE;
+  while (off < limit) {
+    unsafe gp.add(off).cast<u64>().write(SWISS_EMPTY_WORD);
+    off += GROUP_STRIDE;
+  }
+  return groups;
+}
+
 const NO_SLOT: usize = 0xffff_ffff_ffff_ffff;
 
 export class Map<K extends Hashable, V> {
   private held: K[] = [];
   private kept: V[] = [];
   private hashes: u64[] = [];
-  private ctrl: u8[] = [];
-  private table: u32[] = [];
+  private groups: u32[] = [];
   private cap: usize = 0;
   private used: usize = 0;
 
@@ -65,12 +79,10 @@ export class Map<K extends Hashable, V> {
   private rebuild(nextSize: usize): void {
     this.cap = nextSize;
     this.used = 0;
-    this.ctrl = jolt_bytes_fill(nextSize, SWISS_EMPTY);
-    this.table = jolt_u32_array_alloc(nextSize);
+    this.groups = allocEmptyGroups(nextSize);
     const count = this.hashes.length as usize;
     const gMask = (nextSize >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const hs = this.hashes.pointer();
     let at: usize = 0;
     while (at < count) {
@@ -79,14 +91,14 @@ export class Map<K extends Hashable, V> {
       let g = (hash as usize) & gMask;
       let step: usize = 0;
       while (true) {
-        const base = g << 3;
-        const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+        const gBase = g * GROUP_STRIDE;
+        const word = unsafe gp.add(gBase).cast<u64>().read();
         const freeMask = swissMatchEmpty(word);
         if (freeMask !== 0) {
-          const slot = base + swissFirstLane(freeMask);
+          const lane = swissFirstLane(freeMask);
           unsafe {
-            ctrlPtr[slot] = h2;
-            tabPtr[slot] = at as u32;
+            gp.add(gBase).cast<u8>()[lane] = h2;
+            gp[gBase + 2 + lane] = at as u32;
           }
           break;
         }
@@ -101,19 +113,18 @@ export class Map<K extends Hashable, V> {
   private findSlotFor(at: usize, hash: u64): usize {
     const gMask = (this.cap >> 3) - 1;
     const h2 = swissH2(hash);
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const target = at as u32;
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const slot = base + swissFirstLane(matches);
-        if ((unsafe tabPtr[slot]) === target) {
-          return slot;
+        const lane = swissFirstLane(matches);
+        if ((unsafe gp[gBase + 2 + lane]) === target) {
+          return (g << 3) | lane;
         }
         matches = matches & (matches - 1);
       }
@@ -122,29 +133,29 @@ export class Map<K extends Hashable, V> {
     }
   }
 
-  private find(key: K, hash: u64): isize? {
-    if (this.held.length === 0) {
-      return null;
+  private find(key: K, hash: u64): usize {
+    if (this.cap === 0) {
+      return NO_SLOT;
     }
     const gMask = (this.cap >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const h2 = swissH2(hash);
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        const lane = swissFirstLane(matches);
+        const at = (unsafe gp[gBase + 2 + lane]) as usize;
         if (this.held[at].sameKey(key)) {
           return at;
         }
         matches = matches & (matches - 1);
       }
       if (swissMatchEmpty(word) !== 0) {
-        return null;
+        return NO_SLOT;
       }
       step += 1;
       g = (g + step) & gMask;
@@ -152,12 +163,12 @@ export class Map<K extends Hashable, V> {
   }
 
   has(key: K): boolean {
-    return this.find(key, key.hash()) !== null;
+    return this.find(key, key.hash()) !== NO_SLOT;
   }
 
   get(key: K): V? {
     const at = this.find(key, key.hash());
-    if (at === null) {
+    if (at === NO_SLOT) {
       return null;
     }
     return this.kept[at];
@@ -173,18 +184,18 @@ export class Map<K extends Hashable, V> {
       return;
     }
     const gMask = (this.cap >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const h2 = swissH2(hash);
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     let firstFree: usize = NO_SLOT;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        const lane = swissFirstLane(matches);
+        const at = (unsafe gp[gBase + 2 + lane]) as usize;
         if (this.held[at].sameKey(key)) {
           this.kept[at] = value;
           return;
@@ -194,7 +205,7 @@ export class Map<K extends Hashable, V> {
       if (firstFree === NO_SLOT) {
         const freeMask = swissMatchEmptyOrDeleted(word);
         if (freeMask !== 0) {
-          firstFree = base + swissFirstLane(freeMask);
+          firstFree = (g << 3) | swissFirstLane(freeMask);
         }
       }
       if (swissMatchEmpty(word) !== 0) {
@@ -207,17 +218,19 @@ export class Map<K extends Hashable, V> {
     this.held.push(key);
     this.kept.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 8 > this.cap * 7) {
-      const nextSize: usize = (idx + 1) * 8 > this.cap * 5 ? this.cap * 2 : this.cap;
+    if ((this.used + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
       return;
     }
-    if ((unsafe ctrlPtr[firstFree]) === SWISS_EMPTY) {
+    const fgBase = (firstFree >> 3) * GROUP_STRIDE;
+    const fLane = firstFree & 7;
+    if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
       this.used += 1;
     }
     unsafe {
-      ctrlPtr[firstFree] = h2;
-      tabPtr[firstFree] = idx as u32;
+      gp.add(fgBase).cast<u8>()[fLane] = h2;
+      gp[fgBase + 2 + fLane] = idx as u32;
     }
   }
 
@@ -231,18 +244,18 @@ export class Map<K extends Hashable, V> {
       return this.kept[0];
     }
     const gMask = (this.cap >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const h2 = swissH2(hash);
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     let firstFree: usize = NO_SLOT;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        const lane = swissFirstLane(matches);
+        const at = (unsafe gp[gBase + 2 + lane]) as usize;
         if (this.held[at].sameKey(key)) {
           return this.kept[at];
         }
@@ -251,7 +264,7 @@ export class Map<K extends Hashable, V> {
       if (firstFree === NO_SLOT) {
         const freeMask = swissMatchEmptyOrDeleted(word);
         if (freeMask !== 0) {
-          firstFree = base + swissFirstLane(freeMask);
+          firstFree = (g << 3) | swissFirstLane(freeMask);
         }
       }
       if (swissMatchEmpty(word) !== 0) {
@@ -264,41 +277,43 @@ export class Map<K extends Hashable, V> {
     this.held.push(key);
     this.kept.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 8 > this.cap * 7) {
-      const nextSize: usize = (idx + 1) * 8 > this.cap * 5 ? this.cap * 2 : this.cap;
+    if ((this.used + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
       return this.kept[idx];
     }
-    if ((unsafe ctrlPtr[firstFree]) === SWISS_EMPTY) {
+    const fgBase = (firstFree >> 3) * GROUP_STRIDE;
+    const fLane = firstFree & 7;
+    if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
       this.used += 1;
     }
     unsafe {
-      ctrlPtr[firstFree] = h2;
-      tabPtr[firstFree] = idx as u32;
+      gp.add(fgBase).cast<u8>()[fLane] = h2;
+      gp[fgBase + 2 + fLane] = idx as u32;
     }
     return this.kept[idx];
   }
 
   delete(key: K): boolean {
-    const at = this.find(key, key.hash());
-    if (at === null) {
+    const atU = this.find(key, key.hash());
+    if (atU === NO_SLOT) {
       return false;
     }
-    const atU = at as usize;
     const hs = this.hashes.pointer();
     const hash = unsafe hs[atU];
     const slot = this.findSlotFor(atU, hash);
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
-    const groupWord = unsafe ctrlPtr.add(slot & (~(7 as usize))).cast<u64>().read();
+    const gp = this.groups.pointer();
+    const sgBase = (slot >> 3) * GROUP_STRIDE;
+    const sLane = slot & 7;
+    const groupWord = unsafe gp.add(sgBase).cast<u64>().read();
     if (swissMatchEmpty(groupWord) !== 0) {
       unsafe {
-        ctrlPtr[slot] = SWISS_EMPTY;
+        gp.add(sgBase).cast<u8>()[sLane] = SWISS_EMPTY;
       }
       this.used -= 1;
     } else {
       unsafe {
-        ctrlPtr[slot] = SWISS_DELETED;
+        gp.add(sgBase).cast<u8>()[sLane] = SWISS_DELETED;
       }
     }
 
@@ -316,27 +331,30 @@ export class Map<K extends Hashable, V> {
           }
           const s = this.findSlotFor(from + 1, nextHash);
           unsafe {
-            tabPtr[s] = from as u32;
+            gp[(s >> 3) * GROUP_STRIDE + 2 + (s & 7)] = from as u32;
           }
           from += 1;
         }
         this.hashes.pop();
       } else {
-        this.hashes.removeAt(at);
-        const limit = this.cap;
+        this.hashes.removeAt(atU as isize);
+        const numGroups = this.cap >> 3;
         const cutoff = atU as u32;
-        let i: usize = 0;
-        while (i < limit) {
-          unsafe {
-            const v = tabPtr[i];
-            tabPtr[i] = v > cutoff ? v - 1 : v;
+        let g: usize = 0;
+        while (g < numGroups) {
+          const base = g * GROUP_STRIDE + 2;
+          for (let lane: usize = 0; lane < 8; lane += 1) {
+            unsafe {
+              const v = gp[base + lane];
+              gp[base + lane] = v > cutoff ? v - 1 : v;
+            }
           }
-          i += 1;
+          g += 1;
         }
       }
     }
-    this.held.removeAt(at);
-    this.kept.removeAt(at);
+    this.held.removeAt(atU as isize);
+    this.kept.removeAt(atU as isize);
     return true;
   }
 
@@ -344,14 +362,13 @@ export class Map<K extends Hashable, V> {
     this.held = [];
     this.kept = [];
     this.hashes = [];
-    this.ctrl = [];
-    this.table = [];
+    this.groups = [];
     this.cap = 0;
     this.used = 0;
   }
 
   forEach(each: (value: V, key: K) => void): void {
-    let at = 0;
+    let at: usize = 0;
     for (const key of this.held) {
       each(this.kept[at], key);
       at += 1;
@@ -370,8 +387,7 @@ export class Map<K extends Hashable, V> {
 export class Set<T extends Hashable> {
   private held: T[] = [];
   private hashes: u64[] = [];
-  private ctrl: u8[] = [];
-  private table: u32[] = [];
+  private groups: u32[] = [];
   private cap: usize = 0;
   private used: usize = 0;
 
@@ -382,12 +398,10 @@ export class Set<T extends Hashable> {
   private rebuild(nextSize: usize): void {
     this.cap = nextSize;
     this.used = 0;
-    this.ctrl = jolt_bytes_fill(nextSize, SWISS_EMPTY);
-    this.table = jolt_u32_array_alloc(nextSize);
+    this.groups = allocEmptyGroups(nextSize);
     const count = this.hashes.length as usize;
     const gMask = (nextSize >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const hs = this.hashes.pointer();
     let at: usize = 0;
     while (at < count) {
@@ -396,14 +410,14 @@ export class Set<T extends Hashable> {
       let g = (hash as usize) & gMask;
       let step: usize = 0;
       while (true) {
-        const base = g << 3;
-        const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+        const gBase = g * GROUP_STRIDE;
+        const word = unsafe gp.add(gBase).cast<u64>().read();
         const freeMask = swissMatchEmpty(word);
         if (freeMask !== 0) {
-          const slot = base + swissFirstLane(freeMask);
+          const lane = swissFirstLane(freeMask);
           unsafe {
-            ctrlPtr[slot] = h2;
-            tabPtr[slot] = at as u32;
+            gp.add(gBase).cast<u8>()[lane] = h2;
+            gp[gBase + 2 + lane] = at as u32;
           }
           break;
         }
@@ -418,19 +432,18 @@ export class Set<T extends Hashable> {
   private findSlotFor(at: usize, hash: u64): usize {
     const gMask = (this.cap >> 3) - 1;
     const h2 = swissH2(hash);
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const target = at as u32;
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const slot = base + swissFirstLane(matches);
-        if ((unsafe tabPtr[slot]) === target) {
-          return slot;
+        const lane = swissFirstLane(matches);
+        if ((unsafe gp[gBase + 2 + lane]) === target) {
+          return (g << 3) | lane;
         }
         matches = matches & (matches - 1);
       }
@@ -439,29 +452,29 @@ export class Set<T extends Hashable> {
     }
   }
 
-  private find(value: T, hash: u64): isize? {
-    if (this.held.length === 0) {
-      return null;
+  private find(value: T, hash: u64): usize {
+    if (this.cap === 0) {
+      return NO_SLOT;
     }
     const gMask = (this.cap >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const h2 = swissH2(hash);
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        const lane = swissFirstLane(matches);
+        const at = (unsafe gp[gBase + 2 + lane]) as usize;
         if (this.held[at].sameKey(value)) {
           return at;
         }
         matches = matches & (matches - 1);
       }
       if (swissMatchEmpty(word) !== 0) {
-        return null;
+        return NO_SLOT;
       }
       step += 1;
       g = (g + step) & gMask;
@@ -469,7 +482,7 @@ export class Set<T extends Hashable> {
   }
 
   has(value: T): boolean {
-    return this.find(value, value.hash()) !== null;
+    return this.find(value, value.hash()) !== NO_SLOT;
   }
 
   add(value: T): void {
@@ -481,18 +494,18 @@ export class Set<T extends Hashable> {
       return;
     }
     const gMask = (this.cap >> 3) - 1;
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
+    const gp = this.groups.pointer();
     const h2 = swissH2(hash);
     let g = (hash as usize) & gMask;
     let step: usize = 0;
     let firstFree: usize = NO_SLOT;
     while (true) {
-      const base = g << 3;
-      const word = unsafe ctrlPtr.add(base).cast<u64>().read();
+      const gBase = g * GROUP_STRIDE;
+      const word = unsafe gp.add(gBase).cast<u64>().read();
       let matches = swissMatchH2(word, h2);
       while (matches !== 0) {
-        const at = (unsafe tabPtr[base + swissFirstLane(matches)]) as isize;
+        const lane = swissFirstLane(matches);
+        const at = (unsafe gp[gBase + 2 + lane]) as usize;
         if (this.held[at].sameKey(value)) {
           return;
         }
@@ -501,7 +514,7 @@ export class Set<T extends Hashable> {
       if (firstFree === NO_SLOT) {
         const freeMask = swissMatchEmptyOrDeleted(word);
         if (freeMask !== 0) {
-          firstFree = base + swissFirstLane(freeMask);
+          firstFree = (g << 3) | swissFirstLane(freeMask);
         }
       }
       if (swissMatchEmpty(word) !== 0) {
@@ -513,40 +526,42 @@ export class Set<T extends Hashable> {
     const idx = this.held.length as usize;
     this.held.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 8 > this.cap * 7) {
-      const nextSize: usize = (idx + 1) * 8 > this.cap * 5 ? this.cap * 2 : this.cap;
+    if ((this.used + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
       return;
     }
-    if ((unsafe ctrlPtr[firstFree]) === SWISS_EMPTY) {
+    const fgBase = (firstFree >> 3) * GROUP_STRIDE;
+    const fLane = firstFree & 7;
+    if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
       this.used += 1;
     }
     unsafe {
-      ctrlPtr[firstFree] = h2;
-      tabPtr[firstFree] = idx as u32;
+      gp.add(fgBase).cast<u8>()[fLane] = h2;
+      gp[fgBase + 2 + fLane] = idx as u32;
     }
   }
 
   delete(value: T): boolean {
-    const at = this.find(value, value.hash());
-    if (at === null) {
+    const atU = this.find(value, value.hash());
+    if (atU === NO_SLOT) {
       return false;
     }
-    const atU = at as usize;
     const hs = this.hashes.pointer();
     const hash = unsafe hs[atU];
     const slot = this.findSlotFor(atU, hash);
-    const ctrlPtr = this.ctrl.pointer();
-    const tabPtr = this.table.pointer();
-    const groupWord = unsafe ctrlPtr.add(slot & (~(7 as usize))).cast<u64>().read();
+    const gp = this.groups.pointer();
+    const sgBase = (slot >> 3) * GROUP_STRIDE;
+    const sLane = slot & 7;
+    const groupWord = unsafe gp.add(sgBase).cast<u64>().read();
     if (swissMatchEmpty(groupWord) !== 0) {
       unsafe {
-        ctrlPtr[slot] = SWISS_EMPTY;
+        gp.add(sgBase).cast<u8>()[sLane] = SWISS_EMPTY;
       }
       this.used -= 1;
     } else {
       unsafe {
-        ctrlPtr[slot] = SWISS_DELETED;
+        gp.add(sgBase).cast<u8>()[sLane] = SWISS_DELETED;
       }
     }
 
@@ -564,34 +579,36 @@ export class Set<T extends Hashable> {
           }
           const s = this.findSlotFor(from + 1, nextHash);
           unsafe {
-            tabPtr[s] = from as u32;
+            gp[(s >> 3) * GROUP_STRIDE + 2 + (s & 7)] = from as u32;
           }
           from += 1;
         }
         this.hashes.pop();
       } else {
-        this.hashes.removeAt(at);
-        const limit = this.cap;
+        this.hashes.removeAt(atU as isize);
+        const numGroups = this.cap >> 3;
         const cutoff = atU as u32;
-        let i: usize = 0;
-        while (i < limit) {
-          unsafe {
-            const v = tabPtr[i];
-            tabPtr[i] = v > cutoff ? v - 1 : v;
+        let g: usize = 0;
+        while (g < numGroups) {
+          const base = g * GROUP_STRIDE + 2;
+          for (let lane: usize = 0; lane < 8; lane += 1) {
+            unsafe {
+              const v = gp[base + lane];
+              gp[base + lane] = v > cutoff ? v - 1 : v;
+            }
           }
-          i += 1;
+          g += 1;
         }
       }
     }
-    this.held.removeAt(at);
+    this.held.removeAt(atU as isize);
     return true;
   }
 
   clear(): void {
     this.held = [];
     this.hashes = [];
-    this.ctrl = [];
-    this.table = [];
+    this.groups = [];
     this.cap = 0;
     this.used = 0;
   }
