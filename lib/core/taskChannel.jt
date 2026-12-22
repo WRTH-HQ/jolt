@@ -2,7 +2,7 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import { consoleStopping } from "./console.jt";
 import { exit, free, memcpy, rawAlloc, rawAllocZeroed, writeLit } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
-import { sysMutexDestroy, sysMutexInit, sysMutexLock, sysMutexUnlock } from "./sys/mod.jt";
+import { sysYield } from "./sys/mod.jt";
 import {
   KIND_RECEIVE,
   KIND_SEND,
@@ -23,23 +23,19 @@ import {
 } from "./taskCore.jt";
 
 const CHANNEL_HEADER_SIZE: usize = 16;
-const CHANNEL_MUTEX_SIZE: usize = 64;
-const TASK_POOL_CAP: usize = 32;
+const CHANNEL_LOCK_SIZE: usize = 64;
 
-// Fixed C-layout offsets inside ChannelState for direct field access without copying the 224-byte struct.
+// Fixed C-layout offsets inside ChannelState for direct field access without copying the struct.
 const CH_CAPACITY_OFF: usize = 0;
 const CH_ELEMENT_OFF: usize = 8;
-const CH_RECV_VAL_SIZE_OFF: usize = 16;
-const CH_CLOSED_OFF: usize = 24;
-const CH_RING_OFF: usize = 32;
-const CH_SENDERS_OFF: usize = 64;
-const CH_RECEIVERS_OFF: usize = 96;
-const CH_SEND_POOL_OFF: usize = 128;
-const CH_RECV_POOL_OFF: usize = 160;
-const CH_RECEIVED_OFF: usize = 192;
-const CH_ENDED_OFF: usize = 200;
-const CH_UNRECEIVED_OFF: usize = 208;
-const CH_LETGO_OFF: usize = 216;
+const CH_CLOSED_OFF: usize = 16;
+const CH_RING_OFF: usize = 24;
+const CH_SENDERS_OFF: usize = 56;
+const CH_RECEIVERS_OFF: usize = 88;
+const CH_RECEIVED_OFF: usize = 120;
+const CH_ENDED_OFF: usize = 128;
+const CH_UNRECEIVED_OFF: usize = 136;
+const CH_LETGO_OFF: usize = 144;
 
 @layout("C")
 type PtrQueue = {
@@ -61,7 +57,6 @@ type RingBuf = {
 type ChannelState = {
   capacity: usize;
   element: usize;
-  recvValueSize: usize;
   isClosed: u8;
   pad0: u8;
   pad1: u16;
@@ -69,8 +64,6 @@ type ChannelState = {
   ring: RingBuf;
   senders: PtrQueue;
   receivers: PtrQueue;
-  sendPool: PtrQueue;
-  recvPool: PtrQueue;
   received: Pointer<u8>;
   ended: Pointer<u8>;
   unreceived: Pointer<u8>;
@@ -110,16 +103,32 @@ function channelStatePtr(channel: Pointer<u8>): Pointer<ChannelState> {
   return unsafe channel.add(CHANNEL_HEADER_SIZE).cast<ChannelState>();
 }
 
-function channelMutex(channel: Pointer<u8>): Pointer<u8> {
-  return unsafe channel.add(CHANNEL_HEADER_SIZE + alignUp16(sizeOf<ChannelState>()));
+function channelSpinAtom(channel: Pointer<u8>): Pointer<Atomic<u32>> {
+  return unsafe channel.add(CHANNEL_HEADER_SIZE + alignUp16(sizeOf<ChannelState>())).cast<Atomic<u32>>();
 }
 
 function channelLock(channel: Pointer<u8>): void {
-  sysMutexLock(channelMutex(channel));
+  const lock = channelSpinAtom(channel);
+  if (unsafe lock[0].compareExchange(0, 1)) {
+    return;
+  }
+  let spins: u32 = 0;
+  while (true) {
+    while ((unsafe lock[0].load()) !== 0) {
+      spins += 1;
+      if (spins >= 64) {
+        spins = 0;
+        sysYield();
+      }
+    }
+    if (unsafe lock[0].compareExchange(0, 1)) {
+      return;
+    }
+  }
 }
 
 function channelUnlock(channel: Pointer<u8>): void {
-  sysMutexUnlock(channelMutex(channel));
+  unsafe channelSpinAtom(channel)[0].store(0);
 }
 
 function chCapacity(base: Pointer<u8>): usize {
@@ -128,10 +137,6 @@ function chCapacity(base: Pointer<u8>): usize {
 
 function chElement(base: Pointer<u8>): usize {
   return unsafe base.add(CH_ELEMENT_OFF).cast<usize>().read();
-}
-
-function chRecvValSizePtr(base: Pointer<u8>): Pointer<usize> {
-  return unsafe base.add(CH_RECV_VAL_SIZE_OFF).cast<usize>();
 }
 
 function chClosedAtom(base: Pointer<u8>): Pointer<Atomic<u8>> {
@@ -150,14 +155,6 @@ function chReceiversPtr(base: Pointer<u8>): Pointer<PtrQueue> {
   return unsafe base.add(CH_RECEIVERS_OFF).cast<PtrQueue>();
 }
 
-function chSendPoolPtr(base: Pointer<u8>): Pointer<PtrQueue> {
-  return unsafe base.add(CH_SEND_POOL_OFF).cast<PtrQueue>();
-}
-
-function chRecvPoolPtr(base: Pointer<u8>): Pointer<PtrQueue> {
-  return unsafe base.add(CH_RECV_POOL_OFF).cast<PtrQueue>();
-}
-
 function chReceivedFn(base: Pointer<u8>): Pointer<u8> {
   return unsafe base.add(CH_RECEIVED_OFF).cast<Pointer<u8>>().read();
 }
@@ -172,6 +169,14 @@ function chUnreceivedFn(base: Pointer<u8>): Pointer<u8> {
 
 function chLetGoFn(base: Pointer<u8>): Pointer<u8> {
   return unsafe base.add(CH_LETGO_OFF).cast<Pointer<u8>>().read();
+}
+
+function ringLen(r: Pointer<RingBuf>): usize {
+  return unsafe r.cast<u8>().add(16).cast<usize>().read();
+}
+
+function pqLen(q: Pointer<PtrQueue>): usize {
+  return unsafe q.cast<u8>().add(16).cast<usize>().read();
 }
 
 function ringPushBack(r: Pointer<RingBuf>, src: Pointer<u8>, element: usize): void {
@@ -277,11 +282,11 @@ function pqPushBack(q: Pointer<PtrQueue>, item: Pointer<u8>): void {
 }
 
 function pqPopFront(q: Pointer<PtrQueue>): Pointer<u8> {
+  if (pqLen(q) === 0) {
+    return Pointer.null<u8>();
+  }
   unsafe {
     let qv = q.read();
-    if (qv.len === 0) {
-      return Pointer.null<u8>();
-    }
     const item = qv.items.add(qv.head).read();
     qv.head = (qv.head + 1) & (qv.cap - 1);
     qv.len -= 1;
@@ -291,11 +296,11 @@ function pqPopFront(q: Pointer<PtrQueue>): Pointer<u8> {
 }
 
 function pqRemoveFound(q: Pointer<PtrQueue>, target: Pointer<u8>): boolean {
+  if (pqLen(q) === 0) {
+    return false;
+  }
   unsafe {
     let qv = q.read();
-    if (qv.len === 0) {
-      return false;
-    }
     const mask = qv.cap - 1;
     let w: usize = 0;
     let found = false;
@@ -323,30 +328,15 @@ function waitsCompletedAtom(task: Pointer<u8>): Pointer<Atomic<u8>> {
   return unsafe channelWaitsPtr(task).cast<u8>().add(8).cast<Atomic<u8>>();
 }
 
-// Caller holds `channelLock(channel)`. Recycles a pooled task when available to avoid heap churn.
+// Uses per-worker lock-free task freelist in jolt_task_room/jolt_task_free so recycling never re-acquires channelLock.
 function acquireChannelTaskLocked(
   kind: u8,
   channel: Pointer<u8>,
   valueSize: usize,
   completed: u8,
 ): Pointer<u8> {
-  const base = channelBase(channel);
   const keptAt = alignUp16(TASK_CODE + sizeOf<TaskHeader>() + valueSize);
-  let task = Pointer.null<u8>();
-  if (kind === KIND_SEND) {
-    task = pqPopFront(chSendPoolPtr(base));
-  } else if (kind === KIND_RECEIVE) {
-    const rvsPtr = chRecvValSizePtr(base);
-    const rvs = unsafe rvsPtr.read();
-    if (rvs === valueSize) {
-      task = pqPopFront(chRecvPoolPtr(base));
-    } else if (rvs === 0) {
-      unsafe rvsPtr.write(valueSize);
-    }
-  }
-  if (task.isNull()) {
-    task = jolt_task_room(keptAt + sizeOf<ChannelStateWaits>());
-  }
+  const task = jolt_task_room(keptAt + sizeOf<ChannelStateWaits>());
   runtimeTask(task, kind, keptAt as u64);
   unsafe {
     task.add(keptAt).cast<ChannelStateWaits>().write({
@@ -361,32 +351,8 @@ function acquireChannelTaskLocked(
   return task;
 }
 
-function recycleChannelTask(channel: Pointer<u8>, task: Pointer<u8>, kind: u8): void {
-  const base = channelBase(channel);
-  let pooled = false;
-  channelLock(channel);
-  if (kind === KIND_SEND) {
-    const pool = chSendPoolPtr(base);
-    if ((unsafe pool.read()).len < TASK_POOL_CAP) {
-      pqPushBack(pool, task);
-      pooled = true;
-    }
-  } else if (kind === KIND_RECEIVE) {
-    const pool = chRecvPoolPtr(base);
-    const rvs = unsafe chRecvValSizePtr(base).read();
-    if ((unsafe pool.read()).len < TASK_POOL_CAP && rvs !== 0) {
-      const keptAt = (unsafe taskHeaderPtr(task).read()).due as usize;
-      const expected = alignUp16(TASK_CODE + sizeOf<TaskHeader>() + rvs);
-      if (keptAt === expected) {
-        pqPushBack(pool, task);
-        pooled = true;
-      }
-    }
-  }
-  channelUnlock(channel);
-  if (!pooled) {
-    jolt_task_free(task);
-  }
+function recycleChannelTask(task: Pointer<u8>): void {
+  jolt_task_free(task);
 }
 
 // Signals completion outside `channelLock` via lock-free task handshake so channel and scheduler locks never nest.
@@ -400,7 +366,7 @@ function finishChannelTask(task: Pointer<u8>, wid: isize): void {
 
 function popSenderIntoRingLocked(base: Pointer<u8>): Pointer<u8> {
   const ring = chRingPtr(base);
-  if ((unsafe ring.read()).len >= chCapacity(base)) {
+  if (ringLen(ring) >= chCapacity(base)) {
     return Pointer.null<u8>();
   }
   const sender = pqPopFront(chSendersPtr(base));
@@ -422,9 +388,8 @@ export function jolt_channel_new(
 ): Pointer<u8> {
   memoryMade();
   const stateSize = alignUp16(sizeOf<ChannelState>());
-  const raw = rawAllocZeroed(CHANNEL_HEADER_SIZE + stateSize + CHANNEL_MUTEX_SIZE);
+  const raw = rawAllocZeroed(CHANNEL_HEADER_SIZE + stateSize + CHANNEL_LOCK_SIZE);
   unsafe channelCountAtom(raw)[0].store(1);
-  sysMutexInit(channelMutex(raw));
   const ch = channelStatePtr(raw);
   const logicalCap: usize = capacity < 1 ? 1 : capacity;
   const ringCap = nextPow2(logicalCap);
@@ -433,7 +398,6 @@ export function jolt_channel_new(
     let cv = ch.read();
     cv.capacity = logicalCap;
     cv.element = element;
-    cv.recvValueSize = 0;
     cv.ring.data = ringData;
     cv.ring.head = 0;
     cv.ring.len = 0;
@@ -474,18 +438,6 @@ export function jolt_channel_release(channel: Pointer<u8>): void {
         ringAdvanceFront(Pointer.of(cv.ring));
       }
     }
-    while (cv.sendPool.len > 0) {
-      const t = pqPopFront(Pointer.of(cv.sendPool));
-      if (!t.isNull()) {
-        jolt_task_free(t);
-      }
-    }
-    while (cv.recvPool.len > 0) {
-      const t = pqPopFront(Pointer.of(cv.recvPool));
-      if (!t.isNull()) {
-        jolt_task_free(t);
-      }
-    }
     if (!cv.ring.data.isNull()) {
       free(cv.ring.data);
     }
@@ -495,13 +447,6 @@ export function jolt_channel_release(channel: Pointer<u8>): void {
     if (!cv.receivers.items.isNull()) {
       free(cv.receivers.items.cast<u8>());
     }
-    if (!cv.sendPool.items.isNull()) {
-      free(cv.sendPool.items.cast<u8>());
-    }
-    if (!cv.recvPool.items.isNull()) {
-      free(cv.recvPool.items.cast<u8>());
-    }
-    sysMutexDestroy(channelMutex(channel));
     free(channel);
   }
   memoryFreed();
@@ -572,7 +517,7 @@ export function jolt_channel_send_fast(
     } else {
       const ring = chRingPtr(base);
       const element = chElement(base);
-      if ((unsafe ring.read()).len < chCapacity(base)) {
+      if (ringLen(ring) < chCapacity(base)) {
         ringPushBack(ring, sent, element);
         status = 0;
       } else {
@@ -604,9 +549,8 @@ export function jolt_channel_receive(channel: Pointer<u8>, valueSize: usize): Po
   let task = Pointer.null<u8>();
   channelLock(channel);
   const ring = chRingPtr(base);
-  const rv = unsafe ring.read();
-  if (rv.len > 0) {
-    const slot = ringFrontPtr(rv, chElement(base));
+  if (ringLen(ring) > 0) {
+    const slot = ringFrontPtr(unsafe ring.read(), chElement(base));
     task = acquireChannelTaskLocked(KIND_RECEIVE, channel, valueSize, 1);
     unsafe chReceivedFn(base).call<void>(slot, taskValuePtr(task));
     ringAdvanceFront(ring);
@@ -640,9 +584,8 @@ export function jolt_channel_receive_fast(
   let task = Pointer.null<u8>();
   channelLock(channel);
   const ring = chRingPtr(base);
-  const rv = unsafe ring.read();
-  if (rv.len > 0) {
-    const slot = ringFrontPtr(rv, chElement(base));
+  if (ringLen(ring) > 0) {
+    const slot = ringFrontPtr(unsafe ring.read(), chElement(base));
     unsafe chReceivedFn(base).call<void>(slot, outVal);
     ringAdvanceFront(ring);
     wakeSender = popSenderIntoRingLocked(base);
@@ -678,7 +621,7 @@ export function jolt_channel_send_now(channel: Pointer<u8>, sent: Pointer<u8>): 
       status = 0;
     } else {
       const ring = chRingPtr(base);
-      if ((unsafe ring.read()).len < chCapacity(base)) {
+      if (ringLen(ring) < chCapacity(base)) {
         ringPushBack(ring, sent, chElement(base));
         status = 0;
       } else {
@@ -705,10 +648,9 @@ export function jolt_channel_receive_now(channel: Pointer<u8>, out: Pointer<u8>)
   let status: u8 = 1;
   channelLock(channel);
   const ring = chRingPtr(base);
-  const rv = unsafe ring.read();
   const elemSize = chElement(base);
-  if (rv.len > 0) {
-    const slot = ringFrontPtr(rv, elemSize);
+  if (ringLen(ring) > 0) {
+    const slot = ringFrontPtr(unsafe ring.read(), elemSize);
     if (elemSize > 0) {
       unsafe memcpy(out, slot, elemSize);
     }
@@ -743,7 +685,7 @@ export function jolt_channel_close(channel: Pointer<u8>): void {
   let wakeLen: usize = 0;
   channelLock(channel);
   unsafe chClosedAtom(base)[0].store(1);
-  if ((unsafe chSendersPtr(base).read()).len > 0) {
+  if (pqLen(chSendersPtr(base)) > 0) {
     channelUnlock(channel);
     consoleStopping();
     writeLit(2, "bug[closed-channel]: a task was waiting to send on a channel that was closed\n");
@@ -751,11 +693,11 @@ export function jolt_channel_close(channel: Pointer<u8>): void {
     return;
   }
   const receivers = chReceiversPtr(base);
-  const count = (unsafe receivers.read()).len;
+  const count = pqLen(receivers);
   if (count > 0) {
     wakeList = unsafe rawAlloc(count * sizeOf<Pointer<u8>>()).cast<Pointer<u8>>();
     const endedFn = chEndedFn(base);
-    while ((unsafe receivers.read()).len > 0) {
+    while (pqLen(receivers) > 0) {
       const receiver = pqPopFront(receivers);
       unsafe endedFn.call<void>(taskValuePtr(receiver));
       unsafe wakeList.add(wakeLen).write(receiver);
@@ -827,7 +769,7 @@ export function channelReleaseTask(task: Pointer<u8>): void {
       if (!unsentFn.isNull()) {
         unsafe unsentFn.call<void>(taskValuePtr(task));
       }
-      recycleChannelTask(channel, task, kind);
+      recycleChannelTask(task);
       jolt_channel_release(channel);
       return;
     }
@@ -841,6 +783,6 @@ export function channelReleaseTask(task: Pointer<u8>): void {
       putBackUnconsumedReceive(channel, task);
     }
   }
-  recycleChannelTask(channel, task, kind);
+  recycleChannelTask(task);
   jolt_channel_release(channel);
 }
