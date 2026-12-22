@@ -116,7 +116,13 @@ jobs:
             for suite in compiler_soundness stdlib_anomalies http_net_concurrency; do
               ./build/jolt build --release --target "${target}" --emit obj "tests/suites/${suite}.test.jt" -o "cross-artifacts/${target}/${suite}.o"
             done
+            ./build/jolt build --release --target "${target}" --emit obj tests/programs/types/numbers/tostring-radix.jt -o "cross-artifacts/${target}/conf_radix.o"
+            ./build/jolt build --release --target "${target}" --emit obj tests/programs/projects/modules/embed-files.jt -o "cross-artifacts/${target}/conf_embed.o"
+            ./build/jolt build --release --target "${target}" --emit obj tests/programs/projects/modules/const-dynamic-arrays.jt -o "cross-artifacts/${target}/conf_const.o"
+            ./build/jolt build --release --target "${target}" --emit obj tests/programs/objects/classes/compound-getter-setter.jt -o "cross-artifacts/${target}/conf_getter.o"
+            ./build/jolt build --release --target "${target}" --emit obj tests/programs/objects/generics/generic-methods-interfaces-spread.jt -o "cross-artifacts/${target}/conf_generics.o"
           done
+          python3 scripts/package_vscode.py -o cross-artifacts/jolt-vscode.vsix
 
       - uses: actions/upload-artifact@v7
         with:
@@ -160,6 +166,12 @@ jobs:
             clang "cross-artifacts/macos-arm64/${suite}.o" cross-artifacts/macos-arm64/libjolt_core.a \
               -lm -lpthread -Wl,-dead_strip -o "suite_${suite}"
             JOLT_CHECK_MEMORY=1 "./suite_${suite}"
+          done
+          for prog in conf_radix conf_embed conf_const conf_getter conf_generics; do
+            echo "=== macOS ARM64 conformance: ${prog} ==="
+            clang "cross-artifacts/macos-arm64/${prog}.o" cross-artifacts/macos-arm64/libjolt_core.a \
+              -lm -lpthread -Wl,-dead_strip -o "${prog}"
+            JOLT_CHECK_MEMORY=1 "./${prog}"
           done
 
       - name: Link and inspect iOS Simulator ARM64 binary via Xcode SDK
@@ -217,4 +229,10 @@ jobs:
               exit 1
             fi
             JOLT_CHECK_MEMORY=1 "./suite_${suite}.exe"
+          done
+          for prog in conf_radix conf_embed conf_const conf_getter conf_generics; do
+            echo "=== Windows x64 conformance: ${prog} ==="
+            gcc "cross-artifacts/windows-x64/${prog}.o" cross-artifacts/windows-x64/libjolt_core.a \
+              -lws2_32 -lbcrypt -lkernel32 -lm -o "${prog}.exe"
+            JOLT_CHECK_MEMORY=1 "./${prog}.exe"
           done
