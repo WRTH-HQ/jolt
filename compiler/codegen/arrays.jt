@@ -11,7 +11,7 @@ import {
   PatternKind,
   StmtId,
 } from "../syntax/tree.jt";
-import { VariableId } from "../sema/names.jt";
+import { DefKind, VariableId } from "../sema/names.jt";
 import {
   Integer,
   Ty,
@@ -425,6 +425,7 @@ export function push(
   place: LlvmValue,
   ty: Ty,
   val: LlvmValue,
+  isUnique: boolean,
 ): void {
   const info = elementInfo(prog, ty);
   const ptrTy = g.ptrType();
@@ -439,18 +440,6 @@ export function push(
   llvmBuildCondBr(g.builder, nonNull, check, slow);
 
   llvmPositionAtEnd(g.builder, check);
-  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
-  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (llvmIsInstruction(count)) {
-    g.tagArrayHeader(count);
-  }
-  const unique = llvmBuildICmp(
-    g.builder,
-    IntPredicate.Eq,
-    count,
-    llvmConstInt(g.sizeType, 1, false),
-    "unique",
-  );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
   if (llvmIsInstruction(len)) {
@@ -462,7 +451,23 @@ export function push(
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
-  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
+  let fastCond = hasRoom;
+  if (!isUnique) {
+    const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
+    const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
+    if (llvmIsInstruction(count)) {
+      g.tagArrayHeader(count);
+    }
+    const unique = llvmBuildICmp(
+      g.builder,
+      IntPredicate.Eq,
+      count,
+      llvmConstInt(g.sizeType, 1, false),
+      "unique",
+    );
+    fastCond = llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok");
+  }
+  const fastOk = expectBool(g, fastCond, true);
   llvmBuildCondBr(g.builder, fastOk, fast, slow);
 
   llvmPositionAtEnd(g.builder, fast);
@@ -504,7 +509,7 @@ export function spreadInto(
     for (let i: usize = 0; i < (fields.length as usize); i += 1) {
       const extracted = llvmBuildExtractValue(g.builder, tupleVal, i as u32, "spread");
       const wide = eng.widen(g, prog, extracted, fields[i].ty.clone(), dstElem.clone());
-      push(g, prog, eng, place, ty.clone(), wide);
+      push(g, prog, eng, place, ty.clone(), wide, true);
     }
     return;
   }
@@ -531,7 +536,7 @@ export function spreadInto(
   const held = llvmBuildLoad2(g.builder, srcLlvm, kept, "held");
   eng.retain(g, prog, held, srcElem.clone());
   const wide = eng.widen(g, prog, held, srcElem.clone(), dstElem.clone());
-  push(g, prog, eng, place, ty.clone(), wide);
+  push(g, prog, eng, place, ty.clone(), wide, true);
   const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, at);
   llvmBuildBr(g.builder, test);
@@ -580,7 +585,7 @@ export function arrayWritten(
     const el = elements[i];
     if (!el.spread) {
       const val = eng.value(g, prog, el.value);
-      push(g, prog, eng, place, ty.clone(), val);
+      push(g, prog, eng, place, ty.clone(), val, true);
       continue;
     }
     if (prog.types.of(el.value).kind === TypeKind.String) {
@@ -608,7 +613,7 @@ export function arrayWritten(
     const kept = llvmBuildGEP2(g.builder, elemLlvm, parts.elements, [index], "place");
     const held = llvmBuildLoad2(g.builder, elemLlvm, kept, "held");
     eng.retain(g, prog, held, holds.clone());
-    push(g, prog, eng, place, ty.clone(), held);
+    push(g, prog, eng, place, ty.clone(), held, true);
     const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
     llvmBuildStore(g.builder, next, at);
     llvmBuildBr(g.builder, test);
@@ -831,7 +836,7 @@ function arrayCloneHelper(
   const held = llvmBuildLoad2(g.builder, elemLlvm, slot, "held");
   eng.retain(g, prog, held, elemTy.clone());
   const own = copied(g, prog, eng, held, elemTy.clone());
-  push(g, prog, eng, copy, ty.clone(), own);
+  push(g, prog, eng, copy, ty.clone(), own, true);
   const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, at);
   llvmBuildBr(g.builder, test);
@@ -1557,6 +1562,7 @@ function elementsCopied(
   made: LlvmValue,
   block: LlvmValue,
   ty: Ty,
+  isUnique: boolean,
 ): void {
   const elemTy = elementTyOf(prog, ty.clone());
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
@@ -1580,7 +1586,7 @@ function elementsCopied(
   const slot = llvmBuildGEP2(g.builder, elemLlvm, elems, [index], "place");
   const held = llvmBuildLoad2(g.builder, elemLlvm, slot, "held");
   eng.retain(g, prog, held, elemTy.clone());
-  push(g, prog, eng, made, ty.clone(), held);
+  push(g, prog, eng, made, ty.clone(), held, isUnique);
   const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, at);
   llvmBuildBr(g.builder, test);
@@ -1596,6 +1602,7 @@ function elementsAdded(
   ty: Ty,
   atEnd: boolean,
   args: Argument[],
+  isUnique: boolean,
 ): LlvmValue {
   let hasSpread = false;
   for (let i: usize = 0; i < (args.length as usize); i += 1) {
@@ -1616,17 +1623,17 @@ function elementsAdded(
         spreadInto(g, prog, eng, staged, ty.clone(), args[i].value);
       } else {
         const val = eng.value(g, prog, args[i].value);
-        push(g, prog, eng, staged, ty.clone(), val);
+        push(g, prog, eng, staged, ty.clone(), val, true);
       }
     }
     eng.usedHeld(g, soFar);
     if (atEnd) {
       const stagedBlock = llvmBuildLoad2(g.builder, ptrTy, staged, "staged");
-      elementsCopied(g, prog, eng, place, stagedBlock, ty.clone());
+      elementsCopied(g, prog, eng, place, stagedBlock, ty.clone(), isUnique);
       eng.release(g, prog, stagedBlock, ty);
     } else {
       const old = llvmBuildLoad2(g.builder, ptrTy, place, "array");
-      elementsCopied(g, prog, eng, staged, old, ty.clone());
+      elementsCopied(g, prog, eng, staged, old, ty.clone(), true);
       eng.release(g, prog, old, ty);
       const joined = llvmBuildLoad2(g.builder, ptrTy, staged, "joined");
       llvmBuildStore(g.builder, joined, place);
@@ -1647,7 +1654,7 @@ function elementsAdded(
   eng.usedHeld(g, soFar);
   if (atEnd) {
     for (let i: usize = 0; i < (values.length as usize); i += 1) {
-      push(g, prog, eng, place, ty.clone(), values[i]);
+      push(g, prog, eng, place, ty.clone(), values[i], isUnique);
     }
   } else {
     const size = elementSize(g, prog, info.elementTy);
@@ -1935,6 +1942,20 @@ export function arrayMethodOn(
   name: Name,
   args: Argument[],
 ): CallValueResult {
+  return arrayMethodOnWithUniqueness(g, prog, eng, id, place, ty, name, args, false);
+}
+
+function arrayMethodOnWithUniqueness(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  place: LlvmValue,
+  ty: Ty,
+  name: Name,
+  args: Argument[],
+  isUnique: boolean,
+): CallValueResult {
   const ptrTy = g.ptrType();
   const text = prog.tree.text(name.symbol);
   if (text === "slice" || text === "view") {
@@ -1954,7 +1975,7 @@ export function arrayMethodOn(
   if (text === "push" || text === "unshift") {
     return {
       hasValue: true,
-      value: elementsAdded(g, prog, eng, place, ty, text === "push", args),
+      value: elementsAdded(g, prog, eng, place, ty, text === "push", args, isUnique),
     };
   }
   if (text === "pop" || text === "shift") {
@@ -2002,10 +2023,10 @@ export function arrayMethodOn(
   const made = g.roomOf(ptrTy);
   llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), made);
   const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
-  elementsCopied(g, prog, eng, made, block, ty.clone());
+  elementsCopied(g, prog, eng, made, block, ty.clone(), true);
   for (let i: usize = 0; i < (args.length as usize); i += 1) {
     const more = eng.value(g, prog, args[i].value);
-    elementsCopied(g, prog, eng, made, more, ty.clone());
+    elementsCopied(g, prog, eng, made, more, ty.clone(), true);
     eng.release(g, prog, more, ty.clone());
   }
   return { hasValue: true, value: llvmBuildLoad2(g.builder, ptrTy, made, "joined") };
@@ -2034,8 +2055,15 @@ export function arrayMethod(
   if (text === "filter") {
     return { hasValue: true, value: viewOfAll(g, prog, eng, objExpr) };
   }
+  let isUnique = false;
+  if (prog.tree.expr(objExpr).kind === ExprKind.Name) {
+    const def = prog.names.definition(objExpr);
+    if (def !== null && def.kind === DefKind.Variable && g.optInfo.uniqueArrays.has(def.id)) {
+      isUnique = true;
+    }
+  }
   const obj = objectPlace(g, prog, eng, objExpr);
-  const result = arrayMethodOn(g, prog, eng, id, obj.place, ty, name, args);
+  const result = arrayMethodOnWithUniqueness(g, prog, eng, id, obj.place, ty, name, args, isUnique);
   if (obj.temp.present) {
     eng.releaseTemporary(g, prog, obj.temp.place, obj.temp.ty);
   }
@@ -2550,7 +2578,7 @@ function viewCloned(
   const held = llvmBuildLoad2(g.builder, elemLlvm, kept, "held");
   eng.retain(g, prog, held, info.elementTy.clone());
   const own = copied(g, prog, eng, held, info.elementTy.clone());
-  push(g, prog, eng, made, ty.clone(), own);
+  push(g, prog, eng, made, ty.clone(), own, true);
   const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, at);
   llvmBuildBr(g.builder, test);

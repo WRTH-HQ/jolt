@@ -16,6 +16,7 @@ import {
 } from "../syntax/tree.jt";
 import { VariableId } from "../sema/names.jt";
 import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
+import { analyzeFunctionOpt, emptyFunctionOptInfo } from "./opt.jt";
 import {
   arrayElements,
   arrayLengthVal,
@@ -1072,6 +1073,8 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   g.scopes = [];
   g.made.clear();
   g.armed.clear();
+  g.optInfo = analyzeFunctionOpt(prog, id);
+  g.loopBce = [];
   g.returning = returnedBy(g, prog, id);
   const returnsPlace = prog.types.returnsPlace(id);
   g.hasBorrowedResult = returnsPlace;
@@ -1309,6 +1312,8 @@ function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): vo
   }
   for (let i: usize = 0; i < (functions.length as usize); i += 1) {
     defineBody(g, prog, eng, functions[i]);
+    g.optInfo = emptyFunctionOptInfo();
+    g.loopBce = [];
     g.debug.leaveFunction(g.builder);
   }
   for (let i: usize = 0; i < (functions.length as usize); i += 1) {

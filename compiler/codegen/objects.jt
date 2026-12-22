@@ -331,18 +331,6 @@ export function pushToArray(
   llvmBuildCondBr(g.builder, nonNull, check, slow);
 
   llvmPositionAtEnd(g.builder, check);
-  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
-  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (llvmIsInstruction(count)) {
-    g.tagArrayHeader(count);
-  }
-  const unique = llvmBuildICmp(
-    g.builder,
-    IntPredicate.Eq,
-    count,
-    llvmConstInt(g.sizeType, 1, false),
-    "unique",
-  );
   const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
   const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
   if (llvmIsInstruction(len)) {
@@ -354,7 +342,7 @@ export function pushToArray(
     g.tagArrayHeader(cap);
   }
   const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
-  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
+  const fastOk = expectBool(g, hasRoom, true);
   llvmBuildCondBr(g.builder, fastOk, fast, slow);
 
   llvmPositionAtEnd(g.builder, fast);

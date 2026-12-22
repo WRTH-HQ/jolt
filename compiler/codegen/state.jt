@@ -83,6 +83,7 @@ import {
   llvmVoidType,
 } from "./llvm.jt";
 import { ActiveScope, DebugInfo } from "./debug.jt";
+import { FunctionOptInfo, LoopBceEntry, emptyFunctionOptInfo } from "./opt.jt";
 import { TargetSpec } from "./target.jt";
 
 export enum Bug {
@@ -954,6 +955,8 @@ export class CodegenState {
   hasMaking: boolean;
   makingPlace: LlvmValue;
   makingTy: Ty;
+  optInfo: FunctionOptInfo;
+  loopBce: LoopBceEntry[];
 
   constructor(
     ctx: LlvmContext,
@@ -1102,6 +1105,8 @@ export class CodegenState {
     this.hasMaking = false;
     this.makingPlace = Pointer.null<u8>();
     this.makingTy = tyVoid();
+    this.optInfo = emptyFunctionOptInfo();
+    this.loopBce = [];
   }
 
   disposeBuilder(): void {
