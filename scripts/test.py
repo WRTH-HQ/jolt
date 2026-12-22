@@ -1148,7 +1148,7 @@ def test_anomaly_and_stress_suites():
     out = p.stdout.decode() + p.stderr.decode()
     assert p.returncode == 0, out
     assert "3 files, 0 failed" in out, out
-    assert "13 tests, 0 failed, 1 skipped" in out, out
+    assert "14 tests, 0 failed, 1 skipped" in out, out
     assert "5 tests, 0 failed" in out, out
     assert "7 tests, 0 failed" in out, out
 
