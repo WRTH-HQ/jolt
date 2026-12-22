@@ -487,6 +487,12 @@ declare function LLVMSetThreadLocal(
 ): void;
 
 @extern("C")
+declare function LLVMSetThreadLocalMode(
+  globalVar: LlvmValue,
+  mode: u32,
+): void;
+
+@extern("C")
 declare function LLVMSetLinkage(global: LlvmValue, linkage: u32): void;
 
 @extern("C")
@@ -1922,6 +1928,10 @@ export function llvmSetThreadLocal(
   isThreadLocal: boolean,
 ): void {
   unsafe LLVMSetThreadLocal(globalVar, toBool(isThreadLocal));
+  if (isThreadLocal) {
+    // InitialExec avoids GeneralDynamic __tls_get_addr calls and relaxes to LocalExec in executables.
+    unsafe LLVMSetThreadLocalMode(globalVar, 3);
+  }
 }
 
 export function llvmSetLinkage(global: LlvmValue, linkage: Linkage): void {
