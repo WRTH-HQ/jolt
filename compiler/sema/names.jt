@@ -413,6 +413,8 @@ export class Names {
   capturesMap: Map<FunctionId, VariableId[]>;
   captureFns: FunctionId[];
   capturedAtMap: Map<u64, ExprId>;
+  embeddedVars: Map<StmtId, VariableId>;
+  embeddedByVar: Map<VariableId, StmtId>;
   diagnostics: Diagnostic[];
 
   constructor() {
@@ -458,6 +460,8 @@ export class Names {
     this.capturesMap = new Map<FunctionId, VariableId[]>();
     this.captureFns = [];
     this.capturedAtMap = new Map<u64, ExprId>();
+    this.embeddedVars = new Map<StmtId, VariableId>();
+    this.embeddedByVar = new Map<VariableId, StmtId>();
     this.diagnostics = [];
   }
 
@@ -1530,6 +1534,17 @@ class Resolver {
   }
 
   declareImport(stmtId: StmtId, imp: ImportNode): void {
+    if (imp.namesKind === ImportNamesKind.Default && imp.attrs.len > 0) {
+      const v = this.names.addVariable({
+        name: imp.singleName.clone(),
+        isConst: true,
+        isResult: false,
+      });
+      this.names.embeddedVars.set(stmtId, v);
+      this.names.embeddedByVar.set(v, stmtId);
+      this.declare(imp.singleName.clone(), defVariable(v), true);
+      return;
+    }
     const ms = this.moduleSource(stmtId, imp.source);
     if (ms.module !== null && imp.namesKind === ImportNamesKind.Namespace) {
       if (ms.library !== null) {

@@ -12,7 +12,7 @@ import {
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
-import { pushF32, pushF64, pushFixed } from "./number.jt";
+import { pushF32, pushF64, pushFixed, pushRadixF64, pushRadixI64, pushRadixU64 } from "./number.jt";
 
 @layout("C")
 export type JoltString = {
@@ -412,6 +412,45 @@ export function jolt_number_fixed(value: f64, digits: f64, result: Pointer<JoltS
     cap: INLINE_CAP_BIT | 64,
   };
   pushFixed(Pointer.of(buf), value, digits as usize);
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_number_radix(value: f64, radix: u32, result: Pointer<JoltString>): void {
+  let storage: Array<u8, 64> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 64,
+  };
+  pushRadixF64(Pointer.of(buf), value, radix);
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_int_radix(
+  value: i64,
+  isUnsigned: u8,
+  radix: u32,
+  result: Pointer<JoltString>,
+): void {
+  let storage: Array<u8, 64> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 64,
+  };
+  if (isUnsigned !== 0) {
+    let raw = value;
+    const uval = unsafe Pointer.of(raw).cast<u64>().read();
+    pushRadixU64(Pointer.of(buf), uval, radix);
+  } else {
+    pushRadixI64(Pointer.of(buf), value, radix);
+  }
   const made = joltStringNew(buf.data, buf.len);
   bufFree(Pointer.of(buf));
   unsafe result.write(made);

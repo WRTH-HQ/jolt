@@ -2804,9 +2804,17 @@ export function getterRead(
     return c.resultTypeNeeded(tree, names, name.span, getter);
   }
   eng.lent(c, tree, names, flows, body, id, getter, []);
+  if (flows.resultFrom(getter).length > 0 && c.holdsObject(res.clone())) {
+    receiversOf(c, tree, names, clsStmt, r.clone());
+    eng.fnCheck(c, tree, names, flows, getter);
+  }
   const br = c.borrowedResults.get(getter);
   if (br !== null && br !== NO_ID) {
-    return c.unbuilt(name.span, "a getter that returns a borrow");
+    c.borrowedCalls.add(id);
+    const recvExpr = tree.expr(id).a;
+    if (!eng.isLentInPlace(c, tree, names, flows, recvExpr)) {
+      c.borrowsMade.add(id);
+    }
   }
   return res;
 }
@@ -2855,6 +2863,19 @@ export function setterOf(c: TypeState, tree: Tree, target: ExprId): FunctionId? 
   const method = c.methodsCalled.get(target);
   if (method === null) { return null; }
   return tree.fnNode(method).kind === FunctionKind.Setter ? method : null;
+}
+
+export function getterOf(c: TypeState, tree: Tree, target: ExprId): FunctionId? {
+  const e = tree.expr(target);
+  if (e.kind !== ExprKind.Member) { return null; }
+  const objRaw = c.exprs.get(e.a);
+  if (objRaw === null) { return null; }
+  const objTy = c.resolve(objRaw.clone());
+  if (objTy.kind !== TypeKind.Object) { return null; }
+  const clsIdx = c.classes.indexOfObject(objTy.id);
+  if (clsIdx === null) { return null; }
+  const sym = tree.extraNames[e.b as usize].symbol;
+  return c.classes.items[clsIdx].getters.get(sym);
 }
 
 export function staticMember(

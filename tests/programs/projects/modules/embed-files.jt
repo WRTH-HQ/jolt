@@ -1,0 +1,10 @@
+// projects #modules: embedding text and binary files at compile time
+import greeting from "./parts/embed.txt" with { type: "text" };
+import raw from "./parts/embed.txt" with { type: "bytes" };
+
+function main() {
+  // prints: hello from embedded text
+  console.log(greeting.trim());
+  // prints: 25 104 101
+  console.log(raw.length, raw[0], raw[1]);
+}

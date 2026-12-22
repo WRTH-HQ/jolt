@@ -41,6 +41,7 @@ import {
   integerName,
   numberTypeNamed,
   tyBoolean,
+  tyEquals,
   tyError,
   tyInteger,
   tyIsNumber,
@@ -145,6 +146,7 @@ import {
   objectOfField,
   privateFieldUsed,
   readWhenPrinted,
+  getterOf,
   setterOf,
   setterTarget,
   staticMethodCalled,
@@ -1337,8 +1339,66 @@ function assign(
   const setter = setterOf(c, tree, target);
   if (setter !== null) {
     if (isCompound) {
-      value(c, tree, names, flows, eng, body, valExpr);
-      return c.unbuilt(span, "changing a value through a getter and a setter in one step");
+      const getter = getterOf(c, tree, target);
+      if (getter === null) {
+        value(c, tree, names, flows, eng, body, valExpr);
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.NotAssignable,
+          "a setter with no getter cannot be changed with a compound assignment",
+          tree.exprSpan(target),
+          "there is no getter to read the current value from",
+        ));
+        return tyError();
+      }
+      const getTy = eng.result(c, tree, names, flows, getter) ?? tyError();
+      if (op === BinaryOp.NullishOr) {
+        const inner = c.withoutNull(getTy.clone());
+        expect(
+          c,
+          tree,
+          names,
+          flows,
+          eng,
+          body,
+          valExpr,
+          inner,
+          becauseWith(tree.exprSpan(target), "this is ", ""),
+        );
+      } else if (op === BinaryOp.And || op === BinaryOp.Or) {
+        condition(c, tree, names, flows, eng, body, target, { kind: AskedKind.Logical, op });
+        const before = body.known.cloneKnown();
+        condition(c, tree, names, flows, eng, body, valExpr, { kind: AskedKind.Logical, op });
+        body.known.retainIn(before);
+      } else {
+        const found = value(c, tree, names, flows, eng, body, valExpr);
+        assignWithOperator(
+          c,
+          tree,
+          names,
+          flows,
+          eng,
+          op,
+          { expr: target, ty: getTy.clone() },
+          { expr: valExpr, ty: found },
+        );
+      }
+      if (!tyEquals(c.resolve(getTy.clone()), c.resolve(declared.clone()))) {
+        expect(
+          c,
+          tree,
+          names,
+          flows,
+          eng,
+          body,
+          target,
+          declared.clone(),
+          becauseWith(tree.exprSpan(target), "the setter takes ", ""),
+        );
+      }
+      c.exprs.set(target, getTy.clone());
+      lent(c, tree, names, flows, eng, body, target, getter, []);
+      lent(c, tree, names, flows, eng, body, target, setter, []);
+      return getTy;
     }
     expect(
       c,
@@ -2268,8 +2328,8 @@ export function callFunction(
       hasSpread = true;
     }
   }
-  const isGeneric = fnNode.typeParams.len > 0 && !tree.isCopy(fnId);
-  if (hasSpread && isGeneric) {
+  const isGeneric = fnNode.typeParams.len > 0 && c.bound.get(fnId) === null;
+  if (hasSpread && isGeneric && !hasRest) {
     return c.unbuilt(firstSpreadSpan, "spreading arguments into a generic function");
   }
 

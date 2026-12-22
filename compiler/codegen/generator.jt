@@ -917,7 +917,8 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
   }
   const fnNode = prog.tree.fnNode(fnId);
   const generic = fnNode.typeParams.len > 0;
-  return !prog.tree.isCopy(fnId) && (generic || prog.types.isCopied(fnId));
+  const isInst = prog.tree.isFnInstance(fnId);
+  return !isInst && (generic || (!prog.tree.isCopy(fnId) && prog.types.isCopied(fnId)));
 }
 
 function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {

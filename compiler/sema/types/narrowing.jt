@@ -2993,10 +2993,13 @@ export function borrowedCallIn(c: TypeState, tree: Tree, id: ExprId): ExprId? {
   if (e.kind === ExprKind.Call) {
     return c.borrowedCalls.has(id) ? id : null;
   }
-  if (
-    (e.kind === ExprKind.Member && e.flags === 0) ||
-    (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8))
-  ) {
+  if (e.kind === ExprKind.Member && e.flags === 0) {
+    if (c.borrowedCalls.has(id)) {
+      return id;
+    }
+    return borrowedCallIn(c, tree, e.a);
+  }
+  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
     return borrowedCallIn(c, tree, e.a);
   }
   return null;
@@ -3008,7 +3011,7 @@ export function isLentOrNull(c: TypeState, tree: Tree, names: Names, flows: Flow
     return false;
   }
   const e = tree.expr(id);
-  if (e.kind === ExprKind.Call) {
+  if (e.kind === ExprKind.Call || e.kind === ExprKind.Member) {
     return c.borrowedCalls.has(id);
   }
   if (e.kind === ExprKind.Name) {
@@ -3046,6 +3049,9 @@ export function readFrom(c: TypeState, tree: Tree, names: Names, id: ExprId): Pa
     return out;
   }
   if (e.kind === ExprKind.Member) {
+    if (c.borrowedCalls.has(id)) {
+      return readFrom(c, tree, names, e.a);
+    }
     const paths = readFrom(c, tree, names, e.a);
     if (lentPath(c, tree, names, e.a) !== null) {
       const sym = tree.extraNames[e.b as usize].symbol;
@@ -3124,7 +3130,7 @@ function borrowGivenByHandler(mut c: TypeState, tree: Tree, value: ExprId): void
 
 function movedOutOfBorrow(mut c: TypeState, tree: Tree, names: Names, id: ExprId, call: ExprId): void {
   const ce = tree.expr(call);
-  const callee = ce.a;
+  const callee = ce.kind === ExprKind.Call ? ce.a : call;
   const found = c.methodsCalled.get(callee);
   const fnId = found ?? names.functionCalled(callee);
   if (fnId === null) { return; }

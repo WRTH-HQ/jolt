@@ -184,6 +184,8 @@ export type Runtime = {
   f32Parse: LlvmValue;
   integerParse: LlvmValue;
   numberFixed: LlvmValue;
+  numberRadix: LlvmValue;
+  intRadix: LlvmValue;
   numberIsInteger: LlvmValue;
   math: MathFunctions;
   integerPower: LlvmValue;
@@ -547,6 +549,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     f32Parse: declareFn(mod, "jolt_f32_parse", byte, [ptr, sizeTy, ptr]),
     integerParse: declareFn(mod, "jolt_integer_parse", byte, [ptr, sizeTy, num, i32Ty, byte, ptr]),
     numberFixed: declareFn(mod, "jolt_number_fixed", nothing, [num, num, ptr]),
+    numberRadix: declareFn(mod, "jolt_number_radix", nothing, [num, i32Ty, ptr]),
+    intRadix: declareFn(mod, "jolt_int_radix", nothing, [widest, byte, i32Ty, ptr]),
     numberIsInteger: declareFn(mod, "jolt_number_is_integer", byte, [num]),
     math,
     integerPower: declareFn(mod, "jolt_integer_power", byte, [widest, widest, i32Ty, byte, ptr]),

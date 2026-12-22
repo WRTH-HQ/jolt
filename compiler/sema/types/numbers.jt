@@ -1,5 +1,6 @@
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { parseWholeLiteral } from "../../syntax/literal.jt";
+import { stripQuotes } from "../../syntax/modules.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
 import {
   Argument,
@@ -26,6 +27,7 @@ import { Builtin, DefKind, Names, builtinFromId, builtinName } from "../names.jt
 import { Flows } from "../flow.jt";
 import {
   IntLiteral,
+  Integer,
   Ty,
   TypeKind,
   ViewKind,
@@ -38,11 +40,13 @@ import {
   integerMaxText,
   integerMinText,
   integerWidensTo,
+  tyArray,
   tyBoolean,
   tyDescribed,
   tyEquals,
   tyError,
   tyF32,
+  tyInteger,
   tyIsNumber,
   tyNumber,
   tyString,
@@ -681,13 +685,17 @@ export function textMethodCall(
     return null;
   }
   const text = tree.text(name.symbol);
-  if (text === "toString" && args.length > 0) {
-    for (let i: usize = 0; i < (args.length as usize); i += 1) {
-      eng.value(c, tree, names, flows, body, args[i].value);
+  if (text === "toString" && args.length > 0 && isNumber) {
+    if (receiver.kind === TypeKind.Undecided) {
+      fit(c, tree, names, flows, eng, object, found, tyNumber());
     }
-    return c.unbuilt(tree.exprSpan(args[0].value), "`toString` with the base to write a number in");
+    eng.libraryArguments(c, tree, names, flows, body, id, name, [tyNumber()], 0, args);
+    return tyString();
   }
   if (text === "toString") {
+    if (args.length > 0) {
+      eng.libraryArguments(c, tree, names, flows, body, id, name, [], 0, args);
+    }
     if (receiver.kind === TypeKind.Undecided) {
       fit(c, tree, names, flows, eng, object, found, tyNumber());
     }
@@ -1041,7 +1049,21 @@ export function moduleConstants(
 ): void {
   const stmts = tree.rootInOrder();
   for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
-    const st = tree.stmt(stmts[i]);
+    const stmtId = stmts[i];
+    const st = tree.stmt(stmtId);
+    if (st.kind === StmtKind.Import) {
+      const ev = names.embeddedVars.get(stmtId);
+      if (ev !== null) {
+        const imp = tree.importNode(st.a);
+        const ef = tree.embeddedFor(stmtId, stripQuotes(tree.text(imp.source)));
+        const ty = ef !== null && ef.isBytes
+          ? tyArray(c.arrays.of(tyInteger(Integer.U8)))
+          : tyString();
+        c.variables.set(ev, ty);
+        c.constants.set(ev, NO_ID);
+      }
+      continue;
+    }
     if (st.kind !== StmtKind.Item) { continue; }
     const it = tree.itemNode(st.a);
     if (it.kind !== ItemKind.Variable || it.flags !== (VariableKind.Const as u8)) {
@@ -1112,6 +1134,8 @@ function typeIsCompileTime(c: TypeState, tree: Tree, ty: Ty, mut seen: Set<u32>)
     case TypeKind.Null:
     case TypeKind.Error:
       return true;
+    case TypeKind.Array:
+      return typeIsCompileTime(c, tree, c.arrays.element(r.id), seen);
     case TypeKind.FixedArray:
       return typeIsCompileTime(c, tree, c.fixedArrays.element(r.id), seen);
     case TypeKind.Optional:
@@ -1225,7 +1249,7 @@ function isKnownWhileCompiling(mut c: TypeState, tree: Tree, names: Names, id: E
       const t = c.exprs.get(id);
       if (t !== null) {
         const r = c.resolve(t);
-        if (r.kind === TypeKind.FixedArray || r.kind === TypeKind.Object) {
+        if (r.kind === TypeKind.Array || r.kind === TypeKind.FixedArray || r.kind === TypeKind.Object) {
           c.worksOut = true;
           const start = e.a as usize;
           const len = e.b as usize;

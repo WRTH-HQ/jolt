@@ -208,6 +208,18 @@ class Lowering {
             this.declared(variable);
             continue;
           }
+          if (isConst && variable !== null && madeExpr.kind === ExprKind.Member) {
+            const getter = methods.get(made);
+            if (getter !== null) {
+              const callIdx = this.callOf(tree, names, methods, effects, made, true, getter, []);
+              this.viewsUsed();
+              if (callIdx !== null) {
+                this.step(stepNamedResult(variable, callIdx, decl.init));
+              }
+              this.declared(variable);
+              continue;
+            }
+          }
           const initEff = effects.get(decl.init);
           const isView =
             (initExpr.kind === ExprKind.Unary && initExpr.op === (UnaryOp.Mut as u8)) ||

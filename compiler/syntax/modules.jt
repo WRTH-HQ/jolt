@@ -1,5 +1,6 @@
-import { exists, isFile, readText } from "std/fs";
-import { dirname, join } from "std/path";
+import { exists, isFile, readBytes, readText } from "std/fs";
+import { Utf8 } from "std/io";
+import { dirname, join, normalize } from "std/path";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { parse } from "./parser.jt";
 import {
@@ -13,7 +14,7 @@ import {
   parseProjectConfig,
 } from "./project.jt";
 import { SourceFile, Span, createSourceFile } from "./source.jt";
-import { NO_ID, StmtKind, Tree } from "./tree.jt";
+import { EmbeddedFile, ImportNamesKind, NO_ID, StmtKind, Tree } from "./tree.jt";
 
 export const ENTRY_MODULE: string = "./";
 
@@ -37,6 +38,7 @@ export type UnreadModules = {
 export type LoadedModules = {
   files: ModuleFile[];
   stdImports: string[];
+  embedded: EmbeddedFile[];
 };
 
 function stripSuffix(text: string, suffix: string): string {
@@ -168,6 +170,8 @@ export function resolveModuleName(importer: string, source: string): string? {
 type ImportRef = {
   source: string;
   span: Span;
+  isEmbed: boolean;
+  embedType: string;
 };
 
 function collectImports(tree: Tree): ImportRef[] {
@@ -177,12 +181,46 @@ function collectImports(tree: Tree): ImportRef[] {
     const st = tree.stmt(sid);
     if (st.kind === StmtKind.Import) {
       const imp = tree.importNode(st.a);
-      out.push({ source: stripQuotes(tree.text(imp.source)), span: tree.stmtSpan(sid) });
+      let isEmbed = false;
+      let embedType = "";
+      if (imp.attrs.len > 0) {
+        isEmbed = true;
+        for (let a: u32 = 0; a < imp.attrs.len; a += 1) {
+          const attr = tree.extraImportAttrs[(imp.attrs.start + a) as usize];
+          if (tree.text(attr.key.symbol) === "type") {
+            embedType = stripQuotes(tree.text(attr.value));
+          }
+        }
+      }
+      out.push({
+        source: stripQuotes(tree.text(imp.source)),
+        span: tree.stmtSpan(sid),
+        isEmbed,
+        embedType,
+      });
     } else if (st.kind === StmtKind.ExportList && st.c !== NO_ID) {
-      out.push({ source: stripQuotes(tree.text(st.c)), span: tree.stmtSpan(sid) });
+      out.push({
+        source: stripQuotes(tree.text(st.c)),
+        span: tree.stmtSpan(sid),
+        isEmbed: false,
+        embedType: "",
+      });
     }
   }
   return out;
+}
+
+function isInsideRoot(target: string, root: string): boolean {
+  const normTarget = normalize(target);
+  const normRoot = normalize(root);
+  if (normRoot === "" || normRoot === ".") {
+    return !normTarget.startsWith("..") && !normTarget.startsWith("/");
+  }
+  if (normTarget === normRoot) {
+    return true;
+  }
+  const prefix = normRoot.endsWith("/") ? normRoot : `${normRoot}/`;
+  return normTarget.startsWith(prefix);
 }
 
 type ScopeContext = {
@@ -246,11 +284,13 @@ class ModuleReader {
   files: ModuleFile[];
   beingRead: string[];
   stdImports: string[];
+  embedded: EmbeddedFile[];
 
   constructor() {
     this.files = [];
     this.beingRead = [ENTRY_MODULE];
     this.stdImports = [];
+    this.embedded = [];
   }
 
   importedBy(importer: string, tree: Tree, ctx: ScopeContext): Result<boolean, UnreadModules> {
@@ -258,6 +298,74 @@ class ModuleReader {
     for (let i: usize = 0; i < imports.length; i += 1) {
       const src = imports[i].source.clone();
       const at = imports[i].span.clone();
+      if (imports[i].isEmbed) {
+        const kind = imports[i].embedType;
+        if (kind !== "text" && kind !== "bytes") {
+          const bad = new Diagnostic(
+            ErrorName.InvalidOperand,
+            `embedded file import expects \`type: "text"\` or \`type: "bytes"\``,
+            at,
+            `unknown import attribute type \`${kind}\``,
+          );
+          return Err({ diagnostics: [bad], file: null });
+        }
+        if (!src.startsWith("./") && !src.startsWith("../")) {
+          const bad = new Diagnostic(
+            ErrorName.UnknownModule,
+            `embedded file \`${src}\` must be a relative path inside this package`,
+            at,
+            "use a relative path starting with `./` or `../`",
+          );
+          return Err({ diagnostics: [bad], file: null });
+        }
+        const rawPath = join(ctx.dir, src);
+        if (!isInsideRoot(rawPath, ctx.projectRoot)) {
+          const escaped = new Diagnostic(
+            ErrorName.UnknownModule,
+            `embedded file \`${src}\` is outside the package directory`,
+            at,
+            "an embedded file must be inside the package that imports it",
+          );
+          return Err({ diagnostics: [escaped], file: null });
+        }
+        const key = `${importer}\0${src}\0${kind}`;
+        let already = false;
+        for (let k: usize = 0; k < (this.embedded.length as usize); k += 1) {
+          if (this.embedded[k].key === key) {
+            already = true;
+            break;
+          }
+        }
+        if (already) {
+          continue;
+        }
+        const rd = readBytes(rawPath);
+        if (!rd.ok) {
+          const missing = new Diagnostic(
+            ErrorName.UnknownModule,
+            `there is no file \`${rawPath}\` to embed`,
+            at,
+            `\`${src}\` names the file \`${rawPath}\``,
+          );
+          return Err({ diagnostics: [missing], file: null });
+        }
+        if (kind === "bytes") {
+          this.embedded.push({ key, isBytes: true, text: "", bytes: rd.value });
+        } else {
+          const decoded = Utf8.decode(rd.value);
+          if (!decoded.ok) {
+            const invalid = new Diagnostic(
+              ErrorName.InvalidOperand,
+              `embedded text file \`${rawPath}\` is not valid UTF-8`,
+              at,
+              "use `with { type: \"bytes\" }` for binary files",
+            );
+            return Err({ diagnostics: [invalid], file: null });
+          }
+          this.embedded.push({ key, isBytes: false, text: decoded.value, bytes: [] });
+        }
+        continue;
+      }
       if (src.startsWith("std/")) {
         this.stdImports.push(src);
         continue;
@@ -436,7 +544,7 @@ class ModuleReader {
 export function loadProgramModules(entry: SourceFile): Result<LoadedModules, UnreadModules> {
   const parsed = parse(entry);
   if (parsed.diagnostics.length > 0) {
-    return Ok({ files: [], stdImports: [] });
+    return Ok({ files: [], stdImports: [], embedded: [] });
   }
   const folder = dirname(entry.path);
   let projectRoot = folder.clone();
@@ -461,5 +569,6 @@ export function loadProgramModules(entry: SourceFile): Result<LoadedModules, Unr
   const reader = new ModuleReader();
   try reader.importedBy(ENTRY_MODULE, parsed.tree, rootCtx);
   const stdImports = reader.stdImports.clone();
-  return Ok({ files: reader.files, stdImports });
+  const embedded = reader.embedded.clone();
+  return Ok({ files: reader.files, stdImports, embedded });
 }

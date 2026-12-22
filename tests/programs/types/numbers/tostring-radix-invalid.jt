@@ -1,0 +1,9 @@
+// types #numbers: `toString` stops when given a base outside 2 to 36
+function main() {
+  let base = 16;
+  // prints: ff
+  console.log((255).toString(base));
+  base = 37;
+  // stops: invalid-base
+  console.log((255).toString(base));
+}

@@ -1,0 +1,31 @@
+// objects #classes: a getter can return a borrow of an object field
+type Profile = {
+  name: string;
+  score: number;
+};
+
+class Account {
+  private inner: Profile;
+
+  constructor(name: string, score: number) {
+    this.inner = { name, score };
+  }
+
+  get profile(): Profile {
+    return this.inner;
+  }
+
+  bump(): void {
+    this.inner.score += 1;
+  }
+}
+
+function main() {
+  const acc = new Account("ada", 10);
+  const p = acc.profile;
+  // prints: ada 10
+  console.log(p.name, p.score);
+  acc.bump();
+  // prints: 11
+  console.log(acc.profile.score);
+}

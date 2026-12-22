@@ -1,6 +1,7 @@
 import { wrap } from "std/math";
 import { Diagnostic, ErrorName, notBuiltDiagnostic } from "../syntax/diagnostic.jt";
 import { libraryMember } from "../syntax/library.jt";
+import { stripQuotes } from "../syntax/modules.jt";
 import {
   decodeStringLiteral,
   decodeTemplatePiece,
@@ -53,6 +54,7 @@ export enum ValueKind {
   Integer,
   Boolean,
   String,
+  Bytes,
   Array,
   Object,
   Null,
@@ -70,6 +72,7 @@ export class Value {
   intVal: IntLiteral;
   boolVal: boolean;
   strVal: string;
+  bytesVal: u8[];
   items: Value[];
   fields: ObjectField[];
 
@@ -80,6 +83,7 @@ export class Value {
     intVal: IntLiteral,
     boolVal: boolean,
     strVal: string,
+    bytesVal: u8[],
     items: Value[],
     fields: ObjectField[],
   ) {
@@ -89,42 +93,47 @@ export class Value {
     this.intVal = intVal;
     this.boolVal = boolVal;
     this.strVal = strVal;
+    this.bytesVal = bytesVal;
     this.items = items;
     this.fields = fields;
   }
 }
 
 export function valNumber(n: number): Value {
-  return new Value(ValueKind.Number, n, 0.0 as f32, intLitZero(), false, "", [], []);
+  return new Value(ValueKind.Number, n, 0.0 as f32, intLitZero(), false, "", [], [], []);
 }
 
 export function valF32(n: f32): Value {
-  return new Value(ValueKind.F32, 0.0, n, intLitZero(), false, "", [], []);
+  return new Value(ValueKind.F32, 0.0, n, intLitZero(), false, "", [], [], []);
 }
 
 export function valInteger(v: IntLiteral): Value {
   const norm: IntLiteral = v.mag === 0 ? { neg: false, mag: 0 } : { neg: v.neg, mag: v.mag };
-  return new Value(ValueKind.Integer, 0.0, 0.0 as f32, norm, false, "", [], []);
+  return new Value(ValueKind.Integer, 0.0, 0.0 as f32, norm, false, "", [], [], []);
 }
 
 export function valBoolean(b: boolean): Value {
-  return new Value(ValueKind.Boolean, 0.0, 0.0 as f32, intLitZero(), b, "", [], []);
+  return new Value(ValueKind.Boolean, 0.0, 0.0 as f32, intLitZero(), b, "", [], [], []);
 }
 
 export function valString(s: string): Value {
-  return new Value(ValueKind.String, 0.0, 0.0 as f32, intLitZero(), false, s, [], []);
+  return new Value(ValueKind.String, 0.0, 0.0 as f32, intLitZero(), false, s, [], [], []);
+}
+
+export function valBytes(b: u8[]): Value {
+  return new Value(ValueKind.Bytes, 0.0, 0.0 as f32, intLitZero(), false, "", b, [], []);
 }
 
 export function valArray(items: Value[]): Value {
-  return new Value(ValueKind.Array, 0.0, 0.0 as f32, intLitZero(), false, "", items, []);
+  return new Value(ValueKind.Array, 0.0, 0.0 as f32, intLitZero(), false, "", [], items, []);
 }
 
 export function valObject(fields: ObjectField[]): Value {
-  return new Value(ValueKind.Object, 0.0, 0.0 as f32, intLitZero(), false, "", [], fields);
+  return new Value(ValueKind.Object, 0.0, 0.0 as f32, intLitZero(), false, "", [], [], fields);
 }
 
 export function valNull(): Value {
-  return new Value(ValueKind.Null, 0.0, 0.0 as f32, intLitZero(), false, "", [], []);
+  return new Value(ValueKind.Null, 0.0, 0.0 as f32, intLitZero(), false, "", [], [], []);
 }
 
 export function cloneValue(v: Value): Value {
@@ -139,6 +148,8 @@ export function cloneValue(v: Value): Value {
       return valBoolean(v.boolVal);
     case ValueKind.String:
       return valString(v.strVal.clone());
+    case ValueKind.Bytes:
+      return valBytes(v.bytesVal.clone());
     case ValueKind.Array: {
       const out: Value[] = [];
       for (let i: usize = 0; i < (v.items.length as usize); i += 1) {
@@ -173,6 +184,17 @@ export function valueEquals(a: Value, b: Value): boolean {
       return a.boolVal === b.boolVal;
     case ValueKind.String:
       return a.strVal === b.strVal;
+    case ValueKind.Bytes: {
+      if (a.bytesVal.length !== b.bytesVal.length) {
+        return false;
+      }
+      for (let i: usize = 0; i < (a.bytesVal.length as usize); i += 1) {
+        if (a.bytesVal[i] !== b.bytesVal[i]) {
+          return false;
+        }
+      }
+      return true;
+    }
     case ValueKind.Array: {
       if (a.items.length !== b.items.length) {
         return false;
@@ -987,8 +1009,10 @@ class Evaluator {
       }
       case ExprKind.Array: {
         const ofTy = types.of(id);
-        if (ofTy.kind === TypeKind.FixedArray) {
-          const elemTy = types.fixedArrays.element(ofTy.id);
+        if (ofTy.kind === TypeKind.FixedArray || ofTy.kind === TypeKind.Array) {
+          const elemTy = ofTy.kind === TypeKind.FixedArray
+            ? types.fixedArrays.element(ofTy.id)
+            : types.arrays.element(ofTy.id);
           const values: Value[] = [];
           for (let i: u32 = 0; i < e.b; i += 1) {
             const elem = tree.extraArgs[(e.a + i) as usize].clone();
@@ -1922,7 +1946,19 @@ export function evaluateConstants(
   const diagnostics: Diagnostic[] = [];
   const ordered = tree.rootInOrder();
   for (let s: usize = 0; s < (ordered.length as usize); s += 1) {
-    const stmt = tree.stmt(ordered[s]);
+    const stmtId = ordered[s];
+    const stmt = tree.stmt(stmtId);
+    if (stmt.kind === StmtKind.Import) {
+      const ev = names.embeddedVars.get(stmtId);
+      if (ev !== null) {
+        const imp = tree.importNode(stmt.a);
+        const ef = tree.embeddedFor(stmtId, stripQuotes(tree.text(imp.source)));
+        if (ef !== null) {
+          evaluator.constants.set(ev, ef.isBytes ? valBytes(ef.bytes) : valString(ef.text));
+        }
+      }
+      continue;
+    }
     if (stmt.kind !== StmtKind.Item) {
       continue;
     }

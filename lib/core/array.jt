@@ -147,7 +147,8 @@ export function jolt_bytes_append_ptr(
       const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      shared = countPtr[0].load() > 1;
+      const cnt = countPtr[0].load();
+      shared = cnt === 0 || cnt > 1;
     }
   }
   const need = length + srcLen;
@@ -207,7 +208,8 @@ export function jolt_bytes_reserve_tail(
       const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      shared = countPtr[0].load() > 1;
+      const cnt = countPtr[0].load();
+      shared = cnt === 0 || cnt > 1;
     }
   }
   const need = length + extra;
@@ -373,7 +375,8 @@ export function jolt_array_grow(
       const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      shared = countPtr[0].load() > 1;
+      const cnt = countPtr[0].load();
+      shared = cnt === 0 || cnt > 1;
     }
   }
   let grown = block;
@@ -655,6 +658,9 @@ export function jolt_array_retain(block: Pointer<u8>): void {
     return;
   }
   const countPtr = unsafe block.cast<Atomic<usize>>();
+  if (unsafe countPtr[0].load() === 0) {
+    return;
+  }
   unsafe countPtr[0].add(1);
 }
 
@@ -665,6 +671,9 @@ export function jolt_array_release(block: Pointer<u8>): void {
   }
   const countPtr = unsafe block.cast<Atomic<usize>>();
   const cur = unsafe countPtr[0].load();
+  if (cur === 0) {
+    return;
+  }
   if (cur !== 1) {
     const prev = unsafe countPtr[0].sub(1);
     if (prev !== 1) {

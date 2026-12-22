@@ -1152,6 +1152,54 @@ export function textMethodOn(
   }
   const span = prog.tree.exprSpan(id);
   const numTy = llvmDoubleType(g.context);
+  const method = prog.tree.text(name.symbol);
+  if (method === "toString") {
+    const radixVal = eng.value(g, prog, args[0].value);
+    const validCount = isCount(g, radixVal);
+    const atLeast = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Oge,
+      radixVal,
+      llvmConstReal(numTy, 2.0),
+      "at_least",
+    );
+    const atMost = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Ole,
+      radixVal,
+      llvmConstReal(numTy, 36.0),
+      "at_most",
+    );
+    const fine = llvmBuildAnd(
+      g.builder,
+      validCount,
+      llvmBuildAnd(g.builder, atLeast, atMost, "in_range"),
+      "fine",
+    );
+    const what = "`toString` was given a base that is not a whole number from 2 to 36";
+    guard(g, prog, fine, Bug.InvalidBase, span, what);
+    const radixI32 = llvmBuildFPToUI(g.builder, radixVal, llvmInt32Type(g.context), "radix");
+    const result = g.room(prog.types, tyString());
+    if (ty.kind === TypeKind.Integer) {
+      const intKind = integerFromId(ty.id);
+      const signed = integerIsSigned(intKind);
+      const wideTy = llvmInt64Type(g.context);
+      let wideVal = val;
+      if (integerBits(intKind) < 64) {
+        wideVal = signed
+          ? llvmBuildSExt(g.builder, val, wideTy, "wide")
+          : llvmBuildZExt(g.builder, val, wideTy, "wide");
+      }
+      const unsFlag = llvmConstInt(llvmInt8Type(g.context), signed ? 0 : 1, false);
+      g.call(g.runtime.intRadix, [wideVal, unsFlag, radixI32, result], "");
+    } else {
+      const f64Val = ty.kind === TypeKind.F32
+        ? llvmBuildFPExt(g.builder, val, numTy, "num")
+        : val;
+      g.call(g.runtime.numberRadix, [f64Val, radixI32, result], "");
+    }
+    return llvmBuildLoad2(g.builder, g.stringType, result, "radix_text");
+  }
   const digits = eng.value(g, prog, args[0].value);
   const validCount = isCount(g, digits);
   const notAbove = llvmBuildFCmp(
@@ -1162,7 +1210,6 @@ export function textMethodOn(
     "not_above",
   );
   const fine = llvmBuildAnd(g.builder, validCount, notAbove, "fine");
-  const method = prog.tree.text(name.symbol);
   const what = `\`${method}\` was given a count of digits that is not a whole number from 0 to 100`;
   guard(g, prog, fine, Bug.InvalidCount, span, what);
   const result = g.room(prog.types, tyString());

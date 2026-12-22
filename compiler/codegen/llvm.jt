@@ -1805,6 +1805,21 @@ export function llvmConstString(
   );
 }
 
+export function llvmConstBytes(
+  ctx: LlvmContext,
+  bytes: u8[],
+): LlvmValue {
+  if (bytes.length === 0) {
+    return llvmConstArray(llvmInt8Type(ctx), []);
+  }
+  return unsafe LLVMConstStringInContext(
+    ctx,
+    bytes.pointer(),
+    bytes.length as u32,
+    1,
+  );
+}
+
 export function llvmConstArray(
   elementTy: LlvmType,
   vals: LlvmValue[],

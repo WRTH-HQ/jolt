@@ -235,6 +235,9 @@ function isModuleSource(tree: Tree, stmt: StmtId, source: SymbolId): boolean {
 }
 
 function isFromModule(tree: Tree, stmt: StmtId, imp: ImportNode): boolean {
+  if (imp.namesKind === ImportNamesKind.Default && imp.attrs.len > 0) {
+    return true;
+  }
   const supported = imp.namesKind === ImportNamesKind.Named || imp.namesKind === ImportNamesKind.Namespace;
   return supported && isModuleSource(tree, stmt, imp.source);
 }
@@ -278,11 +281,11 @@ function parameterTypeOf(
     return found;
   }
   const after = (written.typeParams.len as usize) + takenForIndex;
-  if (!tree.isCopy(fnId)) {
+  const bound = c.bound.get(fnId);
+  if (bound === null) {
     return found;
   }
-  const bound = c.bound.get(fnId);
-  if (bound !== null && after < (bound.length as usize)) {
+  if (after < (bound.length as usize)) {
     return bound[after].clone();
   }
   return tyError();

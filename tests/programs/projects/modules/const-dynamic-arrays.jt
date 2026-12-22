@@ -1,0 +1,20 @@
+// projects #modules: module-level const dynamic arrays and objects holding dynamic arrays
+type Server = {
+  host: string;
+  ports: number[];
+};
+
+const PRIMES: number[] = [2, 3, 5, 7, 11];
+const SERVER: Server = { host: "localhost", ports: [80, 443] };
+
+function main() {
+  // prints: 5 2 11
+  console.log(PRIMES.length, PRIMES[0], PRIMES[4]);
+  // prints: localhost 80 443
+  console.log(SERVER.host, SERVER.ports[0], SERVER.ports[1]);
+
+  let copy = PRIMES.clone();
+  copy.push(13);
+  // prints: 6 5
+  console.log(copy.length, PRIMES.length);
+}

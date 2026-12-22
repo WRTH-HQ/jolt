@@ -1,6 +1,6 @@
 import { PackageInfo } from "../syntax/modules.jt";
 import { SourceFile } from "../syntax/source.jt";
-import { ModuleOffset } from "../syntax/tree.jt";
+import { EmbeddedFile, ModuleOffset } from "../syntax/tree.jt";
 
 export type IndexedSource = {
   offset: u32;
@@ -24,6 +24,7 @@ export class Parts {
   names: ModuleOffset[];
   modules: ModuleOffset[];
   packages: PackageSpan[];
+  embedded: EmbeddedFile[];
 
   constructor(
     fileEnd: u32,
@@ -31,12 +32,14 @@ export class Parts {
     names: ModuleOffset[],
     modules: ModuleOffset[],
     packages: PackageSpan[],
+    embedded: EmbeddedFile[],
   ) {
     this.fileEnd = fileEnd;
     this.files = files;
     this.names = names;
     this.modules = modules;
     this.packages = packages;
+    this.embedded = embedded;
   }
 
   libraryStart(): u32 {

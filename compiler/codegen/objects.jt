@@ -929,16 +929,18 @@ export function declaredPlace(
     }
     return null;
   }
-  if (
-    e.kind === ExprKind.Member &&
-    e.flags === 0 &&
-    !stopsAtNull(prog, e.a) &&
-    prog.types.methodsCalled.get(id) === null
-  ) {
-    const obj = objectPlace(g, prog, eng, e.a);
-    const name = prog.tree.extraNames[e.b as usize].clone();
-    const fp = fieldPlace(g, prog, eng, obj.place, prog.types.of(e.a), name);
-    return { place: fp.place, ty: fp.ty, temp: obj.temp };
+  if (e.kind === ExprKind.Member && e.flags === 0 && !stopsAtNull(prog, e.a)) {
+    const getter = prog.types.methodsCalled.get(id);
+    if (getter === null) {
+      const obj = objectPlace(g, prog, eng, e.a);
+      const name = prog.tree.extraNames[e.b as usize].clone();
+      const fp = fieldPlace(g, prog, eng, obj.place, prog.types.of(e.a), name);
+      return { place: fp.place, ty: fp.ty, temp: obj.temp };
+    }
+    if (prog.types.returnsPlace(getter)) {
+      const res = eng.calledOn(g, prog, id, getter, e.a, []);
+      return { place: res.value, ty: prog.types.of(id), temp: tempNone() };
+    }
   }
   if (e.kind === ExprKind.Index && e.flags === 0 && !stopsAtNull(prog, e.a)) {
     if (prog.types.of(e.a).kind === TypeKind.Pointer) {

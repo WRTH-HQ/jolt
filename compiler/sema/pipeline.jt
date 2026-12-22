@@ -112,7 +112,7 @@ export function wholeProgram(source: SourceFile): Result<WholeProgram, Diagnosti
     offset += loadedStd[i].source.byteLength as u32;
   }
   const whole = new SourceFile(source.path.clone(), chunks.join("\n"));
-  const parts = new Parts(fileEnd, files, names, modules, packages);
+  const parts = new Parts(fileEnd, files, names, modules, packages, loaded.value.embedded);
   return Ok({ whole, parts });
 }
 
@@ -230,6 +230,7 @@ export function checked(
   const tree = parsed.tree;
   tree.libraries = parts.modules.clone();
   tree.files = parts.names.clone();
+  tree.embedded = parts.embedded.clone();
   if (isTestFile(source.path)) {
     tree.testsAsMain(parts.fileEnd);
   }
@@ -292,7 +293,7 @@ export function checked(
 export function analyze(source: SourceFile, runtime: RuntimeMode): Analysis {
   const wpRes = wholeProgram(source);
   if (!wpRes.ok) {
-    const empty = new Parts(source.text.byteLength as u32, [], [], [], []);
+    const empty = new Parts(source.text.byteLength as u32, [], [], [], [], []);
     return new Analysis(
       new SourceFile(source.path.clone(), source.text.clone()),
       empty,
@@ -311,6 +312,7 @@ export function analyze(source: SourceFile, runtime: RuntimeMode): Analysis {
   const tree = parsed.tree;
   tree.libraries = wp.parts.modules.clone();
   tree.files = wp.parts.names.clone();
+  tree.embedded = wp.parts.embedded.clone();
   if (isTestFile(wp.whole.path)) {
     tree.testsAsMain(wp.parts.fileEnd);
   }
