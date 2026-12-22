@@ -739,7 +739,7 @@ export function ownValueOpt(
         "element",
       );
       if (llvmIsInstruction(held)) {
-        g.tagData(held);
+        g.tagTyped(held, kept.ty.clone());
       }
       const val = narrowed(g, prog, eng, held, kept.ty, ty.clone());
       retain(g, prog, eng, val, ty);
@@ -1461,7 +1461,7 @@ export function assign(
       if (packedTarget) {
         llvmSetAlignment(held, 1);
       }
-      g.tagData(held);
+      g.tagTyped(held, declared.clone());
     }
     const oldVal = narrowed(g, prog, eng, held, declared.clone(), ty.clone());
     if (op === BinaryOp.Add && ty.kind === TypeKind.String) {
@@ -1485,7 +1485,7 @@ export function assign(
     if (packedTarget) {
       llvmSetAlignment(store, 1);
     }
-    g.tagData(store);
+    g.tagTyped(store, declared.clone());
   } else if (packedTarget) {
     replacePacked(g, prog, eng, tp.place, stored, declared);
   } else {

@@ -65,6 +65,7 @@ import {
   llvmAddFunctionAttribute,
   llvmAddIncoming,
   llvmAppendBasicBlock,
+  llvmAssignFunctionSections,
   llvmBuildBr,
   llvmBuildCondBr,
   llvmBuildLoad2,
@@ -116,7 +117,7 @@ import {
 } from "./llvm.jt";
 import { join } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
-import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import { TARGET_OS_ANDROID, TARGET_OS_LINUX, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 import {
   arenaRelease,
   declareExportedExtern,
@@ -1399,10 +1400,13 @@ export function writeProgramObjects(
 
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  const nounwindKind = llvmGetEnumAttributeKind("nounwind");
+  const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
       llvmAddFunctionAttribute(curFn, uwtable);
+      llvmAddFunctionAttribute(curFn, nounwind);
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1491,6 +1495,9 @@ export function writeProgramObjects(
     }
   }
 
+  if (targetSpec.osId === TARGET_OS_LINUX || targetSpec.osId === TARGET_OS_ANDROID) {
+    llvmAssignFunctionSections(mod);
+  }
   const objPath = join(dir, "program.o");
   const emitErr = llvmEmitObjectFile(machine, mod, objPath);
   llvmModuleDispose(mod);
@@ -1539,6 +1546,7 @@ function writeModule(
   const targetData = llvmCreateTargetDataLayout(machine);
   llvmSetModuleDataLayout(mod, targetData);
 
+  const targetOsId = targetSpec.osId;
   const g = new CodegenState(
     ctx,
     mod,
@@ -1560,10 +1568,13 @@ function writeModule(
 
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  const nounwindKind = llvmGetEnumAttributeKind("nounwind");
+  const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
       llvmAddFunctionAttribute(curFn, uwtable);
+      llvmAddFunctionAttribute(curFn, nounwind);
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1610,6 +1621,9 @@ function writeModule(
     }
   }
 
+  if (!emitBitcode && (targetOsId === TARGET_OS_LINUX || targetOsId === TARGET_OS_ANDROID)) {
+    llvmAssignFunctionSections(mod);
+  }
   const emitErr = emitBitcode
     ? llvmWriteBitcodeToFile(mod, outPath)
     : llvmEmitObjectFile(machine, mod, outPath);

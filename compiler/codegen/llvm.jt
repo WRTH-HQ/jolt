@@ -631,6 +631,12 @@ declare function LLVMAddCallSiteAttribute(
 ): void;
 
 @extern("C")
+declare function LLVMSetSection(
+  global: LlvmValue,
+  section: Pointer<u8>,
+): void;
+
+@extern("C")
 declare function LLVMLookupIntrinsicID(
   name: Pointer<u8>,
   nameLen: usize,
@@ -2024,6 +2030,16 @@ export function llvmAddFunctionAttribute(
   unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Function as u32, attr);
 }
 
+export function llvmAddReturnAttribute(
+  fn: LlvmValue,
+  attr: LlvmAttribute,
+): void {
+  if (attr.isNull()) {
+    return;
+  }
+  unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Return as u32, attr);
+}
+
 export function llvmAddParamAttribute(
   fn: LlvmValue,
   paramIndex: u32,
@@ -2044,6 +2060,24 @@ export function llvmAddCallSiteParamAttribute(
     return;
   }
   unsafe LLVMAddCallSiteAttribute(call, attrIndexParam(paramIndex), attr);
+}
+
+export function llvmSetSection(global: LlvmValue, section: string): void {
+  const bytes = cstrBytes(section);
+  unsafe LLVMSetSection(global, bytes.pointer());
+}
+
+export function llvmAssignFunctionSections(mod: LlvmModule): void {
+  let fn = llvmGetFirstFunction(mod);
+  while (!fn.isNull()) {
+    if (!llvmGetFirstBasicBlock(fn).isNull()) {
+      const name = llvmGetValueName(fn);
+      if (name.byteLength > 0) {
+        llvmSetSection(fn, `.text.${name}`);
+      }
+    }
+    fn = llvmGetNextFunction(fn);
+  }
 }
 
 export function llvmLookupIntrinsicId(name: string): u32 {

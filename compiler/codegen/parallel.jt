@@ -15,6 +15,7 @@ import {
   LlvmModule,
   RelocMode,
   Visibility,
+  llvmAssignFunctionSections,
   llvmContextCreate,
   llvmContextDispose,
   llvmCreatePassBuilderOptions,
@@ -46,7 +47,7 @@ import {
   llvmWriteBitcodeToMemoryBuffer,
 } from "./llvm.jt";
 import { jolt_target_os_id } from "std/sys/platform";
-import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_LINUX, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 
 @extern("C")
 declare function sysconf(name: i32): i64;
@@ -345,6 +346,9 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     }
   }
 
+  if (job.osId === TARGET_OS_LINUX || job.osId === TARGET_OS_ANDROID) {
+    llvmAssignFunctionSections(mod);
+  }
   const emitErr = llvmEmitObjectFile(machine, mod, outPath);
   llvmModuleDispose(mod);
   llvmDisposeTargetMachine(machine);

@@ -716,6 +716,9 @@ export function elementPlace(
     eng.ownOnceMade(g, prog, obj.temp.place, obj.temp.ty);
   }
   const block = llvmBuildLoad2(g.builder, ptrTy, obj.place, "array");
+  if (llvmIsInstruction(block)) {
+    g.tagHandle(block);
+  }
   const len = arrayLengthVal(g, prog, block);
   const idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
   const elems = arrayElementsNonNull(g, block);

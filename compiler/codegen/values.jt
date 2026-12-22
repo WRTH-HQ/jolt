@@ -3222,12 +3222,12 @@ export function replacePlace(
 ): void {
   if (!isHeld(g, prog, eng, ty.clone())) {
     const store = llvmBuildStore(g.builder, val, place);
-    g.tagData(store);
+    g.tagTyped(store, ty.clone());
     return;
   }
   const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "old");
   const store = llvmBuildStore(g.builder, val, place);
-  g.tagData(store);
+  g.tagTyped(store, ty.clone());
   endOf(g, prog, eng, place, old, ty.clone());
   if (g.armed.get(place.address()) !== null) {
     armPlace(g, prog, place, ty);
