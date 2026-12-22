@@ -31,14 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Install toolchain and cross-compilers
         run: |
           curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             llvm-21-dev libzstd-dev libssl-dev \
             gcc-aarch64-linux-gnu qemu-user-static \
             gcc-mingw-w64-x86-64
@@ -102,32 +102,42 @@ jobs:
       - name: Cross-emit macOS, iOS Simulator, and Windows bundles
         run: |
           mkdir -p cross-artifacts/macos-arm64 cross-artifacts/ios-sim-arm64 cross-artifacts/windows-x64
+          pids=()
           for target in macos-arm64 ios-sim-arm64 windows-x64; do
-            ./build/jolt build --release --runtime none --target "${target}" --emit obj lib/core/mod.jt -o "cross-artifacts/${target}/core.o"
-            if [ "${target}" = "macos-arm64" ] || [ "${target}" = "ios-sim-arm64" ]; then
-              llvm-ar-21 --format=darwin rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
-            else
-              ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
-            fi
-            ./build/jolt build --release --target "${target}" --emit obj scripts/platform_smoke.jt -o "cross-artifacts/${target}/platform_smoke.o"
-            ./build/jolt build --release --runtime none --target "${target}" --emit obj scripts/shared_lib_smoke.jt -o "cross-artifacts/${target}/shared_lib_smoke.o"
+            (
+              set -euo pipefail
+              ./build/jolt build --release --no-cache --runtime none --target "${target}" --emit obj lib/core/mod.jt -o "cross-artifacts/${target}/core.o"
+              if [ "${target}" = "macos-arm64" ] || [ "${target}" = "ios-sim-arm64" ]; then
+                llvm-ar-21 --format=darwin rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+              else
+                ar rcs "cross-artifacts/${target}/libjolt_core.a" "cross-artifacts/${target}/core.o"
+              fi
+              ./build/jolt build --release --no-cache --target "${target}" --emit obj scripts/platform_smoke.jt -o "cross-artifacts/${target}/platform_smoke.o"
+              ./build/jolt build --release --no-cache --runtime none --target "${target}" --emit obj scripts/shared_lib_smoke.jt -o "cross-artifacts/${target}/shared_lib_smoke.o"
+              if [ "${target}" = "macos-arm64" ] || [ "${target}" = "windows-x64" ]; then
+                for suite in compiler_soundness stdlib_anomalies http_net_concurrency; do
+                  ./build/jolt build --no-cache --target "${target}" --emit obj "tests/suites/${suite}.test.jt" -o "cross-artifacts/${target}/${suite}.o"
+                done
+                ./build/jolt build --release --no-cache --target "${target}" --emit obj tests/programs/types/numbers/tostring-radix.jt -o "cross-artifacts/${target}/conf_radix.o"
+                ./build/jolt build --release --no-cache --target "${target}" --emit obj tests/programs/projects/modules/embed-files.jt -o "cross-artifacts/${target}/conf_embed.o"
+                ./build/jolt build --release --no-cache --target "${target}" --emit obj tests/programs/projects/modules/const-dynamic-arrays.jt -o "cross-artifacts/${target}/conf_const.o"
+                ./build/jolt build --release --no-cache --target "${target}" --emit obj tests/programs/objects/classes/compound-getter-setter.jt -o "cross-artifacts/${target}/conf_getter.o"
+                ./build/jolt build --release --no-cache --target "${target}" --emit obj tests/programs/objects/generics/generic-methods-interfaces-spread.jt -o "cross-artifacts/${target}/conf_generics.o"
+              fi
+            ) &
+            pids+=($!)
           done
-          for target in macos-arm64 windows-x64; do
-            for suite in compiler_soundness stdlib_anomalies http_net_concurrency; do
-              ./build/jolt build --release --target "${target}" --emit obj "tests/suites/${suite}.test.jt" -o "cross-artifacts/${target}/${suite}.o"
-            done
-            ./build/jolt build --release --target "${target}" --emit obj tests/programs/types/numbers/tostring-radix.jt -o "cross-artifacts/${target}/conf_radix.o"
-            ./build/jolt build --release --target "${target}" --emit obj tests/programs/projects/modules/embed-files.jt -o "cross-artifacts/${target}/conf_embed.o"
-            ./build/jolt build --release --target "${target}" --emit obj tests/programs/projects/modules/const-dynamic-arrays.jt -o "cross-artifacts/${target}/conf_const.o"
-            ./build/jolt build --release --target "${target}" --emit obj tests/programs/objects/classes/compound-getter-setter.jt -o "cross-artifacts/${target}/conf_getter.o"
-            ./build/jolt build --release --target "${target}" --emit obj tests/programs/objects/generics/generic-methods-interfaces-spread.jt -o "cross-artifacts/${target}/conf_generics.o"
+          python3 scripts/package_vscode.py -o cross-artifacts/jolt-vscode.vsix &
+          pids+=($!)
+          for pid in "${pids[@]}"; do
+            wait "${pid}"
           done
-          python3 scripts/package_vscode.py -o cross-artifacts/jolt-vscode.vsix
 
       - uses: actions/upload-artifact@v7
         with:
           name: cross-artifacts
           path: cross-artifacts
+          retention-days: 1
 
   macos-and-ios:
     needs: linux
