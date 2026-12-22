@@ -1244,6 +1244,7 @@ class Resolver {
       this.declareAhead(stmts.clone());
       for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
         this.exportStmt(libName.clone(), stmts[i]);
+        this.checkTopLevel(stmts[i]);
         this.atTopLevel = true;
         this.stmt(stmts[i]);
       }

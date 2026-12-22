@@ -1670,10 +1670,11 @@ function elementOrNull(
   prog: Program,
   eng: CodegenEngine,
   at: LlvmValue,
+  elemTy: Ty,
   optionalTy: Ty,
   shares: boolean,
 ): LlvmValue {
-  const elemTy = prog.types.optionals.inner(optionalTy.id);
+  const alreadyOptional = elemTy.kind === TypeKind.Optional || elemTy.kind === TypeKind.Null;
   const result = g.room(prog.types, optionalTy.clone());
   llvmBuildStore(g.builder, eng.nullValue(g, prog, optionalTy.clone()), result);
   const fn = g.currentFunction();
@@ -1687,7 +1688,7 @@ function elementOrNull(
   if (shares) {
     eng.retain(g, prog, val, elemTy);
   }
-  const wrapped = eng.someValue(g, prog, val, optionalTy.clone());
+  const wrapped = alreadyOptional ? val : eng.someValue(g, prog, val, optionalTy.clone());
   llvmBuildStore(g.builder, wrapped, result);
   llvmBuildBr(g.builder, after);
 
@@ -1710,14 +1711,14 @@ function elementTaken(
   const optionalTy = prog.types.of(id);
   if (isLast) {
     const last = g.call(g.runtime.arrayShrink, [block], "");
-    return elementOrNull(g, prog, eng, last, optionalTy, false);
+    return elementOrNull(g, prog, eng, last, elemTy, optionalTy, false);
   }
-  const first = g.room(prog.types, elemTy);
+  const first = g.room(prog.types, elemTy.clone());
   const taken = g.call(g.runtime.arrayShift, [block, first], "");
   const zero = llvmConstNull(llvmInt8Type(g.context));
   const isTaken = llvmBuildICmp(g.builder, IntPredicate.Ne, taken, zero, "is_taken");
   const from = llvmBuildSelect(g.builder, isTaken, first, llvmConstPointerNull(ptrTy), "from");
-  return elementOrNull(g, prog, eng, from, optionalTy, false);
+  return elementOrNull(g, prog, eng, from, elemTy, optionalTy, false);
 }
 
 export function elementsMoved(
