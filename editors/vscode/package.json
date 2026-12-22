@@ -48,6 +48,52 @@
           "description": "Optional path to the Jolt `lib/std` directory (sets `JOLT_STD_DIR` for `jolt lsp`)."
         }
       }
-    }
+    },
+    "taskDefinitions": [
+      {
+        "type": "jolt",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "build",
+              "run",
+              "check",
+              "test"
+            ],
+            "description": "The `jolt` subcommand to execute."
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional `.jt` file or test directory path."
+          },
+          "output": {
+            "type": "string",
+            "description": "Optional output binary path (`-o`) for `jolt build`."
+          },
+          "release": {
+            "type": "boolean",
+            "default": false,
+            "description": "Pass `--release` to `jolt build`."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extra arguments forwarded to `jolt`."
+          }
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "jolt.debugCurrentFile",
+        "title": "Jolt: Build & Debug Current File (DWARF)"
+      }
+    ]
   }
 }

@@ -2,7 +2,9 @@
 // bridges diagnostics, hover, go-to-definition, formatting, and completions.
 
 const vscode = require("vscode");
-const { spawn } = require("child_process");
+const path = require("path");
+const fs = require("fs");
+const { spawn, execFile } = require("child_process");
 
 class JoltLspClient {
   constructor(command, args, output, env) {
@@ -160,14 +162,30 @@ function toSymbolKind(k) {
     5: vscode.SymbolKind.Class,
     6: vscode.SymbolKind.Method,
     8: vscode.SymbolKind.Field,
+    9: vscode.SymbolKind.Constructor,
     10: vscode.SymbolKind.Enum,
     11: vscode.SymbolKind.Interface,
     12: vscode.SymbolKind.Function,
     13: vscode.SymbolKind.Variable,
     14: vscode.SymbolKind.Constant,
+    22: vscode.SymbolKind.EnumMember,
     26: vscode.SymbolKind.TypeParameter,
   };
   return map[k] ?? vscode.SymbolKind.Variable;
+}
+
+function toDocumentSymbol(s) {
+  const sym = new vscode.DocumentSymbol(
+    s.name,
+    s.detail || "",
+    toSymbolKind(s.kind),
+    toVscodeRange(s.range),
+    toVscodeRange(s.selectionRange || s.range)
+  );
+  if (Array.isArray(s.children) && s.children.length > 0) {
+    sym.children = s.children.map(toDocumentSymbol);
+  }
+  return sym;
 }
 
 function toWorkspaceEdit(res) {
@@ -182,6 +200,137 @@ function toWorkspaceEdit(res) {
   return edit;
 }
 
+function buildJoltTask(definition, label, serverPath, env, scope) {
+  const args = [definition.command];
+  if (definition.release) args.push("--release");
+  if (Array.isArray(definition.args)) args.push(...definition.args);
+  if (definition.file) args.push(definition.file);
+  if (definition.output) args.push("-o", definition.output);
+  const exec = new vscode.ProcessExecution(serverPath, args, { env });
+  const task = new vscode.Task(definition, scope, label, "jolt", exec);
+  if (definition.command === "build") task.group = vscode.TaskGroup.Build;
+  if (definition.command === "test") task.group = vscode.TaskGroup.Test;
+  return task;
+}
+
+function registerTasksAndDebug(context, serverPath, env, output) {
+  const provider = {
+    provideTasks() {
+      const folder = vscode.workspace.workspaceFolders?.[0];
+      if (!folder) return [];
+      const activeFile =
+        vscode.window.activeTextEditor?.document?.languageId === "jolt"
+          ? vscode.window.activeTextEditor.document.uri.fsPath
+          : undefined;
+      const targetFile = activeFile || "main.jt";
+      const outBin = path.join(folder.uri.fsPath, "build", "app");
+      return [
+        buildJoltTask(
+          { type: "jolt", command: "build", file: targetFile, output: outBin },
+          "build",
+          serverPath,
+          env,
+          folder
+        ),
+        buildJoltTask(
+          { type: "jolt", command: "build", release: true, file: targetFile, output: outBin },
+          "build (release)",
+          serverPath,
+          env,
+          folder
+        ),
+        buildJoltTask(
+          { type: "jolt", command: "check", file: targetFile },
+          "check",
+          serverPath,
+          env,
+          folder
+        ),
+        buildJoltTask(
+          { type: "jolt", command: "test" },
+          "test",
+          serverPath,
+          env,
+          folder
+        ),
+        buildJoltTask(
+          { type: "jolt", command: "test", args: ["--check-memory"] },
+          "test (--check-memory)",
+          serverPath,
+          env,
+          folder
+        ),
+      ];
+    },
+    resolveTask(task) {
+      const def = task.definition;
+      if (!def || def.type !== "jolt" || !def.command) return undefined;
+      const scope = task.scope || vscode.TaskScope.Workspace;
+      return buildJoltTask(def, task.name || def.command, serverPath, env, scope);
+    },
+  };
+
+  const debugCmd = vscode.commands.registerCommand("jolt.debugCurrentFile", async () => {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.languageId !== "jolt") {
+      vscode.window.showWarningMessage("Open a `.jt` file to debug with Jolt.");
+      return;
+    }
+    await editor.document.save();
+    const filePath = editor.document.uri.fsPath;
+    const folder = vscode.workspace.getWorkspaceFolder(editor.document.uri);
+    const cwd = folder ? folder.uri.fsPath : path.dirname(filePath);
+    const buildDir = path.join(cwd, "build");
+    fs.mkdirSync(buildDir, { recursive: true });
+    const baseName = path.basename(filePath, ".jt");
+    const ext = process.platform === "win32" ? ".exe" : "";
+    const outBin = path.join(buildDir, `${baseName}.debug${ext}`);
+
+    const buildOk = await new Promise((resolve) => {
+      execFile(serverPath, ["build", filePath, "-o", outBin], { cwd, env }, (err, stdout, stderr) => {
+        if (stdout) output.append(stdout);
+        if (stderr) output.append(stderr);
+        if (err) {
+          output.show(true);
+          vscode.window.showErrorMessage(`Jolt debug build failed: ${err.message}`);
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      });
+    });
+    if (!buildOk) return;
+
+    const hasCodeLldb = Boolean(vscode.extensions.getExtension("vadimcn.vscode-lldb"));
+    const hasCppTools = Boolean(vscode.extensions.getExtension("ms-vscode.cpptools"));
+    if (!hasCodeLldb && !hasCppTools) {
+      vscode.window.showInformationMessage(
+        `Built DWARF debug binary at ${outBin}. Install CodeLLDB (vadimcn.vscode-lldb) or C/C++ (ms-vscode.cpptools) for in-editor debugging.`
+      );
+      return;
+    }
+    const debugConfig = hasCodeLldb
+      ? {
+          name: `Debug ${baseName}`,
+          type: "lldb",
+          request: "launch",
+          program: outBin,
+          cwd,
+        }
+      : {
+          name: `Debug ${baseName}`,
+          type: "cppdbg",
+          request: "launch",
+          program: outBin,
+          cwd,
+          MIMode: process.platform === "darwin" ? "lldb" : "gdb",
+        };
+    await vscode.debug.startDebugging(folder, debugConfig);
+  });
+
+  context.subscriptions.push(vscode.tasks.registerTaskProvider("jolt", provider), debugCmd);
+}
+
 let client = null;
 
 async function activate(context) {
@@ -190,6 +339,7 @@ async function activate(context) {
   const serverPath = config.get("server.path") || "jolt";
   const stdDir = (config.get("stdDir") || "").trim();
   const env = stdDir ? { ...process.env, JOLT_STD_DIR: stdDir } : process.env;
+  registerTasksAndDebug(context, serverPath, env, output);
   client = new JoltLspClient(serverPath, ["lsp"], output, env);
 
   try {
@@ -305,6 +455,7 @@ async function activate(context) {
             a.title || "Apply Jolt fix",
             vscode.CodeActionKind.QuickFix
           );
+          if (a.isPreferred) action.isPreferred = true;
           if (a.edit) action.edit = toWorkspaceEdit(a.edit);
           return action;
         });
@@ -316,16 +467,7 @@ async function activate(context) {
           textDocument: { uri: doc.uri.toString() },
         });
         if (!Array.isArray(res)) return [];
-        return res.map(
-          (s) =>
-            new vscode.DocumentSymbol(
-              s.name,
-              s.detail || "",
-              toSymbolKind(s.kind),
-              toVscodeRange(s.range),
-              toVscodeRange(s.selectionRange || s.range)
-            )
-        );
+        return res.map(toDocumentSymbol);
       },
     }),
     vscode.languages.registerWorkspaceSymbolProvider({

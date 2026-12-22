@@ -6,11 +6,14 @@ import { parse } from "../syntax/parser.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, Span, decodeUtf8Lossy, makeSpan } from "../syntax/source.jt";
 import {
+  ClassMemberKind,
   ExprId,
   FunctionId,
+  FunctionKind,
   ItemKind,
   NO_ID,
   PatternKind,
+  PropertyNameKind,
   StmtId,
   StmtKind,
   Tree,
@@ -806,17 +809,26 @@ export function codeActions(
     const action = jsonObject();
     jsonSet(action, "title", jsonString(diag.help.text.clone()));
     jsonSet(action, "kind", jsonString("quickfix"));
+    jsonSet(action, "isPreferred", jsonBool(true));
     jsonSet(action, "edit", edit);
     actions.push(action);
   }
   return actions;
 }
 
+type ChildSymbol = {
+  name: string;
+  kind: number;
+  fullSpan: Span;
+  selSpan: Span;
+};
+
 type SymbolEntry = {
   name: string;
   kind: number;
   fullSpan: Span;
   selSpan: Span;
+  children: ChildSymbol[];
 };
 
 function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
@@ -838,6 +850,7 @@ function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
             kind: 14.0,
             fullSpan: fullSpan.clone(),
             selSpan: tree.patternSpan(decl.pattern),
+            children: [],
           });
         }
       }
@@ -851,13 +864,30 @@ function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
         kind: 12.0,
         fullSpan,
         selSpan: fn.name.span.clone(),
+        children: [],
       });
     } else if (item.kind === ItemKind.Class) {
+      const children: ChildSymbol[] = [];
+      for (let m: u32 = 0; m < item.f; m += 1) {
+        const member = tree.extraClassMembers[(item.e + m) as usize];
+        if (member.name.kind !== PropertyNameKind.Name) { continue; }
+        let mKind = 8.0;
+        if (member.kind === ClassMemberKind.Method) {
+          mKind = tree.fnNode(member.a).kind === FunctionKind.Constructor ? 9.0 : 6.0;
+        }
+        children.push({
+          name: tree.text(member.name.id),
+          kind: mKind,
+          fullSpan: member.span.clone(),
+          selSpan: member.name.span.clone(),
+        });
+      }
       out.push({
         name: tree.text(item.name.symbol),
         kind: 5.0,
         fullSpan,
         selSpan: item.name.span.clone(),
+        children,
       });
     } else if (item.kind === ItemKind.Interface) {
       out.push({
@@ -865,13 +895,25 @@ function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
         kind: 11.0,
         fullSpan,
         selSpan: item.name.span.clone(),
+        children: [],
       });
     } else if (item.kind === ItemKind.Enum) {
+      const children: ChildSymbol[] = [];
+      for (let m: u32 = 0; m < item.c; m += 1) {
+        const em = tree.extraEnumMembers[(item.b + m) as usize];
+        children.push({
+          name: tree.text(em.name.symbol),
+          kind: 22.0,
+          fullSpan: em.span.clone(),
+          selSpan: em.name.span.clone(),
+        });
+      }
       out.push({
         name: tree.text(item.name.symbol),
         kind: 10.0,
         fullSpan,
         selSpan: item.name.span.clone(),
+        children,
       });
     } else if (item.kind === ItemKind.TypeAlias) {
       out.push({
@@ -879,6 +921,7 @@ function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
         kind: 26.0,
         fullSpan,
         selSpan: item.name.span.clone(),
+        children: [],
       });
     }
   }
@@ -897,6 +940,19 @@ export function documentSymbols(text: string, analysis: Analysis): Json[] {
     jsonSet(sym, "kind", jsonNumber(e.kind));
     jsonSet(sym, "range", spanToRange(text, e.fullSpan.clone()));
     jsonSet(sym, "selectionRange", spanToRange(text, e.selSpan.clone()));
+    if (e.children.length > 0) {
+      const childList: Json[] = [];
+      for (let j: usize = 0; j < (e.children.length as usize); j += 1) {
+        const ch = e.children[j];
+        const csym = jsonObject();
+        jsonSet(csym, "name", jsonString(ch.name.clone()));
+        jsonSet(csym, "kind", jsonNumber(ch.kind));
+        jsonSet(csym, "range", spanToRange(text, ch.fullSpan.clone()));
+        jsonSet(csym, "selectionRange", spanToRange(text, ch.selSpan.clone()));
+        childList.push(csym);
+      }
+      jsonSet(sym, "children", jsonArray(childList));
+    }
     symbols.push(sym);
   }
   return symbols;
@@ -909,21 +965,38 @@ function appendFileWorkspaceSymbols(
   queryLower: string,
   mut out: Json[],
 ): void {
+  if (queryLower.byteLength > 0 && !text.toLowerCase().includes(queryLower)) {
+    return;
+  }
   const parsed = parse(new SourceFile(path, text.clone()));
   const entries = collectTreeSymbols(parsed.tree, (text.byteLength as u32) + 1);
   for (let i: usize = 0; i < (entries.length as usize); i += 1) {
     const e = entries[i];
-    if (queryLower.byteLength > 0 && !e.name.toLowerCase().includes(queryLower)) {
-      continue;
+    if (queryLower.byteLength === 0 || e.name.toLowerCase().includes(queryLower)) {
+      const loc = jsonObject();
+      jsonSet(loc, "uri", jsonString(uri.clone()));
+      jsonSet(loc, "range", spanToRange(text, e.selSpan.clone()));
+      const sym = jsonObject();
+      jsonSet(sym, "name", jsonString(e.name.clone()));
+      jsonSet(sym, "kind", jsonNumber(e.kind));
+      jsonSet(sym, "location", loc);
+      out.push(sym);
     }
-    const loc = jsonObject();
-    jsonSet(loc, "uri", jsonString(uri.clone()));
-    jsonSet(loc, "range", spanToRange(text, e.selSpan.clone()));
-    const sym = jsonObject();
-    jsonSet(sym, "name", jsonString(e.name.clone()));
-    jsonSet(sym, "kind", jsonNumber(e.kind));
-    jsonSet(sym, "location", loc);
-    out.push(sym);
+    for (let j: usize = 0; j < (e.children.length as usize); j += 1) {
+      const ch = e.children[j];
+      if (queryLower.byteLength > 0 && !ch.name.toLowerCase().includes(queryLower)) {
+        continue;
+      }
+      const loc = jsonObject();
+      jsonSet(loc, "uri", jsonString(uri.clone()));
+      jsonSet(loc, "range", spanToRange(text, ch.selSpan.clone()));
+      const sym = jsonObject();
+      jsonSet(sym, "name", jsonString(ch.name.clone()));
+      jsonSet(sym, "kind", jsonNumber(ch.kind));
+      jsonSet(sym, "containerName", jsonString(e.name.clone()));
+      jsonSet(sym, "location", loc);
+      out.push(sym);
+    }
   }
 }
 

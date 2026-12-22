@@ -622,7 +622,23 @@ def test_lsp():
     try:
         helper_path = os.path.join(tmp, "helper.jt")
         main_path = os.path.join(tmp, "main.jt")
-        open(helper_path, "w").write("export function helperSum(a: number, b: number): number {\n  return a + b;\n}\n")
+        fix_path = os.path.join(tmp, "fix.jt")
+        open(helper_path, "w").write(
+            "export function helperSum(a: number, b: number): number {\n"
+            "  return a + b;\n"
+            "}\n"
+            "export class Counter {\n"
+            "  total: number = 0;\n"
+            "  bumpBy(delta: number): number {\n"
+            "    this.total += delta;\n"
+            "    return this.total;\n"
+            "  }\n"
+            "}\n"
+            "export enum Mode {\n"
+            "  Fast,\n"
+            "  Safe,\n"
+            "}\n"
+        )
         main_text = (
             'import { helperSum } from "./helper.jt";\n'
             'import { sin } from "std/math";\n'
@@ -631,9 +647,20 @@ def test_lsp():
             "  console.log(x, sin(0));\n"
             "}\n"
         )
+        fix_text = (
+            "function main() {\n"
+            "  const nums = [1, 2, 3];\n"
+            "  const bad: number[] = nums.slice(1);\n"
+            "  console.log(bad.length);\n"
+            "}\n"
+        )
         open(main_path, "w").write(main_text)
+        open(fix_path, "w").write(fix_text)
         root_uri = f"file://{tmp}"
         uri = f"file://{main_path}"
+        helper_uri = f"file://{helper_path}"
+        fix_uri = f"file://{fix_path}"
+        helper_text = open(helper_path).read()
         msgs = b"".join([
             frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": root_uri, "capabilities": {}}}),
             frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
@@ -645,6 +672,22 @@ def test_lsp():
                     "text": main_text,
                 }
             }}),
+            frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                "textDocument": {
+                    "uri": helper_uri,
+                    "languageId": "jolt",
+                    "version": 1,
+                    "text": helper_text,
+                }
+            }}),
+            frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                "textDocument": {
+                    "uri": fix_uri,
+                    "languageId": "jolt",
+                    "version": 1,
+                    "text": fix_text,
+                }
+            }}),
             frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
                 "textDocument": {"uri": uri}, "position": {"line": 3, "character": 14}
             }}),
@@ -652,13 +695,19 @@ def test_lsp():
                 "textDocument": {"uri": uri}, "position": {"line": 3, "character": 14}
             }}),
             frame({"jsonrpc": "2.0", "id": 4, "method": "workspace/symbol", "params": {"query": "helper"}}),
-            frame({"jsonrpc": "2.0", "id": 5, "method": "textDocument/documentSymbol", "params": {
-                "textDocument": {"uri": uri}
+            frame({"jsonrpc": "2.0", "id": 5, "method": "workspace/symbol", "params": {"query": "bumpBy"}}),
+            frame({"jsonrpc": "2.0", "id": 6, "method": "textDocument/documentSymbol", "params": {
+                "textDocument": {"uri": helper_uri}
             }}),
-            frame({"jsonrpc": "2.0", "id": 6, "method": "textDocument/completion", "params": {
+            frame({"jsonrpc": "2.0", "id": 7, "method": "textDocument/completion", "params": {
                 "textDocument": {"uri": uri}, "position": {"line": 1, "character": 25}
             }}),
-            frame({"jsonrpc": "2.0", "id": 7, "method": "shutdown", "params": None}),
+            frame({"jsonrpc": "2.0", "id": 8, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": fix_uri},
+                "range": {"start": {"line": 2, "character": 24}, "end": {"line": 2, "character": 37}},
+                "context": {"diagnostics": []},
+            }}),
+            frame({"jsonrpc": "2.0", "id": 9, "method": "shutdown", "params": None}),
             frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
         ])
         p = run([JOLT, "lsp"], input_bytes=msgs, timeout=30)
@@ -669,6 +718,9 @@ def test_lsp():
         assert "number" in out
         assert "helper.jt" in out, out
         assert '"helperSum"' in out, out
+        assert '"bumpBy"' in out and '"containerName":"Counter"' in out, out
+        assert '"children"' in out and '"total"' in out and '"Fast"' in out, out
+        assert '"isPreferred":true' in out and '".clone()"' in out, out
         assert '"std/math"' in out, out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
