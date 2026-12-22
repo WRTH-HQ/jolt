@@ -107,7 +107,7 @@ import {
   llvmTypeOf,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { CanonicalForInfo, matchCanonicalForLoop } from "./opt.jt";
+import { CanonicalForInfo, isSideEffectFreeExpr, matchCanonicalForLoop } from "./opt.jt";
 import {
   CallValueResult,
   CodegenEngine,
@@ -604,7 +604,7 @@ export function ownValueOpt(
         }
       }
       if (opTy.kind === TypeKind.String) {
-        const requireConst = prog.tree.expr(right).kind !== ExprKind.String;
+        const requireConst = !isSideEffectFreeExpr(prog, right);
         const leftStr = borrowedString(g, prog, eng, left, requireConst);
         const soFar = heldSoFar(g);
         if (leftStr.owned) {

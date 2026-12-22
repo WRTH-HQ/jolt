@@ -126,6 +126,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { isSideEffectFreeExpr } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -1434,6 +1435,60 @@ export function joinedOnto(
   return finishText(g, prog, text);
 }
 
+function hasStablePlace(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+): boolean {
+  const e = prog.tree.expr(id);
+  const ty = prog.types.of(id);
+  if (ty.kind === TypeKind.Optional) {
+    return false;
+  }
+  if (e.kind === ExprKind.This) {
+    return !eng.isLentOrNull(g, prog, id);
+  }
+  if (e.kind === ExprKind.Name) {
+    if (eng.isLentOrNull(g, prog, id)) {
+      return false;
+    }
+    const def = prog.names.definition(id);
+    if (def === null || def.kind !== DefKind.Variable) {
+      return false;
+    }
+    if (g.variables.get(def.id) === null) {
+      return false;
+    }
+    return tyEquals(prog.types.variable(def.id), ty);
+  }
+  if (e.kind === ExprKind.Member) {
+    if (
+      e.flags !== 0 ||
+      prog.types.methodsCalled.get(id) !== null ||
+      prog.types.staticValues.get(id) !== null ||
+      prog.names.libraryMember(prog.tree, id) !== null
+    ) {
+      return false;
+    }
+    const objTy = prog.types.of(e.a);
+    if (
+      objTy.kind !== TypeKind.Object ||
+      prog.types.interfaces.hasMethods(objTy.id) ||
+      prog.types.objects.layout(objTy.id).packed
+    ) {
+      return false;
+    }
+    const name = prog.tree.extraNames[e.b as usize].clone();
+    const slot = eng.fieldSlot(g, prog, objTy, name);
+    if (!tyEquals(slot.fieldTy, ty)) {
+      return false;
+    }
+    return hasStablePlace(g, prog, eng, e.a);
+  }
+  return false;
+}
+
 export function borrowedString(
   mut g: CodegenState,
   prog: Program,
@@ -1441,21 +1496,58 @@ export function borrowedString(
   id: ExprId,
   requireConst: boolean,
 ): BorrowedString {
-  if (
-    prog.tree.expr(id).kind === ExprKind.Name &&
-    prog.types.of(id).kind === TypeKind.String &&
-    prog.types.usedAs(id).kind === TypeKind.String
-  ) {
-    const def = prog.names.definition(id);
-    if (def !== null && def.kind === DefKind.Variable) {
-      const place = g.variables.get(def.id);
-      if (
-        place !== null &&
-        prog.types.variable(def.id).kind === TypeKind.String &&
-        (!requireConst || prog.names.variable(def.id).isConst)
-      ) {
-        const val = llvmBuildLoad2(g.builder, g.stringType, place, "borrowed");
+  const ofTy = prog.types.of(id);
+  const usedTy = prog.types.usedAs(id);
+  if (ofTy.kind === TypeKind.String && usedTy.kind === TypeKind.String) {
+    const e = prog.tree.expr(id);
+    if (e.kind === ExprKind.String) {
+      return { value: stringLiteral(g, prog, prog.tree.text(e.a)), owned: false };
+    }
+    if (
+      e.kind === ExprKind.Name &&
+      !prog.ownership.empties(id) &&
+      !eng.isLentOrNull(g, prog, id)
+    ) {
+      const def = prog.names.definition(id);
+      if (def !== null && def.kind === DefKind.Variable) {
+        const place = g.variables.get(def.id);
+        if (
+          place !== null &&
+          prog.types.variable(def.id).kind === TypeKind.String &&
+          (!requireConst || prog.names.variable(def.id).isConst)
+        ) {
+          const val = llvmBuildLoad2(g.builder, g.stringType, place, "borrowed");
+          return { value: val, owned: false };
+        }
+      }
+    }
+    if (!requireConst && e.kind === ExprKind.Member && hasStablePlace(g, prog, eng, id)) {
+      const fp = eng.place(g, prog, id);
+      if (fp.ty.kind === TypeKind.String) {
+        const val = llvmBuildLoad2(g.builder, g.stringType, fp.place, "borrowed");
         return { value: val, owned: false };
+      }
+    }
+    if (
+      !requireConst &&
+      e.kind === ExprKind.Index &&
+      e.flags === 0 &&
+      hasStablePlace(g, prog, eng, e.a) &&
+      isSideEffectFreeExpr(prog, e.b)
+    ) {
+      const objTy = prog.types.of(e.a);
+      let elemIsString = false;
+      if (objTy.kind === TypeKind.Array || objTy.kind === TypeKind.View) {
+        elemIsString = prog.types.arrays.element(objTy.id).kind === TypeKind.String;
+      } else if (objTy.kind === TypeKind.FixedArray) {
+        elemIsString = prog.types.fixedArrays.element(objTy.id).kind === TypeKind.String;
+      }
+      if (elemIsString) {
+        const slot = eng.elementPlace(g, prog, id, e.a, e.b);
+        if (slot.ty.kind === TypeKind.String) {
+          const val = llvmBuildLoad2(g.builder, g.stringType, slot.place, "borrowed");
+          return { value: val, owned: false };
+        }
       }
     }
   }
@@ -1606,7 +1698,14 @@ export function stringMethod(
   name: Name,
   args: Argument[],
 ): LlvmValue {
-  const b = borrowedString(g, prog, eng, object, args.length > 0);
+  let argsHaveEffects = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (!isSideEffectFreeExpr(prog, args[i].value)) {
+      argsHaveEffects = true;
+      break;
+    }
+  }
+  const b = borrowedString(g, prog, eng, object, argsHaveEffects);
   return stringMethodWithOwnership(g, prog, eng, id, b.value, b.owned, name, args);
 }
 
@@ -1644,7 +1743,14 @@ function stringMethodWithOwnership(
     let val = Pointer.null<u8>();
     let owned = true;
     if (argTy.kind === TypeKind.String) {
-      const b = borrowedString(g, prog, eng, args[i].value, true);
+      let laterHasEffects = false;
+      for (let j: usize = i + 1; j < (args.length as usize); j += 1) {
+        if (!isSideEffectFreeExpr(prog, args[j].value)) {
+          laterHasEffects = true;
+          break;
+        }
+      }
+      const b = borrowedString(g, prog, eng, args[i].value, laterHasEffects);
       val = b.value;
       owned = b.owned;
     } else {
@@ -2222,6 +2328,14 @@ export function hashCalled(
   object: ExprId,
 ): LlvmValue {
   const ty = prog.types.usedAs(object);
+  if (ty.kind === TypeKind.String) {
+    const b = borrowedString(g, prog, eng, object, false);
+    const hash = hashOf(g, prog, eng, b.value, ty.clone());
+    if (b.owned) {
+      release(g, prog, eng, b.value, ty);
+    }
+    return hash;
+  }
   const val = eng.value(g, prog, object);
   const hash = hashOf(g, prog, eng, val, ty.clone());
   release(g, prog, eng, val, ty);
@@ -2236,6 +2350,24 @@ export function sameKeyCalled(
   right: ExprId,
 ): LlvmValue {
   const ty = prog.types.usedAs(left);
+  if (ty.kind === TypeKind.String) {
+    const requireConst = !isSideEffectFreeExpr(prog, right);
+    const leftStr = borrowedString(g, prog, eng, left, requireConst);
+    const soFar = eng.heldSoFar(g);
+    if (leftStr.owned) {
+      eng.holdValue(g, leftStr.value, ty.clone());
+    }
+    const rightStr = borrowedString(g, prog, eng, right, false);
+    eng.usedHeld(g, soFar);
+    const same = eng.equal(g, prog, leftStr.value, rightStr.value, ty.clone());
+    if (leftStr.owned) {
+      release(g, prog, eng, leftStr.value, ty.clone());
+    }
+    if (rightStr.owned) {
+      release(g, prog, eng, rightStr.value, ty);
+    }
+    return same;
+  }
   const held = eng.value(g, prog, left);
   const wanted = eng.value(g, prog, right);
   let same = eng.equal(g, prog, held, wanted, ty.clone());

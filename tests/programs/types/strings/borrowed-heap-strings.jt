@@ -1,0 +1,42 @@
+// types #strings: heap-allocated strings compared across arrays, fields, maps, and mutating calls
+class Entry {
+  constructor(public key: string) {}
+}
+
+function makeLong(tag: i32): string {
+  return `a-heap-allocated-string-longer-than-sso-threshold-${tag}`;
+}
+
+function main() {
+  const keys: string[] = [makeLong(1), makeLong(2), makeLong(3)];
+  const entry = new Entry(makeLong(2));
+
+  // prints: true
+  console.log(keys[1] === entry.key);
+  // prints: false
+  console.log(keys[0] === entry.key);
+  // prints: true
+  console.log(entry.key.startsWith("a-heap-allocated-string"));
+
+  const m = new Map<string, i32>();
+  for (let i = 0; i < keys.length; i += 1) {
+    m.set(keys[i], (i as i32) + 10);
+  }
+  // prints: 11
+  console.log(m.get(entry.key) ?? -1);
+  // prints: 12
+  console.log(m.get(keys[2]) ?? -1);
+  // prints: -1
+  console.log(m.get(makeLong(99)) ?? -1);
+
+  let dynamic = makeLong(42);
+  const mutateAndMatch = (): string => {
+    const expected = makeLong(42);
+    dynamic = makeLong(77);
+    return expected;
+  };
+  // prints: true
+  console.log(dynamic === mutateAndMatch());
+  // prints: true
+  console.log(dynamic === makeLong(77));
+}

@@ -1250,17 +1250,3 @@ export function isSideEffectFreeExpr(prog: CheckedProgram, id: ExprId): boolean 
       return false;
   }
 }
-
-export function isStablePlaceExpr(prog: CheckedProgram, id: ExprId): boolean {
-  if (id === NO_ID) {
-    return false;
-  }
-  const e = prog.tree.expr(id);
-  if (e.kind === ExprKind.Name || e.kind === ExprKind.This) {
-    return true;
-  }
-  if (e.kind === ExprKind.Member && e.flags === 0 && prog.types.methodsCalled.get(id) === null) {
-    return isStablePlaceExpr(prog, e.a);
-  }
-  return false;
-}
