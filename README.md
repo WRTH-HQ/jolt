@@ -1,6 +1,6 @@
 # Jolt
 
-Jolt is a compiled systems programming language (`v0.8.6`) built for people who know TypeScript. It keeps TypeScript's familiar syntax while compiling ahead of time to native machine code through LLVM 21, with no garbage collector and no runtime VM. Memory safety comes from ownership and borrowing, inferred by the compiler without lifetime annotations.
+Jolt is a compiled systems programming language (`v0.8.7`) built for people who know TypeScript. It keeps TypeScript's familiar syntax while compiling ahead of time to native machine code through LLVM 21, with no garbage collector and no runtime VM. Memory safety comes from ownership and borrowing, inferred by the compiler without lifetime annotations.
 
 The compiler, runtime core, standard library, formatter, language server, and package manager are written in Jolt and compile themselves. Prebuilt standalone releases bundle LLVM so you do not need to install LLVM separately.
 
