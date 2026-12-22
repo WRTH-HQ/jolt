@@ -25,11 +25,10 @@ function compilerFingerprint(): string {
   if (exe.byteLength === 0) {
     return "unknown";
   }
-  const info = stat(exe);
-  if (!info.ok) {
+  const info = stat(exe) catch {
     return exe;
-  }
-  return `${info.value.size}:${info.value.modifiedMs}`;
+  };
+  return `${info.size}:${info.modifiedMs}`;
 }
 
 export type CachedBuild = {
@@ -146,23 +145,23 @@ export function lookupCachedCheck(cacheDir: string, key: string): boolean {
 }
 
 export function storeCachedCheck(cacheDir: string, key: string): void {
-  const _mkParent = createDir(cacheDir);
+  createDir(cacheDir) catch {};
   const checkDir = join(cacheDir, "check");
-  const made = createDir(checkDir);
-  if (!made.ok && !exists(checkDir)) {
-    return;
-  }
+  createDir(checkDir) catch {
+    if (!exists(checkDir)) {
+      return;
+    }
+  };
   const finalPath = join(checkDir, `${key}.ok`);
   if (exists(finalPath)) {
     return;
   }
   const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
   const tmpPath = join(checkDir, `${key}.${tag}.tmp`);
-  const wr = writeText(tmpPath, "ok\n");
-  if (!wr.ok) {
+  writeText(tmpPath, "ok\n") catch {
     removeFile(tmpPath) catch {};
     return;
-  }
+  };
   if (!atomicRename(tmpPath, finalPath)) {
     removeFile(tmpPath) catch {};
   }

@@ -46,12 +46,9 @@ export function compareSemVer(a: SemVer, b: SemVer): i32 {
   if (a.major !== b.major) { return a.major < b.major ? -1 : 1; }
   if (a.minor !== b.minor) { return a.minor < b.minor ? -1 : 1; }
   if (a.patch !== b.patch) { return a.patch < b.patch ? -1 : 1; }
-  const aPre = a.prerelease.byteLength > 0;
-  const bPre = b.prerelease.byteLength > 0;
-  if (!aPre && !bPre) { return 0; }
-  if (!aPre && bPre) { return 1; }
-  if (aPre && !bPre) { return -1; }
   if (a.prerelease === b.prerelease) { return 0; }
+  if (a.prerelease.byteLength === 0) { return 1; }
+  if (b.prerelease.byteLength === 0) { return -1; }
   return a.prerelease < b.prerelease ? -1 : 1;
 }
 
@@ -65,54 +62,91 @@ function skipBytes(s: string, count: usize): string {
   return s.slice(p, s.end);
 }
 
+enum RangeOp {
+  Caret,
+  Tilde,
+  Gte,
+  Lte,
+  Gt,
+  Lt,
+  Eq,
+}
+
+type Comparator = {
+  op: RangeOp;
+  base: SemVer;
+};
+
+function parseComparator(clause: string): Comparator? {
+  let op = RangeOp.Eq;
+  let prefixLen: usize = 0;
+  if (clause.startsWith("^")) {
+    op = RangeOp.Caret;
+    prefixLen = 1;
+  } else if (clause.startsWith("~")) {
+    op = RangeOp.Tilde;
+    prefixLen = 1;
+  } else if (clause.startsWith(">=")) {
+    op = RangeOp.Gte;
+    prefixLen = 2;
+  } else if (clause.startsWith("<=")) {
+    op = RangeOp.Lte;
+    prefixLen = 2;
+  } else if (clause.startsWith(">")) {
+    op = RangeOp.Gt;
+    prefixLen = 1;
+  } else if (clause.startsWith("<")) {
+    op = RangeOp.Lt;
+    prefixLen = 1;
+  } else if (clause.startsWith("=")) {
+    op = RangeOp.Eq;
+    prefixLen = 1;
+  }
+  const base = parseSemVer(prefixLen > 0 ? skipBytes(clause, prefixLen) : clause);
+  if (base === null) {
+    return null;
+  }
+  return { op, base };
+}
+
+function caretUpper(base: SemVer): SemVer {
+  if (base.major > 0) {
+    return { major: base.major + 1, minor: 0, patch: 0, prerelease: "" };
+  }
+  if (base.minor > 0) {
+    return { major: 0, minor: base.minor + 1, patch: 0, prerelease: "" };
+  }
+  return { major: 0, minor: 0, patch: base.patch + 1, prerelease: "" };
+}
+
 function matchesComparator(version: SemVer, raw: string): boolean {
   const clause = raw.trim();
   if (clause.byteLength === 0 || clause === "*" || clause === "latest") {
     return true;
   }
-  if (clause.startsWith("^")) {
-    const base = parseSemVer(skipBytes(clause, 1));
-    if (base === null) { return false; }
-    if (compareSemVer(version, base) < 0) { return false; }
-    let upper: SemVer = { major: base.major + 1, minor: 0, patch: 0, prerelease: "" };
-    if (base.major === 0) {
-      if (base.minor > 0) {
-        upper = { major: 0, minor: base.minor + 1, patch: 0, prerelease: "" };
-      } else {
-        upper = { major: 0, minor: 0, patch: base.patch + 1, prerelease: "" };
-      }
+  const comp = parseComparator(clause);
+  if (comp === null) {
+    return false;
+  }
+  const cmp = compareSemVer(version, comp.base);
+  switch (comp.op) {
+    case RangeOp.Caret:
+      return cmp >= 0 && compareSemVer(version, caretUpper(comp.base)) < 0;
+    case RangeOp.Tilde: {
+      const upper: SemVer = { major: comp.base.major, minor: comp.base.minor + 1, patch: 0, prerelease: "" };
+      return cmp >= 0 && compareSemVer(version, upper) < 0;
     }
-    return compareSemVer(version, upper) < 0;
+    case RangeOp.Gte:
+      return cmp >= 0;
+    case RangeOp.Lte:
+      return cmp <= 0;
+    case RangeOp.Gt:
+      return cmp > 0;
+    case RangeOp.Lt:
+      return cmp < 0;
+    case RangeOp.Eq:
+      return cmp === 0;
   }
-  if (clause.startsWith("~")) {
-    const base = parseSemVer(skipBytes(clause, 1));
-    if (base === null) { return false; }
-    if (compareSemVer(version, base) < 0) { return false; }
-    const upper: SemVer = { major: base.major, minor: base.minor + 1, patch: 0, prerelease: "" };
-    return compareSemVer(version, upper) < 0;
-  }
-  if (clause.startsWith(">=")) {
-    const base = parseSemVer(skipBytes(clause, 2));
-    return base !== null && compareSemVer(version, base) >= 0;
-  }
-  if (clause.startsWith("<=")) {
-    const base = parseSemVer(skipBytes(clause, 2));
-    return base !== null && compareSemVer(version, base) <= 0;
-  }
-  if (clause.startsWith(">")) {
-    const base = parseSemVer(skipBytes(clause, 1));
-    return base !== null && compareSemVer(version, base) > 0;
-  }
-  if (clause.startsWith("<")) {
-    const base = parseSemVer(skipBytes(clause, 1));
-    return base !== null && compareSemVer(version, base) < 0;
-  }
-  if (clause.startsWith("=")) {
-    const base = parseSemVer(skipBytes(clause, 1));
-    return base !== null && compareSemVer(version, base) === 0;
-  }
-  const exact = parseSemVer(clause);
-  return exact !== null && compareSemVer(version, exact) === 0;
 }
 
 function matchesAndGroup(version: SemVer, group: string): boolean {

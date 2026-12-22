@@ -23,8 +23,23 @@ export type ZoneOffset = {
   abbreviation: string;
 };
 
+function makeZoneOffset(offsetSeconds: i32, isDst: boolean, abbreviation: string): ZoneOffset {
+  return {
+    offsetSeconds: offsetSeconds as number,
+    offsetMinutes: (offsetSeconds as number) / 60.0,
+    isDst,
+    abbreviation,
+  };
+}
+
+enum PosixRuleKind {
+  MonthWeekDay,
+  JulianNoLeap,
+  JulianZero,
+}
+
 type PosixRuleDate = {
-  kind: u8; // 0 = M m.w.d, 1 = Jn (1..365 no leap), 2 = n (0..365 with leap)
+  kind: PosixRuleKind;
   month: i32;
   week: i32;
   day: i32;
@@ -153,40 +168,42 @@ type ParsePos = {
   pos: usize;
 };
 
+function consumeByte(raw: Bytes, mut p: ParsePos, expected: u8): boolean {
+  if (p.pos < (raw.length as usize) && raw[p.pos] === expected) {
+    p.pos += 1;
+    return true;
+  }
+  return false;
+}
+
 function parsePosixAbbr(raw: Bytes, mut p: ParsePos): string? {
   const len = raw.length as usize;
   if (p.pos >= len) {
     return null;
   }
   const out: Bytes = [];
-  if (raw[p.pos] === 60) {
-    p.pos += 1;
+  if (consumeByte(raw, p, 60)) {
     while (p.pos < len && raw[p.pos] !== 62) {
       out.push(raw[p.pos]);
       p.pos += 1;
     }
-    if (p.pos >= len || raw[p.pos] !== 62 || out.length === 0) {
+    if (!consumeByte(raw, p, 62) || out.length === 0) {
       return null;
     }
-    p.pos += 1;
     return stringFromBytes(out);
   }
   while (p.pos < len) {
     const b = raw[p.pos];
-    const isAlpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
-    if (!isAlpha) {
+    if (!((b >= 65 && b <= 90) || (b >= 97 && b <= 122))) {
       break;
     }
     out.push(b);
     p.pos += 1;
   }
-  if (out.length === 0) {
-    return null;
-  }
-  return stringFromBytes(out);
+  return out.length > 0 ? stringFromBytes(out) : null;
 }
 
-function parsePosixUInt(raw: Bytes, mut p: ParsePos): i32? {
+function parsePosixUIntRange(raw: Bytes, mut p: ParsePos, min: i32, max: i32): i32? {
   const len = raw.length as usize;
   let val: i32 = 0;
   let count: usize = 0;
@@ -195,41 +212,37 @@ function parsePosixUInt(raw: Bytes, mut p: ParsePos): i32? {
     p.pos += 1;
     count += 1;
   }
-  if (count === 0) {
+  if (count === 0 || val < min || val > max) {
     return null;
   }
   return val;
 }
 
 function parsePosixOffsetSeconds(raw: Bytes, mut p: ParsePos, invertSign: boolean): i32? {
-  const len = raw.length as usize;
-  if (p.pos >= len) {
+  if (p.pos >= (raw.length as usize)) {
     return null;
   }
   let sign: i32 = 1;
-  if (raw[p.pos] === 43) {
-    p.pos += 1;
-  } else if (raw[p.pos] === 45) {
+  if (consumeByte(raw, p, 45)) {
     sign = -1;
-    p.pos += 1;
+  } else {
+    consumeByte(raw, p, 43);
   }
-  const hh = parsePosixUInt(raw, p);
-  if (hh === null || hh > 167) {
+  const hh = parsePosixUIntRange(raw, p, 0, 167);
+  if (hh === null) {
     return null;
   }
   let mm: i32 = 0;
   let ss: i32 = 0;
-  if (p.pos < len && raw[p.pos] === 58) {
-    p.pos += 1;
-    const mVal = parsePosixUInt(raw, p);
-    if (mVal === null || mVal > 59) {
+  if (consumeByte(raw, p, 58)) {
+    const mVal = parsePosixUIntRange(raw, p, 0, 59);
+    if (mVal === null) {
       return null;
     }
     mm = mVal;
-    if (p.pos < len && raw[p.pos] === 58) {
-      p.pos += 1;
-      const sVal = parsePosixUInt(raw, p);
-      if (sVal === null || sVal > 59) {
+    if (consumeByte(raw, p, 58)) {
+      const sVal = parsePosixUIntRange(raw, p, 0, 59);
+      if (sVal === null) {
         return null;
       }
       ss = sVal;
@@ -240,53 +253,46 @@ function parsePosixOffsetSeconds(raw: Bytes, mut p: ParsePos, invertSign: boolea
 }
 
 function parsePosixRuleDate(raw: Bytes, mut p: ParsePos): PosixRuleDate? {
-  const len = raw.length as usize;
-  if (p.pos >= len) {
+  if (p.pos >= (raw.length as usize)) {
     return null;
   }
-  let kind: u8 = 0;
+  let kind = PosixRuleKind.MonthWeekDay;
   let month: i32 = 0;
   let week: i32 = 0;
   let day: i32 = 0;
-  if (raw[p.pos] === 77) {
-    p.pos += 1;
-    const mVal = parsePosixUInt(raw, p);
-    if (mVal === null || mVal < 1 || mVal > 12 || p.pos >= len || raw[p.pos] !== 46) {
+  if (consumeByte(raw, p, 77)) {
+    const mVal = parsePosixUIntRange(raw, p, 1, 12);
+    if (mVal === null || !consumeByte(raw, p, 46)) {
       return null;
     }
-    p.pos += 1;
-    const wVal = parsePosixUInt(raw, p);
-    if (wVal === null || wVal < 1 || wVal > 5 || p.pos >= len || raw[p.pos] !== 46) {
+    const wVal = parsePosixUIntRange(raw, p, 1, 5);
+    if (wVal === null || !consumeByte(raw, p, 46)) {
       return null;
     }
-    p.pos += 1;
-    const dVal = parsePosixUInt(raw, p);
-    if (dVal === null || dVal < 0 || dVal > 6) {
+    const dVal = parsePosixUIntRange(raw, p, 0, 6);
+    if (dVal === null) {
       return null;
     }
-    kind = 0;
     month = mVal;
     week = wVal;
     day = dVal;
-  } else if (raw[p.pos] === 74) {
-    p.pos += 1;
-    const jVal = parsePosixUInt(raw, p);
-    if (jVal === null || jVal < 1 || jVal > 365) {
+  } else if (consumeByte(raw, p, 74)) {
+    const jVal = parsePosixUIntRange(raw, p, 1, 365);
+    if (jVal === null) {
       return null;
     }
-    kind = 1;
+    kind = PosixRuleKind.JulianNoLeap;
     day = jVal;
   } else {
-    const nVal = parsePosixUInt(raw, p);
-    if (nVal === null || nVal < 0 || nVal > 365) {
+    const nVal = parsePosixUIntRange(raw, p, 0, 365);
+    if (nVal === null) {
       return null;
     }
-    kind = 2;
+    kind = PosixRuleKind.JulianZero;
     day = nVal;
   }
   let secondsOfDay: i32 = 7200;
-  if (p.pos < len && raw[p.pos] === 47) {
-    p.pos += 1;
+  if (consumeByte(raw, p, 47)) {
     const tVal = parsePosixOffsetSeconds(raw, p, false);
     if (tVal === null) {
       return null;
@@ -313,7 +319,13 @@ function parsePosixTz(text: string): PosixTzRule? {
   if (stdOffsetSec === null) {
     return null;
   }
-  const emptyRule: PosixRuleDate = { kind: 0, month: 1, week: 1, day: 0, secondsOfDay: 7200 };
+  const emptyRule: PosixRuleDate = {
+    kind: PosixRuleKind.MonthWeekDay,
+    month: 1,
+    week: 1,
+    day: 0,
+    secondsOfDay: 7200,
+  };
   if (p.pos >= len) {
     return {
       stdAbbr,
@@ -337,7 +349,7 @@ function parsePosixTz(text: string): PosixTzRule? {
     }
     dstOffsetSec = parsedDst;
   }
-  if (p.pos >= len || raw[p.pos] !== 44) {
+  if (!consumeByte(raw, p, 44)) {
     return {
       stdAbbr,
       stdOffsetSec,
@@ -348,12 +360,10 @@ function parsePosixTz(text: string): PosixTzRule? {
       dstEnd: emptyRule,
     };
   }
-  p.pos += 1;
   const dstStart = parsePosixRuleDate(raw, p);
-  if (dstStart === null || p.pos >= len || raw[p.pos] !== 44) {
+  if (dstStart === null || !consumeByte(raw, p, 44)) {
     return null;
   }
-  p.pos += 1;
   const dstEnd = parsePosixRuleDate(raw, p);
   if (dstEnd === null || p.pos !== len) {
     return null;
@@ -371,42 +381,40 @@ function parsePosixTz(text: string): PosixTzRule? {
 
 function transitionUtcSeconds(year: i64, rule: PosixRuleDate, prevOffsetSec: i32): i64 {
   let dayDays: i64 = 0;
-  if (rule.kind === 0) {
-    const m = rule.month as i64;
-    const firstDay = daysFromCivil(year, m, 1);
-    const firstWd = ((firstDay + 4) % 7 + 7) % 7;
-    const targetWd = rule.day as i64;
-    let delta = targetWd - firstWd;
-    if (delta < 0) {
-      delta += 7;
+  switch (rule.kind) {
+    case PosixRuleKind.MonthWeekDay: {
+      const m = rule.month as i64;
+      const firstDay = daysFromCivil(year, m, 1);
+      const firstWd = ((firstDay + 4) % 7 + 7) % 7;
+      let delta = (rule.day as i64) - firstWd;
+      if (delta < 0) {
+        delta += 7;
+      }
+      let dayOfMonth = 1 + delta + ((rule.week as i64) - 1) * 7;
+      const dim = daysInMonthI64(year, m);
+      while (dayOfMonth > dim) {
+        dayOfMonth -= 7;
+      }
+      dayDays = daysFromCivil(year, m, dayOfMonth);
+      break;
     }
-    let dayOfMonth = 1 + delta + ((rule.week as i64) - 1) * 7;
-    const dim = daysInMonthI64(year, m);
-    while (dayOfMonth > dim) {
-      dayOfMonth -= 7;
+    case PosixRuleKind.JulianNoLeap: {
+      const jan1 = daysFromCivil(year, 1, 1);
+      const leapBump: i64 = (isLeap(year) && rule.day >= 60) ? 1 : 0;
+      dayDays = jan1 + ((rule.day as i64) - 1) + leapBump;
+      break;
     }
-    dayDays = daysFromCivil(year, m, dayOfMonth);
-  } else if (rule.kind === 1) {
-    const jan1 = daysFromCivil(year, 1, 1);
-    let idx = (rule.day as i64) - 1;
-    if (isLeap(year) && rule.day >= 60) {
-      idx += 1;
+    case PosixRuleKind.JulianZero: {
+      dayDays = daysFromCivil(year, 1, 1) + (rule.day as i64);
+      break;
     }
-    dayDays = jan1 + idx;
-  } else {
-    dayDays = daysFromCivil(year, 1, 1) + (rule.day as i64);
   }
   return dayDays * 86400 + (rule.secondsOfDay as i64) - (prevOffsetSec as i64);
 }
 
 function evalPosixRule(rule: PosixTzRule, utcSec: i64): ZoneOffset {
   if (!rule.hasDst) {
-    return {
-      offsetSeconds: rule.stdOffsetSec as number,
-      offsetMinutes: (rule.stdOffsetSec as number) / 60.0,
-      isDst: false,
-      abbreviation: rule.stdAbbr.clone(),
-    };
+    return makeZoneOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
   }
   const year = yearFromUtcSeconds(utcSec);
   const startUtc = transitionUtcSeconds(year, rule.dstStart, rule.stdOffsetSec);
@@ -414,25 +422,24 @@ function evalPosixRule(rule: PosixTzRule, utcSec: i64): ZoneOffset {
   const inDst = startUtc <= endUtc
     ? (utcSec >= startUtc && utcSec < endUtc)
     : (utcSec >= startUtc || utcSec < endUtc);
-  if (inDst) {
-    return {
-      offsetSeconds: rule.dstOffsetSec as number,
-      offsetMinutes: (rule.dstOffsetSec as number) / 60.0,
-      isDst: true,
-      abbreviation: rule.dstAbbr.clone(),
-    };
-  }
-  return {
-    offsetSeconds: rule.stdOffsetSec as number,
-    offsetMinutes: (rule.stdOffsetSec as number) / 60.0,
-    isDst: false,
-    abbreviation: rule.stdAbbr.clone(),
-  };
+  return inDst
+    ? makeZoneOffset(rule.dstOffsetSec, true, rule.dstAbbr.clone())
+    : makeZoneOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
+}
+
+function hasTzifMagic(bytes: Bytes, off: usize): boolean {
+  return (
+    off + 44 <= (bytes.length as usize) &&
+    bytes[off] === 84 &&
+    bytes[off + 1] === 90 &&
+    bytes[off + 2] === 105 &&
+    bytes[off + 3] === 102
+  );
 }
 
 function parseTzif(name: string, bytes: Bytes): Result<TimeZone, DateTimeError> {
   const len = bytes.length as usize;
-  if (len < 44 || bytes[0] !== 84 || bytes[1] !== 90 || bytes[2] !== 105 || bytes[3] !== 102) {
+  if (!hasTzifMagic(bytes, 0)) {
     return Err(new DateTimeError(`invalid TZif header for timezone '${name}'`));
   }
   const version = bytes[4];
@@ -446,15 +453,8 @@ function parseTzif(name: string, bytes: Bytes): Result<TimeZone, DateTimeError> 
     const v1Time = readBeU32(bytes, 32) as usize;
     const v1Type = readBeU32(bytes, 36) as usize;
     const v1Char = readBeU32(bytes, 40) as usize;
-    const v1Body = v1Time * 5 + v1Type * 6 + v1Char + v1Leap * 8 + v1Isstd + v1Isut;
-    const v2Off = 44 + v1Body;
-    if (
-      v2Off + 44 <= len &&
-      bytes[v2Off] === 84 &&
-      bytes[v2Off + 1] === 90 &&
-      bytes[v2Off + 2] === 105 &&
-      bytes[v2Off + 3] === 102
-    ) {
+    const v2Off = 44 + v1Time * 5 + v1Type * 6 + v1Char + v1Leap * 8 + v1Isstd + v1Isut;
+    if (hasTzifMagic(bytes, v2Off)) {
       headerOff = v2Off;
       use64 = true;
     }
@@ -572,25 +572,25 @@ function tryParseFixedName(name: string): TimeZone? {
   if (trimmed === "UTC" || trimmed === "Etc/UTC" || trimmed === "GMT" || trimmed === "Etc/GMT" || trimmed === "Z") {
     return TimeZone.utc();
   }
-  let rest: string? = null;
-  if (trimmed.startsWith("UTC+") || trimmed.startsWith("UTC-")) {
-    rest = trimmed.slice(trimmed.next(trimmed.next(trimmed.next(trimmed.start))), trimmed.end);
-  } else if (trimmed.startsWith("GMT+") || trimmed.startsWith("GMT-")) {
-    rest = trimmed.slice(trimmed.next(trimmed.next(trimmed.next(trimmed.start))), trimmed.end);
+  const hasOffsetPrefix =
+    trimmed.startsWith("UTC+") ||
+    trimmed.startsWith("UTC-") ||
+    trimmed.startsWith("GMT+") ||
+    trimmed.startsWith("GMT-");
+  if (!hasOffsetPrefix) {
+    return null;
   }
-  if (rest !== null) {
-    const raw = stringToBytes(rest);
-    const p: ParsePos = { pos: 0 };
-    const offSec = parsePosixOffsetSeconds(raw, p, false);
-    if (offSec !== null && p.pos === (raw.length as usize) && offSec >= -64800 && offSec <= 64800) {
-      const min = Math.floor((offSec as number) / 60.0);
-      const res = TimeZone.fixed(min, trimmed);
-      if (res.ok) {
-        return res.value;
-      }
-    }
+  const rest = trimmed.slice(trimmed.next(trimmed.next(trimmed.next(trimmed.start))), trimmed.end);
+  const raw = stringToBytes(rest);
+  const p: ParsePos = { pos: 0 };
+  const offSec = parsePosixOffsetSeconds(raw, p, false);
+  if (offSec === null || p.pos !== (raw.length as usize) || offSec < -64800 || offSec > 64800) {
+    return null;
   }
-  return null;
+  const min = Math.floor((offSec as number) / 60.0);
+  return TimeZone.fixed(min, trimmed) catch {
+    return null;
+  };
 }
 
 function zoneinfoDirs(): string[] {
@@ -606,8 +606,7 @@ function zoneinfoDirs(): string[] {
 }
 
 function extractIanaNameFromLink(target: string): string? {
-  const marker = "/zoneinfo/";
-  const idx = target.indexOf(marker);
+  const idx = target.indexOf("/zoneinfo/");
   if (idx === null) {
     return null;
   }
@@ -678,12 +677,13 @@ export class TimeZone {
     const dirs = zoneinfoDirs();
     for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
       const candidate = `${dirs[i]}/${ianaName}`;
-      if (exists(candidate)) {
-        const rd = readBytes(candidate);
-        if (rd.ok) {
-          return parseTzif(ianaName, rd.value);
-        }
+      if (!exists(candidate)) {
+        continue;
       }
+      const bytes = readBytes(candidate) catch {
+        continue;
+      };
+      return parseTzif(ianaName, bytes);
     }
     const rule = parsePosixTz(ianaName);
     if (rule !== null) {
@@ -712,44 +712,31 @@ export class TimeZone {
       }
     }
     if (exists("/etc/localtime")) {
-      let label = "Local";
-      const link = Symlink.read("/etc/localtime");
-      if (link.ok) {
-        const iana = extractIanaNameFromLink(link.value);
-        if (iana !== null) {
-          label = iana;
-        }
-      }
-      const rd = readBytes("/etc/localtime");
-      if (rd.ok) {
-        const parsed = parseTzif(label, rd.value);
-        if (parsed.ok) {
-          return parsed.value;
-        }
-      }
+      const linkTarget = Symlink.read("/etc/localtime") catch "";
+      const label = extractIanaNameFromLink(linkTarget) ?? "Local";
+      const bytes = readBytes("/etc/localtime") catch {
+        return TimeZone.utc();
+      };
+      return parseTzif(label, bytes) catch TimeZone.utc();
     }
     return TimeZone.utc();
+  }
+
+  private offsetForType(idx: usize): ZoneOffset {
+    return makeZoneOffset(this.ttOffsets[idx], this.ttIsDst[idx], this.ttAbbrs[idx].clone());
   }
 
   offsetAt(utcSeconds: number): ZoneOffset {
     const sec = Math.floor(utcSeconds) as i64;
     const tCount = this.transitions.length as usize;
     if (tCount === 0) {
-      if (this.posixRule !== null) {
-        return evalPosixRule(this.posixRule, sec);
-      }
-      return {
-        offsetSeconds: this.fixedOffsetSec as number,
-        offsetMinutes: (this.fixedOffsetSec as number) / 60.0,
-        isDst: false,
-        abbreviation: this.fixedAbbr.clone(),
-      };
+      return this.posixRule !== null
+        ? evalPosixRule(this.posixRule, sec)
+        : makeZoneOffset(this.fixedOffsetSec, false, this.fixedAbbr.clone());
     }
-
     if (sec >= this.transitions[tCount - 1] && this.posixRule !== null) {
       return evalPosixRule(this.posixRule, sec);
     }
-
     if (sec < this.transitions[0]) {
       let idx: usize = 0;
       for (let i: usize = 0; i < (this.ttIsDst.length as usize); i += 1) {
@@ -758,15 +745,8 @@ export class TimeZone {
           break;
         }
       }
-      const off = this.ttOffsets[idx];
-      return {
-        offsetSeconds: off as number,
-        offsetMinutes: (off as number) / 60.0,
-        isDst: this.ttIsDst[idx],
-        abbreviation: this.ttAbbrs[idx].clone(),
-      };
+      return this.offsetForType(idx);
     }
-
     let lo: usize = 0;
     let hi: usize = tCount;
     while (lo + 1 < hi) {
@@ -777,14 +757,7 @@ export class TimeZone {
         hi = mid;
       }
     }
-    const typeIdx = this.typeIndices[lo] as usize;
-    const off = this.ttOffsets[typeIdx];
-    return {
-      offsetSeconds: off as number,
-      offsetMinutes: (off as number) / 60.0,
-      isDst: this.ttIsDst[typeIdx],
-      abbreviation: this.ttAbbrs[typeIdx].clone(),
-    };
+    return this.offsetForType(this.typeIndices[lo] as usize);
   }
 
   offsetSecondsAt(utcSeconds: number): number {
