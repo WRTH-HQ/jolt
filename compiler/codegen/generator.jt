@@ -16,6 +16,7 @@ import {
 } from "../syntax/tree.jt";
 import { VariableId } from "../sema/names.jt";
 import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
+import { analyzeFunctionOpt, emptyFunctionOptInfo } from "./opt.jt";
 import {
   arrayElements,
   arrayLengthVal,
@@ -27,6 +28,7 @@ import {
   elementSize,
   fixedArrayPlace,
   fixedArraysEqual,
+  push,
   runOf,
   showElements,
   showFixedElements,
@@ -65,6 +67,7 @@ import {
   llvmAddFunctionAttribute,
   llvmAddIncoming,
   llvmAppendBasicBlock,
+  llvmAssignFunctionSections,
   llvmBuildBr,
   llvmBuildCondBr,
   llvmBuildLoad2,
@@ -116,7 +119,7 @@ import {
 } from "./llvm.jt";
 import { join } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
-import { TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import { TARGET_OS_ANDROID, TARGET_OS_LINUX, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 import {
   arenaRelease,
   declareExportedExtern,
@@ -755,6 +758,10 @@ class Engine implements CodegenEngine {
     return arrayLengthVal(g, prog, block);
   }
 
+  pushArray(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty, val: LlvmValue, isUnique: boolean): void {
+    push(g, prog, this, place, ty.clone(), val, isUnique);
+  }
+
   elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue {
     return elementSize(g, prog, elemTy.clone());
   }
@@ -917,7 +924,8 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
   }
   const fnNode = prog.tree.fnNode(fnId);
   const generic = fnNode.typeParams.len > 0;
-  return !prog.tree.isCopy(fnId) && (generic || prog.types.isCopied(fnId));
+  const isInst = prog.tree.isFnInstance(fnId);
+  return !isInst && (generic || (!prog.tree.isCopy(fnId) && prog.types.isCopied(fnId)));
 }
 
 function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {
@@ -959,6 +967,20 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
+  for (let i: usize = 0; i < (written.length as usize); i += 1) {
+    if (written[i].ty.kind !== TypeKind.Optional && g.isLent(prog.types, written[i].ty)) {
+      g.markBorrowParam(fnVal, i as u32, prog.types, written[i].ty);
+    }
+  }
+  let extraIdx = written.length as u32;
+  if (recv !== null) {
+    g.markNonNullParam(fnVal, extraIdx);
+    extraIdx += 1;
+  }
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    g.markNonNullParam(fnVal, extraIdx);
+    extraIdx += 1;
+  }
   g.functions.set(id, fnVal);
 }
 
@@ -1056,6 +1078,8 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   g.scopes = [];
   g.made.clear();
   g.armed.clear();
+  g.optInfo = analyzeFunctionOpt(prog, id);
+  g.loopBce = [];
   g.returning = returnedBy(g, prog, id);
   const returnsPlace = prog.types.returnsPlace(id);
   g.hasBorrowedResult = returnsPlace;
@@ -1293,6 +1317,8 @@ function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): vo
   }
   for (let i: usize = 0; i < (functions.length as usize); i += 1) {
     defineBody(g, prog, eng, functions[i]);
+    g.optInfo = emptyFunctionOptInfo();
+    g.loopBce = [];
     g.debug.leaveFunction(g.builder);
   }
   for (let i: usize = 0; i < (functions.length as usize); i += 1) {
@@ -1398,10 +1424,13 @@ export function writeProgramObjects(
 
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  const nounwindKind = llvmGetEnumAttributeKind("nounwind");
+  const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
       llvmAddFunctionAttribute(curFn, uwtable);
+      llvmAddFunctionAttribute(curFn, nounwind);
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1440,17 +1469,16 @@ export function writeProgramObjects(
   }
 
   if (cguCount > 1) {
-    if (linkedCore) {
-      const dceOpts = llvmCreatePassBuilderOptions();
-      const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);
-      llvmDisposePassBuilderOptions(dceOpts);
-      if (dceErr !== null) {
-        llvmModuleDispose(mod);
-        llvmDisposeTargetData(targetData);
-        llvmDisposeTargetMachine(machine);
-        llvmContextDispose(ctx);
-        return Err(dceErr);
-      }
+    // Strip unused internal functions before promoteForCguSplit turns them External.
+    const dceOpts = llvmCreatePassBuilderOptions();
+    const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);
+    llvmDisposePassBuilderOptions(dceOpts);
+    if (dceErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(dceErr);
     }
     llvmDisposeTargetData(targetData);
     llvmDisposeTargetMachine(machine);
@@ -1477,7 +1505,7 @@ export function writeProgramObjects(
       : "default<O3>"
     : programHasTasks
     ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "";
+    : "globaldce";
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);
@@ -1491,6 +1519,9 @@ export function writeProgramObjects(
     }
   }
 
+  if (targetSpec.osId === TARGET_OS_LINUX || targetSpec.osId === TARGET_OS_ANDROID) {
+    llvmAssignFunctionSections(mod);
+  }
   const objPath = join(dir, "program.o");
   const emitErr = llvmEmitObjectFile(machine, mod, objPath);
   llvmModuleDispose(mod);
@@ -1539,6 +1570,7 @@ function writeModule(
   const targetData = llvmCreateTargetDataLayout(machine);
   llvmSetModuleDataLayout(mod, targetData);
 
+  const targetOsId = targetSpec.osId;
   const g = new CodegenState(
     ctx,
     mod,
@@ -1560,10 +1592,13 @@ function writeModule(
 
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
+  const nounwindKind = llvmGetEnumAttributeKind("nounwind");
+  const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
       llvmAddFunctionAttribute(curFn, uwtable);
+      llvmAddFunctionAttribute(curFn, nounwind);
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1610,6 +1645,9 @@ function writeModule(
     }
   }
 
+  if (!emitBitcode && (targetOsId === TARGET_OS_LINUX || targetOsId === TARGET_OS_ANDROID)) {
+    llvmAssignFunctionSections(mod);
+  }
   const emitErr = emitBitcode
     ? llvmWriteBitcodeToFile(mod, outPath)
     : llvmEmitObjectFile(machine, mod, outPath);

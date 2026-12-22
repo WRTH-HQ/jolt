@@ -230,6 +230,81 @@ function countPicked<T>(this: View<T>, keep: (item: T, index: number) => boolean
   return picked;
 }
 
+function findIndexPicked<T>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  test: (item: T, index: number) => boolean,
+): isize? {
+  let index = 0;
+  let picked: isize = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (test(item, picked as number)) {
+        return picked;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function includesPicked<T extends Equatable>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  target: T,
+): boolean {
+  let index = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (item === target) {
+        return true;
+      }
+    }
+    index += 1;
+  }
+  return false;
+}
+
+function indexOfPicked<T extends Equatable>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  target: T,
+): isize? {
+  let index = 0;
+  let picked: isize = 0;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (item === target) {
+        return picked;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function lastIndexOfPicked<T extends Equatable>(
+  this: View<T>,
+  keep: (item: T, index: number) => boolean,
+  target: T,
+): isize? {
+  let index = 0;
+  let picked: isize = 0;
+  let found: isize? = null;
+  for (const item of this) {
+    if (keep(item, index)) {
+      if (item === target) {
+        found = picked;
+      }
+      picked += 1;
+    }
+    index += 1;
+  }
+  return found;
+}
+
 function clonePicked<T extends Clone>(this: View<T>, keep: (item: T, index: number) => boolean): T[] {
   const kept: T[] = [];
   let index = 0;

@@ -261,7 +261,10 @@ function lacksBuiltIn(c: TypeState, to: Ty, asked: BuiltIn): string? {
       return "holds a function, which has nothing to compare";
     }
     case BuiltIn.Comparable: {
-      const ordered = tyIsNumber(resolved) || resolved.kind === TypeKind.String;
+      const ordered =
+        tyIsNumber(resolved) ||
+        resolved.kind === TypeKind.String ||
+        (resolved.kind === TypeKind.Object && c.classes.compare(resolved.id) !== null);
       return ordered ? null : "is no number and no string, which `<` and `>` put in order";
     }
     case BuiltIn.Clone:
@@ -331,10 +334,9 @@ export function typeParameter(
 ): Ty {
   if (kind === GenericKind.Function && tree.isCopy(owner)) {
     const b = c.bound.get(owner);
-    if (b !== null && index < (b.length as usize)) {
-      return b[index].clone();
+    if (b !== null) {
+      return index < (b.length as usize) ? b[index].clone() : tyError();
     }
-    return tyError();
   }
   if (kind === GenericKind.Class && tree.classCopied(owner) !== null) {
     const b = c.boundClasses.get(owner);
@@ -591,6 +593,22 @@ function mentionsTypeParameterSeen(c: TypeState, ty: Ty, mut seen: Set<u32>): bo
           return true;
         }
       }
+      const ifaceMethods = c.interfaces.methods(r.id);
+      if (ifaceMethods !== null) {
+        for (let i: usize = 0; i < (ifaceMethods.length as usize); i += 1) {
+          const sig = c.interfaces.methodSignature(r.id, ifaceMethods[i].name.symbol);
+          if (sig !== null) {
+            for (let j: usize = 0; j < (sig.params.length as usize); j += 1) {
+              if (mentionsTypeParameterSeen(c, sig.params[j].clone(), seen)) {
+                return true;
+              }
+            }
+            if (mentionsTypeParameterSeen(c, sig.result.clone(), seen)) {
+              return true;
+            }
+          }
+        }
+      }
       return false;
     }
     case TypeKind.Optional: {
@@ -656,7 +674,7 @@ export function withBound(
         return findBound(bound, ty.id) ?? ty;
       }
       const ca = c.classArgs.get(ty.id);
-      if (ca === null && !c.isMadeByClass(ty.id)) {
+      if (ca === null && (!c.isMadeByClass(ty.id) || c.interfaces.hasMethods(ty.id))) {
         const fields = c.objects.fields(ty.id);
         const mapped: Field[] = [];
         for (let i: usize = 0; i < (fields.length as usize); i += 1) {
@@ -671,6 +689,30 @@ export function withBound(
             readonly: f.readonly,
             always: f.always.clone(),
           });
+        }
+        const ifaceMethods = c.interfaces.methods(ty.id);
+        if (ifaceMethods !== null) {
+          const shapeName = c.objects.shapes[ty.id as usize].name;
+          const newObj = c.objects.declare(mapped, shapeName);
+          c.interfaces.setMethods(newObj, ifaceMethods.clone());
+          for (let i: usize = 0; i < (ifaceMethods.length as usize); i += 1) {
+            const sym = ifaceMethods[i].name.symbol;
+            const sig = c.interfaces.methodSignature(ty.id, sym);
+            if (sig === null) { continue; }
+            const mappedParams: Ty[] = [];
+            for (let j: usize = 0; j < (sig.params.length as usize); j += 1) {
+              const mp = withBound(c, tree, names, flows, eng, sig.params[j].clone(), bound);
+              if (mp === null) { return null; }
+              mappedParams.push(mp);
+            }
+            const mappedRes = withBound(c, tree, names, flows, eng, sig.result.clone(), bound);
+            if (mappedRes === null) { return null; }
+            c.interfaces.setMethodSignature(newObj, sym, {
+              params: mappedParams,
+              result: mappedRes,
+            });
+          }
+          return tyObject(newObj);
         }
         return tyObject(c.objects.listed(mapped, 0));
       }
@@ -1409,6 +1451,7 @@ export function classFor(
     return tyError();
   }
   c.boundClasses.set(copy, types.clone());
+  c.recordClassInstanceSite(tree, copy, span.clone());
   const ty = eng.declaredType(c, tree, names, flows, copy, span);
   if (ty.kind === TypeKind.Object) {
     c.classArgs.set(ty.id, { stmt: cls, args: types });

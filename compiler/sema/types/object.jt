@@ -16,6 +16,7 @@ import {
   ItemNode,
   NO_ID,
   Name,
+  ParamMode,
   PatternKind,
   PostfixOp,
   Property,
@@ -92,6 +93,7 @@ import {
   becauseWith,
   bodyOfModule,
   showsGiven,
+  signatureKnownResult,
   takerPlace,
 } from "./state.jt";
 import { readLayoutAttributes } from "./lowlevel.jt";
@@ -204,6 +206,22 @@ export function declaredType(
   }
   c.declaredInProgress.delete(stmt);
   c.declared.set(stmt, ty.clone());
+  if (ty.kind === TypeKind.Object) {
+    const cmpFn = c.classes.compare(ty.id);
+    if (cmpFn !== null) {
+      const sig = eng.signature(c, tree, names, flows, cmpFn);
+      const resTy = signatureKnownResult(sig);
+      const ok =
+        sig.hasParams &&
+        sig.params.length === 1 &&
+        tyEquals(c.resolve(sig.params[0].clone()), c.resolve(ty.clone())) &&
+        resTy !== null &&
+        c.resolve(resTy.clone()).kind === TypeKind.Number;
+      if (!ok) {
+        c.classes.clearCompare(ty.id);
+      }
+    }
+  }
   return ty;
 }
 
@@ -2085,6 +2103,15 @@ export function classType(
         known.setters.set(member.name.id, member.a);
       } else {
         known.methods.set(member.name.id, member.a);
+        if (!isPrivate && tree.text(member.name.id) === "compare") {
+          const cmpNode = tree.fnNode(member.a);
+          if (!cmpNode.isAsync && cmpNode.typeParams.len === 0 && cmpNode.params.len === 1) {
+            const p0 = tree.extraParams[cmpNode.params.start as usize];
+            if (p0.mode === ParamMode.None) {
+              known.compareFn = member.a;
+            }
+          }
+        }
       }
     } else {
       const fName: Name = { symbol: member.name.id, span: member.name.span.clone() };
@@ -2777,9 +2804,17 @@ export function getterRead(
     return c.resultTypeNeeded(tree, names, name.span, getter);
   }
   eng.lent(c, tree, names, flows, body, id, getter, []);
+  if (flows.resultFrom(getter).length > 0 && c.holdsObject(res.clone())) {
+    receiversOf(c, tree, names, clsStmt, r.clone());
+    eng.fnCheck(c, tree, names, flows, getter);
+  }
   const br = c.borrowedResults.get(getter);
   if (br !== null && br !== NO_ID) {
-    return c.unbuilt(name.span, "a getter that returns a borrow");
+    c.borrowedCalls.add(id);
+    const recvExpr = tree.expr(id).a;
+    if (!eng.isLentInPlace(c, tree, names, flows, recvExpr)) {
+      c.borrowsMade.add(id);
+    }
   }
   return res;
 }
@@ -2828,6 +2863,19 @@ export function setterOf(c: TypeState, tree: Tree, target: ExprId): FunctionId? 
   const method = c.methodsCalled.get(target);
   if (method === null) { return null; }
   return tree.fnNode(method).kind === FunctionKind.Setter ? method : null;
+}
+
+export function getterOf(c: TypeState, tree: Tree, target: ExprId): FunctionId? {
+  const e = tree.expr(target);
+  if (e.kind !== ExprKind.Member) { return null; }
+  const objRaw = c.exprs.get(e.a);
+  if (objRaw === null) { return null; }
+  const objTy = c.resolve(objRaw.clone());
+  if (objTy.kind !== TypeKind.Object) { return null; }
+  const clsIdx = c.classes.indexOfObject(objTy.id);
+  if (clsIdx === null) { return null; }
+  const sym = tree.extraNames[e.b as usize].symbol;
+  return c.classes.items[clsIdx].getters.get(sym);
 }
 
 export function staticMember(
@@ -3164,6 +3212,14 @@ export function lacks(
   cls: u32,
   iface: u32,
 ): string? {
+  const key = ((cls as u64) << 32) | (iface as u64);
+  if (c.lacksOk.has(key)) {
+    return null;
+  }
+  const cachedErr = c.lacksErr.get(key);
+  if (cachedErr !== null) {
+    return cachedErr;
+  }
   const asks = c.typeText(tree, tyObject(iface));
   const fields = c.objects.fields(iface);
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
@@ -3171,17 +3227,27 @@ export function lacks(
     const text = tree.text(field.name);
     const found = c.objects.field(cls, field.name);
     if (found === null) {
-      return `has no field \`${text}\``;
+      const msg = `has no field \`${text}\``;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     if (c.classes.isPrivate(cls, field.name)) {
-      return `keeps its field \`${text}\` private`;
+      const msg = `keeps its field \`${text}\` private`;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     if (!tyEquals(c.resolve(found.ty.clone()), c.resolve(field.ty.clone()))) {
-      return `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+      const msg = `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
   }
   const methods = c.interfaces.methods(iface);
-  if (methods === null) { return null; }
+  if (methods === null) {
+    c.lacksOk.add(key);
+    return null;
+  }
+  let stable = true;
   for (let i: usize = 0; i < (methods.length as usize); i += 1) {
     const name = methods[i].name;
     const asked = methods[i].fnId;
@@ -3200,9 +3266,13 @@ export function lacks(
     }
     if (by === null) {
       if (c.classes.isPrivate(cls, name.symbol)) {
-        return `keeps its method \`${text}\` private`;
+        const msg = `keeps its method \`${text}\` private`;
+        c.lacksErr.set(key, msg.clone());
+        return msg;
       }
-      return `has no method \`${text}\``;
+      const msg = `has no method \`${text}\``;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     const bySig = eng.signature(c, tree, names, flows, by);
     let hasWanted = false;
@@ -3218,6 +3288,7 @@ export function lacks(
       hasWanted = askedSig.hasParams;
       wanted = askedSig.params;
       const askedRes = eng.result(c, tree, names, flows, asked);
+      if (askedRes === null) { stable = false; }
       gives = askedRes !== null ? c.resolve(askedRes) : tyVoid();
     }
     let paramsMatch = bySig.hasParams === hasWanted;
@@ -3234,10 +3305,18 @@ export function lacks(
       }
     }
     const retRes = eng.result(c, tree, names, flows, by);
+    if (retRes === null) { stable = false; }
     const returnsDiff = retRes !== null && !tyEquals(c.resolve(retRes), gives);
     if (!paramsMatch || returnsDiff) {
-      return `has a method \`${text}\` of another type than \`${asks}\` asks for`;
+      const msg = `has a method \`${text}\` of another type than \`${asks}\` asks for`;
+      if (stable) {
+        c.lacksErr.set(key, msg.clone());
+      }
+      return msg;
     }
+  }
+  if (stable) {
+    c.lacksOk.add(key);
   }
   return null;
 }
@@ -3343,6 +3422,7 @@ export function copyCalled(
       c.conversions.delete(specializedArgs[i]);
     }
     c.bound.set(copy, types);
+    c.recordInstanceSite(tree, copy, tree.exprSpan(callee));
     c.methodsCalled.set(callee, copy);
     return copy;
   }
@@ -3351,6 +3431,11 @@ export function copyCalled(
 }
 
 export function implementedBy(mut c: TypeState, cls: u32, iface: u32): void {
+  const key = ((cls as u64) << 32) | (iface as u64);
+  if (c.implementedPairs.has(key)) {
+    return;
+  }
+  c.implementedPairs.add(key);
   const methods = c.interfaces.methods(iface);
   if (methods === null) { return; }
   for (let i: usize = 0; i < (methods.length as usize); i += 1) {

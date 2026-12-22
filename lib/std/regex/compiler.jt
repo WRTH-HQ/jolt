@@ -13,6 +13,8 @@ export const OP_NOT_WORD_BOUND: u8 = 10;
 export const OP_MATCH: u8 = 11;
 
 export const MAX_GROUPS: usize = 16;
+export const DFA_MATCH_BIT: i32 = 0x4000_0000;
+export const DFA_STATE_MASK: i32 = 0x3fff_ffff;
 
 export class RegexError {
   constructor(public message: string) {}
@@ -42,6 +44,7 @@ export type DfaTable = {
   numClasses: usize;
   numStates: usize;
   afterPrefixState: i32;
+  startByte: i32;
   byteClass: u8[];
   trans: i32[];
   isMatch: u8[];
@@ -638,6 +641,7 @@ function emptyDfa(): DfaTable {
     numClasses: 0,
     numStates: 0,
     afterPrefixState: -1,
+    startByte: -1,
     byteClass: [],
     trans: [],
     isMatch: [],
@@ -868,11 +872,40 @@ function buildDfa(
     return emptyDfa();
   }
 
+  let startByte: i32 = -1;
+  let startCount: usize = 0;
+  if (isMatch[0] === 0 && prefix.length === 0) {
+    for (let b: usize = 0; b < 128; b += 1) {
+      if (trans[byteClass[b] as usize] >= 0) {
+        startByte = b as i32;
+        startCount += 1;
+        if (startCount > 1) {
+          startByte = -1;
+          break;
+        }
+      }
+    }
+  }
+
+  const afterPrefEnc: i32 =
+    (((afterPrefixState as usize) * numClasses) as i32) |
+    (isMatch[afterPrefixState as usize] !== 0 ? DFA_MATCH_BIT : 0);
+
+  const transLen = trans.length as usize;
+  for (let i: usize = 0; i < transLen; i += 1) {
+    const s = trans[i];
+    if (s >= 0) {
+      const su = s as usize;
+      trans[i] = ((su * numClasses) as i32) | (isMatch[su] !== 0 ? DFA_MATCH_BIT : 0);
+    }
+  }
+
   return {
     valid: true,
     numClasses,
     numStates: statePcs.length as usize,
-    afterPrefixState,
+    afterPrefixState: afterPrefEnc,
+    startByte,
     byteClass,
     trans,
     isMatch,

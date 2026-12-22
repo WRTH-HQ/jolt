@@ -1,9 +1,12 @@
 import { IoError } from "std/io/streams";
-import { isValidUtf8Bytes } from "std/io/utf8";
+import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
 import {
   bytesAppend,
+  bytesConsume,
   bytesFromPtr,
+  memchr,
   stringFromBytes,
+  stringFromPtr,
   stringToBytes,
 } from "std/sys/libc";
 
@@ -97,6 +100,77 @@ export class ByteBuffer implements Reader, Writer {
   }
 }
 
+export class BufReader {
+  private buf: Bytes = [];
+  private pos: usize = 0;
+  public chunkSize: number;
+  public eof: boolean = false;
+
+  constructor(chunkSize: number = 65536) {
+    this.chunkSize = chunkSize > 0 ? chunkSize : 65536;
+  }
+
+  reset(): void {
+    if (this.buf.length > 0) {
+      bytesConsume(this.buf, this.buf.length as usize);
+    }
+    this.pos = 0;
+    this.eof = false;
+  }
+
+  push(chunk: Bytes): void {
+    if (this.pos > 0) {
+      bytesConsume(this.buf, this.pos);
+      this.pos = 0;
+    }
+    if (chunk.length > 0) {
+      bytesAppend(this.buf, chunk);
+    }
+  }
+
+  nextLine(): Result<string?, IoError> {
+    const len = this.buf.length as usize;
+    if (this.pos >= len) {
+      return Ok(null);
+    }
+    const base = unsafe this.buf.pointer().add(this.pos);
+    const avail = len - this.pos;
+    const nl = unsafe memchr(base, 10, avail);
+    if (nl.isNull()) {
+      return Ok(null);
+    }
+    const lineLen = nl.address() - base.address();
+    const trimLen = lineLen > 0 && (unsafe base[lineLen - 1]) === 13 ? lineLen - 1 : lineLen;
+    if (trimLen > 0 && !isValidUtf8Ptr(base, trimLen)) {
+      return Err(new IoError("not-text", "stream contains invalid UTF-8"));
+    }
+    const line = trimLen > 0 ? stringFromPtr(base, trimLen) : "";
+    this.pos += lineLen + 1;
+    if (this.pos >= len) {
+      bytesConsume(this.buf, len);
+      this.pos = 0;
+    }
+    return Ok(line);
+  }
+
+  finishLine(): Result<string?, IoError> {
+    const len = this.buf.length as usize;
+    if (this.pos >= len) {
+      return Ok(null);
+    }
+    const rem = len - this.pos;
+    const base = unsafe this.buf.pointer().add(this.pos);
+    const trimLen = rem > 0 && (unsafe base[rem - 1]) === 13 ? rem - 1 : rem;
+    if (trimLen > 0 && !isValidUtf8Ptr(base, trimLen)) {
+      return Err(new IoError("not-text", "stream contains invalid UTF-8"));
+    }
+    const line = trimLen > 0 ? stringFromPtr(base, trimLen) : "";
+    bytesConsume(this.buf, len);
+    this.pos = 0;
+    return Ok(line);
+  }
+}
+
 export class Io {
   static copy<R extends Reader, W extends Writer>(
     dst: W,
@@ -141,25 +215,67 @@ export class Io {
   }
 
   static readLines<R extends Reader>(src: R): Result<string[], IoError> {
-    const text = try Io.readText(src);
-    if (text === "") {
+    const buf = try Io.readAll(src);
+    const len = buf.length as usize;
+    if (len === 0) {
       return Ok([]);
     }
-    const raw = text.split("\n");
-    const lines: string[] = [];
-    let count = raw.length as usize;
-    if (count > 0 && raw[count - 1] === "") {
-      count -= 1;
+    const base = buf.pointer();
+    if (!isValidUtf8Ptr(base, len)) {
+      return Err(new IoError("not-text", "stream contains invalid UTF-8"));
     }
-    for (let i: usize = 0; i < count; i += 1) {
-      let line = raw[i];
-      if (line.endsWith("\r")) {
-        const b = stringToBytes(line);
-        const trimmed = bytesFromPtr(b.pointer(), (b.length as usize) - 1);
-        line = stringFromBytes(trimmed);
+    const lines: string[] = [];
+    let pos: usize = 0;
+    while (pos < len) {
+      const start = unsafe base.add(pos);
+      const nl = unsafe memchr(start, 10, len - pos);
+      if (nl.isNull()) {
+        const rem = len - pos;
+        const trimLen = rem > 0 && (unsafe start[rem - 1]) === 13 ? rem - 1 : rem;
+        lines.push(trimLen > 0 ? stringFromPtr(start, trimLen) : "");
+        break;
       }
-      lines.push(line);
+      const lineLen = nl.address() - start.address();
+      const trimLen = lineLen > 0 && (unsafe start[lineLen - 1]) === 13 ? lineLen - 1 : lineLen;
+      lines.push(trimLen > 0 ? stringFromPtr(start, trimLen) : "");
+      pos += lineLen + 1;
     }
     return Ok(lines);
+  }
+
+  static readLine<R extends Reader>(
+    mut reader: BufReader,
+    mut src: R,
+  ): Result<string?, IoError> {
+    while (true) {
+      const buffered = try reader.nextLine();
+      if (buffered !== null) {
+        return Ok(buffered);
+      }
+      if (reader.eof) {
+        return reader.finishLine();
+      }
+      const chunk = try src.read(reader.chunkSize);
+      if (chunk.length === 0) {
+        reader.eof = true;
+        return reader.finishLine();
+      }
+      reader.push(chunk);
+    }
+  }
+
+  static forEachLine<R extends Reader>(
+    mut src: R,
+    onLine: (line: string) => void,
+    chunkSize: number = 65536,
+  ): Result<void, IoError> {
+    const reader = new BufReader(chunkSize);
+    while (true) {
+      const line = try Io.readLine(reader, src);
+      if (line === null) {
+        return Ok();
+      }
+      onLine(line);
+    }
   }
 }

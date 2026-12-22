@@ -1,0 +1,32 @@
+// types #arrays-map-and-set: push on unique local arrays and copies of static constants
+const BASE: i32[] = [1, 2, 3];
+
+function buildUnique(n: i32): i32[] {
+  const out: i32[] = [];
+  for (let i: i32 = 0; i < n; i += 1) {
+    out.push(i * 2);
+  }
+  return out;
+}
+
+function main() {
+  const built = buildUnique(10);
+  // prints: 10
+  console.log(built.length);
+  // prints: 18
+  console.log(built[9]);
+
+  const fromConst = BASE;
+  fromConst.push(4);
+  // prints: 3
+  console.log(BASE.length);
+  // prints: 4
+  console.log(fromConst.length);
+
+  const second = BASE;
+  second.push(5);
+  // prints: 4
+  console.log(fromConst[3]);
+  // prints: 5
+  console.log(second[3]);
+}

@@ -2,17 +2,18 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import {
   ByteBuf,
   INLINE_CAP_BIT,
+  PREFIX_CAP_BIT,
   bufFree,
   bufPushByte,
   bufPushBytes,
   bufPushI64,
   bufPushLit,
   bufPushU64,
-  bufWithCapacity,
+  bufWithPrefixCapacity,
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
-import { pushF32, pushF64, pushFixed } from "./number.jt";
+import { pushF32, pushF64, pushFixed, pushRadixF64, pushRadixI64, pushRadixU64 } from "./number.jt";
 
 @layout("C")
 export type JoltString = {
@@ -156,8 +157,38 @@ export function jolt_string_from_ptr(
 }
 
 @extern("C")
-export function jolt_string_retain(buffer: Pointer<u8>): void {
-  if (buffer.isNull() || isSsoBuffer(buffer)) {
+export function jolt_string_from_owned_buf(
+  block: Pointer<u8>,
+  length: usize,
+  result: Pointer<JoltString>,
+): void {
+  if (block.isNull() || length === 0) {
+    if (!block.isNull()) {
+      unsafe free(block);
+    }
+    const empty = getEmptyHeaderData();
+    unsafe result.write({ start: empty, length: 0, buffer: empty });
+    return;
+  }
+  const data = unsafe block.add(HEADER_SIZE);
+  if (length <= SSO_MAX) {
+    const sso = joltStringNew(data, length);
+    unsafe {
+      free(block);
+      result.write(sso);
+    }
+    return;
+  }
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(length);
+    memoryMade();
+    result.write({ start: data, length, buffer: data });
+  }
+}
+
+export function joltStringRetainN(buffer: Pointer<u8>, delta: usize): void {
+  if (delta === 0 || buffer.isNull() || isSsoBuffer(buffer)) {
     return;
   }
   const countPtr = unsafe buffer.sub(HEADER_SIZE).cast<Atomic<usize>>();
@@ -168,7 +199,12 @@ export function jolt_string_retain(buffer: Pointer<u8>): void {
   if (cur === FREED_MARK) {
     memoryUsedAfterFree("string");
   }
-  unsafe countPtr[0].add(1);
+  unsafe countPtr[0].add(delta);
+}
+
+@extern("C")
+export function jolt_string_retain(buffer: Pointer<u8>): void {
+  joltStringRetainN(buffer, 1);
 }
 
 @extern("C")
@@ -308,7 +344,7 @@ export function jolt_text_new(): Pointer<ByteBuf> {
           unsafe ptr.write({
             data: slot.add(TEXT_BUF_SIZE),
             len: 0,
-            cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+            cap: INLINE_CAP_BIT | PREFIX_CAP_BIT | TEXT_INLINE_CAP,
           });
           return ptr;
         }
@@ -318,7 +354,7 @@ export function jolt_text_new(): Pointer<ByteBuf> {
     }
   }
   const ptr = unsafe rawAlloc(TEXT_BUF_SIZE).cast<ByteBuf>();
-  unsafe ptr.write(bufWithCapacity(TEXT_INLINE_CAP));
+  unsafe ptr.write(bufWithPrefixCapacity(TEXT_INLINE_CAP));
   return ptr;
 }
 
@@ -367,16 +403,26 @@ export function jolt_text_init(slot: Pointer<u8>): void {
   unsafe ptr.write({
     data: slot.add(TEXT_BUF_SIZE),
     len: 0,
-    cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+    cap: INLINE_CAP_BIT | PREFIX_CAP_BIT | TEXT_INLINE_CAP,
   });
+}
+
+function finishTextBuf(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
+  const b = unsafe text.read();
+  if ((b.cap & INLINE_CAP_BIT) === 0 && (b.cap & PREFIX_CAP_BIT) !== 0 && !b.data.isNull()) {
+    const block = unsafe b.data.sub(HEADER_SIZE);
+    unsafe text.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
+    jolt_string_from_owned_buf(block, b.len, result);
+    return;
+  }
+  const made = joltStringNew(b.data, b.len);
+  bufFree(text);
+  unsafe result.write(made);
 }
 
 @extern("C")
 export function jolt_text_finish_inline(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
-  const b = unsafe text.read();
-  const made = joltStringNew(b.data, b.len);
-  bufFree(text);
-  unsafe result.write(made);
+  finishTextBuf(text, result);
 }
 
 @extern("C")
@@ -386,13 +432,10 @@ export function jolt_text_drop_inline(text: Pointer<ByteBuf>): void {
 
 @extern("C")
 export function jolt_text_finish(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
-  const b = unsafe text.read();
-  const made = joltStringNew(b.data, b.len);
-  bufFree(text);
+  finishTextBuf(text, result);
   if (!releaseTextSlot(text)) {
     unsafe free(text.cast<u8>());
   }
-  unsafe result.write(made);
 }
 
 @extern("C")
@@ -412,6 +455,45 @@ export function jolt_number_fixed(value: f64, digits: f64, result: Pointer<JoltS
     cap: INLINE_CAP_BIT | 64,
   };
   pushFixed(Pointer.of(buf), value, digits as usize);
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_number_radix(value: f64, radix: u32, result: Pointer<JoltString>): void {
+  let storage: Array<u8, 64> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 64,
+  };
+  pushRadixF64(Pointer.of(buf), value, radix);
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_int_radix(
+  value: i64,
+  isUnsigned: u8,
+  radix: u32,
+  result: Pointer<JoltString>,
+): void {
+  let storage: Array<u8, 64> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 64,
+  };
+  if (isUnsigned !== 0) {
+    let raw = value;
+    const uval = unsafe Pointer.of(raw).cast<u64>().read();
+    pushRadixU64(Pointer.of(buf), uval, radix);
+  } else {
+    pushRadixI64(Pointer.of(buf), value, radix);
+  }
   const made = joltStringNew(buf.data, buf.len);
   bufFree(Pointer.of(buf));
   unsafe result.write(made);

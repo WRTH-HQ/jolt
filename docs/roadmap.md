@@ -237,6 +237,19 @@ bootstrap for both `libjolt_core.a` and the `jolt` compiler binary, with all
 conformance, documentation, freestanding, showcase, HTTPS/TLS, C ABI, DWARF,
 package manager, formatter, and LSP tests passing under `JOLT_CHECK_MEMORY=1`.
 
+Post-self-hosting (`0.8.x`) adds `number.toString(radix)` (bases 2–36 for floats
+and exact 64-bit integers), compile-time embedded files
+(`import x from "./file" with { type: "text" | "bytes" }`), module-level `const`
+dynamic arrays and objects in `.rodata`, compound assignment through getter +
+setter, getters returning borrows, spread arguments into generic rest functions,
+generic methods on generic classes, generic interfaces with methods in generic
+functions, `std/time` calendar arithmetic plus `TimeZone` (UTC, fixed offsets,
+local, IANA TZif v2/v3, POSIX TZ rules) and `ZonedDateTime`, `std/http`
+WebSocket client/server and HTTP/2 client/server, content-addressed frontend
+check caching (`jolt check`) and incremental CGU caching, a semver package
+registry client with SHA-256 verification and `jolt publish`, and zero-dependency
+VS Code `.vsix` packaging (`make vsix`).
+
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied, every row of it: program arguments, text to
@@ -548,16 +561,11 @@ place, or is a compile error that says what to write.
 - **No step of the table.** `jolt.json`, a dependency under a bare name,
   `jolt new` and `jolt add`, `import * as`, an export list, and an
   embedded file. A program names the file it starts in until then.
-- **Smaller things, known and not done.** A `mut` view as a result.
-  `join` and the methods that search on a lazy view. An element of a view
-  that has no name, changed where it is: `counts.values()[0].times += 1`
-  is refused, and a `const` for the view makes it work. A borrowed `T?`
-  that is passed, before it is checked for `null`, to a function that
-  changes it. A loop that keeps the elements of the array it goes
-  through. Comparing with `<` an object of a class that says how. An
-  error the checker finds inside the library's own code is shown at the
-  end of the file, where it should be shown at the call; the built-in
-  interfaces now stop the known cases before they get there.
+- **Smaller things, known and not done.** An element of a view that has
+  no name, changed where it is: `counts.values()[0].times += 1` is
+  refused, and a `const` for the view makes it work. A borrowed `T?` that
+  is passed, before it is checked for `null`, to a function that changes
+  it. A loop that keeps the elements of the array it goes through.
 
 ### What step 5 leaves
 

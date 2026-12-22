@@ -1,0 +1,57 @@
+// objects #classes: compound assignment through a getter and setter evaluates the receiver once
+class Meter {
+  private current: number;
+  private label: string?;
+
+  constructor(start: number) {
+    this.current = start;
+    this.label = null;
+  }
+
+  get value(): number {
+    return this.current;
+  }
+
+  set value(v: number) {
+    this.current = v;
+  }
+
+  get tag(): string? {
+    return this.label;
+  }
+
+  set tag(v: string?) {
+    this.label = v;
+  }
+}
+
+class Holder {
+  meter: Meter;
+  reads: number = 0;
+
+  constructor(start: number) {
+    this.meter = new Meter(start);
+  }
+
+  target(): Meter {
+    this.reads += 1;
+    return this.meter;
+  }
+}
+
+function main() {
+  const m = new Meter(10);
+  m.value += 5;
+  m.value *= 2;
+  // prints: 30
+  console.log(m.value);
+  m.tag ??= "ready";
+  m.tag ??= "ignored";
+  // prints: ready
+  console.log(m.tag ?? "");
+
+  const h = new Holder(4);
+  h.target().value += 6;
+  // prints: 10 1
+  console.log(h.meter.value, h.reads);
+}

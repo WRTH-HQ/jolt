@@ -1,7 +1,7 @@
 import { Pointer } from "std/mem";
 import { Static } from "std/http/static";
 import { Request, Response } from "std/http/types";
-import { stringFromPtr, stringToBytes } from "std/sys/libc";
+import { stringFromPtr, stringToBytes, stringViewLen, stringViewPtr } from "std/sys/libc";
 
 export class RouteContext {
   constructor(
@@ -151,9 +151,10 @@ export class Router {
   }
 
   handle(req: Request): Response {
-    const pathBytes = stringToBytes(req.path);
-    const pathLen = pathBytes.length as usize;
-    const pathPtr = pathBytes.pointer();
+    const pathStr = req.path.clone();
+    const pathSlot = unsafe Pointer.of(pathStr).cast<u8>();
+    const pathLen = stringViewLen(pathSlot);
+    const pathPtr = pathLen > 0 ? stringViewPtr(pathSlot) : Pointer.null<u8>();
 
     // Parse path segments into fixed stack arrays without heap-allocating strings.
     let segStarts: Array<usize, 32> = Array.fill(0);

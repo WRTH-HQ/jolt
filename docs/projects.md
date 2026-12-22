@@ -518,7 +518,10 @@ a library's public face.
 
 ## Open questions
 
-- **A package registry.** Dependencies are git URLs for now.
+- **A default public registry.** The CLI supports `file://` and `http(s)://`
+  registries (`--registry`, `registry` in `jolt.json`, or `JOLT_REGISTRY`) with
+  semver ranges, SHA-256 verification, and `jolt publish`, while a default
+  hosted public registry is not yet operated.
 - **Lazy globals.** Whether a module may declare a value that is created on
   first use.
 - **Conditional compilation** for different operating systems and CPUs.

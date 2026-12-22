@@ -1,0 +1,28 @@
+// types #arrays-map-and-set: pop and shift on arrays of optional elements
+function popGeneric<T>(mut items: (T?)[]): T? {
+  return items.pop();
+}
+
+function main() {
+  const nums: (number?)[] = [10, null, 30];
+  // prints: 30
+  console.log(nums.pop() ?? -1);
+  // prints: -1
+  console.log(nums.pop() ?? -1);
+  // prints: 10
+  console.log(nums.shift() ?? -1);
+  // prints: -1
+  console.log(nums.shift() ?? -1);
+
+  const words: (string?)[] = ["first", null, "last"];
+  // prints: first
+  console.log(words.shift() ?? "none");
+  // prints: last
+  console.log(words.pop() ?? "none");
+  // prints: none
+  console.log(words.pop() ?? "none");
+
+  const boxed: (number?)[] = [42];
+  // prints: 42
+  console.log(popGeneric<number>(boxed) ?? -1);
+}

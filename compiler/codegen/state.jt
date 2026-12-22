@@ -13,6 +13,7 @@ import {
 } from "../syntax/tree.jt";
 import { Names, Together, VariableId } from "../sema/names.jt";
 import { Parts } from "../sema/parts.jt";
+import { CheckedProgram } from "../sema/pipeline.jt";
 import { Ownership } from "../sema/ownership.jt";
 import { Constants } from "../sema/evaluate.jt";
 import {
@@ -41,6 +42,7 @@ import {
   llvmAddFunction,
   llvmAddFunctionAttribute,
   llvmAddParamAttribute,
+  llvmAddReturnAttribute,
   llvmArrayType,
   llvmBuildAlloca,
   llvmBuildCall2,
@@ -81,6 +83,7 @@ import {
   llvmVoidType,
 } from "./llvm.jt";
 import { ActiveScope, DebugInfo } from "./debug.jt";
+import { FunctionOptInfo, LoopBceEntry, emptyFunctionOptInfo } from "./opt.jt";
 import { TargetSpec } from "./target.jt";
 
 export enum Bug {
@@ -183,6 +186,8 @@ export type Runtime = {
   f32Parse: LlvmValue;
   integerParse: LlvmValue;
   numberFixed: LlvmValue;
+  numberRadix: LlvmValue;
+  intRadix: LlvmValue;
   numberIsInteger: LlvmValue;
   math: MathFunctions;
   integerPower: LlvmValue;
@@ -439,18 +444,7 @@ export type CallValueResult = {
   value: LlvmValue;
 };
 
-export type Program = {
-  source: SourceFile;
-  parts: Parts;
-  tree: Tree;
-  names: Names;
-  types: Types;
-  ownership: Ownership;
-  constants: Constants;
-  hasMain: boolean;
-  mainFn: FunctionId;
-  noRuntime: boolean;
-};
+export type Program = CheckedProgram;
 
 function declareFn(mod: LlvmModule, name: string, ret: LlvmType, params: LlvmType[]): LlvmValue {
   const fnTy = llvmFunctionType(ret, params, false);
@@ -557,6 +551,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     f32Parse: declareFn(mod, "jolt_f32_parse", byte, [ptr, sizeTy, ptr]),
     integerParse: declareFn(mod, "jolt_integer_parse", byte, [ptr, sizeTy, num, i32Ty, byte, ptr]),
     numberFixed: declareFn(mod, "jolt_number_fixed", nothing, [num, num, ptr]),
+    numberRadix: declareFn(mod, "jolt_number_radix", nothing, [num, i32Ty, ptr]),
+    intRadix: declareFn(mod, "jolt_int_radix", nothing, [widest, byte, i32Ty, ptr]),
     numberIsInteger: declareFn(mod, "jolt_number_is_integer", byte, [num]),
     math,
     integerPower: declareFn(mod, "jolt_integer_power", byte, [widest, widest, i32Ty, byte, ptr]),
@@ -648,8 +644,18 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
 
   const coldId = llvmGetEnumAttributeKind("cold");
   const noreturnId = llvmGetEnumAttributeKind("noreturn");
+  const nounwindId = llvmGetEnumAttributeKind("nounwind");
+  const willreturnId = llvmGetEnumAttributeKind("willreturn");
+  const noaliasId = llvmGetEnumAttributeKind("noalias");
+  const memoryId = llvmGetEnumAttributeKind("memory");
   const cold = llvmCreateEnumAttribute(ctx, coldId, 0);
   const noreturn = llvmCreateEnumAttribute(ctx, noreturnId, 0);
+  const nounwind = llvmCreateEnumAttribute(ctx, nounwindId, 0);
+  const willreturn = llvmCreateEnumAttribute(ctx, willreturnId, 0);
+  const noalias = llvmCreateEnumAttribute(ctx, noaliasId, 0);
+  // LLVM 21 MemoryEffects bit layout: 2 bits per IRMemLocation (ArgMem=0, Inaccessible=1, Errno=2, Other=3), Ref=1.
+  const memNone = llvmCreateEnumAttribute(ctx, memoryId, 0);
+  const memArgRead = llvmCreateEnumAttribute(ctx, memoryId, 1);
   const nocapture = makeNoCaptureAttr(ctx);
 
   llvmAddFunctionAttribute(rt.bug, cold);
@@ -661,6 +667,157 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
   llvmAddParamAttribute(rt.arrayGrow, 0, nocapture);
   llvmAddFunctionAttribute(rt.arrayGrowFront, cold);
   llvmAddParamAttribute(rt.arrayGrowFront, 0, nocapture);
+
+  const nounwindWillReturn: LlvmValue[] = [
+    rt.numberPower,
+    rt.numberParse,
+    rt.f32Parse,
+    rt.integerParse,
+    rt.numberFixed,
+    rt.numberRadix,
+    rt.intRadix,
+    rt.numberIsInteger,
+    rt.math.round,
+    rt.math.sign,
+    rt.math.cbrt,
+    rt.math.tan,
+    rt.math.asin,
+    rt.math.acos,
+    rt.math.atan,
+    rt.math.atan2,
+    rt.math.hypot,
+    rt.integerPower,
+    rt.hashInteger,
+    rt.hashNumber,
+    rt.hashString,
+    rt.hashBoth,
+    rt.stringEqual,
+    rt.stringCompare,
+    rt.stringRetain,
+    rt.stringRelease,
+    rt.stringMethods.includes,
+    rt.stringMethods.startsWith,
+    rt.stringMethods.endsWith,
+    rt.stringMethods.trim,
+    rt.stringMethods.cased,
+    rt.stringMethods.repeat,
+    rt.stringMethods.first,
+    rt.stringMethods.own,
+    rt.stringMethods.pad,
+    rt.stringMethods.replace,
+    rt.stringMethods.isPosition,
+    rt.stringMethods.indexOf,
+    rt.stringMethods.lastIndexOf,
+    rt.stringMethods.slice,
+    rt.stringMethods.charAt,
+    rt.stringMethods.step,
+    rt.stringMethods.split,
+    rt.stringMethods.splitNext,
+    rt.arrayWithCapacity,
+    rt.arrayLength,
+    rt.arrayElements,
+    rt.arrayEmptied,
+    rt.arrayGrow,
+    rt.arrayShrink,
+    rt.arrayRange,
+    rt.arrayReverse,
+    rt.arrayShift,
+    rt.arrayRemoveAt,
+    rt.arrayClonePlain,
+    rt.arrayGrowFront,
+    rt.arraySortStrings,
+    rt.arrayReorder,
+    rt.arrayRetain,
+    rt.arrayRelease,
+    rt.closureNew,
+    rt.closureRetain,
+    rt.closureRelease,
+    rt.boxNew,
+    rt.boxRetain,
+    rt.boxRelease,
+    rt.memAlloc,
+    rt.memRealloc,
+    rt.memFree,
+    rt.textNew,
+    rt.textAdd.number,
+    rt.textAdd.f32,
+    rt.textAdd.integer,
+    rt.textAdd.unsigned,
+    rt.textAdd.boolean,
+    rt.textAdd.string,
+    rt.textFinish,
+    rt.textDrop,
+    rt.sharedNew,
+    rt.sharedInside,
+    rt.sharedRetain,
+    rt.sharedRelease,
+    rt.sharedWeak,
+    rt.weakRetain,
+    rt.weakRelease,
+    rt.weakDeref,
+    rt.channelNew,
+    rt.channelRetain,
+    rt.channelRelease,
+    rt.channelClosed,
+    rt.channelSendNow,
+    rt.channelReceiveNow,
+    rt.taskRoom,
+    rt.taskFree,
+    rt.taskDone,
+    rt.taskHoldsValue,
+    rt.tasksetNew,
+  ];
+  for (let i: usize = 0; i < (nounwindWillReturn.length as usize); i += 1) {
+    llvmAddFunctionAttribute(nounwindWillReturn[i], nounwind);
+    llvmAddFunctionAttribute(nounwindWillReturn[i], willreturn);
+  }
+
+  const pureFns: LlvmValue[] = [
+    rt.numberIsInteger,
+    rt.math.round,
+    rt.math.sign,
+    rt.hashInteger,
+    rt.hashNumber,
+    rt.hashBoth,
+    rt.arrayElements,
+  ];
+  for (let i: usize = 0; i < (pureFns.length as usize); i += 1) {
+    llvmAddFunctionAttribute(pureFns[i], memNone);
+  }
+
+  const argReadFns: LlvmValue[] = [
+    rt.hashString,
+    rt.stringEqual,
+    rt.stringCompare,
+    rt.stringMethods.includes,
+    rt.stringMethods.startsWith,
+    rt.stringMethods.endsWith,
+    rt.stringMethods.isPosition,
+    rt.stringMethods.indexOf,
+    rt.stringMethods.lastIndexOf,
+    rt.stringMethods.step,
+    rt.arrayLength,
+    rt.sharedInside,
+  ];
+  for (let i: usize = 0; i < (argReadFns.length as usize); i += 1) {
+    llvmAddFunctionAttribute(argReadFns[i], memArgRead);
+  }
+
+  const allocFns: LlvmValue[] = [
+    rt.boxNew,
+    rt.closureNew,
+    rt.memAlloc,
+    rt.arrayWithCapacity,
+    rt.arrayClonePlain,
+    rt.sharedNew,
+    rt.channelNew,
+    rt.taskRoom,
+    rt.tasksetNew,
+    rt.shownNew,
+  ];
+  for (let i: usize = 0; i < (allocFns.length as usize); i += 1) {
+    llvmAddReturnAttribute(allocFns[i], noalias);
+  }
 
   const nocapture0: LlvmValue[] = [
     rt.arrayLength,
@@ -679,9 +836,17 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringRelease,
     rt.stringEqual,
     rt.stringCompare,
+    rt.hashString,
+    rt.numberParse,
+    rt.f32Parse,
+    rt.integerParse,
     rt.stringMethods.includes,
     rt.stringMethods.startsWith,
     rt.stringMethods.endsWith,
+    rt.stringMethods.isPosition,
+    rt.stringMethods.indexOf,
+    rt.stringMethods.lastIndexOf,
+    rt.stringMethods.step,
     rt.textFinish,
     rt.textDrop,
   ];
@@ -694,6 +859,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringMethods.includes,
     rt.stringMethods.startsWith,
     rt.stringMethods.endsWith,
+    rt.stringMethods.indexOf,
+    rt.stringMethods.lastIndexOf,
   ];
   for (let i: usize = 0; i < (nocapture2.length as usize); i += 1) {
     llvmAddParamAttribute(nocapture2[i], 2, nocapture);
@@ -724,6 +891,15 @@ export class CodegenState {
   tbaaKind: u32;
   tbaaArrayHeader: LlvmValue;
   tbaaData: LlvmValue;
+  tbaaF64: LlvmValue;
+  tbaaF32: LlvmValue;
+  tbaaI64: LlvmValue;
+  tbaaI32: LlvmValue;
+  tbaaI16: LlvmValue;
+  tbaaI8: LlvmValue;
+  tbaaHandle: LlvmValue;
+  nonnullAttr: LlvmValue;
+  derefKindId: u32;
   runtime: Runtime;
   target: LlvmTargetData;
   targetSpec: TargetSpec;
@@ -760,6 +936,9 @@ export class CodegenState {
   lendsThroughMap: boolean;
   equalCode: Map<u32, LlvmValue>;
   hashCode: Map<u32, LlvmValue>;
+  objectCountCode: Map<u64, LlvmValue>;
+  arrayCloneCode: Map<u32, LlvmValue>;
+  objectCloneCode: Map<u32, LlvmValue>;
   boxDrops: Map<u32, LlvmValue>;
   boxClones: Map<u32, LlvmValue>;
   recursiveClones: Map<u32, LlvmValue>;
@@ -776,6 +955,8 @@ export class CodegenState {
   hasMaking: boolean;
   makingPlace: LlvmValue;
   makingTy: Ty;
+  optInfo: FunctionOptInfo;
+  loopBce: LoopBceEntry[];
 
   constructor(
     ctx: LlvmContext,
@@ -799,12 +980,18 @@ export class CodegenState {
     const rt = declareRuntime(ctx, mod, sizeTy);
     const readonlyId = llvmGetEnumAttributeKind("readonly");
     const nounwindId = llvmGetEnumAttributeKind("nounwind");
+    const willreturnId = llvmGetEnumAttributeKind("willreturn");
+    const memoryId = llvmGetEnumAttributeKind("memory");
     const readonlyAttr = llvmCreateEnumAttribute(ctx, readonlyId, 0);
     const nounwindAttr = llvmCreateEnumAttribute(ctx, nounwindId, 0);
+    const willreturnAttr = llvmCreateEnumAttribute(ctx, willreturnId, 0);
+    const memArgReadAttr = llvmCreateEnumAttribute(ctx, memoryId, 1);
     const nocaptureAttr = makeNoCaptureAttr(ctx);
 
     const memcmp = declareFn(mod, "memcmp", i32Ty, [ptr, ptr, sizeTy]);
     llvmAddFunctionAttribute(memcmp, nounwindAttr);
+    llvmAddFunctionAttribute(memcmp, willreturnAttr);
+    llvmAddFunctionAttribute(memcmp, memArgReadAttr);
     llvmAddParamAttribute(memcmp, 0, nocaptureAttr);
     llvmAddParamAttribute(memcmp, 0, readonlyAttr);
     llvmAddParamAttribute(memcmp, 1, nocaptureAttr);
@@ -816,7 +1003,23 @@ export class CodegenState {
     const tbaaArrayHeader = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHeaderTy, tbaaHeaderTy, zeroI64]));
     const tbaaDataTy = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_data"), tbaaRoot, zeroI64]);
     const tbaaData = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaDataTy, tbaaDataTy, zeroI64]));
+    const tbaaF64Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_f64"), tbaaDataTy, zeroI64]);
+    const tbaaF64 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaF64Ty, tbaaF64Ty, zeroI64]));
+    const tbaaF32Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_f32"), tbaaDataTy, zeroI64]);
+    const tbaaF32 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaF32Ty, tbaaF32Ty, zeroI64]));
+    const tbaaI64Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_i64"), tbaaDataTy, zeroI64]);
+    const tbaaI64 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaI64Ty, tbaaI64Ty, zeroI64]));
+    const tbaaI32Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_i32"), tbaaDataTy, zeroI64]);
+    const tbaaI32 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaI32Ty, tbaaI32Ty, zeroI64]));
+    const tbaaI16Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_i16"), tbaaDataTy, zeroI64]);
+    const tbaaI16 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaI16Ty, tbaaI16Ty, zeroI64]));
+    const tbaaI8Ty = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_i8"), tbaaDataTy, zeroI64]);
+    const tbaaI8 = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaI8Ty, tbaaI8Ty, zeroI64]));
+    const tbaaHandleTy = llvmMdNode(ctx, [llvmMdString(ctx, "jolt_handle"), tbaaDataTy, zeroI64]);
+    const tbaaHandle = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHandleTy, tbaaHandleTy, zeroI64]));
     const tbaaKind = llvmGetMdKindId(ctx, "tbaa");
+    const nonnullAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nonnull"), 0);
+    const derefKindId = llvmGetEnumAttributeKind("dereferenceable");
 
     this.context = ctx;
     this.module = mod;
@@ -830,6 +1033,15 @@ export class CodegenState {
     this.tbaaKind = tbaaKind;
     this.tbaaArrayHeader = tbaaArrayHeader;
     this.tbaaData = tbaaData;
+    this.tbaaF64 = tbaaF64;
+    this.tbaaF32 = tbaaF32;
+    this.tbaaI64 = tbaaI64;
+    this.tbaaI32 = tbaaI32;
+    this.tbaaI16 = tbaaI16;
+    this.tbaaI8 = tbaaI8;
+    this.tbaaHandle = tbaaHandle;
+    this.nonnullAttr = nonnullAttr;
+    this.derefKindId = derefKindId;
     this.runtime = rt;
     this.target = target;
     this.targetSpec = targetSpec;
@@ -874,6 +1086,9 @@ export class CodegenState {
     this.lendsThroughMap = false;
     this.equalCode = new Map<u32, LlvmValue>();
     this.hashCode = new Map<u32, LlvmValue>();
+    this.objectCountCode = new Map<u64, LlvmValue>();
+    this.arrayCloneCode = new Map<u32, LlvmValue>();
+    this.objectCloneCode = new Map<u32, LlvmValue>();
     this.boxDrops = new Map<u32, LlvmValue>();
     this.boxClones = new Map<u32, LlvmValue>();
     this.recursiveClones = new Map<u32, LlvmValue>();
@@ -890,6 +1105,8 @@ export class CodegenState {
     this.hasMaking = false;
     this.makingPlace = Pointer.null<u8>();
     this.makingTy = tyVoid();
+    this.optInfo = emptyFunctionOptInfo();
+    this.loopBce = [];
   }
 
   disposeBuilder(): void {
@@ -1131,6 +1348,60 @@ export class CodegenState {
     llvmSetMetadata(instr, this.tbaaKind, this.tbaaData);
   }
 
+  tagHandle(instr: LlvmValue): void {
+    llvmSetMetadata(instr, this.tbaaKind, this.tbaaHandle);
+  }
+
+  markNonNullParam(fnVal: LlvmValue, paramIdx: u32): void {
+    llvmAddParamAttribute(fnVal, paramIdx, this.nonnullAttr);
+  }
+
+  markBorrowParam(fnVal: LlvmValue, paramIdx: u32, types: Types, ty: Ty): void {
+    llvmAddParamAttribute(fnVal, paramIdx, this.nonnullAttr);
+    const sz = sizeOf(types, ty);
+    if (sz > 0) {
+      const deref = llvmCreateEnumAttribute(this.context, this.derefKindId, sz);
+      llvmAddParamAttribute(fnVal, paramIdx, deref);
+    }
+  }
+
+  tagTyped(instr: LlvmValue, ty: Ty): void {
+    switch (ty.kind) {
+      case TypeKind.Number:
+        llvmSetMetadata(instr, this.tbaaKind, this.tbaaF64);
+        return;
+      case TypeKind.F32:
+        llvmSetMetadata(instr, this.tbaaKind, this.tbaaF32);
+        return;
+      case TypeKind.Boolean:
+        llvmSetMetadata(instr, this.tbaaKind, this.tbaaI8);
+        return;
+      case TypeKind.Array:
+      case TypeKind.Shared:
+      case TypeKind.Weak:
+      case TypeKind.Channel:
+      case TypeKind.Promise:
+      case TypeKind.TaskGroup:
+        llvmSetMetadata(instr, this.tbaaKind, this.tbaaHandle);
+        return;
+      case TypeKind.Integer: {
+        const bits = integerBits(integerFromId(ty.id));
+        if (bits === 64 || bits === 0) {
+          llvmSetMetadata(instr, this.tbaaKind, this.tbaaI64);
+        } else if (bits === 32) {
+          llvmSetMetadata(instr, this.tbaaKind, this.tbaaI32);
+        } else if (bits === 16) {
+          llvmSetMetadata(instr, this.tbaaKind, this.tbaaI16);
+        } else {
+          llvmSetMetadata(instr, this.tbaaKind, this.tbaaI8);
+        }
+        return;
+      }
+      default:
+        llvmSetMetadata(instr, this.tbaaKind, this.tbaaData);
+    }
+  }
+
   setDebugLocation(source: SourceFile, offset: u32): void {
     this.debug.setLocation(this.builder, source, offset);
   }
@@ -1297,6 +1568,7 @@ export interface CodegenEngine {
   // Arrays, fixed arrays & views
   arrayElements(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
   arrayLengthVal(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
+  pushArray(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty, val: LlvmValue, isUnique: boolean): void;
   elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue;
   runOf(mut g: CodegenState, prog: Program, arrayId: u32, retain: boolean): LlvmValue;
   arraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, arrayId: u32): LlvmValue;

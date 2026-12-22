@@ -1,0 +1,29 @@
+// objects #classes: a getter returning a borrow protects the object while used
+type Profile = {
+  name: string;
+  score: number;
+};
+
+class Account {
+  private inner: Profile;
+
+  constructor(name: string, score: number) {
+    this.inner = { name, score };
+  }
+
+  get profile(): Profile {
+    return this.inner;
+  }
+
+  bump(): void {
+    this.inner.score += 1;
+  }
+}
+
+function main() {
+  const acc = new Account("ada", 10);
+  const p = acc.profile;
+  // error: borrowed-while-changed
+  acc.bump();
+  console.log(p.name);
+}

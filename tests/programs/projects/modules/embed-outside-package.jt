@@ -1,0 +1,7 @@
+// projects #modules: an embedded file outside the package directory is rejected
+// error: unknown-module
+import secret from "../secret.txt" with { type: "text" };
+
+function main() {
+  console.log(secret);
+}

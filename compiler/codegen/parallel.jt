@@ -15,6 +15,7 @@ import {
   LlvmModule,
   RelocMode,
   Visibility,
+  llvmAssignFunctionSections,
   llvmContextCreate,
   llvmContextDispose,
   llvmCreatePassBuilderOptions,
@@ -46,7 +47,7 @@ import {
   llvmWriteBitcodeToMemoryBuffer,
 } from "./llvm.jt";
 import { jolt_target_os_id } from "std/sys/platform";
-import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_LINUX, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 
 @extern("C")
 declare function sysconf(name: i32): i64;
@@ -258,7 +259,12 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
   while (!fn.isNull()) {
     if (!llvmGetFirstBasicBlock(fn).isNull()) {
       const link = llvmGetLinkage(fn);
-      if (link !== (Linkage.LinkOnceOdr as u32) && cguForName(llvmGetValueName(fn), job.cguCount) !== job.cguIndex) {
+      const owner = cguForName(llvmGetValueName(fn), job.cguCount);
+      if (link === (Linkage.LinkOnceOdr as u32)) {
+        if (owner === job.cguIndex) {
+          llvmSetLinkage(fn, Linkage.External);
+        }
+      } else if (owner !== job.cguIndex) {
         llvmSetSubprogram(fn, Pointer.null<u8>());
         llvmSetLinkage(fn, Linkage.AvailableExternally);
       }
@@ -266,7 +272,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     fn = llvmGetNextFunction(fn);
   }
 
-  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; LinkOnceOdr core helpers remain inlinable.
+  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; foreign LinkOnceOdr core helpers stay reachable for inlining.
   const stripOpts = llvmCreatePassBuilderOptions();
   const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
   llvmDisposePassBuilderOptions(stripOpts);
@@ -306,6 +312,21 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     }
   }
 
+  // Foreign core helpers can inline at -O3, then LLVM drops un-inlined bodies instead of emitting duplicates in every CGU.
+  if (job.optimize !== 0) {
+    let cfn = llvmGetFirstFunction(mod);
+    while (!cfn.isNull()) {
+      if (
+        !llvmGetFirstBasicBlock(cfn).isNull() &&
+        llvmGetLinkage(cfn) === (Linkage.LinkOnceOdr as u32)
+      ) {
+        llvmSetSubprogram(cfn, Pointer.null<u8>());
+        llvmSetLinkage(cfn, Linkage.AvailableExternally);
+      }
+      cfn = llvmGetNextFunction(cfn);
+    }
+  }
+
   const passes = job.optimize !== 0
     ? "default<O3>"
     : job.programHasTasks !== 0
@@ -325,6 +346,9 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     }
   }
 
+  if (job.osId === TARGET_OS_LINUX || job.osId === TARGET_OS_ANDROID) {
+    llvmAssignFunctionSections(mod);
+  }
   const emitErr = llvmEmitObjectFile(machine, mod, outPath);
   llvmModuleDispose(mod);
   llvmDisposeTargetMachine(machine);

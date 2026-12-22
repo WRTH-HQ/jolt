@@ -73,6 +73,7 @@ type Checkpoint = {
 
 type ResultTypeInfo = {
   isRef: boolean;
+  isMut: boolean;
   ty: TypeId;
 };
 
@@ -1011,11 +1012,13 @@ class Parser {
     const paramsRange = this.tree.pushParams(params);
     let hasResult = false;
     let resultIsRef = false;
+    let resultIsMut = false;
     let resultType: TypeId = NO_ID;
     if (this.eat(Punct.Colon)) {
       const rt = this.parseResultType();
       hasResult = true;
       resultIsRef = rt.isRef;
+      resultIsMut = rt.isMut;
       resultType = rt.ty;
     }
     let bodyKind = FunctionBodyKind.None;
@@ -1036,6 +1039,7 @@ class Parser {
         params: paramsRange,
         hasResult,
         resultIsRef,
+        resultIsMut,
         resultType,
         bodyKind,
         bodyId,
@@ -1475,10 +1479,11 @@ class Parser {
       tokenIsPunct(nxt, Punct.LParen) ||
       tokenIsPunct(nxt, Punct.LBracket);
     const isRef = this.isWord(0, "ref") && startsType && !nxt.newlineBefore;
-    if (isRef) {
+    const isMut = !isRef && this.isWord(0, "mut") && startsType && !nxt.newlineBefore;
+    if (isRef || isMut) {
       this.bump();
     }
-    return { isRef, ty: this.parseUnionType(allowOptional) };
+    return { isRef, isMut, ty: this.parseUnionType(allowOptional) };
   }
 
   parseUnionType(allowOptional: boolean): TypeId {
@@ -2011,11 +2016,13 @@ class Parser {
     }
     let hasResult = false;
     let resultIsRef = false;
+    let resultIsMut = false;
     let resultType: TypeId = NO_ID;
     if (this.eat(Punct.Colon)) {
       const rt = this.parseResultType();
       hasResult = true;
       resultIsRef = rt.isRef;
+      resultIsMut = rt.isMut;
       resultType = rt.ty;
     }
     this.expect(Punct.Arrow);
@@ -2030,6 +2037,7 @@ class Parser {
       params: paramsRange,
       hasResult,
       resultIsRef,
+      resultIsMut,
       resultType,
       bodyKind: FunctionBodyKind.None,
       bodyId: NO_ID,
@@ -2058,6 +2066,7 @@ class Parser {
         params: head.params.clone(),
         hasResult: head.hasResult,
         resultIsRef: head.resultIsRef,
+        resultIsMut: head.resultIsMut,
         resultType: head.resultType,
         bodyKind,
         bodyId,

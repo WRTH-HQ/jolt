@@ -1,0 +1,53 @@
+// objects #generics: generic methods on generic classes, generic interfaces with methods, and spread into generic rest functions
+interface Mapper<T> {
+  apply(x: T): T;
+}
+
+class Doubler implements Mapper<number> {
+  apply(x: number): number {
+    return x * 2;
+  }
+}
+
+class Shouter implements Mapper<string> {
+  apply(x: string): string {
+    return `${x}!`;
+  }
+}
+
+class Wrap<T = string> {
+  value: T;
+
+  constructor(value: T) {
+    this.value = value;
+  }
+
+  map<U>(f: (x: T) => U): U {
+    return f(this.value);
+  }
+}
+
+function runMapper<T>(m: Mapper<T>, x: T): T {
+  return m.apply(x);
+}
+
+function collect<T>(...items: T[]): T[] {
+  return items;
+}
+
+function main() {
+  const d = new Doubler();
+  const s = new Shouter();
+  // prints: 42 jolt!
+  console.log(runMapper(d, 21), runMapper(s, "jolt"));
+
+  const wn = new Wrap(10);
+  const ws = new Wrap("hello");
+  // prints: 15 5
+  console.log(wn.map((n) => n + 5), ws.map((text) => text.byteLength));
+
+  const mid = [2, 3];
+  const all = collect(1, ...mid, 4);
+  // prints: 4 1 2 3 4
+  console.log(all.length, all[0], all[1], all[2], all[3]);
+}

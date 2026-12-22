@@ -108,15 +108,16 @@ jolt fmt --check src/main.jt
 | Command | Purpose |
 | --- | --- |
 | `jolt init [<name>]` | Scaffold a new `jolt.json` project |
-| `jolt add [<name>] (<url> \| <path> \| --path <dir> \| --git <url>) [--tag <ref>] [--allow <perms>]` | Add and install a dependency |
+| `jolt add [<name>] (<pkg>[@<range>] \| <url> \| <path> \| --path <dir> \| --git <url>) [--registry <url>] [--tag <ref>] [--allow <perms>]` | Add and install a registry, git, or path dependency |
 | `jolt remove <name>` | Remove a dependency and update `jolt.lock` |
 | `jolt install [--frozen]` | Install direct and transitive dependencies and sync `jolt.lock` |
-| `jolt update [<name>]` | Refresh git dependencies and rewrite `jolt.lock` |
+| `jolt update [<name>]` | Refresh git and registry dependencies and rewrite `jolt.lock` |
+| `jolt publish [--registry <url>] [--dry-run]` | Pack and publish the current package to a `file://` or `http(s)://` registry |
 | `jolt tree` | Display the resolved dependency tree and permissions |
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
 | `jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
 | `jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and benchmarks |
-| `jolt check [--runtime none] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking |
+| `jolt check [--runtime none] [--no-cache] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking (cached in `.jolt/cache/check/`) |
 | `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
 | `jolt lsp` | Start the Language Server on stdio |

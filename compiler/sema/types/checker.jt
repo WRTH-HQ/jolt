@@ -235,6 +235,9 @@ function isModuleSource(tree: Tree, stmt: StmtId, source: SymbolId): boolean {
 }
 
 function isFromModule(tree: Tree, stmt: StmtId, imp: ImportNode): boolean {
+  if (imp.namesKind === ImportNamesKind.Default && imp.attrs.len > 0) {
+    return true;
+  }
   const supported = imp.namesKind === ImportNamesKind.Named || imp.namesKind === ImportNamesKind.Namespace;
   return supported && isModuleSource(tree, stmt, imp.source);
 }
@@ -278,11 +281,11 @@ function parameterTypeOf(
     return found;
   }
   const after = (written.typeParams.len as usize) + takenForIndex;
-  if (!tree.isCopy(fnId)) {
+  const bound = c.bound.get(fnId);
+  if (bound === null) {
     return found;
   }
-  const bound = c.bound.get(fnId);
-  if (bound !== null && after < (bound.length as usize)) {
+  if (after < (bound.length as usize)) {
     return bound[after].clone();
   }
   return tyError();
@@ -455,8 +458,23 @@ function readSignature(
   } else if (fnNode.hasResult) {
     const isName = tree.ty(fnNode.resultType).kind === AstTypeKind.Name;
     c.viewAllowed = isName;
-    const found = placeType(c, tree, names, flows, eng, fnNode.resultType);
+    let found = placeType(c, tree, names, flows, eng, fnNode.resultType);
     c.viewAllowed = false;
+    if (fnNode.resultIsMut) {
+      const rf = c.resolve(found.clone());
+      if (rf.kind === TypeKind.View) {
+        found = tyView(rf.id, ViewKind.Writes);
+      } else if (rf.kind !== TypeKind.Error) {
+        const desc = c.described(tree, rf);
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidOperand,
+          `\`mut\` on a result is only for a \`View\`, and this is ${desc}`,
+          tree.typeSpan(fnNode.resultType),
+          "only a `View` can be returned as `mut`",
+        ));
+        found = tyError();
+      }
+    }
     res = resultKnown(found);
   }
 
@@ -1147,7 +1165,21 @@ export function checkTypes(tree: Tree, names: Names, flows: Flows): Types {
       }
     }
     if (foundFn) {
+      const diagStart = c.diagnostics.length as usize;
+      const libSite = tree.isLibrary(readyFn) ? c.instanceSites.get(readyFn)?.clone() : null;
+      const prevSite = c.currentLibrarySite !== null ? c.currentLibrarySite.clone() : null;
+      if (libSite !== null) {
+        c.currentLibrarySite = libSite.clone();
+      }
       fnCheckKnowing(c, tree, names, flows, eng, readyFn, new Known());
+      c.currentLibrarySite = prevSite;
+      if (libSite !== null) {
+        for (let di = diagStart; di < (c.diagnostics.length as usize); di += 1) {
+          if (tree.libraryIndexAt(c.diagnostics[di].primary.span.start) >= 0) {
+            c.diagnostics[di].primary.span = libSite.clone();
+          }
+        }
+      }
       continue;
     }
     let foundCls = false;
@@ -1168,7 +1200,22 @@ export function checkTypes(tree: Tree, names: Names, flows: Flows): Types {
     if (st.kind === StmtKind.Item) {
       const item = tree.itemNode(st.a);
       if (item.kind === ItemKind.Class) {
+        const diagStart = c.diagnostics.length as usize;
+        const isLibCls = tree.libraryIndexAt(tree.stmtSpan(readyCls).start) >= 0;
+        const libSite = isLibCls ? c.classInstanceSites.get(readyCls)?.clone() : null;
+        const prevSite = c.currentLibrarySite !== null ? c.currentLibrarySite.clone() : null;
+        if (libSite !== null) {
+          c.currentLibrarySite = libSite.clone();
+        }
         classCheck(c, tree, names, flows, eng, readyCls, item);
+        c.currentLibrarySite = prevSite;
+        if (libSite !== null) {
+          for (let di = diagStart; di < (c.diagnostics.length as usize); di += 1) {
+            if (tree.libraryIndexAt(c.diagnostics[di].primary.span.start) >= 0) {
+              c.diagnostics[di].primary.span = libSite.clone();
+            }
+          }
+        }
       }
     }
   }

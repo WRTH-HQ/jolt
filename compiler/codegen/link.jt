@@ -311,7 +311,7 @@ function addTargetLinkerArgs(
     }
     if (!shared) {
       if (optimize) {
-        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
+        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-all"]);
       } else {
         cmd.arg("-Wl,--gc-sections");
       }
@@ -324,7 +324,7 @@ function addTargetLinkerArgs(
     }
     if (!shared) {
       if (optimize) {
-        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-debug"]);
+        cmd.args(["-Wl,--gc-sections", "-Wl,--strip-all"]);
       } else {
         cmd.arg("-Wl,--gc-sections");
       }

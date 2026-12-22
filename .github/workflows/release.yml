@@ -22,6 +22,7 @@ concurrency:
 jobs:
   resolve-tag:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       commit: ${{ steps.tag.outputs.commit }}
@@ -108,11 +109,12 @@ jobs:
     needs: resolve-tag
     if: needs.resolve-tag.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-tag.outputs.commit }}
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Install toolchain and cross-compilers
         run: |
@@ -224,36 +226,47 @@ jobs:
 
       - name: Cross-emit compiler bundles for linux-arm64, macos-arm64, and windows-x86_64
         run: |
+          pids=()
           for entry in "linux-arm64:linux-arm64" "macos-arm64:macos-arm64" "windows-x86_64:windows-x64"; do
-            dist_name="${entry%%:*}"
-            target_alias="${entry##*:}"
-            out_dir="cross-compilers/${dist_name}"
-            mkdir -p "${out_dir}"
-            echo "=== Cross-emitting ${dist_name} (${target_alias}) ==="
-            ./build/jolt build --release --runtime none --target "${target_alias}" --emit obj lib/core/mod.jt -o "${out_dir}/core.o"
-            if [ "${dist_name}" = "macos-arm64" ]; then
-              llvm-ar-21 --format=darwin rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
-            else
-              ar rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
-            fi
-            rm -f "${out_dir}/core.o"
-            ./build/jolt build --release --runtime none --target "${target_alias}" --emit bc lib/core/mod.jt -o "${out_dir}/libjolt_core.bc"
-            ./build/jolt build --release --target "${target_alias}" --emit obj compiler/cli/main.jt -o "${out_dir}/jolt.o"
+            (
+              set -euo pipefail
+              dist_name="${entry%%:*}"
+              target_alias="${entry##*:}"
+              out_dir="cross-compilers/${dist_name}"
+              mkdir -p "${out_dir}"
+              echo "=== Cross-emitting ${dist_name} (${target_alias}) ==="
+              ./build/jolt build --release --no-cache --runtime none --target "${target_alias}" --emit obj lib/core/mod.jt -o "${out_dir}/core.o"
+              if [ "${dist_name}" = "macos-arm64" ]; then
+                llvm-ar-21 --format=darwin rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
+              else
+                ar rcs "${out_dir}/libjolt_core.a" "${out_dir}/core.o"
+              fi
+              rm -f "${out_dir}/core.o"
+              ./build/jolt build --release --no-cache --runtime none --target "${target_alias}" --emit bc lib/core/mod.jt -o "${out_dir}/libjolt_core.bc"
+              ./build/jolt build --release --no-cache --target "${target_alias}" --emit obj compiler/cli/main.jt -o "${out_dir}/jolt.o"
+            ) &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do
+            wait "${pid}"
           done
 
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux-x86_64
           path: artifacts/jolt-*-linux-x86_64.tar.gz
+          retention-days: 3
 
       - uses: actions/upload-artifact@v7
         with:
           name: cross-compilers
           path: cross-compilers
+          retention-days: 1
 
   package-linux-arm64:
     needs: [resolve-tag, build-linux]
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -336,10 +349,12 @@ jobs:
         with:
           name: release-linux-arm64
           path: artifacts/jolt-*-linux-arm64.tar.gz
+          retention-days: 3
 
   package-macos-arm64:
     needs: [resolve-tag, build-linux]
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -352,6 +367,9 @@ jobs:
           path: cross-compilers
 
       - name: Install LLVM 21 for linking and bundling
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install llvm@21
 
       - name: Link, bundle LLVM dylibs, verify, and package macos-arm64
@@ -454,10 +472,12 @@ jobs:
         with:
           name: release-macos-arm64
           path: artifacts/jolt-*-macos-arm64.tar.gz
+          retention-days: 3
 
   package-windows-x86_64:
     needs: [resolve-tag, build-linux]
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -562,10 +582,12 @@ jobs:
         with:
           name: release-windows-x86_64
           path: artifacts/jolt-*-windows-x86_64.zip
+          retention-days: 3
 
   publish:
     needs: [resolve-tag, build-linux, package-linux-arm64, package-macos-arm64, package-windows-x86_64]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:

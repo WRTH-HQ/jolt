@@ -866,3 +866,112 @@ export function jolt_number_is_integer(value: f64): u8 {
   const absVal = value < 0.0 ? 0.0 - value : value;
   return unsafe floor(absVal) === absVal ? 1 : 0;
 }
+
+function radixDigitByte(d: u32): u8 {
+  return d < 10 ? (48 + d) as u8 : (87 + d) as u8;
+}
+
+export function pushRadixU64(buf: Pointer<ByteBuf>, value: u64, radix: u32): void {
+  if (value === 0) {
+    bufPushByte(buf, 48);
+    return;
+  }
+  const r = radix as u64;
+  let tmp: Array<u8, 64> = Array.fill(0);
+  let n: usize = 0;
+  let v = value;
+  while (v > 0) {
+    const rem = (v % r) as u32;
+    tmp[n] = radixDigitByte(rem);
+    n += 1;
+    v = v.div(r);
+  }
+  while (n > 0) {
+    n -= 1;
+    bufPushByte(buf, tmp[n]);
+  }
+}
+
+export function pushRadixI64(buf: Pointer<ByteBuf>, value: i64, radix: u32): void {
+  if (value < 0) {
+    bufPushByte(buf, 45);
+    const mag: u64 = value === (-9223372036854775807 - 1)
+      ? 0x8000_0000_0000_0000
+      : (0 - value) as u64;
+    pushRadixU64(buf, mag, radix);
+    return;
+  }
+  pushRadixU64(buf, value as u64, radix);
+}
+
+export function pushRadixF64(buf: Pointer<ByteBuf>, value: f64, radix: u32): void {
+  if (radix === 10) {
+    pushF64(buf, value);
+    return;
+  }
+  if (value !== value) {
+    bufPushLit(buf, "NaN");
+    return;
+  }
+  const bits = f64ToBits(value);
+  const negative = (bits & 0x8000_0000_0000_0000) !== 0;
+  if (!isFiniteF64(value)) {
+    if (negative) {
+      bufPushLit(buf, "-Infinity");
+    } else {
+      bufPushLit(buf, "Infinity");
+    }
+    return;
+  }
+  if (value === 0.0) {
+    if (negative) {
+      bufPushLit(buf, "-0");
+    } else {
+      bufPushByte(buf, 48);
+    }
+    return;
+  }
+  if (negative) {
+    bufPushByte(buf, 45);
+  }
+  const absVal = negative ? 0.0 - value : value;
+  const intPart = unsafe floor(absVal);
+  const fracPart = absVal - intPart;
+  if (intPart < 18446744073709551616.0) {
+    pushRadixU64(buf, intPart as u64, radix);
+  } else {
+    const r = radix as f64;
+    let digits: Array<u8, 1080> = Array.fill(0);
+    let count: usize = 0;
+    let v = intPart;
+    while (v >= 1.0 && count < 1080) {
+      const q = unsafe floor(v / r);
+      const d = (v - q * r) as u32;
+      digits[count] = radixDigitByte(d < radix ? d : radix - 1);
+      count += 1;
+      v = q;
+    }
+    while (count > 0) {
+      count -= 1;
+      bufPushByte(buf, digits[count]);
+    }
+  }
+  if (fracPart > 0.0) {
+    bufPushByte(buf, 46);
+    const r = radix as f64;
+    let f = fracPart;
+    let eps = 1e-15;
+    let steps: usize = 0;
+    while (f > eps && steps < 52) {
+      f *= r;
+      eps *= r;
+      let d = unsafe floor(f) as u32;
+      if (d >= radix) {
+        d = radix - 1;
+      }
+      f -= d as f64;
+      bufPushByte(buf, radixDigitByte(d));
+      steps += 1;
+    }
+  }
+}

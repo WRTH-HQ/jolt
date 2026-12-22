@@ -1,0 +1,987 @@
+// Local soundness analyses for array uniqueness, loop bounds-check elimination, and side-effect-free expressions.
+
+import { parseWholeLiteral } from "../syntax/literal.jt";
+import {
+  BinaryOp,
+  CatchKind,
+  ExprId,
+  ExprKind,
+  FunctionBodyKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  PatternKind,
+  PostfixOp,
+  PropertyKind,
+  PropertyNameKind,
+  StmtId,
+  StmtKind,
+  UnaryOp,
+  binaryOpFromU8,
+  unaryOpFromU8,
+} from "../syntax/tree.jt";
+import { Builtin, DefKind, VariableId, builtinFromId } from "../sema/names.jt";
+import { CheckedProgram } from "../sema/pipeline.jt";
+import { ArrayMakeKind } from "../sema/types/tables.jt";
+import { Integer, TypeKind, integerBits, integerFromId } from "../sema/types/ty.jt";
+import { LlvmValue } from "./llvm.jt";
+
+export type FunctionOptInfo = {
+  localVars: Set<VariableId>;
+  uniqueArrays: Set<VariableId>;
+  lengthArrays: Map<VariableId, VariableId[]>;
+  arrayLengthVars: Map<VariableId, VariableId>;
+  constLengthArrays: Map<VariableId, u64>;
+};
+
+export type LoopBceEntry = {
+  idxVar: VariableId;
+  shadowIdx: LlvmValue;
+  safeArrays: Set<VariableId>;
+};
+
+export type CanonicalForInfo = {
+  idxVar: VariableId;
+  initVal: u64;
+  safeArrays: Set<VariableId>;
+  hasCondArray: boolean;
+};
+
+type LengthPair = {
+  lenVar: VariableId;
+  arrVar: VariableId;
+};
+
+type ConstLengthEntry = {
+  arrVar: VariableId;
+  len: u64;
+};
+
+enum WalkMode {
+  Function,
+  LoopBody,
+}
+
+type WalkState = {
+  mode: WalkMode;
+  idxVar: VariableId;
+  idxMutated: boolean;
+  localVars: Set<VariableId>;
+  uniqueArrays: Set<VariableId>;
+  mutatedVars: Set<VariableId>;
+  lengthMutatedArrays: Set<VariableId>;
+  rawLengthPairs: LengthPair[];
+  rawConstLengths: ConstLengthEntry[];
+};
+
+export function emptyFunctionOptInfo(): FunctionOptInfo {
+  return {
+    localVars: new Set<VariableId>(),
+    uniqueArrays: new Set<VariableId>(),
+    lengthArrays: new Map<VariableId, VariableId[]>(),
+    arrayLengthVars: new Map<VariableId, VariableId>(),
+    constLengthArrays: new Map<VariableId, u64>(),
+  };
+}
+
+function makeWalkState(mode: WalkMode, idxVar: VariableId): WalkState {
+  return {
+    mode,
+    idxVar,
+    idxMutated: false,
+    localVars: new Set<VariableId>(),
+    uniqueArrays: new Set<VariableId>(),
+    mutatedVars: new Set<VariableId>(),
+    lengthMutatedArrays: new Set<VariableId>(),
+    rawLengthPairs: [],
+    rawConstLengths: [],
+  };
+}
+
+function varOfExpr(prog: CheckedProgram, id: ExprId): VariableId? {
+  if (id === NO_ID || prog.tree.expr(id).kind !== ExprKind.Name) {
+    return null;
+  }
+  const def = prog.names.definition(id);
+  if (def === null || def.kind !== DefKind.Variable) {
+    return null;
+  }
+  return def.id;
+}
+
+function wholeLiteralOf(prog: CheckedProgram, id: ExprId): u64? {
+  if (id === NO_ID) {
+    return null;
+  }
+  const e = prog.tree.expr(id);
+  if (e.kind !== ExprKind.Number) {
+    return null;
+  }
+  const w = parseWholeLiteral(prog.tree.text(e.a));
+  if (w === null || w.overflow) {
+    return null;
+  }
+  return w.value;
+}
+
+function isFreshArrayExpr(prog: CheckedProgram, id: ExprId): boolean {
+  if (id === NO_ID || prog.types.of(id).kind !== TypeKind.Array) {
+    return false;
+  }
+  if (prog.types.arrayMakes.get(id) !== null) {
+    return true;
+  }
+  const e = prog.tree.expr(id);
+  if (e.kind === ExprKind.Array) {
+    return true;
+  }
+  if (e.kind !== ExprKind.Call || e.flags !== 0) {
+    return false;
+  }
+  const libMem = prog.names.libraryMember(prog.tree, e.a);
+  if (libMem !== null && libMem.object === "Array") {
+    const fnName = prog.tree.text(libMem.name.symbol);
+    return fnName === "fill" || fnName === "from" || fnName === "of" || fnName === "withCapacity";
+  }
+  const callee = prog.tree.expr(e.a);
+  if (callee.kind === ExprKind.Member && callee.flags === 0) {
+    const objTy = prog.types.of(callee.a);
+    const mName = prog.tree.text(prog.tree.extraNames[callee.b as usize].symbol);
+    if (objTy.kind === TypeKind.Array) {
+      return mName === "slice" || mName === "clone" || mName === "concat";
+    }
+    if (objTy.kind === TypeKind.View) {
+      return mName === "slice" || mName === "clone";
+    }
+    if (objTy.kind === TypeKind.String) {
+      return mName === "split";
+    }
+  }
+  return false;
+}
+
+function isLengthMutatingArrayMethod(name: string): boolean {
+  return (
+    name === "push" ||
+    name === "pop" ||
+    name === "shift" ||
+    name === "unshift" ||
+    name === "removeAt" ||
+    name === "clear" ||
+    name === "drain"
+  );
+}
+
+function isSafeUniqueArrayMethod(name: string): boolean {
+  return (
+    name === "push" ||
+    name === "pop" ||
+    name === "shift" ||
+    name === "unshift" ||
+    name === "removeAt" ||
+    name === "clear" ||
+    name === "drain" ||
+    name === "reverse" ||
+    name === "sort" ||
+    name === "reorder" ||
+    name === "includes" ||
+    name === "indexOf" ||
+    name === "lastIndexOf" ||
+    name === "join" ||
+    name === "slice" ||
+    name === "clone" ||
+    name === "concat"
+  );
+}
+
+function isPointerOfCall(prog: CheckedProgram, calleeId: ExprId): boolean {
+  const ce = prog.tree.expr(calleeId);
+  if (ce.kind !== ExprKind.Member || ce.flags !== 0) {
+    return false;
+  }
+  const def = prog.names.definition(ce.a);
+  if (def === null || def.kind !== DefKind.Builtin) {
+    return false;
+  }
+  return builtinFromId(def.id) === Builtin.Pointer;
+}
+
+function arrayLengthTarget(prog: CheckedProgram, id: ExprId, allowCast: boolean): VariableId? {
+  if (id === NO_ID) {
+    return null;
+  }
+  let cur = id;
+  let e = prog.tree.expr(cur);
+  if (allowCast && e.kind === ExprKind.As) {
+    cur = e.a;
+    e = prog.tree.expr(cur);
+  }
+  if (
+    e.kind !== ExprKind.Member ||
+    e.flags !== 0 ||
+    prog.types.methodsCalled.get(cur) !== null ||
+    prog.types.of(e.a).kind !== TypeKind.Array
+  ) {
+    return null;
+  }
+  if (prog.tree.text(prog.tree.extraNames[e.b as usize].symbol) !== "length") {
+    return null;
+  }
+  return varOfExpr(prog, e.a);
+}
+
+function markMutated(mut st: WalkState, v: VariableId): void {
+  if (st.mode === WalkMode.LoopBody && v === st.idxVar) {
+    st.idxMutated = true;
+  }
+  st.uniqueArrays.delete(v);
+  st.mutatedVars.add(v);
+  st.lengthMutatedArrays.add(v);
+}
+
+function walkNestedFunction(prog: CheckedProgram, mut st: WalkState, nestedFnId: FunctionId): void {
+  const caps = prog.names.captures(nestedFnId);
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    markMutated(st, caps[i]);
+  }
+  const fnNode = prog.tree.fnNode(nestedFnId);
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    walkStmt(prog, st, fnNode.bodyId, true);
+  } else if (fnNode.bodyKind === FunctionBodyKind.Expr) {
+    walkExpr(prog, st, fnNode.bodyId, NO_ID, true);
+  }
+}
+
+function walkExpr(
+  prog: CheckedProgram,
+  mut st: WalkState,
+  id: ExprId,
+  allowUniqueVar: VariableId,
+  inNestedFn: boolean,
+): void {
+  if (id === NO_ID) {
+    return;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Error:
+    case ExprKind.This:
+    case ExprKind.Null:
+    case ExprKind.Bool:
+    case ExprKind.Number:
+    case ExprKind.String:
+      return;
+    case ExprKind.Name: {
+      const v = varOfExpr(prog, id);
+      if (v !== null) {
+        if (inNestedFn) {
+          markMutated(st, v);
+        } else if (st.mode === WalkMode.Function && v !== allowUniqueVar) {
+          st.uniqueArrays.delete(v);
+        }
+      }
+      return;
+    }
+    case ExprKind.Unary: {
+      const op = unaryOpFromU8(e.op);
+      if (op === UnaryOp.Increment || op === UnaryOp.Decrement || op === UnaryOp.Mut) {
+        const v = varOfExpr(prog, e.a);
+        if (v !== null) {
+          markMutated(st, v);
+        }
+      }
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      return;
+    }
+    case ExprKind.Postfix: {
+      if (e.op === (PostfixOp.Increment as u8) || e.op === (PostfixOp.Decrement as u8)) {
+        const v = varOfExpr(prog, e.a);
+        if (v !== null) {
+          markMutated(st, v);
+        }
+      }
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      return;
+    }
+    case ExprKind.Binary:
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+      return;
+    case ExprKind.Assign: {
+      const target = prog.tree.expr(e.a);
+      if (target.kind === ExprKind.Name) {
+        const v = varOfExpr(prog, e.a);
+        if (v !== null) {
+          markMutated(st, v);
+        }
+      } else if (target.kind === ExprKind.Index && target.flags === 0) {
+        const arrV = varOfExpr(prog, target.a);
+        if (arrV !== null && prog.types.of(target.a).kind === TypeKind.Array && !inNestedFn) {
+          walkExpr(prog, st, target.a, arrV, inNestedFn);
+        } else {
+          walkExpr(prog, st, target.a, NO_ID, inNestedFn);
+        }
+        walkExpr(prog, st, target.b, NO_ID, inNestedFn);
+      } else {
+        walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      }
+      walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+      return;
+    }
+    case ExprKind.Conditional:
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+      walkExpr(prog, st, e.c, NO_ID, inNestedFn);
+      return;
+    case ExprKind.As:
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      return;
+    case ExprKind.Member: {
+      if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+        const mName = prog.tree.text(prog.tree.extraNames[e.b as usize].symbol);
+        const v = varOfExpr(prog, e.a);
+        if (v !== null && mName === "length") {
+          walkExpr(prog, st, e.a, v, inNestedFn);
+          return;
+        }
+      }
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      return;
+    }
+    case ExprKind.Index: {
+      if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+        const v = varOfExpr(prog, e.a);
+        if (v !== null) {
+          walkExpr(prog, st, e.a, v, inNestedFn);
+          walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+          return;
+        }
+      }
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+      return;
+    }
+    case ExprKind.Call: {
+      const ptrOf = isPointerOfCall(prog, e.a);
+      const callee = prog.tree.expr(e.a);
+      if (
+        callee.kind === ExprKind.Member &&
+        callee.flags === 0 &&
+        e.flags === 0 &&
+        prog.types.of(callee.a).kind === TypeKind.Array
+      ) {
+        const v = varOfExpr(prog, callee.a);
+        const mName = prog.tree.text(prog.tree.extraNames[callee.b as usize].symbol);
+        if (v !== null) {
+          if (isLengthMutatingArrayMethod(mName)) {
+            st.lengthMutatedArrays.add(v);
+          }
+          const returnsSelf =
+            (mName === "reverse" || mName === "sort" || mName === "reorder") &&
+            prog.types.of(id).kind === TypeKind.Array;
+          if (!inNestedFn && !returnsSelf && isSafeUniqueArrayMethod(mName)) {
+            walkExpr(prog, st, callee.a, v, inNestedFn);
+          } else {
+            st.uniqueArrays.delete(v);
+            if (!isSafeUniqueArrayMethod(mName)) {
+              st.lengthMutatedArrays.add(v);
+            }
+            walkExpr(prog, st, callee.a, NO_ID, inNestedFn);
+          }
+        } else {
+          walkExpr(prog, st, callee.a, NO_ID, inNestedFn);
+        }
+      } else {
+        walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      }
+      for (let i: u32 = 0; i < e.e; i += 1) {
+        const argVal = prog.tree.extraArgs[(e.d + i) as usize].value;
+        const av = varOfExpr(prog, argVal);
+        if (av !== null) {
+          if (ptrOf) {
+            markMutated(st, av);
+          } else {
+            st.uniqueArrays.delete(av);
+            st.lengthMutatedArrays.add(av);
+          }
+        }
+        walkExpr(prog, st, argVal, NO_ID, inNestedFn);
+      }
+      return;
+    }
+    case ExprKind.New: {
+      for (let i: u32 = 0; i < e.e; i += 1) {
+        const argVal = prog.tree.extraArgs[(e.d + i) as usize].value;
+        const av = varOfExpr(prog, argVal);
+        if (av !== null) {
+          st.uniqueArrays.delete(av);
+          st.lengthMutatedArrays.add(av);
+        }
+        walkExpr(prog, st, argVal, NO_ID, inNestedFn);
+      }
+      return;
+    }
+    case ExprKind.Array: {
+      for (let i: u32 = 0; i < e.b; i += 1) {
+        walkExpr(prog, st, prog.tree.extraArgs[(e.a + i) as usize].value, NO_ID, inNestedFn);
+      }
+      return;
+    }
+    case ExprKind.Object: {
+      for (let i: u32 = 0; i < e.b; i += 1) {
+        const prop = prog.tree.extraProps[(e.a + i) as usize];
+        if (prop.name.kind === PropertyNameKind.Computed) {
+          walkExpr(prog, st, prop.name.id, NO_ID, inNestedFn);
+        }
+        if (prop.kind === PropertyKind.Method) {
+          walkNestedFunction(prog, st, prop.value);
+        } else {
+          walkExpr(prog, st, prop.value, NO_ID, inNestedFn);
+        }
+      }
+      return;
+    }
+    case ExprKind.Template: {
+      for (let i: u32 = 0; i < e.d; i += 1) {
+        walkExpr(prog, st, prog.tree.extraIds[(e.c + i) as usize], NO_ID, inNestedFn);
+      }
+      return;
+    }
+    case ExprKind.Function:
+      walkNestedFunction(prog, st, e.a);
+      return;
+    case ExprKind.Catch: {
+      walkExpr(prog, st, e.a, NO_ID, inNestedFn);
+      if (e.op === (CatchKind.Fallback as u8)) {
+        walkExpr(prog, st, e.b, NO_ID, inNestedFn);
+      } else if (e.op === (CatchKind.Block as u8)) {
+        walkStmt(prog, st, e.b, inNestedFn);
+      } else {
+        walkNestedFunction(prog, st, e.b);
+      }
+      return;
+    }
+  }
+}
+
+function recordDeclaratorInfo(
+  prog: CheckedProgram,
+  mut st: WalkState,
+  varId: VariableId,
+  initId: ExprId,
+): void {
+  st.localVars.add(varId);
+  const varTy = prog.types.variable(varId);
+  if (
+    varTy.kind === TypeKind.Array &&
+    !prog.ownership.borrows(varId) &&
+    !prog.ownership.borrowsOrNull(varId) &&
+    (initId === NO_ID || isFreshArrayExpr(prog, initId))
+  ) {
+    st.uniqueArrays.add(varId);
+  }
+  if (initId === NO_ID) {
+    return;
+  }
+  if (varTy.kind === TypeKind.Number || varTy.kind === TypeKind.Integer) {
+    const arrVar = arrayLengthTarget(prog, initId, true);
+    if (arrVar !== null) {
+      st.rawLengthPairs.push({ lenVar: varId, arrVar });
+    }
+    return;
+  }
+  if (varTy.kind !== TypeKind.Array) {
+    return;
+  }
+  const initNode = prog.tree.expr(initId);
+  if (initNode.kind === ExprKind.Array) {
+    let hasSpread = false;
+    for (let i: u32 = 0; i < initNode.b; i += 1) {
+      if (prog.tree.extraArgs[(initNode.a + i) as usize].spread) {
+        hasSpread = true;
+        break;
+      }
+    }
+    if (!hasSpread) {
+      st.rawConstLengths.push({ arrVar: varId, len: initNode.b as u64 });
+    }
+    return;
+  }
+  const make = prog.types.arrayMakes.get(initId);
+  if (
+    make !== null &&
+    (make.kind === ArrayMakeKind.Fill || make.kind === ArrayMakeKind.FromLength)
+  ) {
+    let lenExpr = make.firstExpr;
+    if (lenExpr !== NO_ID && prog.tree.expr(lenExpr).kind === ExprKind.As) {
+      lenExpr = prog.tree.expr(lenExpr).a;
+    }
+    const lenV = varOfExpr(prog, lenExpr);
+    if (lenV !== null) {
+      const lenTy = prog.types.of(lenExpr);
+      if (lenTy.kind === TypeKind.Number || lenTy.kind === TypeKind.Integer) {
+        st.rawLengthPairs.push({ lenVar: lenV, arrVar: varId });
+      }
+    } else {
+      const k = wholeLiteralOf(prog, lenExpr);
+      if (k !== null) {
+        st.rawConstLengths.push({ arrVar: varId, len: k });
+      }
+    }
+  }
+}
+
+function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedFn: boolean): void {
+  if (id === NO_ID) {
+    return;
+  }
+  const s = prog.tree.stmt(id);
+  switch (s.kind) {
+    case StmtKind.Error:
+    case StmtKind.Empty:
+    case StmtKind.Break:
+    case StmtKind.Continue:
+    case StmtKind.Import:
+    case StmtKind.ExportList:
+      return;
+    case StmtKind.Expr:
+      walkExpr(prog, st, s.a, NO_ID, inNestedFn);
+      return;
+    case StmtKind.Block:
+    case StmtKind.Unsafe: {
+      for (let i: u32 = 0; i < s.b; i += 1) {
+        walkStmt(prog, st, prog.tree.extraIds[(s.a + i) as usize], inNestedFn);
+      }
+      return;
+    }
+    case StmtKind.Item: {
+      const item = prog.tree.itemNode(s.a);
+      if (item.kind === ItemKind.Variable) {
+        for (let i: u32 = 0; i < item.b; i += 1) {
+          const decl = prog.tree.extraDeclarators[(item.a + i) as usize];
+          if (
+            st.mode === WalkMode.Function &&
+            !inNestedFn &&
+            prog.tree.pattern(decl.pattern).kind === PatternKind.Name
+          ) {
+            const v = prog.names.binding(decl.pattern);
+            if (v !== null && prog.names.closure(v) === null) {
+              recordDeclaratorInfo(prog, st, v, decl.init);
+            }
+          }
+          walkExpr(prog, st, decl.init, NO_ID, inNestedFn);
+        }
+      } else if (item.kind === ItemKind.Function) {
+        walkNestedFunction(prog, st, item.a);
+      }
+      return;
+    }
+    case StmtKind.If:
+      walkExpr(prog, st, s.a, NO_ID, inNestedFn);
+      walkStmt(prog, st, s.b, inNestedFn);
+      walkStmt(prog, st, s.c, inNestedFn);
+      return;
+    case StmtKind.While:
+      walkExpr(prog, st, s.a, NO_ID, inNestedFn);
+      walkStmt(prog, st, s.b, inNestedFn);
+      return;
+    case StmtKind.DoWhile:
+      walkStmt(prog, st, s.a, inNestedFn);
+      walkExpr(prog, st, s.b, NO_ID, inNestedFn);
+      return;
+    case StmtKind.For:
+      walkStmt(prog, st, s.a, inNestedFn);
+      walkExpr(prog, st, s.b, NO_ID, inNestedFn);
+      walkExpr(prog, st, s.c, NO_ID, inNestedFn);
+      walkStmt(prog, st, s.d, inNestedFn);
+      return;
+    case StmtKind.ForOf:
+      walkExpr(prog, st, s.b, NO_ID, inNestedFn);
+      walkStmt(prog, st, s.c, inNestedFn);
+      return;
+    case StmtKind.Switch: {
+      walkExpr(prog, st, s.a, NO_ID, inNestedFn);
+      for (let i: u32 = 0; i < s.c; i += 1) {
+        const c = prog.tree.extraCases[(s.b + i) as usize];
+        walkExpr(prog, st, c.test, NO_ID, inNestedFn);
+        for (let j: u32 = 0; j < c.body.len; j += 1) {
+          walkStmt(prog, st, prog.tree.extraIds[(c.body.start + j) as usize], inNestedFn);
+        }
+      }
+      return;
+    }
+    case StmtKind.Return: {
+      if (s.a === NO_ID) {
+        return;
+      }
+      if (st.mode === WalkMode.Function && !inNestedFn) {
+        const rv = varOfExpr(prog, s.a);
+        if (rv !== null) {
+          walkExpr(prog, st, s.a, rv, inNestedFn);
+          return;
+        }
+        const re = prog.tree.expr(s.a);
+        if (re.kind === ExprKind.Call && re.e === 1) {
+          const lib = prog.names.libraryCalled(prog.tree, re.a);
+          if (lib === "Ok" || lib === "Err") {
+            const held = prog.tree.extraArgs[re.d as usize].value;
+            const hv = varOfExpr(prog, held);
+            if (hv !== null) {
+              walkExpr(prog, st, held, hv, inNestedFn);
+              return;
+            }
+          }
+        }
+      }
+      walkExpr(prog, st, s.a, NO_ID, inNestedFn);
+      return;
+    }
+  }
+}
+
+export function analyzeFunctionOpt(prog: CheckedProgram, fnId: FunctionId): FunctionOptInfo {
+  const st = makeWalkState(WalkMode.Function, NO_ID);
+  const fnNode = prog.tree.fnNode(fnId);
+  for (let i: u32 = 0; i < fnNode.params.len; i += 1) {
+    const param = prog.tree.extraParams[(fnNode.params.start + i) as usize];
+    if (prog.tree.pattern(param.pattern).kind === PatternKind.Name) {
+      const pv = prog.names.binding(param.pattern);
+      if (pv !== null) {
+        st.localVars.add(pv);
+      }
+    }
+  }
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    walkStmt(prog, st, fnNode.bodyId, false);
+  } else if (fnNode.bodyKind === FunctionBodyKind.Expr) {
+    walkExpr(prog, st, fnNode.bodyId, NO_ID, false);
+  }
+
+  const lengthArrays = new Map<VariableId, VariableId[]>();
+  const arrayLengthVars = new Map<VariableId, VariableId>();
+  for (let i: usize = 0; i < (st.rawLengthPairs.length as usize); i += 1) {
+    const pair = st.rawLengthPairs[i];
+    if (
+      st.localVars.has(pair.lenVar) &&
+      !st.mutatedVars.has(pair.lenVar) &&
+      st.localVars.has(pair.arrVar) &&
+      !st.lengthMutatedArrays.has(pair.arrVar)
+    ) {
+      const existing = lengthArrays.get(pair.lenVar);
+      if (existing !== null) {
+        let found = false;
+        for (let j: usize = 0; j < (existing.length as usize); j += 1) {
+          if (existing[j] === pair.arrVar) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          const next = existing.clone();
+          next.push(pair.arrVar);
+          lengthArrays.set(pair.lenVar, next);
+        }
+      } else {
+        lengthArrays.set(pair.lenVar, [pair.arrVar]);
+      }
+      arrayLengthVars.set(pair.arrVar, pair.lenVar);
+    }
+  }
+
+  const constLengthArrays = new Map<VariableId, u64>();
+  for (let i: usize = 0; i < (st.rawConstLengths.length as usize); i += 1) {
+    const entry = st.rawConstLengths[i];
+    if (st.localVars.has(entry.arrVar) && !st.lengthMutatedArrays.has(entry.arrVar)) {
+      constLengthArrays.set(entry.arrVar, entry.len);
+    }
+  }
+
+  return {
+    localVars: st.localVars.clone(),
+    uniqueArrays: st.uniqueArrays.clone(),
+    lengthArrays,
+    arrayLengthVars,
+    constLengthArrays,
+  };
+}
+
+function isOneLiteral(prog: CheckedProgram, id: ExprId): boolean {
+  let cur = id;
+  if (cur !== NO_ID && prog.tree.expr(cur).kind === ExprKind.As) {
+    cur = prog.tree.expr(cur).a;
+  }
+  const w = wholeLiteralOf(prog, cur);
+  return w !== null && w === 1;
+}
+
+function isStepIncrementOne(prog: CheckedProgram, stepExpr: ExprId, idxVar: VariableId): boolean {
+  if (stepExpr === NO_ID) {
+    return false;
+  }
+  const e = prog.tree.expr(stepExpr);
+  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.Increment as u8)) {
+    const v = varOfExpr(prog, e.a);
+    return v !== null && v === idxVar;
+  }
+  if (e.kind === ExprKind.Unary && unaryOpFromU8(e.op) === UnaryOp.Increment) {
+    const v = varOfExpr(prog, e.a);
+    return v !== null && v === idxVar;
+  }
+  if (e.kind === ExprKind.Assign) {
+    const lhs = varOfExpr(prog, e.a);
+    if (lhs === null || lhs !== idxVar) {
+      return false;
+    }
+    if (e.flags !== 0) {
+      return binaryOpFromU8(e.op) === BinaryOp.Add && isOneLiteral(prog, e.b);
+    }
+    const rhs = prog.tree.expr(e.b);
+    if (rhs.kind !== ExprKind.Binary || binaryOpFromU8(rhs.op) !== BinaryOp.Add) {
+      return false;
+    }
+    const lv = varOfExpr(prog, rhs.a);
+    const rv = varOfExpr(prog, rhs.b);
+    if (lv !== null && lv === idxVar && isOneLiteral(prog, rhs.b)) {
+      return true;
+    }
+    if (rv !== null && rv === idxVar && isOneLiteral(prog, rhs.a)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function matchCanonicalForLoop(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  initStmt: StmtId,
+  condExpr: ExprId,
+  stepExpr: ExprId,
+  bodyStmt: StmtId,
+): CanonicalForInfo? {
+  if (initStmt === NO_ID || condExpr === NO_ID || stepExpr === NO_ID || bodyStmt === NO_ID) {
+    return null;
+  }
+  const initNode = prog.tree.stmt(initStmt);
+  if (initNode.kind !== StmtKind.Item) {
+    return null;
+  }
+  const item = prog.tree.itemNode(initNode.a);
+  if (item.kind !== ItemKind.Variable || item.b !== 1) {
+    return null;
+  }
+  const decl = prog.tree.extraDeclarators[item.a as usize];
+  if (decl.init === NO_ID || prog.tree.pattern(decl.pattern).kind !== PatternKind.Name) {
+    return null;
+  }
+  const idxVar = prog.names.binding(decl.pattern);
+  if (idxVar === null) {
+    return null;
+  }
+  const idxTy = prog.types.variable(idxVar);
+  if (idxTy.kind === TypeKind.Integer) {
+    if (integerBits(integerFromId(idxTy.id)) < 32) {
+      return null;
+    }
+  } else if (idxTy.kind !== TypeKind.Number) {
+    return null;
+  }
+  const initVal = wholeLiteralOf(prog, decl.init);
+  if (initVal === null || initVal > 2147483647) {
+    return null;
+  }
+  if (!isStepIncrementOne(prog, stepExpr, idxVar)) {
+    return null;
+  }
+
+  const cond = prog.tree.expr(condExpr);
+  if (cond.kind !== ExprKind.Binary || binaryOpFromU8(cond.op) !== BinaryOp.Less) {
+    return null;
+  }
+  const leftVar = varOfExpr(prog, cond.a);
+  if (leftVar === null || leftVar !== idxVar) {
+    return null;
+  }
+
+  const candidates = new Set<VariableId>();
+  let hasCondArray = false;
+  let condArray: VariableId = 0;
+
+  const directArr = arrayLengthTarget(prog, cond.b, true);
+  if (directArr !== null && optInfo.localVars.has(directArr)) {
+    candidates.add(directArr);
+    const condRightNode = prog.tree.expr(cond.b);
+    // Only bypass the header conversion when the comparison itself cannot trap on narrowing casts.
+    if (condRightNode.kind === ExprKind.Member) {
+      hasCondArray = true;
+      condArray = directArr;
+    } else if (condRightNode.kind === ExprKind.As) {
+      const castTy = prog.types.of(cond.b);
+      if (castTy.kind === TypeKind.Integer && integerFromId(castTy.id) === Integer.Usize) {
+        hasCondArray = true;
+        condArray = directArr;
+      }
+    }
+    const peerLenVar = optInfo.arrayLengthVars.get(directArr);
+    if (peerLenVar !== null) {
+      const peers = optInfo.lengthArrays.get(peerLenVar);
+      if (peers !== null) {
+        for (let i: usize = 0; i < (peers.length as usize); i += 1) {
+          candidates.add(peers[i]);
+        }
+      }
+    }
+  } else {
+    let limitExpr = cond.b;
+    if (prog.tree.expr(limitExpr).kind === ExprKind.As) {
+      limitExpr = prog.tree.expr(limitExpr).a;
+    }
+    const limitVar = varOfExpr(prog, limitExpr);
+    if (limitVar !== null) {
+      const linked = optInfo.lengthArrays.get(limitVar);
+      if (linked !== null) {
+        for (let i: usize = 0; i < (linked.length as usize); i += 1) {
+          candidates.add(linked[i]);
+        }
+      }
+    } else {
+      const limitLit = wholeLiteralOf(prog, limitExpr);
+      if (limitLit !== null) {
+        const knownKeys = optInfo.constLengthArrays.keys();
+        for (let i: usize = 0; i < (knownKeys.length as usize); i += 1) {
+          const arrV = knownKeys[i];
+          const arrLen = optInfo.constLengthArrays.get(arrV);
+          if (arrLen !== null && limitLit <= arrLen) {
+            candidates.add(arrV);
+          }
+        }
+      }
+    }
+  }
+
+  if (candidates.size === 0) {
+    return null;
+  }
+
+  const bodyState = makeWalkState(WalkMode.LoopBody, idxVar);
+  walkStmt(prog, bodyState, bodyStmt, false);
+  if (bodyState.idxMutated) {
+    return null;
+  }
+
+  const safeArrays = new Set<VariableId>();
+  const candList = candidates.values();
+  for (let i: usize = 0; i < (candList.length as usize); i += 1) {
+    const arrV = candList[i];
+    if (!bodyState.lengthMutatedArrays.has(arrV)) {
+      safeArrays.add(arrV);
+    }
+  }
+  if (safeArrays.size === 0) {
+    return null;
+  }
+  if (hasCondArray && !safeArrays.has(condArray)) {
+    hasCondArray = false;
+  }
+  return {
+    idxVar,
+    initVal,
+    safeArrays,
+    hasCondArray,
+  };
+}
+
+export function matchBceIndex(
+  prog: CheckedProgram,
+  loopBce: LoopBceEntry[],
+  objExpr: ExprId,
+  indexExpr: ExprId,
+): LlvmValue? {
+  if (loopBce.length === 0) {
+    return null;
+  }
+  const arrVar = varOfExpr(prog, objExpr);
+  if (arrVar === null) {
+    return null;
+  }
+  let idxExpr = indexExpr;
+  const idxNode = prog.tree.expr(idxExpr);
+  if (idxNode.kind === ExprKind.As) {
+    const targetTy = prog.types.of(idxExpr);
+    if (targetTy.kind !== TypeKind.Integer || integerBits(integerFromId(targetTy.id)) < 64) {
+      return null;
+    }
+    idxExpr = idxNode.a;
+  }
+  const idxVar = varOfExpr(prog, idxExpr);
+  if (idxVar === null) {
+    return null;
+  }
+  let i = loopBce.length as usize;
+  while (i > 0) {
+    i -= 1;
+    const entry = loopBce[i];
+    if (entry.idxVar === idxVar && entry.safeArrays.has(arrVar)) {
+      return entry.shadowIdx;
+    }
+  }
+  return null;
+}
+
+export function isSideEffectFreeExpr(prog: CheckedProgram, id: ExprId): boolean {
+  if (id === NO_ID) {
+    return true;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Null:
+    case ExprKind.Bool:
+    case ExprKind.Number:
+    case ExprKind.String:
+    case ExprKind.Name:
+    case ExprKind.This:
+      return true;
+    case ExprKind.As:
+      return isSideEffectFreeExpr(prog, e.a);
+    case ExprKind.Unary: {
+      const op = unaryOpFromU8(e.op);
+      if (
+        op === UnaryOp.Not ||
+        op === UnaryOp.Negate ||
+        op === UnaryOp.Plus ||
+        op === UnaryOp.BitNot ||
+        op === UnaryOp.Typeof
+      ) {
+        return isSideEffectFreeExpr(prog, e.a);
+      }
+      return false;
+    }
+    case ExprKind.Postfix:
+      return e.op === (PostfixOp.NonNull as u8) && isSideEffectFreeExpr(prog, e.a);
+    case ExprKind.Binary: {
+      const op = binaryOpFromU8(e.op);
+      if (
+        (op === BinaryOp.Less ||
+          op === BinaryOp.Greater ||
+          op === BinaryOp.LessEqual ||
+          op === BinaryOp.GreaterEqual) &&
+        prog.types.usedAs(e.a).kind === TypeKind.Object
+      ) {
+        return false;
+      }
+      return isSideEffectFreeExpr(prog, e.a) && isSideEffectFreeExpr(prog, e.b);
+    }
+    case ExprKind.Conditional:
+      return (
+        isSideEffectFreeExpr(prog, e.a) &&
+        isSideEffectFreeExpr(prog, e.b) &&
+        isSideEffectFreeExpr(prog, e.c)
+      );
+    case ExprKind.Member:
+      return prog.types.methodsCalled.get(id) === null && isSideEffectFreeExpr(prog, e.a);
+    case ExprKind.Index:
+      return isSideEffectFreeExpr(prog, e.a) && isSideEffectFreeExpr(prog, e.b);
+    default:
+      return false;
+  }
+}

@@ -75,13 +75,15 @@ const WORKER_BUF_OFF: usize = 72;
 const WORKER_OWNER_POP_OFF: usize = 80;
 const WORKER_RUNNEXT_OFF: usize = 88;
 const WORKER_RUNNEXT_STREAK_OFF: usize = 96;
+const WORKER_BUSY_OFF: usize = 104;
+const WORKER_STEAL_RNG_OFF: usize = 112;
 const DEQUE_CAP: usize = 4096;
 const DEQUE_MASK: usize = 4095;
 
 const FREELIST_BUCKETS: usize = 4;
 const WORKER_FL_STRIDE: usize = 64;
 const WORKER_FL_BUCKET_STRIDE: usize = 16;
-const FREELIST_BUCKET_CAP: usize = 64;
+const FREELIST_BUCKET_CAP: usize = 256;
 
 @layout("C")
 export type TaskHeader = {
@@ -132,8 +134,7 @@ const SCHED_ROOT_TASK: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
-const WORKER_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
-const WORKER_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
+const JOLT_TLS_WORKER_ID: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKER_FL_PTR: Atomic<usize> = new Atomic<usize>(0);
 
@@ -177,23 +178,8 @@ function getSched(): Pointer<Scheduler> {
   return unsafe getSchedBase().add(SCHED_SYNC_SIZE).cast<Scheduler>();
 }
 
-function ensureWorkerTlsKey(): usize {
-  if (WORKER_TLS_STATE.load() === 2) {
-    return WORKER_TLS_KEY.load();
-  }
-  if (WORKER_TLS_STATE.compareExchange(0, 1)) {
-    const key = sysTlsCreate();
-    WORKER_TLS_KEY.store(key);
-    WORKER_TLS_STATE.store(2);
-    return key;
-  }
-  while (WORKER_TLS_STATE.load() !== 2) {}
-  return WORKER_TLS_KEY.load();
-}
-
 export function initWorkerDeques(count: usize): void {
   const n = count > MAX_WORKERS ? MAX_WORKERS : count < 1 ? 1 : count;
-  const _k = ensureWorkerTlsKey();
   if (WORKERS_TABLE_PTR.load() === 0) {
     const raw = rawAllocZeroed(MAX_WORKERS * WORKER_STRIDE);
     if (!WORKERS_TABLE_PTR.compareExchange(0, raw.address())) {
@@ -204,19 +190,11 @@ export function initWorkerDeques(count: usize): void {
 }
 
 export function setCurrentWorkerId(wid: usize): void {
-  const key = ensureWorkerTlsKey();
-  sysTlsSet(key, unsafe Pointer.fromAddress<u8>(wid + 1));
+  JOLT_TLS_WORKER_ID.store(wid + 1);
 }
 
 export function currentWorkerId(): isize {
-  if (WORKER_TLS_STATE.load() !== 2) {
-    return -1;
-  }
-  const val = sysTlsGet(WORKER_TLS_KEY.load());
-  if (val === null) {
-    return -1;
-  }
-  const addr = val.address();
+  const addr = JOLT_TLS_WORKER_ID.load();
   return addr === 0 ? -1 : (addr - 1) as isize;
 }
 
@@ -297,13 +275,14 @@ function popRunnext(slot: Pointer<u8>): Pointer<u8> {
   if ((unsafe runnextPtr[0].load()) === 0) {
     return Pointer.null<u8>();
   }
-  schedBusyInc();
+  const busyAtom = unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>();
+  const _bInc = unsafe busyAtom[0].add(1);
   const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
   unsafe ownerPop[0].store(1);
   const addr = unsafe runnextPtr[0].exchange(0);
   if (addr === 0) {
     unsafe ownerPop[0].store(0);
-    const _d = schedBusyDec();
+    const _bDec = unsafe busyAtom[0].sub(1);
     return Pointer.null<u8>();
   }
   const task = unsafe Pointer.fromAddress<u8>(addr);
@@ -313,7 +292,7 @@ function popRunnext(slot: Pointer<u8>): Pointer<u8> {
   if (claimed) {
     return task;
   }
-  const _d = schedBusyDec();
+  const _bDec = unsafe busyAtom[0].sub(1);
   return Pointer.null<u8>();
 }
 
@@ -339,6 +318,7 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
     const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
     const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
     const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
+    const busyAtom = unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>();
     const buf = unsafe Pointer.fromAddress<Atomic<usize>>(bufAddr);
 
     while (true) {
@@ -347,7 +327,7 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
       if (curB <= curT) {
         break;
       }
-      schedBusyInc();
+      const _bInc = unsafe busyAtom[0].add(1);
       unsafe ownerPop[0].store(1);
       const b = curB - 1;
       unsafe botPtr[0].store(b);
@@ -361,12 +341,12 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
         }
         if (!won) {
           unsafe ownerPop[0].store(0);
-          const _d = schedBusyDec();
+          const _bDec = unsafe busyAtom[0].sub(1);
           break;
         }
         if (addr === 0) {
           unsafe ownerPop[0].store(0);
-          const _d = schedBusyDec();
+          const _bDec = unsafe busyAtom[0].sub(1);
           continue;
         }
         const task = unsafe Pointer.fromAddress<u8>(addr);
@@ -376,12 +356,12 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
         if (claimed) {
           return task;
         }
-        const _d = schedBusyDec();
+        const _bDec = unsafe busyAtom[0].sub(1);
         continue;
       }
       unsafe botPtr[0].store(b + 1);
       unsafe ownerPop[0].store(0);
-      const _d = schedBusyDec();
+      const _bDec = unsafe busyAtom[0].sub(1);
       break;
     }
   }
@@ -397,8 +377,24 @@ export function workerStealAny(selfWid: usize): Pointer<u8> {
   if (count <= 1 || WORKERS_TABLE_PTR.load() === 0) {
     return Pointer.null<u8>();
   }
-  for (let off: usize = 1; off < count; off += 1) {
-    const victim = (selfWid + off) % count;
+  const selfSlot = workerSlot(selfWid);
+  const selfBusy = unsafe selfSlot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>();
+  const rngPtr = unsafe selfSlot.add(WORKER_STEAL_RNG_OFF).cast<u64>();
+  let rng = unsafe rngPtr.read();
+  if (rng === 0) {
+    rng = ((selfWid + 1) as u64) * 0x9e3779b97f4a7c15;
+  }
+  rng = rng ^ (rng << 13);
+  rng = rng ^ (rng >> 7);
+  rng = rng ^ (rng << 17);
+  unsafe rngPtr.write(rng);
+  const start = (rng as usize) % count;
+
+  for (let i: usize = 0; i < count; i += 1) {
+    const victim = (start + i) % count;
+    if (victim === selfWid) {
+      continue;
+    }
     const slot = workerSlot(victim);
     const stealers = unsafe slot.add(WORKER_STEALERS_OFF).cast<Atomic<u32>>();
     const bufAddr = unsafe slot.add(WORKER_BUF_OFF).cast<Atomic<usize>>()[0].load();
@@ -413,17 +409,17 @@ export function workerStealAny(selfWid: usize): Pointer<u8> {
         if (t >= b) {
           break;
         }
-        schedBusyInc();
+        const _bInc = unsafe selfBusy[0].add(1);
         const _inc = unsafe stealers[0].add(1);
         const addr = unsafe buf.add((t as usize) & DEQUE_MASK)[0].load();
         if (!(unsafe topPtr[0].compareExchange(t, t + 1))) {
           const _dec = unsafe stealers[0].sub(1);
-          const _d = schedBusyDec();
+          const _bDec = unsafe selfBusy[0].sub(1);
           break;
         }
         if (addr === 0) {
           const _dec = unsafe stealers[0].sub(1);
-          const _d = schedBusyDec();
+          const _bDec = unsafe selfBusy[0].sub(1);
           continue;
         }
         const task = unsafe Pointer.fromAddress<u8>(addr);
@@ -433,13 +429,13 @@ export function workerStealAny(selfWid: usize): Pointer<u8> {
         if (claimed) {
           return task;
         }
-        const _d = schedBusyDec();
+        const _bDec = unsafe selfBusy[0].sub(1);
       }
     }
 
     const runnextPtr = unsafe slot.add(WORKER_RUNNEXT_OFF).cast<Atomic<usize>>();
     if ((unsafe runnextPtr[0].load()) !== 0) {
-      schedBusyInc();
+      const _bInc = unsafe selfBusy[0].add(1);
       const _inc = unsafe stealers[0].add(1);
       const addr = unsafe runnextPtr[0].exchange(0);
       if (addr !== 0) {
@@ -450,10 +446,10 @@ export function workerStealAny(selfWid: usize): Pointer<u8> {
         if (claimed) {
           return task;
         }
-        const _d = schedBusyDec();
+        const _bDec = unsafe selfBusy[0].sub(1);
       } else {
         const _dec = unsafe stealers[0].sub(1);
-        const _d = schedBusyDec();
+        const _bDec = unsafe selfBusy[0].sub(1);
       }
     }
   }
@@ -888,14 +884,31 @@ export function schedDestroyFnLocked(): Pointer<u8> {
 }
 
 export function schedBusyLocked(): usize {
-  return SCHED_BUSY.load();
+  let total = SCHED_BUSY.load();
+  const count = WORKERS_COUNT.load();
+  if (count > 0 && WORKERS_TABLE_PTR.load() !== 0) {
+    for (let w: usize = 0; w < count; w += 1) {
+      const slot = workerSlot(w);
+      total += unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>()[0].load();
+    }
+  }
+  return total;
 }
 
-export function schedBusyInc(): void {
+export function schedBusyIncWorker(wid: isize): void {
+  if (wid >= 0 && WORKERS_TABLE_PTR.load() !== 0) {
+    const slot = workerSlot(wid as usize);
+    const _p = unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>()[0].add(1);
+    return;
+  }
   const _p = SCHED_BUSY.add(1);
 }
 
-export function schedBusyDec(): usize {
+export function schedBusyDecWorker(wid: isize): usize {
+  if (wid >= 0 && WORKERS_TABLE_PTR.load() !== 0) {
+    const slot = workerSlot(wid as usize);
+    return unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>()[0].sub(1);
+  }
   return SCHED_BUSY.sub(1);
 }
 

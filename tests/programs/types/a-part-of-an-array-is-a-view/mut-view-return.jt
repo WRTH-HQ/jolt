@@ -1,0 +1,22 @@
+// types #a-part-of-an-array-is-a-view: returning a mutable view
+function tailArr(mut items: number[]): mut View<number> {
+  return mut items.slice(1);
+}
+
+function tailView(mut items: View<number>): mut View<number> {
+  return mut items.slice(1);
+}
+
+function main() {
+  const nums = [10, 20, 30, 40];
+  const rest = tailArr(nums);
+  rest[0] = 99;
+  rest[2] = 77;
+  // prints: [10, 99, 30, 77]
+  console.log(nums);
+
+  const tail2 = tailView(mut nums);
+  tail2[1] = 55;
+  // prints: [10, 99, 55, 77]
+  console.log(nums);
+}

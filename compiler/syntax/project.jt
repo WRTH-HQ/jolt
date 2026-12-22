@@ -52,6 +52,7 @@ export enum DepSourceKind {
   Path,
   Git,
   Workspace,
+  Registry,
 }
 
 export type Dependency = {
@@ -61,6 +62,7 @@ export type Dependency = {
   path: string;
   gitUrl: string;
   gitRev: string?;
+  registry: string?;
   allow: Permission[];
 };
 
@@ -96,6 +98,7 @@ export type ProjectConfig = {
   name: string?;
   version: string?;
   entry: string?;
+  registry: string?;
   runtime: RuntimeMode;
   allowUnsafe: boolean;
   link: string[];
@@ -108,6 +111,7 @@ export function defaultProjectConfig(): ProjectConfig {
     name: null,
     version: null,
     entry: null,
+    registry: null,
     runtime: RuntimeMode.Default,
     allowUnsafe: false,
     link: [],
@@ -143,13 +147,26 @@ export function intersectPermissions(parent: Permission[], child: Permission[]):
 }
 
 function parseDependency(name: string, val: JsonValue, root: string): Result<Dependency, string> {
+  if (val.kind === "string") {
+    return Ok({
+      name,
+      version: val.stringValue.clone(),
+      sourceKind: DepSourceKind.Registry,
+      path: "",
+      gitUrl: "",
+      gitRev: null,
+      registry: null,
+      allow: [],
+    });
+  }
   if (val.kind !== "object") {
-    return Err(`dependency \`${name}\` must be a JSON object`);
+    return Err(`dependency \`${name}\` must be a JSON object or version string`);
   }
   let depPath: string? = null;
   let gitUrl: string? = null;
   let gitRev: string? = null;
   let version: string? = null;
+  let depRegistry: string? = null;
   let isWorkspace = false;
   const allow: Permission[] = [];
 
@@ -181,6 +198,11 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
         return Err(`dependency \`${name}\` \`version\` must be a string`);
       }
       version = v.stringValue.clone();
+    } else if (k === "registry") {
+      if (v.kind !== "string") {
+        return Err(`dependency \`${name}\` \`registry\` must be a string`);
+      }
+      depRegistry = v.stringValue.clone();
     } else if (k === "allow") {
       if (v.kind !== "array") {
         return Err(`dependency \`${name}\` \`allow\` must be an array of permission names`);
@@ -225,6 +247,8 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
     gitStr = gitUrl;
   } else if (isWorkspace) {
     sourceKind = DepSourceKind.Workspace;
+  } else if (version !== null || depRegistry !== null) {
+    sourceKind = DepSourceKind.Registry;
   }
   return Ok({
     name,
@@ -233,6 +257,7 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
     path: pathStr,
     gitUrl: gitStr,
     gitRev,
+    registry: depRegistry,
     allow,
   });
 }
@@ -265,6 +290,11 @@ export function parseProjectConfig(text: string, root: string): Result<ProjectCo
         return Err("`entry` must be a string");
       }
       cfg.entry = join(root, val.stringValue);
+    } else if (key === "registry") {
+      if (val.kind !== "string") {
+        return Err("`registry` must be a string");
+      }
+      cfg.registry = val.stringValue.clone();
     } else if (key === "runtime") {
       if (val.kind === "string" && val.stringValue === "default") {
         cfg.runtime = RuntimeMode.Default;

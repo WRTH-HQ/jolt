@@ -1,0 +1,13 @@
+// types #a-part-of-an-array-is-a-view: changing an array while a returned mut view borrows it
+function tailArr(items: number[]): mut View<number> {
+  return mut items.slice(1);
+}
+
+function main() {
+  const nums = [1, 2, 3];
+  const rest = tailArr(nums);
+  // error: borrowed-while-changed
+  nums.push(4);
+  rest[0] = 9;
+  console.log(nums);
+}

@@ -309,6 +309,7 @@ export type FunctionNode = {
   params: Range;
   hasResult: boolean;
   resultIsRef: boolean;
+  resultIsMut: boolean;
   resultType: TypeId;
   bodyKind: FunctionBodyKind;
   bodyId: u32;
@@ -544,6 +545,13 @@ export type ModuleOffset = {
   offset: u32;
 };
 
+export type EmbeddedFile = {
+  key: string;
+  isBytes: boolean;
+  text: string;
+  bytes: u8[];
+};
+
 function zeroTreeLength(): TreeLength {
   return {
     exprs: 0,
@@ -634,6 +642,7 @@ export class Tree {
 
   libraries: ModuleOffset[];
   files: ModuleOffset[];
+  embedded: EmbeddedFile[];
 
   symbols: string[];
   symbolIds: Map<string, u32>;
@@ -679,6 +688,7 @@ export class Tree {
 
     this.libraries = [];
     this.files = [];
+    this.embedded = [];
 
     this.symbols = [];
     this.symbolIds = new Map<string, u32>();
@@ -1150,6 +1160,34 @@ export class Tree {
     return idx >= 0 ? this.files[idx as usize].name.clone() : null;
   }
 
+  embeddedFor(stmtId: StmtId, rawSource: string): EmbeddedFile? {
+    const owner = this.fileAt(this.stmtSpan(stmtId).start) ?? "./";
+    let kind = "text";
+    const st = this.stmt(stmtId);
+    if (st.kind === StmtKind.Import) {
+      const imp = this.importNode(st.a);
+      for (let i: u32 = 0; i < imp.attrs.len; i += 1) {
+        const attr = this.extraImportAttrs[(imp.attrs.start + i) as usize];
+        if (this.text(attr.key.symbol) === "type") {
+          const raw = this.text(attr.value);
+          if (raw === "\"bytes\"" || raw === "'bytes'") {
+            kind = "bytes";
+          } else if (raw === "\"text\"" || raw === "'text'") {
+            kind = "text";
+          }
+          break;
+        }
+      }
+    }
+    const key = `${owner}\0${rawSource}\0${kind}`;
+    for (let i: usize = 0; i < (this.embedded.length as usize); i += 1) {
+      if (this.embedded[i].key === key) {
+        return this.embedded[i].clone();
+      }
+    }
+    return null;
+  }
+
   isLibrary(fnId: FunctionId): boolean {
     const f = this.functions[fnId as usize];
     return f.hasName && this.libraryIndexAt(f.name.span.start) >= 0;
@@ -1157,6 +1195,15 @@ export class Tree {
 
   isCopy(fnId: FunctionId): boolean {
     return this.hasReadFunctions && (fnId as usize) >= this.readFunctions;
+  }
+
+  isFnInstance(fnId: FunctionId): boolean {
+    for (let i: usize = 0; i < (this.fnInstances.length as usize); i += 1) {
+      if (this.fnInstances[i].functionId === fnId) {
+        return true;
+      }
+    }
+    return false;
   }
 
   isInside(fnId: FunctionId, outer: FunctionId): boolean {
@@ -1285,6 +1332,7 @@ export class Tree {
       params: emptyRange(),
       hasResult: false,
       resultIsRef: false,
+      resultIsMut: false,
       resultType: NO_ID,
       bodyKind: FunctionBodyKind.Block,
       bodyId: bodyStmt,
@@ -1851,11 +1899,80 @@ export class Tree {
     for (let i = start.functions; i < end.functions; i += 1) {
       const f = this.functions[i];
       this.functions.push(remapFunctionNode(f, start, end, to));
-      this.fnExtents.push({
-        hasExtent: false,
-        start: zeroTreeLength(),
-        end: zeroTreeLength(),
-      });
+      const origExt = this.fnExtents[i];
+      if (
+        origExt.hasExtent &&
+        origExt.start.functions >= start.functions &&
+        origExt.end.functions <= end.functions &&
+        origExt.start.exprs >= start.exprs &&
+        origExt.end.exprs <= end.exprs &&
+        origExt.start.stmts >= start.stmts &&
+        origExt.end.stmts <= end.stmts
+      ) {
+        const s = origExt.start;
+        const e = origExt.end;
+        this.fnExtents.push({
+          hasExtent: true,
+          start: {
+            exprs: to.exprs + (s.exprs - start.exprs),
+            types: to.types + (s.types - start.types),
+            stmts: to.stmts + (s.stmts - start.stmts),
+            patterns: to.patterns + (s.patterns - start.patterns),
+            functions: to.functions + (s.functions - start.functions),
+            items: to.items + (s.items - start.items),
+            imports: to.imports + (s.imports - start.imports),
+            symbols: s.symbols,
+            extraIds: to.extraIds + (s.extraIds - start.extraIds),
+            extraArgs: to.extraArgs + (s.extraArgs - start.extraArgs),
+            extraProps: to.extraProps + (s.extraProps - start.extraProps),
+            extraNames: to.extraNames + (s.extraNames - start.extraNames),
+            extraTypeMembers: to.extraTypeMembers + (s.extraTypeMembers - start.extraTypeMembers),
+            extraParams: to.extraParams + (s.extraParams - start.extraParams),
+            extraTypeParams: to.extraTypeParams + (s.extraTypeParams - start.extraTypeParams),
+            extraObjPatFields: to.extraObjPatFields + (s.extraObjPatFields - start.extraObjPatFields),
+            extraArrPatElems: to.extraArrPatElems + (s.extraArrPatElems - start.extraArrPatElems),
+            extraCases: to.extraCases + (s.extraCases - start.extraCases),
+            extraAttrs: to.extraAttrs + (s.extraAttrs - start.extraAttrs),
+            extraDeclarators: to.extraDeclarators + (s.extraDeclarators - start.extraDeclarators),
+            extraClassMembers: to.extraClassMembers + (s.extraClassMembers - start.extraClassMembers),
+            extraEnumMembers: to.extraEnumMembers + (s.extraEnumMembers - start.extraEnumMembers),
+            extraImportNames: to.extraImportNames + (s.extraImportNames - start.extraImportNames),
+            extraImportAttrs: to.extraImportAttrs + (s.extraImportAttrs - start.extraImportAttrs),
+          },
+          end: {
+            exprs: to.exprs + (e.exprs - start.exprs),
+            types: to.types + (e.types - start.types),
+            stmts: to.stmts + (e.stmts - start.stmts),
+            patterns: to.patterns + (e.patterns - start.patterns),
+            functions: to.functions + (e.functions - start.functions),
+            items: to.items + (e.items - start.items),
+            imports: to.imports + (e.imports - start.imports),
+            symbols: e.symbols,
+            extraIds: to.extraIds + (e.extraIds - start.extraIds),
+            extraArgs: to.extraArgs + (e.extraArgs - start.extraArgs),
+            extraProps: to.extraProps + (e.extraProps - start.extraProps),
+            extraNames: to.extraNames + (e.extraNames - start.extraNames),
+            extraTypeMembers: to.extraTypeMembers + (e.extraTypeMembers - start.extraTypeMembers),
+            extraParams: to.extraParams + (e.extraParams - start.extraParams),
+            extraTypeParams: to.extraTypeParams + (e.extraTypeParams - start.extraTypeParams),
+            extraObjPatFields: to.extraObjPatFields + (e.extraObjPatFields - start.extraObjPatFields),
+            extraArrPatElems: to.extraArrPatElems + (e.extraArrPatElems - start.extraArrPatElems),
+            extraCases: to.extraCases + (e.extraCases - start.extraCases),
+            extraAttrs: to.extraAttrs + (e.extraAttrs - start.extraAttrs),
+            extraDeclarators: to.extraDeclarators + (e.extraDeclarators - start.extraDeclarators),
+            extraClassMembers: to.extraClassMembers + (e.extraClassMembers - start.extraClassMembers),
+            extraEnumMembers: to.extraEnumMembers + (e.extraEnumMembers - start.extraEnumMembers),
+            extraImportNames: to.extraImportNames + (e.extraImportNames - start.extraImportNames),
+            extraImportAttrs: to.extraImportAttrs + (e.extraImportAttrs - start.extraImportAttrs),
+          },
+        });
+      } else {
+        this.fnExtents.push({
+          hasExtent: false,
+          start: zeroTreeLength(),
+          end: zeroTreeLength(),
+        });
+      }
     }
 
     return to;
@@ -1992,6 +2109,7 @@ export class Tree {
         a.params.len !== b.params.len ||
         a.hasResult !== b.hasResult ||
         a.resultIsRef !== b.resultIsRef ||
+        a.resultIsMut !== b.resultIsMut ||
         a.resultType !== b.resultType ||
         a.bodyKind !== b.bodyKind ||
         a.bodyId !== b.bodyId
@@ -2176,6 +2294,7 @@ function remapFunctionNode(
     params: moveRange(f.params, start.extraParams, end.extraParams, to.extraParams),
     hasResult: f.hasResult,
     resultIsRef: f.resultIsRef,
+    resultIsMut: f.resultIsMut,
     resultType: moveId(f.resultType, start.types, end.types, to.types),
     bodyKind: f.bodyKind,
     bodyId,

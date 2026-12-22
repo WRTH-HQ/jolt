@@ -1,0 +1,317 @@
+// Packs and unpacks gzip-compressed POSIX ustar archives for Jolt packages.
+import { gunzip, gzip } from "std/compress";
+import { createDir, isDir, readBytes, writeBytes } from "std/fs";
+import { Utf8 } from "std/io";
+import { dirname, join } from "std/path";
+
+const BLOCK_SIZE: usize = 512;
+
+function ensureDir(dir: string): Result<void, string> {
+  if (dir.byteLength === 0 || dir === "." || dir === "/" || isDir(dir)) {
+    return Ok();
+  }
+  const parent = dirname(dir);
+  if (parent !== dir && parent.byteLength > 0 && parent !== ".") {
+    try ensureDir(parent);
+  }
+  createDir(dir) catch (e) {
+    if (!isDir(dir)) {
+      return Err(e.message);
+    }
+  };
+  return Ok();
+}
+
+function writeAscii(mut header: Array<u8, 512>, offset: usize, text: string, maxLen: usize): void {
+  const bytes = Utf8.encode(text);
+  const n = (bytes.length as usize) < maxLen ? (bytes.length as usize) : maxLen;
+  for (let i: usize = 0; i < n; i += 1) {
+    header[offset + i] = bytes[i];
+  }
+}
+
+function writeOctal(mut header: Array<u8, 512>, offset: usize, width: usize, value: u64): void {
+  let v = value;
+  header[offset + width - 1] = 0;
+  let i = width - 1;
+  while (i > 0) {
+    i -= 1;
+    header[offset + i] = (48 + ((v & 7) as u32)) as u8;
+    v = v >> 3;
+  }
+}
+
+function readCString(data: Bytes, start: usize, maxLen: usize): string {
+  let end = start;
+  const limit = start + maxLen;
+  while (end < limit && data[end] !== 0) {
+    end += 1;
+  }
+  const out: Bytes = [];
+  for (let i = start; i < end; i += 1) {
+    out.push(data[i]);
+  }
+  return Utf8.decode(out) catch "";
+}
+
+function parseOctal(data: Bytes, start: usize, width: usize): u64? {
+  let pos = start;
+  const limit = start + width;
+  while (pos < limit && (data[pos] === 32 || data[pos] === 0)) {
+    pos += 1;
+  }
+  if (pos >= limit) {
+    return 0;
+  }
+  let val: u64 = 0;
+  while (pos < limit && data[pos] !== 0 && data[pos] !== 32) {
+    const b = data[pos];
+    if (b < 48 || b > 55) {
+      return null;
+    }
+    val = (val << 3) | ((b - 48) as u64);
+    pos += 1;
+  }
+  return val;
+}
+
+function isZeroBlock(data: Bytes, offset: usize): boolean {
+  for (let i: usize = 0; i < BLOCK_SIZE; i += 1) {
+    if (data[offset + i] !== 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function headerChecksum(data: Bytes, offset: usize): u64 {
+  let sum: u64 = 0;
+  for (let i: usize = 0; i < BLOCK_SIZE; i += 1) {
+    sum += (i >= 148 && i < 156) ? 32 : (data[offset + i] as u64);
+  }
+  return sum;
+}
+
+function splitUstarPath(relPath: string): Result<{ prefix: string; name: string }, string> {
+  if (relPath.byteLength <= 100) {
+    return Ok({ prefix: "", name: relPath.clone() });
+  }
+  const bytes = Utf8.encode(relPath);
+  const len = bytes.length as usize;
+  let splitAt: usize = 0;
+  for (let i: usize = 0; i < len; i += 1) {
+    if (bytes[i] === 47 && i <= 155 && len - i - 1 <= 100) {
+      splitAt = i;
+    }
+  }
+  if (splitAt === 0) {
+    return Err(`archive path \`${relPath}\` exceeds POSIX ustar limit`);
+  }
+  const prefixBytes: Bytes = [];
+  for (let i: usize = 0; i < splitAt; i += 1) {
+    prefixBytes.push(bytes[i]);
+  }
+  const nameBytes: Bytes = [];
+  for (let i = splitAt + 1; i < len; i += 1) {
+    nameBytes.push(bytes[i]);
+  }
+  const prefix = Utf8.decode(prefixBytes) catch {
+    return Err(`invalid UTF-8 path \`${relPath}\``);
+  };
+  const name = Utf8.decode(nameBytes) catch {
+    return Err(`invalid UTF-8 path \`${relPath}\``);
+  };
+  return Ok({ prefix, name });
+}
+
+function normalizeEntryPath(raw: string): string? {
+  let cleaned = raw.trim();
+  while (cleaned.startsWith("./")) {
+    cleaned = cleaned.slice(cleaned.next(cleaned.next(cleaned.start)), cleaned.end);
+  }
+  while (cleaned.endsWith("/") && cleaned.byteLength > 1) {
+    let p = cleaned.start;
+    let prev = p;
+    while (p !== cleaned.end) {
+      prev = p;
+      p = cleaned.next(p);
+    }
+    cleaned = cleaned.slice(cleaned.start, prev);
+  }
+  if (cleaned.byteLength === 0 || cleaned === "." || cleaned.startsWith("/") || cleaned.includes("\\")) {
+    return null;
+  }
+  const segments = cleaned.split("/");
+  for (let i: usize = 0; i < (segments.length as usize); i += 1) {
+    const seg = segments[i];
+    if (seg === ".." || seg.byteLength === 0) {
+      return null;
+    }
+  }
+  return cleaned;
+}
+
+function parsePaxPath(payload: Bytes): string? {
+  const text = Utf8.decode(payload) catch {
+    return null;
+  };
+  const lines = text.split("\n");
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const line = lines[i];
+    const sp = line.indexOf(" ");
+    if (sp === null) {
+      continue;
+    }
+    const kv = line.slice(line.next(sp), line.end);
+    if (kv.startsWith("path=")) {
+      let p = kv.start;
+      for (let k = 0; k < 5; k += 1) {
+        p = kv.next(p);
+      }
+      return kv.slice(p, kv.end);
+    }
+  }
+  return null;
+}
+
+export function packTarGz(rootDir: string, relFiles: string[]): Result<Bytes, string> {
+  const tar: Bytes = [];
+  for (let fi: usize = 0; fi < (relFiles.length as usize); fi += 1) {
+    const rel = relFiles[fi];
+    const full = join(rootDir, rel);
+    const content = readBytes(full) catch (e) {
+      return Err(`cannot read \`${full}\`: ${e.message}`);
+    };
+    const parts = try splitUstarPath(rel);
+    let header: Array<u8, 512> = Array.fill(0);
+    writeAscii(header, 0, parts.name, 100);
+    writeAscii(header, 100, "0000644", 8);
+    writeAscii(header, 108, "0000000", 8);
+    writeAscii(header, 116, "0000000", 8);
+    writeOctal(header, 124, 12, content.length as u64);
+    writeAscii(header, 136, "00000000000", 12);
+    for (let i: usize = 148; i < 156; i += 1) {
+      header[i] = 32;
+    }
+    header[156] = 48;
+    writeAscii(header, 257, "ustar", 6);
+    header[263] = 48;
+    header[264] = 48;
+    if (parts.prefix.byteLength > 0) {
+      writeAscii(header, 345, parts.prefix, 155);
+    }
+
+    let sum: u64 = 0;
+    for (let i: usize = 0; i < BLOCK_SIZE; i += 1) {
+      sum += header[i] as u64;
+    }
+    writeOctal(header, 148, 7, sum);
+    header[155] = 32;
+
+    for (let i: usize = 0; i < BLOCK_SIZE; i += 1) {
+      tar.push(header[i]);
+    }
+    const contentLen = content.length as usize;
+    for (let i: usize = 0; i < contentLen; i += 1) {
+      tar.push(content[i]);
+    }
+    const pad = (BLOCK_SIZE - (contentLen % BLOCK_SIZE)) % BLOCK_SIZE;
+    for (let i: usize = 0; i < pad; i += 1) {
+      tar.push(0);
+    }
+  }
+  for (let i: usize = 0; i < BLOCK_SIZE * 2; i += 1) {
+    tar.push(0);
+  }
+  return Ok(gzip(tar));
+}
+
+export function unpackTarGz(gzBytes: Bytes, targetDir: string): Result<void, string> {
+  const tar = gunzip(gzBytes) catch (e) {
+    return Err(`invalid gzip archive: ${e.message}`);
+  };
+  const len = tar.length as usize;
+  let pos: usize = 0;
+  let nextLongPath: string? = null;
+
+  while (pos + BLOCK_SIZE <= len) {
+    if (isZeroBlock(tar, pos)) {
+      break;
+    }
+    const storedSum = parseOctal(tar, pos + 148, 8);
+    if (storedSum === null || storedSum !== headerChecksum(tar, pos)) {
+      return Err("corrupt tar header checksum");
+    }
+    const sizeVal = parseOctal(tar, pos + 124, 12);
+    if (sizeVal === null) {
+      return Err("corrupt tar entry size");
+    }
+    const size = sizeVal as usize;
+    const typeflag = tar[pos + 156];
+    const nameField = readCString(tar, pos, 100);
+    const prefixField = readCString(tar, pos + 345, 155);
+    const dataStart = pos + BLOCK_SIZE;
+    if (dataStart + size > len) {
+      return Err("truncated tar entry payload");
+    }
+    const rem = size % BLOCK_SIZE;
+    const padded = rem === 0 ? size : size + (BLOCK_SIZE - rem);
+    pos = dataStart + padded;
+
+    const payload: Bytes = [];
+    for (let i: usize = 0; i < size; i += 1) {
+      payload.push(tar[dataStart + i]);
+    }
+
+    switch (typeflag) {
+      case 76: {
+        // GNU longname ('L') supplies the path for the following entry.
+        const decoded = readCString(tar, dataStart, size);
+        nextLongPath = decoded;
+        continue;
+      }
+      case 120: {
+        const paxPath = parsePaxPath(payload);
+        if (paxPath !== null) {
+          nextLongPath = paxPath;
+        }
+        continue;
+      }
+      case 103: {
+        continue;
+      }
+      case 53: {
+        const rawPath = nextLongPath ?? (prefixField.byteLength > 0 ? `${prefixField}/${nameField}` : nameField);
+        nextLongPath = null;
+        if (rawPath === "." || rawPath === "./") {
+          continue;
+        }
+        const rel = normalizeEntryPath(rawPath);
+        if (rel === null) {
+          return Err(`unsafe directory path \`${rawPath}\` in archive`);
+        }
+        try ensureDir(join(targetDir, rel));
+        continue;
+      }
+      case 0:
+      case 48: {
+        const rawPath = nextLongPath ?? (prefixField.byteLength > 0 ? `${prefixField}/${nameField}` : nameField);
+        nextLongPath = null;
+        const rel = normalizeEntryPath(rawPath);
+        if (rel === null) {
+          return Err(`unsafe file path \`${rawPath}\` in archive`);
+        }
+        const outPath = join(targetDir, rel);
+        try ensureDir(dirname(outPath));
+        writeBytes(outPath, payload) catch (e) {
+          return Err(`cannot write \`${outPath}\`: ${e.message}`);
+        };
+        continue;
+      }
+      default: {
+        return Err(`unsupported tar entry type ${typeflag as i32}`);
+      }
+    }
+  }
+  return Ok();
+}

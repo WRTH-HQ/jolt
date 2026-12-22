@@ -31,7 +31,7 @@ import { jolt_end } from "./memory.jt";
 import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
-import { JoltString, jolt_string_equal } from "./string.jt";
+import { JoltString, jolt_string_equal, jolt_string_from_owned_buf } from "./string.jt";
 import { jolt_string_includes, jolt_string_split } from "./stringMethod.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
@@ -73,6 +73,7 @@ function keepCoreModules(): usize {
       jolt_bytes_consume(s.cast<Pointer<u8>>(), 0);
       const _sh = jolt_shared_new(8, s);
       const _eq = jolt_string_equal(s, 0, s, 0);
+      jolt_string_from_owned_buf(s, 0, s.cast<JoltString>());
       const _inc = jolt_string_includes(s, 0, s, 0);
       const _sp = jolt_string_split(s, 0, s, s, 0, s);
       const _ch = jolt_channel_closed(s);

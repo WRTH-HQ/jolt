@@ -1,11 +1,13 @@
 import { Hex, Sha256 } from "std/crypto";
-import { createDir, exists, readBytes, readText, removeFile, writeBytes, writeText } from "std/fs";
+import { createDir, exists, readBytes, readText, removeFile, stat, writeBytes, writeText } from "std/fs";
 import { Atomic, Pointer, free } from "std/mem";
 import { env } from "std/os";
 import { join } from "std/path";
 import { pid } from "std/process";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
+import { resolveExecutablePath } from "../syntax/sysroot.jt";
+import { EmbeddedFile } from "../syntax/tree.jt";
 import { toCString } from "./llvm.jt";
 import { TARGET_OS_WINDOWS } from "./target.jt";
 
@@ -15,8 +17,19 @@ declare function rename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 @extern("C")
 declare function link(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32;
 
-const CACHE_SCHEMA: string = "jolt-cache-v3";
+const CACHE_SCHEMA: string = "jolt-cache-v4";
 const TEMP_SEQ = new Atomic<u32>(0);
+
+function compilerFingerprint(): string {
+  const exe = resolveExecutablePath();
+  if (exe.byteLength === 0) {
+    return "unknown";
+  }
+  const info = stat(exe) catch {
+    return exe;
+  };
+  return `${info.size}:${info.modifiedMs}`;
+}
 
 export type CachedBuild = {
   objectPaths: string[];
@@ -59,8 +72,24 @@ export function cacheDirectory(disabled: boolean): string? {
   return join(".jolt", "cache");
 }
 
+export function computeEmbeddedFingerprint(embedded: EmbeddedFile[]): string {
+  if (embedded.length === 0) {
+    return "none";
+  }
+  const parts: string[] = [];
+  for (let i: usize = 0; i < (embedded.length as usize); i += 1) {
+    const ef = embedded[i];
+    const hash = ef.isBytes
+      ? Hex.encode(Sha256.bytes(ef.bytes))
+      : Sha256.hash(ef.text);
+    parts.push(`${ef.key}:${ef.isBytes ? "b" : "t"}:${hash}`);
+  }
+  return Sha256.hash(parts.join("\n"));
+}
+
 export function computeBuildCacheKey(
   wholeText: string,
+  embedded: EmbeddedFile[],
   optimize: boolean,
   noRuntime: boolean,
   targetTriple: string,
@@ -77,8 +106,10 @@ export function computeBuildCacheKey(
     }
   }
   const srcHash = Sha256.hash(wholeText);
+  const embHash = computeEmbeddedFingerprint(embedded);
   const header =
     `${CACHE_SCHEMA}\n` +
+    `${compilerFingerprint()}\n` +
     `${optimize ? "1" : "0"}\n` +
     `${noRuntime ? "1" : "0"}\n` +
     `${targetTriple}\n` +
@@ -86,8 +117,54 @@ export function computeBuildCacheKey(
     `${targetFeatures}\n` +
     `${jobs}\n` +
     `${coreSig}\n` +
+    `${embHash}\n` +
     `${srcHash}`;
   return Sha256.hash(header);
+}
+
+export function computeCheckCacheKey(
+  wholeText: string,
+  embedded: EmbeddedFile[],
+  noRuntime: boolean,
+): string {
+  const srcHash = Sha256.hash(wholeText);
+  const embHash = computeEmbeddedFingerprint(embedded);
+  const header =
+    `${CACHE_SCHEMA}\n` +
+    `check\n` +
+    `${compilerFingerprint()}\n` +
+    `${noRuntime ? "1" : "0"}\n` +
+    `${embHash}\n` +
+    `${srcHash}`;
+  return Sha256.hash(header);
+}
+
+export function lookupCachedCheck(cacheDir: string, key: string): boolean {
+  const cachedPath = join(join(cacheDir, "check"), `${key}.ok`);
+  return exists(cachedPath);
+}
+
+export function storeCachedCheck(cacheDir: string, key: string): void {
+  createDir(cacheDir) catch {};
+  const checkDir = join(cacheDir, "check");
+  createDir(checkDir) catch {
+    if (!exists(checkDir)) {
+      return;
+    }
+  };
+  const finalPath = join(checkDir, `${key}.ok`);
+  if (exists(finalPath)) {
+    return;
+  }
+  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = join(checkDir, `${key}.${tag}.tmp`);
+  writeText(tmpPath, "ok\n") catch {
+    removeFile(tmpPath) catch {};
+    return;
+  };
+  if (!atomicRename(tmpPath, finalPath)) {
+    removeFile(tmpPath) catch {};
+  }
 }
 
 export function lookupCachedBuild(cacheDir: string, key: string): CachedBuild? {

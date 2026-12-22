@@ -86,6 +86,12 @@ class Server {
   }
 
   updateDocument(uri: string, text: string): void {
+    const prev = this.documents.get(uri);
+    if (prev !== null && prev.text === text && prev.analysis !== null) {
+      const diags = diagnosticsJson(text, prev.analysis);
+      writePublishDiagnostics(uri, diags);
+      return;
+    }
     const path = uriToPath(uri);
     const analyzed = analyzeDocument(path.clone(), text.clone());
     const diags = diagnosticsJson(text, analyzed);

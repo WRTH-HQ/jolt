@@ -3,7 +3,7 @@ STD_ENV := JOLT_STD_DIR=$(CURDIR)/lib/std
 LLVM_LIBDIR ?= $(shell llvm-config-21 --libdir 2>/dev/null || echo /usr/lib/llvm-21/lib)
 LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-21 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
 
-.PHONY: all build core compiler bootstrap test sync-std clean
+.PHONY: all build core compiler bootstrap test sync-std vsix clean
 
 all: build
 
@@ -42,6 +42,9 @@ test:
 
 sync-std:
 	python3 scripts/sync_std.py
+
+vsix:
+	python3 scripts/package_vscode.py
 
 clean:
 	rm -rf build

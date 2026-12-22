@@ -1,0 +1,25 @@
+// types #a-part-of-an-array-is-a-view: join and search methods on lazy views
+function main() {
+  const words = ["ant", "bear", "ape", "bat", "ape"];
+  const aWords = words.filter((w) => w.startsWith("a"));
+
+  // prints: ant,ape,ape
+  console.log(aWords.join());
+  // prints: ant - ape - ape
+  console.log(aWords.join(" - "));
+  // prints: true false
+  console.log(aWords.includes("ape"), aWords.includes("bear"));
+  // prints: 1 null
+  console.log(aWords.indexOf("ape"), aWords.indexOf("bear"));
+  // prints: 2 0 null
+  console.log(aWords.lastIndexOf("ape"), aWords.lastIndexOf("ant"), aWords.lastIndexOf("bat"));
+  // prints: 1 null
+  console.log(aWords.findIndex((w) => w === "ape"), aWords.findIndex((w) => w === "zzz"));
+
+  const nums = [10, 25, 30, 25, 40];
+  const big = nums.filter((n) => n >= 20);
+  // prints: 25|30|25|40
+  console.log(big.join("|"));
+  // prints: 0 2 3
+  console.log(big.indexOf(25), big.lastIndexOf(25), big.findIndex((n) => n === 40));
+}

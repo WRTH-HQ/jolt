@@ -1,18 +1,22 @@
+import { Hex, Sha256 } from "std/crypto";
 import {
   createDir,
   exists,
   isDir,
   isFile,
+  readBytes,
   readDir,
   readText,
   removeDir,
   removeFile,
+  writeBytes,
   writeText,
 } from "std/fs";
 import { Utf8 } from "std/io";
 import { JsonValue, parseValue } from "std/json";
+import { env } from "std/os";
 import { basename, dirname, join } from "std/path";
-import { Command, cwd } from "std/process";
+import { Command, cwd, pid } from "std/process";
 import { decodeUtf8Lossy } from "../syntax/source.jt";
 import {
   DepSourceKind,
@@ -28,6 +32,8 @@ import {
   permissionName,
   resolveWorkspaceMembers,
 } from "../syntax/project.jt";
+import { parseSemVer, selectHighestVersion } from "./semver.jt";
+import { packTarGz, unpackTarGz } from "./tar.jt";
 
 function escapeJson(s: string): string {
   const bytes = Utf8.encode(s);
@@ -85,6 +91,9 @@ function formatManifest(config: ProjectConfig, root: string): string {
   if (config.entry !== null) {
     lines.push(`  "entry": "${escapeJson(relativeDisplay(root, config.entry))}"`);
   }
+  if (config.registry !== null) {
+    lines.push(`  "registry": "${escapeJson(config.registry)}"`);
+  }
   if (config.runtime === RuntimeMode.None) {
     lines.push("  \"runtime\": \"none\"");
   }
@@ -117,6 +126,9 @@ function formatManifest(config: ProjectConfig, root: string): string {
       }
       if (dep.version !== null) {
         fields.push(`"version": "${escapeJson(dep.version)}"`);
+      }
+      if (dep.registry !== null) {
+        fields.push(`"registry": "${escapeJson(dep.registry)}"`);
       }
       if (dep.allow.length > 0) {
         const perms: string[] = [];
@@ -235,13 +247,13 @@ function ensureDirAll(dir: string): Result<void, string> {
   }
   const parent = dirname(dir);
   if (parent !== dir && parent.byteLength > 0 && parent !== ".") {
-    const pRes = ensureDirAll(parent);
-    if (!pRes.ok) { return pRes; }
+    try ensureDirAll(parent);
   }
-  const mk = createDir(dir);
-  if (!mk.ok && !isDir(dir)) {
-    return Err(mk.error.message);
-  }
+  createDir(dir) catch (e) {
+    if (!isDir(dir)) {
+      return Err(e.message);
+    }
+  };
   return Ok();
 }
 
@@ -318,6 +330,192 @@ function gitHeadSha(dir: string): string? {
   return out.value.stdout.trim();
 }
 
+type RegistryVersionMeta = {
+  version: string;
+  tarball: string;
+  sha256: string;
+};
+
+function trimTrailingSlash(url: string): string {
+  if (url.endsWith("/") && url.byteLength > 1) {
+    return stripSuffixBytes(url, 1);
+  }
+  return url;
+}
+
+function registryLocalRoot(registryUrl: string): string? {
+  if (registryUrl.startsWith("file://")) {
+    return trimTrailingSlash(stripPrefixBytes(registryUrl, 7));
+  }
+  if (!registryUrl.startsWith("http://") && !registryUrl.startsWith("https://")) {
+    return trimTrailingSlash(registryUrl);
+  }
+  return null;
+}
+
+function resolveRegistryUrl(override: string?, depRegistry: string?, projectRegistry: string?): string? {
+  const candidates: string?[] = [override, depRegistry, projectRegistry, env("JOLT_REGISTRY")];
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    const cur = candidates[i];
+    if (cur !== null && cur.byteLength > 0) {
+      return trimTrailingSlash(cur);
+    }
+  }
+  return null;
+}
+
+function fetchRegistryIndex(
+  registryUrl: string,
+  pkgName: string,
+): Result<RegistryVersionMeta[], string> {
+  const localDir = registryLocalRoot(registryUrl);
+  let text = "";
+  if (localDir !== null) {
+    const idxPath = join(join(localDir, "index"), `${pkgName}.json`);
+    if (!exists(idxPath)) {
+      return Err(`package \`${pkgName}\` was not found in registry \`${registryUrl}\``);
+    }
+    text = readText(idxPath) catch (e) {
+      return Err(`cannot read registry index \`${idxPath}\`: ${e.message}`);
+    };
+  } else {
+    const idxUrl = `${trimTrailingSlash(registryUrl)}/index/${pkgName}.json`;
+    const cmd = new Command("curl");
+    cmd.args(["-fsSL", idxUrl]);
+    const out = cmd.output() catch {
+      return Err(`failed to fetch registry index \`${idxUrl}\``);
+    };
+    if (!out.ok()) {
+      return Err(`failed to fetch registry index \`${idxUrl}\``);
+    }
+    text = out.stdout;
+  }
+  const parsed = parseValue(text) catch {
+    return Err(`invalid registry index for \`${pkgName}\``);
+  };
+  if (parsed.kind !== "object") {
+    return Err(`invalid registry index for \`${pkgName}\``);
+  }
+  const versionsObj = parsed.get("versions");
+  if (versionsObj === null || versionsObj.kind !== "object") {
+    return Err(`registry index for \`${pkgName}\` is missing \`versions\``);
+  }
+  const entries: RegistryVersionMeta[] = [];
+  for (let i: usize = 0; i < (versionsObj.objectKeys.length as usize); i += 1) {
+    const ver = versionsObj.objectKeys[i];
+    const meta = versionsObj.objectValues[i];
+    if (meta.kind !== "object") {
+      continue;
+    }
+    const tarball = jsonStringField(meta, "tarball");
+    const sha256 = jsonStringField(meta, "sha256");
+    if (tarball !== null && sha256 !== null) {
+      entries.push({ version: ver.clone(), tarball, sha256 });
+    }
+  }
+  return Ok(entries);
+}
+
+function fetchRegistryTarballBytes(
+  registryUrl: string,
+  tarballRel: string,
+  tmpDir: string,
+): Result<Bytes, string> {
+  const localDir = registryLocalRoot(registryUrl);
+  if (localDir !== null) {
+    const srcPath = tarballRel.startsWith("/") ? tarballRel : join(localDir, tarballRel);
+    const bytes = readBytes(srcPath) catch (e) {
+      return Err(`cannot read package tarball \`${srcPath}\`: ${e.message}`);
+    };
+    return Ok(bytes);
+  }
+  try ensureDirAll(tmpDir);
+  const tmpTar = join(tmpDir, `.dl-${pid() as i64}.tar.gz`);
+  const tarUrl = (tarballRel.startsWith("http://") || tarballRel.startsWith("https://"))
+    ? tarballRel
+    : `${trimTrailingSlash(registryUrl)}/${tarballRel}`;
+  const cmd = new Command("curl");
+  cmd.args(["-fsSL", "-o", tmpTar, tarUrl]);
+  const out = cmd.output() catch {
+    removeFile(tmpTar) catch {};
+    return Err(`failed to download package tarball \`${tarUrl}\``);
+  };
+  if (!out.ok()) {
+    removeFile(tmpTar) catch {};
+    return Err(`failed to download package tarball \`${tarUrl}\``);
+  }
+  const bytes = readBytes(tmpTar) catch (e) {
+    removeFile(tmpTar) catch {};
+    return Err(`cannot read downloaded tarball \`${tarUrl}\`: ${e.message}`);
+  };
+  removeFile(tmpTar) catch {};
+  return Ok(bytes);
+}
+
+function findVersionMeta(entries: RegistryVersionMeta[], version: string): RegistryVersionMeta? {
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    if (entries[i].version === version) {
+      return entries[i].clone();
+    }
+  }
+  return null;
+}
+
+type SyncedRegistry = {
+  version: string;
+  sha256: string;
+};
+
+function syncRegistryDep(
+  name: string,
+  range: string,
+  registryUrl: string,
+  pinnedVersion: string?,
+  pinnedSha: string?,
+  target: string,
+): Result<SyncedRegistry, string> {
+  const entries = try fetchRegistryIndex(registryUrl, name);
+  let targetVersion = pinnedVersion;
+  if (targetVersion === null) {
+    const allVers: string[] = [];
+    for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+      allVers.push(entries[i].version.clone());
+    }
+    targetVersion = selectHighestVersion(allVers, range);
+    if (targetVersion === null) {
+      return Err(`no version of \`${name}\` in registry \`${registryUrl}\` satisfies \`${range}\``);
+    }
+  }
+  const chosen = findVersionMeta(entries, targetVersion);
+  if (chosen === null) {
+    return Err(`version \`${targetVersion}\` of \`${name}\` is not in registry \`${registryUrl}\``);
+  }
+  if (pinnedSha !== null && pinnedSha !== chosen.sha256) {
+    return Err(
+      `checksum mismatch for \`${name}@${chosen.version}\`: lockfile has \`${pinnedSha}\`, registry has \`${chosen.sha256}\``,
+    );
+  }
+
+  const parent = dirname(target);
+  const tarBytes = try fetchRegistryTarballBytes(
+    registryUrl,
+    chosen.tarball,
+    parent.byteLength > 0 ? parent : ".",
+  );
+  const actualSha = Hex.encode(Sha256.bytes(tarBytes));
+  if (actualSha !== chosen.sha256) {
+    return Err(
+      `sha256 verification failed for \`${name}@${chosen.version}\`: expected \`${chosen.sha256}\`, got \`${actualSha}\``,
+    );
+  }
+  if (isDir(target)) {
+    removeDirTree(target);
+  }
+  try ensureDirAll(target);
+  try unpackTarGz(tarBytes, target);
+  return Ok({ version: chosen.version, sha256: chosen.sha256 });
+}
+
 function loadManifestIfPresent(dir: string): ProjectConfig? {
   const manifestPath = join(dir, "jolt.json");
   if (!exists(manifestPath) || !isFile(manifestPath)) {
@@ -334,6 +532,7 @@ function loadManifestIfPresent(dir: string): ProjectConfig? {
 function installDepList(
   root: string,
   declaringDir: string,
+  projectRegistry: string?,
   deps: Dependency[],
   frozen: boolean,
   pullLatest: boolean,
@@ -354,73 +553,111 @@ function installDepList(
       return 1;
     }
     let resolvedDir: string? = null;
-    if (dep.sourceKind === DepSourceKind.Path) {
-      const targetDir = dependencyPackageDir(dep, declaringDir);
-      if (!isDir(targetDir)) {
-        console.error(`error: path dependency \`${dep.name}\` does not exist at \`${targetDir}\``);
-        return 1;
+    switch (dep.sourceKind) {
+      case DepSourceKind.Path:
+      case DepSourceKind.Workspace: {
+        const kind = dep.sourceKind === DepSourceKind.Path ? "path" : "workspace";
+        const targetDir = dependencyPackageDir(dep, declaringDir);
+        if (!isDir(targetDir)) {
+          const detail = dep.sourceKind === DepSourceKind.Path
+            ? `does not exist at \`${targetDir}\``
+            : "was not found in workspace";
+          console.error(`error: ${kind} dependency \`${dep.name}\` ${detail}`);
+          return 1;
+        }
+        const rel = relativeDisplay(root, targetDir);
+        if (frozen && pinned !== null && (pinned.kind !== kind || pinned.source !== rel)) {
+          console.error(`error: ${kind} dependency \`${dep.name}\` does not match \`jolt.lock\``);
+          return 1;
+        }
+        locked.push({
+          name: dep.name.clone(),
+          kind,
+          source: rel.clone(),
+          resolved: rel,
+        });
+        resolvedDir = targetDir;
+        break;
       }
-      const rel = relativeDisplay(root, targetDir);
-      if (frozen && pinned !== null && (pinned.kind !== "path" || pinned.source !== rel)) {
-        console.error(`error: path dependency \`${dep.name}\` does not match \`jolt.lock\``);
-        return 1;
+      case DepSourceKind.Git: {
+        if (frozen && pinned !== null && (pinned.kind !== "git" || pinned.source !== dep.gitUrl)) {
+          console.error(`error: git dependency \`${dep.name}\` does not match \`jolt.lock\``);
+          return 1;
+        }
+        const target = dependencyPackageDir(dep, root);
+        const shouldUpdate = pullLatest && (onlyName === null || onlyName === dep.name);
+        const wantRev = frozen && pinned !== null
+          ? pinned.resolved.clone()
+          : !shouldUpdate && pinned !== null && pinned.kind === "git" && pinned.source === dep.gitUrl && dep.gitRev === null
+          ? pinned.resolved.clone()
+          : dep.gitRev;
+        syncGitDep(dep.name, dep.gitUrl, wantRev, target, shouldUpdate) catch (e) {
+          console.error(`error: ${e}`);
+          return 1;
+        };
+        const sha = gitHeadSha(target) ?? "unknown";
+        if (frozen && pinned !== null && sha !== pinned.resolved) {
+          console.error(
+            `error: git dependency \`${dep.name}\` resolved to \`${sha}\`, expected \`${pinned.resolved}\` from \`jolt.lock\``,
+          );
+          return 1;
+        }
+        locked.push({
+          name: dep.name.clone(),
+          kind: "git",
+          source: dep.gitUrl.clone(),
+          resolved: sha,
+        });
+        resolvedDir = target;
+        break;
       }
-      locked.push({
-        name: dep.name.clone(),
-        kind: "path",
-        source: rel.clone(),
-        resolved: rel,
-      });
-      resolvedDir = targetDir;
-    } else if (dep.sourceKind === DepSourceKind.Workspace) {
-      const targetDir = dependencyPackageDir(dep, declaringDir);
-      if (!isDir(targetDir)) {
-        console.error(`error: workspace dependency \`${dep.name}\` was not found in workspace`);
-        return 1;
+      case DepSourceKind.Registry: {
+        const regUrl = resolveRegistryUrl(null, dep.registry, projectRegistry);
+        if (regUrl === null) {
+          console.error(
+            `error: registry dependency \`${dep.name}\` requires \`registry\` in \`jolt.json\` or \`JOLT_REGISTRY\``,
+          );
+          return 1;
+        }
+        const range = dep.version ?? "*";
+        const srcTag = `${regUrl}#${range}`;
+        if (frozen && pinned !== null && (pinned.kind !== "registry" || pinned.source !== srcTag)) {
+          console.error(`error: registry dependency \`${dep.name}\` does not match \`jolt.lock\``);
+          return 1;
+        }
+        const shouldUpdate = pullLatest && (onlyName === null || onlyName === dep.name);
+        let pinVer: string? = null;
+        let pinSha: string? = null;
+        if (pinned !== null && pinned.kind === "registry" && (frozen || (!shouldUpdate && pinned.source === srcTag))) {
+          const parts = pinned.resolved.split("@");
+          if (parts.length === 2) {
+            pinVer = parts[0].clone();
+            pinSha = parts[1].clone();
+          }
+        }
+        const target = dependencyPackageDir(dep, root);
+        const synced = syncRegistryDep(dep.name, range, regUrl, pinVer, pinSha, target) catch (e) {
+          console.error(`error: ${e}`);
+          return 1;
+        };
+        const resolvedTag = `${synced.version}@${synced.sha256}`;
+        if (frozen && pinned !== null && resolvedTag !== pinned.resolved) {
+          console.error(
+            `error: registry dependency \`${dep.name}\` resolved to \`${resolvedTag}\`, expected \`${pinned.resolved}\` from \`jolt.lock\``,
+          );
+          return 1;
+        }
+        locked.push({
+          name: dep.name.clone(),
+          kind: "registry",
+          source: srcTag,
+          resolved: resolvedTag,
+        });
+        resolvedDir = target;
+        break;
       }
-      const rel = relativeDisplay(root, targetDir);
-      if (frozen && pinned !== null && (pinned.kind !== "workspace" || pinned.source !== rel)) {
-        console.error(`error: workspace dependency \`${dep.name}\` does not match \`jolt.lock\``);
-        return 1;
-      }
-      locked.push({
-        name: dep.name.clone(),
-        kind: "workspace",
-        source: rel.clone(),
-        resolved: rel,
-      });
-      resolvedDir = targetDir;
-    } else if (dep.sourceKind === DepSourceKind.Git) {
-      if (frozen && pinned !== null && (pinned.kind !== "git" || pinned.source !== dep.gitUrl)) {
-        console.error(`error: git dependency \`${dep.name}\` does not match \`jolt.lock\``);
-        return 1;
-      }
-      const target = dependencyPackageDir(dep, root);
-      const shouldUpdate = pullLatest && (onlyName === null || onlyName === dep.name);
-      const wantRev = frozen && pinned !== null
-        ? pinned.resolved.clone()
-        : !shouldUpdate && pinned !== null && pinned.kind === "git" && pinned.source === dep.gitUrl && dep.gitRev === null
-        ? pinned.resolved.clone()
-        : dep.gitRev;
-      const sync = syncGitDep(dep.name, dep.gitUrl, wantRev, target, shouldUpdate);
-      if (!sync.ok) {
-        console.error(`error: ${sync.error}`);
-        return 1;
-      }
-      const sha = gitHeadSha(target) ?? "unknown";
-      if (frozen && pinned !== null && sha !== pinned.resolved) {
-        console.error(
-          `error: git dependency \`${dep.name}\` resolved to \`${sha}\`, expected \`${pinned.resolved}\` from \`jolt.lock\``,
-        );
-        return 1;
-      }
-      locked.push({
-        name: dep.name.clone(),
-        kind: "git",
-        source: dep.gitUrl.clone(),
-        resolved: sha,
-      });
-      resolvedDir = target;
+      default:
+        break;
     }
 
     if (resolvedDir !== null) {
@@ -429,6 +666,7 @@ function installDepList(
         const subCode = installDepList(
           root,
           resolvedDir,
+          childCfg.registry ?? projectRegistry,
           childCfg.dependencies,
           frozen,
           pullLatest,
@@ -473,6 +711,7 @@ function installConfig(
   const rootCode = installDepList(
     root,
     root,
+    config.registry,
     config.dependencies,
     frozen,
     pullLatest,
@@ -496,6 +735,7 @@ function installConfig(
       const memCode = installDepList(
         root,
         mem.dir,
+        mem.config.registry ?? config.registry,
         mem.config.dependencies,
         frozen,
         pullLatest,
@@ -560,6 +800,7 @@ export function initCommand(args: string[]): i32 {
     name: name.clone(),
     version: "0.1.0",
     entry: join(dir, "src/main.jt"),
+    registry: null,
     runtime: RuntimeMode.Default,
     allowUnsafe: false,
     link: [],
@@ -718,7 +959,7 @@ function moveDir(src: string, dst: string): boolean {
 export function addCommand(args: string[]): i32 {
   if (args.length === 0) {
     console.error(
-      "usage: jolt add [<name>] (<url> | <path> | --path <dir> | --git <url>) [--tag <ref> | --rev <ref>] [--allow <perms>]",
+      "usage: jolt add [<name>] (<pkg>[@<range>] | <url> | <path> | --path <dir> | --git <url>) [--registry <url>] [--tag <ref> | --rev <ref>] [--allow <perms>]",
     );
     return 2;
   }
@@ -726,6 +967,7 @@ export function addCommand(args: string[]): i32 {
   let pathArg: string? = null;
   let gitArg: string? = null;
   let revArg: string? = null;
+  let registryArg: string? = null;
   const allow: Permission[] = [];
   let i: usize = 0;
   while (i < (args.length as usize)) {
@@ -743,6 +985,13 @@ export function addCommand(args: string[]): i32 {
         return 2;
       }
       gitArg = args[i + 1].clone();
+      i += 2;
+    } else if (flag === "--registry") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error("error: `--registry` requires a URL or directory");
+        return 2;
+      }
+      registryArg = args[i + 1].clone();
       i += 2;
     } else if (flag === "--tag" || flag === "--rev" || flag === "--branch") {
       if (i + 1 >= (args.length as usize)) {
@@ -784,7 +1033,7 @@ export function addCommand(args: string[]): i32 {
   const hasExplicitSource = pathArg !== null || gitArg !== null;
   if ((positional.length === 0 && !hasExplicitSource) || positional.length > 2) {
     console.error(
-      "usage: jolt add [<name>] (<url> | <path> | --path <dir> | --git <url>) [--tag <ref> | --rev <ref>] [--allow <perms>]",
+      "usage: jolt add [<name>] (<pkg>[@<range>] | <url> | <path> | --path <dir> | --git <url>) [--registry <url>] [--tag <ref> | --rev <ref>] [--allow <perms>]",
     );
     return 2;
   }
@@ -821,6 +1070,8 @@ export function addCommand(args: string[]): i32 {
     }
   }
 
+  let regPkgName: string? = null;
+  let regVersion: string? = null;
   if (rawSource !== null) {
     if (isGitSpec(rawSource)) {
       const parsed = parseGitSpec(rawSource);
@@ -831,10 +1082,25 @@ export function addCommand(args: string[]): i32 {
     } else if (isPathSpec(rawSource, rootDir)) {
       pathArg = rawSource;
     } else {
-      console.error(
-        `error: cannot resolve \`${rawSource}\` as a git URL or local directory (pass a git URL, local path, or \`--path\`/\`--git\`)`,
-      );
-      return 2;
+      const regUrl = resolveRegistryUrl(registryArg, null, config.registry);
+      if (regUrl === null) {
+        console.error(
+          `error: cannot resolve \`${rawSource}\` as a git URL, local path, or registry package (set \`--registry\` or \`JOLT_REGISTRY\` for registry packages)`,
+        );
+        return 2;
+      }
+      const atIdx = rawSource.indexOf("@");
+      if (atIdx !== null) {
+        regPkgName = rawSource.slice(rawSource.start, atIdx);
+        regVersion = rawSource.slice(rawSource.next(atIdx), rawSource.end);
+      } else {
+        regPkgName = rawSource.clone();
+        regVersion = "*";
+      }
+      if (regPkgName.byteLength === 0) {
+        console.error(`error: invalid package specification \`${rawSource}\``);
+        return 2;
+      }
     }
   } else if (gitArg !== null) {
     const parsed = parseGitSpec(gitArg);
@@ -847,6 +1113,8 @@ export function addCommand(args: string[]): i32 {
   let sourceKind = DepSourceKind.None;
   let depPath = "";
   let gitUrl = "";
+  let depVersion: string? = null;
+  let depRegistry: string? = null;
   if (pathArg !== null && gitArg !== null) {
     console.error("error: pass either `--path` or `--git`, not both");
     return 2;
@@ -856,14 +1124,41 @@ export function addCommand(args: string[]): i32 {
   } else if (gitArg !== null) {
     sourceKind = DepSourceKind.Git;
     gitUrl = gitArg;
+  } else if (regPkgName !== null) {
+    sourceKind = DepSourceKind.Registry;
+    const regUrl = resolveRegistryUrl(registryArg, null, config.registry);
+    if (regUrl === null) {
+      console.error("error: registry URL is required");
+      return 2;
+    }
+    const wantRange = regVersion ?? "*";
+    const entries = fetchRegistryIndex(regUrl, regPkgName) catch (e) {
+      console.error(`error: ${e}`);
+      return 1;
+    };
+    const allVers: string[] = [];
+    for (let k: usize = 0; k < (entries.length as usize); k += 1) {
+      allVers.push(entries[k].version.clone());
+    }
+    const best = selectHighestVersion(allVers, wantRange);
+    if (best === null) {
+      console.error(`error: no version of \`${regPkgName}\` satisfies \`${wantRange}\``);
+      return 1;
+    }
+    depVersion = wantRange === "*" ? `^${best}` : wantRange;
+    if (registryArg !== null) {
+      depRegistry = trimTrailingSlash(registryArg);
+    }
   } else {
-    console.error("error: `jolt add` requires a git URL, local path, `--path <dir>`, or `--git <url>`");
+    console.error("error: `jolt add` requires a package name, git URL, local path, `--path <dir>`, or `--git <url>`");
     return 2;
   }
 
   let depName = "";
   if (explicitName !== null) {
     depName = explicitName;
+  } else if (sourceKind === DepSourceKind.Registry && regPkgName !== null) {
+    depName = regPkgName;
   } else if (sourceKind === DepSourceKind.Path) {
     if (!isDir(depPath)) {
       console.error(`error: path dependency does not exist at \`${depPath}\``);
@@ -896,11 +1191,12 @@ export function addCommand(args: string[]): i32 {
 
   const dep: Dependency = {
     name: depName.clone(),
-    version: null,
+    version: depVersion,
     sourceKind,
     path: depPath,
     gitUrl,
     gitRev: revArg,
+    registry: depRegistry,
     allow,
   };
   let replaceIdx: i64 = -1;
@@ -951,7 +1247,7 @@ export function removeCommand(args: string[]): i32 {
     const dep = config.dependencies[i];
     if (dep.name === depName) {
       foundDep = true;
-      if (dep.sourceKind === DepSourceKind.Git) {
+      if (dep.sourceKind === DepSourceKind.Git || dep.sourceKind === DepSourceKind.Registry) {
         removedGitDir = dependencyPackageDir(dep, rootDir);
       }
     } else {
@@ -1026,21 +1322,30 @@ export function updateCommand(args: string[]): i32 {
 }
 
 function formatDepLabel(dep: Dependency, root: string, declaringDir: string): string {
-  const targetDir = dep.sourceKind === DepSourceKind.Git
+  const targetDir = (dep.sourceKind === DepSourceKind.Git || dep.sourceKind === DepSourceKind.Registry)
     ? dependencyPackageDir(dep, root)
     : dependencyPackageDir(dep, declaringDir);
   const childCfg = loadManifestIfPresent(targetDir);
   let label = dep.name.clone();
-  const ver = dep.version ?? (childCfg !== null ? childCfg.version : null);
+  const ver = (childCfg !== null && childCfg.version !== null) ? childCfg.version : dep.version;
   if (ver !== null && ver.byteLength > 0) {
     label += ` v${ver}`;
   }
-  if (dep.sourceKind === DepSourceKind.Path) {
-    label += ` (path: ${relativeDisplay(root, targetDir)})`;
-  } else if (dep.sourceKind === DepSourceKind.Workspace) {
-    label += ` (workspace: ${relativeDisplay(root, targetDir)})`;
-  } else if (dep.sourceKind === DepSourceKind.Git) {
-    label += ` (git: ${dep.gitUrl})`;
+  switch (dep.sourceKind) {
+    case DepSourceKind.Path:
+      label += ` (path: ${relativeDisplay(root, targetDir)})`;
+      break;
+    case DepSourceKind.Workspace:
+      label += ` (workspace: ${relativeDisplay(root, targetDir)})`;
+      break;
+    case DepSourceKind.Git:
+      label += ` (git: ${dep.gitUrl})`;
+      break;
+    case DepSourceKind.Registry:
+      label += dep.version !== null ? ` (registry: ${dep.version})` : " (registry)";
+      break;
+    default:
+      break;
   }
   if (dep.allow.length > 0) {
     const perms: string[] = [];
@@ -1072,7 +1377,7 @@ function printDepSubtree(
     }
     console.log(`${prefix}${branch}${label}`);
     seen.add(dep.name.clone());
-    const targetDir = dep.sourceKind === DepSourceKind.Git
+    const targetDir = (dep.sourceKind === DepSourceKind.Git || dep.sourceKind === DepSourceKind.Registry)
       ? dependencyPackageDir(dep, root)
       : dependencyPackageDir(dep, declaringDir);
     const childCfg = loadManifestIfPresent(targetDir);
@@ -1088,12 +1393,10 @@ export function treeCommand(args: string[]): i32 {
     console.error("usage: jolt tree");
     return 2;
   }
-  const foundRes = findProject(".");
-  if (!foundRes.ok) {
-    console.error(`error: ${foundRes.error}`);
+  const found = findProject(".") catch (e) {
+    console.error(`error: ${e}`);
     return 1;
-  }
-  const found = foundRes.value;
+  };
   if (found === null) {
     console.error("error: no `jolt.json` found");
     return 1;
@@ -1105,18 +1408,17 @@ export function treeCommand(args: string[]): i32 {
   const rootHeader = cfg.version !== null ? `${rootName} v${cfg.version}` : rootName;
 
   if (cfg.workspaces.length > 0) {
-    const memRes = resolveWorkspaceMembers(rootDir, cfg.workspaces);
-    if (!memRes.ok) {
-      console.error(`error: ${memRes.error}`);
+    const members = resolveWorkspaceMembers(rootDir, cfg.workspaces) catch (e) {
+      console.error(`error: ${e}`);
       return 1;
-    }
+    };
     console.log(`${rootHeader} (workspace)`);
     if (cfg.dependencies.length > 0) {
       const seen = new Set<string>();
       printDepSubtree(rootDir, rootDir, cfg.dependencies, "", seen);
     }
-    for (let i: usize = 0; i < (memRes.value.length as usize); i += 1) {
-      const mem = memRes.value[i];
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const mem = members[i];
       const header = mem.config.version !== null
         ? `${mem.name} v${mem.config.version}`
         : mem.name.clone();
@@ -1131,5 +1433,208 @@ export function treeCommand(args: string[]): i32 {
   console.log(rootHeader);
   const seen = new Set<string>();
   printDepSubtree(rootDir, rootDir, cfg.dependencies, "", seen);
+  return 0;
+}
+
+function collectPublishFiles(root: string, relDir: string, mut out: string[]): void {
+  const dirPath = relDir.byteLength === 0 ? root : join(root, relDir);
+  const entries = readDir(dirPath) catch {
+    return;
+  };
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const name = entries[i];
+    if (
+      name.startsWith(".") ||
+      name === "build" ||
+      name === "target" ||
+      name === "node_modules"
+    ) {
+      continue;
+    }
+    const rel = relDir.byteLength === 0 ? name.clone() : `${relDir}/${name}`;
+    const full = join(root, rel);
+    if (isDir(full)) {
+      collectPublishFiles(root, rel, out);
+    } else if (
+      name === "jolt.json" ||
+      name.endsWith(".jt") ||
+      name.startsWith("README") ||
+      name.startsWith("LICENSE")
+    ) {
+      out.push(rel);
+    }
+  }
+}
+
+function formatRegistryIndex(name: string, entries: RegistryVersionMeta[]): string {
+  const lines: string[] = [];
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const e = entries[i];
+    lines.push(
+      `    "${escapeJson(e.version)}": { "tarball": "${escapeJson(e.tarball)}", "sha256": "${escapeJson(e.sha256)}" }`,
+    );
+  }
+  return `{\n  "name": "${escapeJson(name)}",\n  "versions": {\n${lines.join(",\n")}\n  }\n}\n`;
+}
+
+function publishToLocalRegistry(
+  localDir: string,
+  regUrl: string,
+  pkgName: string,
+  pkgVersion: string,
+  tarName: string,
+  tarBytes: Bytes,
+  sha: string,
+): Result<void, string> {
+  const indexDir = join(localDir, "index");
+  const tarballsDir = join(localDir, "tarballs");
+  try ensureDirAll(indexDir);
+  try ensureDirAll(tarballsDir);
+  const entries = fetchRegistryIndex(regUrl, pkgName) catch [];
+  if (findVersionMeta(entries, pkgVersion) !== null) {
+    return Err(`\`${pkgName}@${pkgVersion}\` is already published in \`${regUrl}\``);
+  }
+  const dstTar = join(tarballsDir, tarName);
+  writeBytes(dstTar, tarBytes) catch (e) {
+    return Err(`cannot write \`${dstTar}\`: ${e.message}`);
+  };
+  entries.push({
+    version: pkgVersion.clone(),
+    tarball: `tarballs/${tarName}`,
+    sha256: sha.clone(),
+  });
+  const idxPath = join(indexDir, `${pkgName}.json`);
+  writeText(idxPath, formatRegistryIndex(pkgName, entries)) catch (e) {
+    return Err(`cannot write \`${idxPath}\`: ${e.message}`);
+  };
+  return Ok();
+}
+
+function publishToHttpRegistry(
+  regUrl: string,
+  rootDir: string,
+  pkgName: string,
+  pkgVersion: string,
+  tarName: string,
+  tarBytes: Bytes,
+  sha: string,
+): Result<void, string> {
+  const tmpDir = join(rootDir, ".jolt");
+  try ensureDirAll(tmpDir);
+  const tarPath = join(tmpDir, `.publish-${pid() as i64}-${tarName}`);
+  writeBytes(tarPath, tarBytes) catch (e) {
+    return Err(`cannot write temporary archive \`${tarPath}\`: ${e.message}`);
+  };
+  const uploadUrl = `${trimTrailingSlash(regUrl)}/packages/${pkgName}/${pkgVersion}`;
+  const curlArgs: string[] = [
+    "-fsS",
+    "-X",
+    "PUT",
+    "-H",
+    "Content-Type: application/gzip",
+    "-H",
+    `X-Jolt-Sha256: ${sha}`,
+  ];
+  const token = env("JOLT_REGISTRY_TOKEN");
+  if (token !== null && token.byteLength > 0) {
+    curlArgs.push("-H");
+    curlArgs.push(`Authorization: Bearer ${token}`);
+  }
+  curlArgs.push("--data-binary");
+  curlArgs.push(`@${tarPath}`);
+  curlArgs.push(uploadUrl);
+  const upload = new Command("curl");
+  upload.args(curlArgs);
+  const upOut = upload.output() catch {
+    removeFile(tarPath) catch {};
+    return Err(`failed to publish \`${pkgName}@${pkgVersion}\` to \`${uploadUrl}\``);
+  };
+  removeFile(tarPath) catch {};
+  if (!upOut.ok()) {
+    return Err(`failed to publish \`${pkgName}@${pkgVersion}\` to \`${uploadUrl}\``);
+  }
+  return Ok();
+}
+
+export function publishCommand(args: string[]): i32 {
+  let dryRun = false;
+  let registryOverride: string? = null;
+  let i: usize = 0;
+  while (i < (args.length as usize)) {
+    const flag = args[i];
+    if (flag === "--dry-run") {
+      dryRun = true;
+      i += 1;
+    } else if (flag === "--registry") {
+      if (i + 1 >= (args.length as usize)) {
+        console.error("error: `--registry` requires a URL or directory");
+        return 2;
+      }
+      registryOverride = args[i + 1].clone();
+      i += 2;
+    } else {
+      console.error("usage: jolt publish [--registry <url>] [--dry-run]");
+      return 2;
+    }
+  }
+
+  const found = findProject(".") catch (e) {
+    console.error(`error: ${e}`);
+    return 1;
+  };
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const root = dirname(found.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  const cfg = found.config;
+  const pkgName = cfg.name;
+  const pkgVersion = cfg.version;
+  if (pkgName === null || pkgName.byteLength === 0) {
+    console.error("error: `jolt.json` must set a non-empty `name` to publish");
+    return 1;
+  }
+  if (pkgVersion === null || parseSemVer(pkgVersion) === null) {
+    console.error("error: `jolt.json` must set a valid semver `version` (e.g. `1.0.0`) to publish");
+    return 1;
+  }
+
+  const files: string[] = [];
+  collectPublishFiles(rootDir, "", files);
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  if (files.length === 0) {
+    console.error("error: no files found to package");
+    return 1;
+  }
+
+  const tarBytes = packTarGz(rootDir, files) catch (e) {
+    console.error(`error: ${e}`);
+    return 1;
+  };
+  const sha = Hex.encode(Sha256.bytes(tarBytes));
+  if (dryRun) {
+    console.log(
+      `dry-run: packaged \`${pkgName}@${pkgVersion}\` (${files.length} file(s), ${tarBytes.length} bytes, sha256: ${sha})`,
+    );
+    return 0;
+  }
+
+  const regUrl = resolveRegistryUrl(registryOverride, null, cfg.registry);
+  if (regUrl === null) {
+    console.error("error: specify `--registry <url>`, set `registry` in `jolt.json`, or set `JOLT_REGISTRY`");
+    return 1;
+  }
+
+  const tarName = `${pkgName}-${pkgVersion}.tar.gz`;
+  const localDir = registryLocalRoot(regUrl);
+  const pubRes = localDir !== null
+    ? publishToLocalRegistry(localDir, regUrl, pkgName, pkgVersion, tarName, tarBytes, sha)
+    : publishToHttpRegistry(regUrl, rootDir, pkgName, pkgVersion, tarName, tarBytes, sha);
+  pubRes catch (e) {
+    console.error(`error: ${e}`);
+    return 1;
+  };
+  console.log(`published \`${pkgName}@${pkgVersion}\` to \`${regUrl}\` (sha256: ${sha})`);
   return 0;
 }

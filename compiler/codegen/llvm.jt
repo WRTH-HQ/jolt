@@ -481,6 +481,18 @@ declare function LLVMSetGlobalConstant(
 ): void;
 
 @extern("C")
+declare function LLVMSetThreadLocal(
+  globalVar: LlvmValue,
+  isThreadLocal: i32,
+): void;
+
+@extern("C")
+declare function LLVMSetThreadLocalMode(
+  globalVar: LlvmValue,
+  mode: u32,
+): void;
+
+@extern("C")
 declare function LLVMSetLinkage(global: LlvmValue, linkage: u32): void;
 
 @extern("C")
@@ -631,6 +643,12 @@ declare function LLVMAddCallSiteAttribute(
 ): void;
 
 @extern("C")
+declare function LLVMSetSection(
+  global: LlvmValue,
+  section: Pointer<u8>,
+): void;
+
+@extern("C")
 declare function LLVMLookupIntrinsicID(
   name: Pointer<u8>,
   nameLen: usize,
@@ -744,6 +762,14 @@ declare function LLVMBuildUnreachable(b: LlvmBuilder): LlvmValue;
 
 @extern("C")
 declare function LLVMBuildAdd(
+  b: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMBuildNUWAdd(
   b: LlvmBuilder,
   lhs: LlvmValue,
   rhs: LlvmValue,
@@ -1805,6 +1831,21 @@ export function llvmConstString(
   );
 }
 
+export function llvmConstBytes(
+  ctx: LlvmContext,
+  bytes: u8[],
+): LlvmValue {
+  if (bytes.length === 0) {
+    return llvmConstArray(llvmInt8Type(ctx), []);
+  }
+  return unsafe LLVMConstStringInContext(
+    ctx,
+    bytes.pointer(),
+    bytes.length as u32,
+    1,
+  );
+}
+
 export function llvmConstArray(
   elementTy: LlvmType,
   vals: LlvmValue[],
@@ -1888,6 +1929,17 @@ export function llvmSetGlobalConstant(
   isConstant: boolean,
 ): void {
   unsafe LLVMSetGlobalConstant(globalVar, toBool(isConstant));
+}
+
+export function llvmSetThreadLocal(
+  globalVar: LlvmValue,
+  isThreadLocal: boolean,
+): void {
+  unsafe LLVMSetThreadLocal(globalVar, toBool(isThreadLocal));
+  if (isThreadLocal) {
+    // InitialExec avoids GeneralDynamic __tls_get_addr calls and relaxes to LocalExec in executables.
+    unsafe LLVMSetThreadLocalMode(globalVar, 3);
+  }
 }
 
 export function llvmSetLinkage(global: LlvmValue, linkage: Linkage): void {
@@ -2009,6 +2061,16 @@ export function llvmAddFunctionAttribute(
   unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Function as u32, attr);
 }
 
+export function llvmAddReturnAttribute(
+  fn: LlvmValue,
+  attr: LlvmAttribute,
+): void {
+  if (attr.isNull()) {
+    return;
+  }
+  unsafe LLVMAddAttributeAtIndex(fn, AttrIndex.Return as u32, attr);
+}
+
 export function llvmAddParamAttribute(
   fn: LlvmValue,
   paramIndex: u32,
@@ -2029,6 +2091,24 @@ export function llvmAddCallSiteParamAttribute(
     return;
   }
   unsafe LLVMAddCallSiteAttribute(call, attrIndexParam(paramIndex), attr);
+}
+
+export function llvmSetSection(global: LlvmValue, section: string): void {
+  const bytes = cstrBytes(section);
+  unsafe LLVMSetSection(global, bytes.pointer());
+}
+
+export function llvmAssignFunctionSections(mod: LlvmModule): void {
+  let fn = llvmGetFirstFunction(mod);
+  while (!fn.isNull()) {
+    if (!llvmGetFirstBasicBlock(fn).isNull()) {
+      const name = llvmGetValueName(fn);
+      if (name.byteLength > 0) {
+        llvmSetSection(fn, `.text.${name}`);
+      }
+    }
+    fn = llvmGetNextFunction(fn);
+  }
 }
 
 export function llvmLookupIntrinsicId(name: string): u32 {
@@ -2180,6 +2260,16 @@ export function llvmBuildAdd(
 ): LlvmValue {
   const cName = cstrBytes(name);
   return unsafe LLVMBuildAdd(builder, lhs, rhs, cName.pointer());
+}
+
+export function llvmBuildNUWAdd(
+  builder: LlvmBuilder,
+  lhs: LlvmValue,
+  rhs: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildNUWAdd(builder, lhs, rhs, cName.pointer());
 }
 
 export function llvmBuildSub(

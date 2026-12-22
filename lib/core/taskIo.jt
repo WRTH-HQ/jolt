@@ -59,7 +59,7 @@ import {
   monotonicNs,
   registerIoWakeFn,
   runtimeTask,
-  schedBusyInc,
+  schedBusyIncWorker,
   schedIoPendingDecLocked,
   schedIoPendingIncLocked,
   schedIoPendingSub,
@@ -636,7 +636,7 @@ function flushDoneBatch(
     let startIdx: usize = 0;
     if (!outDirect.isNull() && (unsafe directUsed.read()) === 0) {
       const first = unsafe Pointer.fromAddress<u8>(localWaiters[0]);
-      schedBusyInc();
+      schedBusyIncWorker(wid);
       unsafe {
         taskHeaderPtr(first).cast<Atomic<u8>>().add(1)[0].store(0);
         outDirect.write(first);

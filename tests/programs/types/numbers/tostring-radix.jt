@@ -1,0 +1,22 @@
+// types #numbers: `toString` formats numbers and integers in bases 2 through 36
+function main() {
+  // prints: ff
+  console.log((255).toString(16));
+  // prints: 101010
+  console.log((42).toString(2));
+  // prints: z
+  console.log((35).toString(36));
+  // prints: -2a
+  console.log((-42).toString(16));
+  // prints: 10.1
+  console.log((2.5).toString(2));
+  const a: i32 = -255;
+  // prints: -ff
+  console.log(a.toString(16));
+  const big: u64 = 0xdeadbeefcafebabe;
+  // prints: deadbeefcafebabe
+  console.log(big.toString(16));
+  const min64: i64 = -9223372036854775808;
+  // prints: -8000000000000000
+  console.log(min64.toString(16));
+}

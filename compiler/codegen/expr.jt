@@ -37,12 +37,13 @@ import {
   integerFromId,
   numberTypeNamed,
   tyEquals,
+  tyInteger,
   tyNull,
   tyNumber,
   tyString,
   tyVoid,
 } from "../sema/types/ty.jt";
-import { alignOf } from "../sema/types/lowlevel.jt";
+import { alignOf, sizeOf } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -68,6 +69,7 @@ import {
   llvmBuildICmp,
   llvmBuildInsertValue,
   llvmBuildLoad2,
+  llvmBuildNUWAdd,
   llvmBuildNot,
   llvmBuildPhi,
   llvmBuildStore,
@@ -75,6 +77,7 @@ import {
   llvmBuildUnreachable,
   llvmConstAllOnes,
   llvmConstArray,
+  llvmConstBytes,
   llvmConstInt,
   llvmConstIntGetZExtValue,
   llvmConstNull,
@@ -98,11 +101,13 @@ import {
   llvmSetGlobalConstant,
   llvmSetInitializer,
   llvmSetLinkage,
+  llvmSetThreadLocal,
   llvmSetUnnamedAddress,
   llvmStructGetTypeAtIndex,
   llvmTypeOf,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { CanonicalForInfo, isSideEffectFreeExpr, matchCanonicalForLoop } from "./opt.jt";
 import {
   CallValueResult,
   CodegenEngine,
@@ -151,6 +156,7 @@ import {
   stringLiteral,
   stringMember,
   stringMethod,
+  stringByteLengthSize,
   stringOwned,
   textMethod,
   widen,
@@ -197,6 +203,7 @@ import {
   nullPlace,
   nullValue,
   nullishOr,
+  isPresent,
   optionalCall,
   optionalIndex,
   optionalMember,
@@ -226,6 +233,7 @@ import {
 import { jsonCalled } from "./json.jt";
 import {
   arrayLength,
+  arrayLengthSize,
   arrayMade,
   arrayMethod,
   arrayWritten,
@@ -239,6 +247,7 @@ import {
   push,
   spreadInto,
   viewLength,
+  viewLengthSize,
   viewMethod,
   viewOfAll,
 } from "./arrays.jt";
@@ -442,7 +451,8 @@ export function ownValueOpt(
       if (constant !== null) {
         const workedVal = workedOut(g, prog, id, constant);
         const val = workedVal !== null ? workedVal : eng.value(g, prog, constant);
-        return someResult(narrowed(g, prog, eng, val, prog.types.usedAs(constant), ty));
+        const fromTy = constant === NO_ID ? ty.clone() : prog.types.usedAs(constant);
+        return someResult(narrowed(g, prog, eng, val, fromTy, ty));
       }
       if (isLentOrNull(g, prog, id)) {
         const address = lentAddress(g, prog, eng, id);
@@ -571,8 +581,30 @@ export function ownValueOpt(
         return someResult(llvmBuildFDiv(g.builder, leftNum, rightNum, "quotient"));
       }
       const opTy = prog.types.usedAs(left);
+      if (
+        opTy.kind === TypeKind.Object &&
+        (op === BinaryOp.Less ||
+          op === BinaryOp.Greater ||
+          op === BinaryOp.LessEqual ||
+          op === BinaryOp.GreaterEqual)
+      ) {
+        const cmpFn = prog.types.classes.compare(opTy.id);
+        if (cmpFn !== null) {
+          const cmpRes = calledOn(g, prog, eng, id, cmpFn, left, [{ spread: false, value: right }]);
+          const zero = llvmConstReal(llvmDoubleType(g.context), 0.0);
+          let pred = RealPredicate.Olt;
+          if (op === BinaryOp.Greater) {
+            pred = RealPredicate.Ogt;
+          } else if (op === BinaryOp.LessEqual) {
+            pred = RealPredicate.Ole;
+          } else if (op === BinaryOp.GreaterEqual) {
+            pred = RealPredicate.Oge;
+          }
+          return someResult(llvmBuildFCmp(g.builder, pred, cmpRes.value, zero, "compared"));
+        }
+      }
       if (opTy.kind === TypeKind.String) {
-        const requireConst = prog.tree.expr(right).kind !== ExprKind.String;
+        const requireConst = !isSideEffectFreeExpr(prog, right);
         const leftStr = borrowedString(g, prog, eng, left, requireConst);
         const soFar = heldSoFar(g);
         if (leftStr.owned) {
@@ -640,7 +672,8 @@ export function ownValueOpt(
       if (constant !== null) {
         const workedVal = workedOut(g, prog, id, constant);
         const val = workedVal !== null ? workedVal : eng.value(g, prog, constant);
-        return someResult(narrowed(g, prog, eng, val, prog.types.usedAs(constant), ty));
+        const fromTy = constant === NO_ID ? ty.clone() : prog.types.usedAs(constant);
+        return someResult(narrowed(g, prog, eng, val, fromTy, ty));
       }
       if (prog.types.enumMembers.get(id) !== null) {
         return someResult(enumMember(g, prog, id));
@@ -713,7 +746,7 @@ export function ownValueOpt(
         "element",
       );
       if (llvmIsInstruction(held)) {
-        g.tagData(held);
+        g.tagTyped(held, kept.ty.clone());
       }
       const val = narrowed(g, prog, eng, held, kept.ty, ty.clone());
       retain(g, prog, eng, val, ty);
@@ -730,6 +763,31 @@ export function ownValueOpt(
       return call(g, prog, eng, ops, id, e.a, args, e.flags !== 0, argsRange);
     }
     case ExprKind.As: {
+      if (ty.kind === TypeKind.Integer) {
+        const inner = prog.tree.expr(e.a);
+        if (
+          inner.kind === ExprKind.Member &&
+          inner.flags === 0 &&
+          !stopsAtNull(prog, inner.a) &&
+          prog.types.methodsCalled.get(e.a) === null
+        ) {
+          const obj = inner.a;
+          const mName = prog.tree.text(prog.tree.extraNames[inner.b as usize].symbol);
+          const objTy = prog.types.of(obj);
+          if (objTy.kind === TypeKind.Array && mName === "length") {
+            const rawLen = arrayLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+          if (objTy.kind === TypeKind.View && mName === "length") {
+            const rawLen = viewLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+          if (prog.types.usedAs(obj).kind === TypeKind.String && mName === "byteLength") {
+            const rawLen = stringByteLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+        }
+      }
       const from = prog.types.usedAs(e.a);
       const val = eng.value(g, prog, e.a);
       return someResult(convert(g, prog, eng, val, from, ty, span));
@@ -813,6 +871,10 @@ export function constantGlobalPlace(
     llvmSetUnnamedAddress(global, UnnamedAddr.No);
     const inner = prog.types.atomics[ty.id as usize];
     llvmSetAlignment(global, alignOf(prog.types, inner.clone()) as u32);
+    const vName = prog.tree.text(prog.names.variable(variable).name.symbol);
+    if (vName.startsWith("JOLT_TLS_")) {
+      llvmSetThreadLocal(global, true);
+    }
   } else {
     llvmSetGlobalConstant(global, true);
     llvmSetLinkage(global, Linkage.Private);
@@ -843,6 +905,31 @@ export function constLlvmValue(
     return null;
   }
   return constValueToLlvm(g, prog, val, ty);
+}
+
+function staticArrayGlobal(
+  g: CodegenState,
+  elemCount: u64,
+  elemSize: u64,
+  dataConst: LlvmValue,
+): LlvmValue {
+  // Count of zero marks a static .rodata array that retain/release skip and COW copies.
+  const zero = llvmConstNull(g.sizeType);
+  const lenVal = llvmConstInt(g.sizeType, elemCount, false);
+  const elemSzVal = llvmConstInt(g.sizeType, elemSize, false);
+  const nullPtr = llvmConstPointerNull(g.ptrType());
+  const init = llvmConstStruct(
+    g.context,
+    [zero, lenVal, lenVal, elemSzVal, nullPtr, zero, dataConst],
+    false,
+  );
+  const global = llvmAddGlobal(g.module, llvmTypeOf(init), "array.const");
+  llvmSetInitializer(global, init);
+  llvmSetGlobalConstant(global, true);
+  llvmSetLinkage(global, Linkage.Private);
+  llvmSetUnnamedAddress(global, UnnamedAddr.Global);
+  llvmSetAlignment(global, 16);
+  return global;
 }
 
 export function constValueToLlvm(
@@ -900,6 +987,32 @@ export function constValueToLlvm(
       return null;
     }
     return llvmConstInt(llvmInt32Type(g.context), num as u64, false);
+  }
+  if (val.kind === ValueKind.Bytes && ty.kind === TypeKind.Array) {
+    const count = val.bytesVal.length as u64;
+    if (count === 0) {
+      return llvmConstPointerNull(g.ptrType());
+    }
+    const data = llvmConstBytes(g.context, val.bytesVal);
+    return staticArrayGlobal(g, count, 1, data);
+  }
+  if (val.kind === ValueKind.Array && ty.kind === TypeKind.Array) {
+    const count = val.items.length as u64;
+    if (count === 0) {
+      return llvmConstPointerNull(g.ptrType());
+    }
+    const elemTy = prog.types.arrays.element(ty.id);
+    const llvmElem = g.llvmType(prog.types, elemTy.clone());
+    const elems: LlvmValue[] = [];
+    for (let i: usize = 0; i < (val.items.length as usize); i += 1) {
+      const ev = constValueToLlvm(g, prog, val.items[i], elemTy.clone());
+      if (ev === null) {
+        return null;
+      }
+      elems.push(ev);
+    }
+    const data = llvmConstArray(llvmElem, elems);
+    return staticArrayGlobal(g, count, sizeOf(prog.types, elemTy), data);
   }
   if (val.kind === ValueKind.Array && ty.kind === TypeKind.FixedArray) {
     const elemTy = prog.types.fixedArrays.element(ty.id);
@@ -1005,6 +1118,9 @@ function step(
     target.place,
     "before",
   );
+  if (llvmIsInstruction(held)) {
+    g.tagTyped(held, target.ty.clone());
+  }
   const before = narrowed(g, prog, eng, held, target.ty.clone(), ty.clone());
   let after = Pointer.null<u8>();
   if (ty.kind === TypeKind.Integer) {
@@ -1016,8 +1132,9 @@ function step(
     const change = llvmConstReal(llvmTypeOf(before), op === "++" ? 1.0 : -1.0);
     after = llvmBuildFAdd(g.builder, before, change, "after");
   }
-  const stored = widen(g, prog, eng, after, ty, target.ty);
-  llvmBuildStore(g.builder, stored, target.place);
+  const stored = widen(g, prog, eng, after, ty, target.ty.clone());
+  const store = llvmBuildStore(g.builder, stored, target.place);
+  g.tagTyped(store, target.ty);
   return { before, after };
 }
 
@@ -1271,16 +1388,91 @@ export function assign(
   valueId: ExprId,
   needResult: boolean,
 ): LlvmValue {
+  const setter = prog.types.methodsCalled.get(target);
+  const targetNode = prog.tree.expr(target);
+  const span = prog.tree.exprSpan(id);
+  if (setter !== null && targetNode.kind === ExprKind.Member) {
+    if (isPlain) {
+      calledOn(g, prog, eng, id, setter, targetNode.a, [{ spread: false, value: valueId }]);
+      return llvmConstNull(llvmInt1Type(g.context));
+    }
+    const objTy = prog.types.of(targetNode.a);
+    let clsIdx: usize? = null;
+    if (objTy.kind === TypeKind.Object) {
+      clsIdx = prog.types.classes.indexOfObject(objTy.id);
+    }
+    const sym = prog.tree.extraNames[targetNode.b as usize].symbol;
+    const getter = clsIdx !== null ? prog.types.classes.items[clsIdx].getters.get(sym) : null;
+    if (getter === null) {
+      return llvmConstNull(llvmInt1Type(g.context));
+    }
+    const soFar = heldSoFar(g);
+    const lp = lend(g, prog, eng, targetNode.a);
+    holdLent(g, eng, lp.lent.clone());
+    const getFn = g.functions.get(getter);
+    const setFn = g.functions.get(setter);
+    if (getFn === null || setFn === null) {
+      return llvmConstNull(llvmInt1Type(g.context));
+    }
+    const ty = prog.types.of(target);
+    const oldVal = llvmBuildCall2(g.builder, llvmGlobalGetValueType(getFn), getFn, [lp.place], "got");
+    let newVal = Pointer.null<u8>();
+    if (op === BinaryOp.NullishOr) {
+      const fn = g.currentFunction();
+      const hasVal = isPresent(g, prog, eng, oldVal, ty.clone());
+      const keepBlk = llvmAppendBasicBlock(g.context, fn, "set_keep");
+      const fillBlk = llvmAppendBasicBlock(g.context, fn, "set_fill");
+      const doneBlk = llvmAppendBasicBlock(g.context, fn, "set_done");
+      llvmBuildCondBr(g.builder, hasVal, keepBlk, fillBlk);
+      llvmPositionAtEnd(g.builder, keepBlk);
+      const keepEnd = llvmGetInsertBlock(g.builder);
+      llvmBuildBr(g.builder, doneBlk);
+      llvmPositionAtEnd(g.builder, fillBlk);
+      const innerTy = ty.kind === TypeKind.Optional ? prog.types.optionals.inner(ty.id) : ty.clone();
+      const rhsVal = eng.value(g, prog, valueId);
+      const wrapped = widen(g, prog, eng, rhsVal, innerTy, ty.clone());
+      const fillEnd = llvmGetInsertBlock(g.builder);
+      llvmBuildBr(g.builder, doneBlk);
+      llvmPositionAtEnd(g.builder, doneBlk);
+      const phi = llvmBuildPhi(g.builder, g.llvmType(prog.types, ty.clone()), "coalesced");
+      llvmAddIncoming(phi, [oldVal, wrapped], [keepEnd, fillEnd]);
+      newVal = phi;
+    } else if (op === BinaryOp.Add && ty.kind === TypeKind.String) {
+      newVal = joinedOnto(g, prog, eng, oldVal, valueId);
+      eng.release(g, prog, oldVal, ty.clone());
+    } else if (op === BinaryOp.And || op === BinaryOp.Or) {
+      newVal = logical(g, prog, eng, op, oldVal, valueId);
+    } else if (
+      op === BinaryOp.ShiftLeft ||
+      op === BinaryOp.ShiftRight ||
+      op === BinaryOp.ShiftRightUnsigned
+    ) {
+      newVal = shifted(g, prog, eng, op, `${binaryOpText(op)}=`, ty.clone(), oldVal, valueId, span);
+    } else {
+      const rhs = eng.value(g, prog, valueId);
+      newVal = operator(g, prog, eng, op, `${binaryOpText(op)}=`, ty.clone(), oldVal, rhs, span);
+    }
+    const setBindings = g.paramTypes(prog.tree, prog.names, prog.types, setter);
+    const paramTy = setBindings.length > 0 ? setBindings[0].ty.clone() : ty.clone();
+    const argVal = widen(g, prog, eng, newVal, ty.clone(), paramTy.clone());
+    let passedArg = argVal;
+    let tempRoom = Pointer.null<u8>();
+    if (g.isLent(prog.types, paramTy.clone())) {
+      tempRoom = g.room(prog.types, paramTy.clone());
+      llvmBuildStore(g.builder, argVal, tempRoom);
+      passedArg = tempRoom;
+    }
+    usedHeld(g, soFar);
+    llvmBuildCall2(g.builder, llvmGlobalGetValueType(setFn), setFn, [passedArg, lp.place], "");
+    if (!tempRoom.isNull() && !prog.ownership.keeps(setter, 0)) {
+      eng.release(g, prog, argVal, paramTy);
+    }
+    takeBack(g, prog, eng, lp.lent.clone());
+    return newVal;
+  }
   if (!isPlain && op === BinaryOp.NullishOr) {
     return assignIfNull(g, prog, eng, id, target, valueId);
   }
-  const setter = prog.types.methodsCalled.get(target);
-  const targetNode = prog.tree.expr(target);
-  if (setter !== null && targetNode.kind === ExprKind.Member) {
-    calledOn(g, prog, eng, id, setter, targetNode.a, [{ spread: false, value: valueId }]);
-    return llvmConstNull(llvmInt1Type(g.context));
-  }
-  const span = prog.tree.exprSpan(id);
   const tp = place(g, prog, eng, target);
   const declared = tp.ty.clone();
   const ty = isPlain ? declared.clone() : prog.types.of(target);
@@ -1309,7 +1501,7 @@ export function assign(
       if (packedTarget) {
         llvmSetAlignment(held, 1);
       }
-      g.tagData(held);
+      g.tagTyped(held, declared.clone());
     }
     const oldVal = narrowed(g, prog, eng, held, declared.clone(), ty.clone());
     if (op === BinaryOp.Add && ty.kind === TypeKind.String) {
@@ -1333,7 +1525,7 @@ export function assign(
     if (packedTarget) {
       llvmSetAlignment(store, 1);
     }
-    g.tagData(store);
+    g.tagTyped(store, declared.clone());
   } else if (packedTarget) {
     replacePacked(g, prog, eng, tp.place, stored, declared);
   } else {
@@ -2031,7 +2223,7 @@ export function argumentsFor(
         slot += 1;
       } else if (hasRest) {
         const val = eng.value(g, prog, arg.value);
-        push(g, prog, eng, restPlace, restTy.clone(), val);
+        push(g, prog, eng, restPlace, restTy.clone(), val, true);
       }
       continue;
     }
@@ -2059,7 +2251,7 @@ export function argumentsFor(
         } else if (hasRest) {
           const restElem = prog.types.arrays.element(restTy.id);
           const wide = widen(g, prog, eng, extracted, fields[fi].ty.clone(), restElem);
-          push(g, prog, eng, restPlace, restTy.clone(), wide);
+          push(g, prog, eng, restPlace, restTy.clone(), wide, true);
         }
       }
     } else if (hasRest) {
@@ -2292,7 +2484,12 @@ export function stmt(
       if (s.a !== NO_ID) {
         eng.stmt(g, prog, s.a);
       }
-      loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+      const bce = matchCanonicalForLoop(prog, g.optInfo, s.a, s.b, s.c, s.d);
+      if (bce !== null) {
+        canonicalForLoop(g, prog, eng, s.b, s.c, s.d, bce);
+      } else {
+        loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+      }
       leaveScope(g, prog, eng);
       return;
     }
@@ -2625,6 +2822,73 @@ function loopStatement(
   if (stepExpr !== NO_ID) {
     discard(g, prog, eng, stepExpr);
   }
+  llvmBuildBr(g.builder, testBlock);
+
+  llvmPositionAtEnd(g.builder, end);
+}
+
+function canonicalForLoop(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  condition: ExprId,
+  stepExpr: ExprId,
+  body: StmtId,
+  bce: CanonicalForInfo,
+): void {
+  const fn = g.currentFunction();
+  const shadowIdx = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstInt(g.sizeType, bce.initVal, false), shadowIdx);
+  const testBlock = llvmAppendBasicBlock(g.context, fn, "test");
+  const bodyBlock = llvmAppendBasicBlock(g.context, fn, "body");
+  const stepBlock = llvmAppendBasicBlock(g.context, fn, "step");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+
+  llvmBuildBr(g.builder, testBlock);
+
+  llvmPositionAtEnd(g.builder, testBlock);
+  if (bce.hasCondArray) {
+    const condNode = prog.tree.expr(condition);
+    const rightNode = prog.tree.expr(condNode.b);
+    const lenMember = rightNode.kind === ExprKind.As ? prog.tree.expr(rightNode.a) : rightNode;
+    const len = arrayLengthSize(g, prog, eng, lenMember.a);
+    const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "bce_i");
+    const condVal = llvmBuildICmp(g.builder, IntPredicate.Ult, curShadow, len, "bce_more");
+    llvmBuildCondBr(g.builder, condVal, bodyBlock, end);
+  } else {
+    const condVal = eng.boolean(g, prog, condition);
+    llvmBuildCondBr(g.builder, condVal, bodyBlock, end);
+  }
+
+  llvmPositionAtEnd(g.builder, bodyBlock);
+  g.breakables.push({
+    hasNext: true,
+    next: stepBlock,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  g.loopBce.push({
+    idxVar: bce.idxVar,
+    shadowIdx,
+    safeArrays: bce.safeArrays,
+  });
+  scoped(g, prog, eng, body);
+  g.loopBce.pop();
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, stepBlock);
+  }
+
+  llvmPositionAtEnd(g.builder, stepBlock);
+  const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "bce_i");
+  const nextShadow = llvmBuildNUWAdd(
+    g.builder,
+    curShadow,
+    llvmConstInt(g.sizeType, 1, false),
+    "bce_next",
+  );
+  llvmBuildStore(g.builder, nextShadow, shadowIdx);
+  discard(g, prog, eng, stepExpr);
   llvmBuildBr(g.builder, testBlock);
 
   llvmPositionAtEnd(g.builder, end);

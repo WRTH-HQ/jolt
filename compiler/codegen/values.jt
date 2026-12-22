@@ -66,6 +66,7 @@ import {
   llvmBuildPhi,
   llvmBuildPtrToInt,
   llvmBuildRet,
+  llvmBuildRetVoid,
   llvmBuildSDiv,
   llvmBuildSExt,
   llvmBuildSIToFP,
@@ -125,6 +126,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { isSideEffectFreeExpr } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -143,8 +145,6 @@ declare function LLVMIsConstant(val: LlvmValue): i32;
 function isConstValue(val: LlvmValue): boolean {
   return (unsafe LLVMIsConstant(val)) !== 0;
 }
-
-const ARRAY_ELEMENTS_OFFSET: u64 = 48;
 
 export type BorrowedString = {
   value: LlvmValue;
@@ -1151,6 +1151,54 @@ export function textMethodOn(
   }
   const span = prog.tree.exprSpan(id);
   const numTy = llvmDoubleType(g.context);
+  const method = prog.tree.text(name.symbol);
+  if (method === "toString") {
+    const radixVal = eng.value(g, prog, args[0].value);
+    const validCount = isCount(g, radixVal);
+    const atLeast = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Oge,
+      radixVal,
+      llvmConstReal(numTy, 2.0),
+      "at_least",
+    );
+    const atMost = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Ole,
+      radixVal,
+      llvmConstReal(numTy, 36.0),
+      "at_most",
+    );
+    const fine = llvmBuildAnd(
+      g.builder,
+      validCount,
+      llvmBuildAnd(g.builder, atLeast, atMost, "in_range"),
+      "fine",
+    );
+    const what = "`toString` was given a base that is not a whole number from 2 to 36";
+    guard(g, prog, fine, Bug.InvalidBase, span, what);
+    const radixI32 = llvmBuildFPToUI(g.builder, radixVal, llvmInt32Type(g.context), "radix");
+    const result = g.room(prog.types, tyString());
+    if (ty.kind === TypeKind.Integer) {
+      const intKind = integerFromId(ty.id);
+      const signed = integerIsSigned(intKind);
+      const wideTy = llvmInt64Type(g.context);
+      let wideVal = val;
+      if (integerBits(intKind) < 64) {
+        wideVal = signed
+          ? llvmBuildSExt(g.builder, val, wideTy, "wide")
+          : llvmBuildZExt(g.builder, val, wideTy, "wide");
+      }
+      const unsFlag = llvmConstInt(llvmInt8Type(g.context), signed ? 0 : 1, false);
+      g.call(g.runtime.intRadix, [wideVal, unsFlag, radixI32, result], "");
+    } else {
+      const f64Val = ty.kind === TypeKind.F32
+        ? llvmBuildFPExt(g.builder, val, numTy, "num")
+        : val;
+      g.call(g.runtime.numberRadix, [f64Val, radixI32, result], "");
+    }
+    return llvmBuildLoad2(g.builder, g.stringType, result, "radix_text");
+  }
   const digits = eng.value(g, prog, args[0].value);
   const validCount = isCount(g, digits);
   const notAbove = llvmBuildFCmp(
@@ -1161,7 +1209,6 @@ export function textMethodOn(
     "not_above",
   );
   const fine = llvmBuildAnd(g.builder, validCount, notAbove, "fine");
-  const method = prog.tree.text(name.symbol);
   const what = `\`${method}\` was given a count of digits that is not a whole number from 0 to 100`;
   guard(g, prog, fine, Bug.InvalidCount, span, what);
   const result = g.room(prog.types, tyString());
@@ -1386,6 +1433,60 @@ export function joinedOnto(
   return finishText(g, prog, text);
 }
 
+function hasStablePlace(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+): boolean {
+  const e = prog.tree.expr(id);
+  const ty = prog.types.of(id);
+  if (ty.kind === TypeKind.Optional) {
+    return false;
+  }
+  if (e.kind === ExprKind.This) {
+    return !eng.isLentOrNull(g, prog, id);
+  }
+  if (e.kind === ExprKind.Name) {
+    if (eng.isLentOrNull(g, prog, id)) {
+      return false;
+    }
+    const def = prog.names.definition(id);
+    if (def === null || def.kind !== DefKind.Variable) {
+      return false;
+    }
+    if (g.variables.get(def.id) === null) {
+      return false;
+    }
+    return tyEquals(prog.types.variable(def.id), ty);
+  }
+  if (e.kind === ExprKind.Member) {
+    if (
+      e.flags !== 0 ||
+      prog.types.methodsCalled.get(id) !== null ||
+      prog.types.staticValues.get(id) !== null ||
+      prog.names.libraryMember(prog.tree, id) !== null
+    ) {
+      return false;
+    }
+    const objTy = prog.types.of(e.a);
+    if (
+      objTy.kind !== TypeKind.Object ||
+      prog.types.interfaces.hasMethods(objTy.id) ||
+      prog.types.objects.layout(objTy.id).packed
+    ) {
+      return false;
+    }
+    const name = prog.tree.extraNames[e.b as usize].clone();
+    const slot = eng.fieldSlot(g, prog, objTy, name);
+    if (!tyEquals(slot.fieldTy, ty)) {
+      return false;
+    }
+    return hasStablePlace(g, prog, eng, e.a);
+  }
+  return false;
+}
+
 export function borrowedString(
   mut g: CodegenState,
   prog: Program,
@@ -1393,21 +1494,58 @@ export function borrowedString(
   id: ExprId,
   requireConst: boolean,
 ): BorrowedString {
-  if (
-    prog.tree.expr(id).kind === ExprKind.Name &&
-    prog.types.of(id).kind === TypeKind.String &&
-    prog.types.usedAs(id).kind === TypeKind.String
-  ) {
-    const def = prog.names.definition(id);
-    if (def !== null && def.kind === DefKind.Variable) {
-      const place = g.variables.get(def.id);
-      if (
-        place !== null &&
-        prog.types.variable(def.id).kind === TypeKind.String &&
-        (!requireConst || prog.names.variable(def.id).isConst)
-      ) {
-        const val = llvmBuildLoad2(g.builder, g.stringType, place, "borrowed");
+  const ofTy = prog.types.of(id);
+  const usedTy = prog.types.usedAs(id);
+  if (ofTy.kind === TypeKind.String && usedTy.kind === TypeKind.String) {
+    const e = prog.tree.expr(id);
+    if (e.kind === ExprKind.String) {
+      return { value: stringLiteral(g, prog, prog.tree.text(e.a)), owned: false };
+    }
+    if (
+      e.kind === ExprKind.Name &&
+      !prog.ownership.empties(id) &&
+      !eng.isLentOrNull(g, prog, id)
+    ) {
+      const def = prog.names.definition(id);
+      if (def !== null && def.kind === DefKind.Variable) {
+        const place = g.variables.get(def.id);
+        if (
+          place !== null &&
+          prog.types.variable(def.id).kind === TypeKind.String &&
+          (!requireConst || prog.names.variable(def.id).isConst)
+        ) {
+          const val = llvmBuildLoad2(g.builder, g.stringType, place, "borrowed");
+          return { value: val, owned: false };
+        }
+      }
+    }
+    if (!requireConst && e.kind === ExprKind.Member && hasStablePlace(g, prog, eng, id)) {
+      const fp = eng.place(g, prog, id);
+      if (fp.ty.kind === TypeKind.String) {
+        const val = llvmBuildLoad2(g.builder, g.stringType, fp.place, "borrowed");
         return { value: val, owned: false };
+      }
+    }
+    if (
+      !requireConst &&
+      e.kind === ExprKind.Index &&
+      e.flags === 0 &&
+      hasStablePlace(g, prog, eng, e.a) &&
+      isSideEffectFreeExpr(prog, e.b)
+    ) {
+      const objTy = prog.types.of(e.a);
+      let elemIsString = false;
+      if (objTy.kind === TypeKind.Array || objTy.kind === TypeKind.View) {
+        elemIsString = prog.types.arrays.element(objTy.id).kind === TypeKind.String;
+      } else if (objTy.kind === TypeKind.FixedArray) {
+        elemIsString = prog.types.fixedArrays.element(objTy.id).kind === TypeKind.String;
+      }
+      if (elemIsString) {
+        const slot = eng.elementPlace(g, prog, id, e.a, e.b);
+        if (slot.ty.kind === TypeKind.String) {
+          const val = llvmBuildLoad2(g.builder, g.stringType, slot.place, "borrowed");
+          return { value: val, owned: false };
+        }
       }
     }
   }
@@ -1478,6 +1616,20 @@ export function stringEqualInline(
   return phi;
 }
 
+export function stringByteLengthSize(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  object: ExprId,
+): LlvmValue {
+  const b = borrowedString(g, prog, eng, object, false);
+  const length = stringLength(g, prog, b.value);
+  if (b.owned) {
+    release(g, prog, eng, b.value, tyString());
+  }
+  return length;
+}
+
 export function stringMember(
   mut g: CodegenState,
   prog: Program,
@@ -1544,7 +1696,14 @@ export function stringMethod(
   name: Name,
   args: Argument[],
 ): LlvmValue {
-  const b = borrowedString(g, prog, eng, object, args.length > 0);
+  let argsHaveEffects = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (!isSideEffectFreeExpr(prog, args[i].value)) {
+      argsHaveEffects = true;
+      break;
+    }
+  }
+  const b = borrowedString(g, prog, eng, object, argsHaveEffects);
   return stringMethodWithOwnership(g, prog, eng, id, b.value, b.owned, name, args);
 }
 
@@ -1582,7 +1741,14 @@ function stringMethodWithOwnership(
     let val = Pointer.null<u8>();
     let owned = true;
     if (argTy.kind === TypeKind.String) {
-      const b = borrowedString(g, prog, eng, args[i].value, true);
+      let laterHasEffects = false;
+      for (let j: usize = i + 1; j < (args.length as usize); j += 1) {
+        if (!isSideEffectFreeExpr(prog, args[j].value)) {
+          laterHasEffects = true;
+          break;
+        }
+      }
+      const b = borrowedString(g, prog, eng, args[i].value, laterHasEffects);
       val = b.value;
       owned = b.owned;
     } else {
@@ -1798,83 +1964,6 @@ function nextPiece(mut g: CodegenState, pieces: Pieces): LlvmValue {
   );
 }
 
-function pushElement(
-  mut g: CodegenState,
-  prog: Program,
-  eng: CodegenEngine,
-  place: LlvmValue,
-  ty: Ty,
-  val: LlvmValue,
-): void {
-  const arrayId = ty.id;
-  const elemTy = prog.types.arrays.element(arrayId);
-  const ptrTy = g.ptrType();
-  const headerTy = llvmStructType(g.context, [g.sizeType, g.sizeType, g.sizeType], false);
-  const fn = g.currentFunction();
-  const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
-  const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
-  const check = llvmAppendBasicBlock(g.context, fn, "push.check");
-  const fast = llvmAppendBasicBlock(g.context, fn, "push.fast");
-  const slow = llvmAppendBasicBlock(g.context, fn, "push.slow");
-  const done = llvmAppendBasicBlock(g.context, fn, "push.done");
-  llvmBuildCondBr(g.builder, nonNull, check, slow);
-
-  llvmPositionAtEnd(g.builder, check);
-  const countPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 0, "count_ptr");
-  const count = llvmBuildLoad2(g.builder, g.sizeType, countPtr, "count");
-  if (llvmIsInstruction(count)) {
-    g.tagArrayHeader(count);
-  }
-  const unique = llvmBuildICmp(
-    g.builder,
-    IntPredicate.Eq,
-    count,
-    llvmConstInt(g.sizeType, 1, false),
-    "unique",
-  );
-  const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
-  const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
-  if (llvmIsInstruction(len)) {
-    g.tagArrayHeader(len);
-  }
-  const capPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 2, "cap_ptr");
-  const cap = llvmBuildLoad2(g.builder, g.sizeType, capPtr, "cap");
-  if (llvmIsInstruction(cap)) {
-    g.tagArrayHeader(cap);
-  }
-  const hasRoom = llvmBuildICmp(g.builder, IntPredicate.Ult, len, cap, "has_room");
-  const fastOk = expectBool(g, llvmBuildAnd(g.builder, unique, hasRoom, "fast_ok"), true);
-  llvmBuildCondBr(g.builder, fastOk, fast, slow);
-
-  llvmPositionAtEnd(g.builder, fast);
-  const nextLen = llvmBuildAdd(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
-  const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
-  g.tagArrayHeader(lenStore);
-  const elems = llvmBuildInBoundsGEP2(
-    g.builder,
-    llvmInt8Type(g.context),
-    block,
-    [llvmConstInt(g.sizeType, ARRAY_ELEMENTS_OFFSET, false)],
-    "elements",
-  );
-  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-  const fastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [len], "slot");
-  llvmBuildBr(g.builder, done);
-
-  llvmPositionAtEnd(g.builder, slow);
-  const elemSize = eng.elementSize(g, prog, elemTy);
-  const dropped = eng.runOf(g, prog, arrayId, false);
-  const held = eng.runOf(g, prog, arrayId, true);
-  const slowSlot = g.call(g.runtime.arrayGrow, [place, elemSize, dropped, held], "array");
-  llvmBuildBr(g.builder, done);
-
-  llvmPositionAtEnd(g.builder, done);
-  const at = llvmBuildPhi(g.builder, ptrTy, "at");
-  llvmAddIncoming(at, [fastSlot, slowSlot], [fast, slow]);
-  const store = llvmBuildStore(g.builder, val, at);
-  g.tagData(store);
-}
-
 export function piecesInto(
   mut g: CodegenState,
   prog: Program,
@@ -1895,7 +1984,7 @@ export function piecesInto(
   llvmBuildCondBr(g.builder, next, piece, end);
   llvmPositionAtEnd(g.builder, piece);
   const found = llvmBuildLoad2(g.builder, g.stringType, pieces.piece, "piece");
-  pushElement(g, prog, eng, made, ty, found);
+  eng.pushArray(g, prog, made, ty, found, true);
   llvmBuildBr(g.builder, test);
   llvmPositionAtEnd(g.builder, end);
 }
@@ -2172,6 +2261,14 @@ export function hashCalled(
   object: ExprId,
 ): LlvmValue {
   const ty = prog.types.usedAs(object);
+  if (ty.kind === TypeKind.String) {
+    const b = borrowedString(g, prog, eng, object, false);
+    const hash = hashOf(g, prog, eng, b.value, ty.clone());
+    if (b.owned) {
+      release(g, prog, eng, b.value, ty);
+    }
+    return hash;
+  }
   const val = eng.value(g, prog, object);
   const hash = hashOf(g, prog, eng, val, ty.clone());
   release(g, prog, eng, val, ty);
@@ -2186,6 +2283,24 @@ export function sameKeyCalled(
   right: ExprId,
 ): LlvmValue {
   const ty = prog.types.usedAs(left);
+  if (ty.kind === TypeKind.String) {
+    const requireConst = !isSideEffectFreeExpr(prog, right);
+    const leftStr = borrowedString(g, prog, eng, left, requireConst);
+    const soFar = eng.heldSoFar(g);
+    if (leftStr.owned) {
+      eng.holdValue(g, leftStr.value, ty.clone());
+    }
+    const rightStr = borrowedString(g, prog, eng, right, false);
+    eng.usedHeld(g, soFar);
+    const same = eng.equal(g, prog, leftStr.value, rightStr.value, ty.clone());
+    if (leftStr.owned) {
+      release(g, prog, eng, leftStr.value, ty.clone());
+    }
+    if (rightStr.owned) {
+      release(g, prog, eng, rightStr.value, ty);
+    }
+    return same;
+  }
   const held = eng.value(g, prog, left);
   const wanted = eng.value(g, prog, right);
   let same = eng.equal(g, prog, held, wanted, ty.clone());
@@ -2495,8 +2610,7 @@ export function letGo(
   place: LlvmValue,
   ty: Ty,
 ): void {
-  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
-  endOf(g, prog, eng, place, val, ty);
+  endOfPlace(g, prog, eng, place, ty);
 }
 
 export function nothingHeld(
@@ -2584,6 +2698,104 @@ function countsMode(
   );
 }
 
+function shouldOutlineObjectCount(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mode: CountMode,
+  objId: u32,
+): boolean {
+  if (prog.types.interfaces.hasMethods(objId)) {
+    return false;
+  }
+  if (mode === CountMode.Ended && prog.types.classes.cleanup(objId) !== null) {
+    return true;
+  }
+  const fields = prog.types.objects.fields(objId);
+  let counted: usize = 0;
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const fty = fields[i].ty;
+    if (!countsMode(g, prog, eng, mode, fty.clone())) {
+      continue;
+    }
+    counted += 1;
+    if (
+      counted >= 2 ||
+      fty.kind === TypeKind.Object ||
+      fty.kind === TypeKind.Optional ||
+      fty.kind === TypeKind.Union ||
+      fty.kind === TypeKind.FixedArray
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function objectCountHelper(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  mode: CountMode,
+  objId: u32,
+): LlvmValue {
+  const key = ((mode as u64) << 32) | (objId as u64);
+  const existing = g.objectCountCode.get(key);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const prefix = mode === CountMode.Ended
+    ? "jolt.obj.drop"
+    : mode === CountMode.OneMore
+    ? "jolt.obj.retain"
+    : "jolt.obj.release";
+  const code = llvmAddFunction(g.module, `${prefix}.${objId}`, fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.objectCountCode.set(key, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const place = llvmGetParam(code, 0);
+  if (mode === CountMode.Ended) {
+    const cleanup = prog.types.classes.cleanup(objId);
+    if (cleanup !== null) {
+      const cleanupFn = g.functions.get(cleanup);
+      if (cleanupFn !== null) {
+        g.call(cleanupFn, [place], "");
+      }
+    }
+  }
+  const structTy = g.objectType(prog.types, objId);
+  const fields = prog.types.objects.fields(objId);
+  for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+    const fieldTy = fields[i].ty.clone();
+    if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
+      continue;
+    }
+    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, i as u32, "field");
+    if (
+      fieldTy.kind === TypeKind.Object &&
+      shouldOutlineObjectCount(g, prog, eng, mode, fieldTy.id)
+    ) {
+      const nested = objectCountHelper(g, prog, eng, mode, fieldTy.id);
+      g.call(nested, [fieldPtr], "");
+    } else {
+      const inside = llvmBuildLoad2(
+        g.builder,
+        g.llvmType(prog.types, fieldTy.clone()),
+        fieldPtr,
+        "inside",
+      );
+      countValue(g, prog, eng, mode, inside, fieldTy);
+    }
+  }
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
 function countValue(
   mut g: CodegenState,
   prog: Program,
@@ -2605,24 +2817,12 @@ function countValue(
         g.call(change, [data], "");
         return;
       }
-      // Cleanup receives a mutable borrow of the object and may replace its fields.
-      let currentVal = val;
-      if (mode === CountMode.Ended) {
-        const cleanup = prog.types.classes.cleanup(ty.id);
-        if (cleanup !== null) {
-          const cleanupFn = g.functions.get(cleanup);
-          if (cleanupFn !== null) {
-            const place = g.room(prog.types, ty.clone());
-            llvmBuildStore(g.builder, currentVal, place);
-            g.call(cleanupFn, [place], "");
-            currentVal = llvmBuildLoad2(
-              g.builder,
-              g.llvmType(prog.types, ty.clone()),
-              place,
-              "cleaned",
-            );
-          }
-        }
+      if (shouldOutlineObjectCount(g, prog, eng, mode, ty.id)) {
+        const place = g.room(prog.types, ty.clone());
+        llvmBuildStore(g.builder, val, place);
+        const helper = objectCountHelper(g, prog, eng, mode, ty.id);
+        g.call(helper, [place], "");
+        return;
       }
       const fields = prog.types.objects.fields(ty.id);
       for (let i: usize = 0; i < (fields.length as usize); i += 1) {
@@ -2630,7 +2830,7 @@ function countValue(
         if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
           continue;
         }
-        const inside = llvmBuildExtractValue(g.builder, currentVal, i as u32, "inside");
+        const inside = llvmBuildExtractValue(g.builder, val, i as u32, "inside");
         countValue(g, prog, eng, mode, inside, fieldTy);
       }
       return;
@@ -2900,8 +3100,7 @@ export function releaseScopesWithMoved(
       releaseMade(g, prog, eng, place, ty, madeFlag);
       continue;
     }
-    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
-    endOf(g, prog, eng, place, val, ty);
+    endOfPlace(g, prog, eng, place, ty);
   }
 }
 
@@ -2949,6 +3148,52 @@ export function handedOn(
   if (flag !== null) {
     llvmBuildStore(g.builder, llvmConstNull(llvmInt1Type(g.context)), flag);
   }
+}
+
+function endOfPlace(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  place: LlvmValue,
+  ty: Ty,
+): void {
+  if (
+    ty.kind === TypeKind.Object &&
+    shouldOutlineObjectCount(g, prog, eng, CountMode.Ended, ty.id)
+  ) {
+    const flag = g.armed.get(place.address());
+    if (flag === null) {
+      const helper = objectCountHelper(g, prog, eng, CountMode.Ended, ty.id);
+      g.call(helper, [place], "");
+      return;
+    }
+    const fn = g.currentFunction();
+    const mine = llvmAppendBasicBlock(g.context, fn, "mine");
+    const moved = llvmAppendBasicBlock(g.context, fn, "moved");
+    const after = llvmAppendBasicBlock(g.context, fn, "after");
+    const isMine = llvmBuildLoad2(g.builder, llvmInt1Type(g.context), flag, "is_mine");
+    llvmBuildCondBr(g.builder, isMine, mine, moved);
+
+    llvmPositionAtEnd(g.builder, mine);
+    const dropHelper = objectCountHelper(g, prog, eng, CountMode.Ended, ty.id);
+    g.call(dropHelper, [place], "");
+    llvmBuildBr(g.builder, after);
+
+    llvmPositionAtEnd(g.builder, moved);
+    if (shouldOutlineObjectCount(g, prog, eng, CountMode.OneFewer, ty.id)) {
+      const relHelper = objectCountHelper(g, prog, eng, CountMode.OneFewer, ty.id);
+      g.call(relHelper, [place], "");
+    } else if (holdsCounted(g, prog, eng, ty.clone())) {
+      const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+      release(g, prog, eng, val, ty);
+    }
+    llvmBuildBr(g.builder, after);
+
+    llvmPositionAtEnd(g.builder, after);
+    return;
+  }
+  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+  endOf(g, prog, eng, place, val, ty);
 }
 
 function endOf(
@@ -3027,8 +3272,7 @@ function releaseMade(
   llvmBuildCondBr(g.builder, isMade, held, after);
 
   llvmPositionAtEnd(g.builder, held);
-  const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
-  endOf(g, prog, eng, place, val, ty);
+  endOfPlace(g, prog, eng, place, ty);
   llvmBuildStore(g.builder, llvmConstNull(flagTy), flag);
   llvmBuildBr(g.builder, after);
 
@@ -3045,12 +3289,12 @@ export function replacePlace(
 ): void {
   if (!isHeld(g, prog, eng, ty.clone())) {
     const store = llvmBuildStore(g.builder, val, place);
-    g.tagData(store);
+    g.tagTyped(store, ty.clone());
     return;
   }
   const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "old");
   const store = llvmBuildStore(g.builder, val, place);
-  g.tagData(store);
+  g.tagTyped(store, ty.clone());
   endOf(g, prog, eng, place, old, ty.clone());
   if (g.armed.get(place.address()) !== null) {
     armPlace(g, prog, place, ty);

@@ -3,25 +3,19 @@ import { Atomic } from "std/mem";
 import { env } from "std/os";
 import { join } from "std/path";
 import { pid } from "std/process";
-import { Diagnostic, ErrorName, cloneDiagnostic } from "../syntax/diagnostic.jt";
-import { parse } from "../syntax/parser.jt";
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
-import { ExprId, FunctionId, NO_ID } from "../syntax/tree.jt";
-import { evaluateConstants } from "../sema/evaluate.jt";
-import { readFlows } from "../sema/flow.jt";
-import { Effect, effectEquals } from "../sema/flowGraph.jt";
-import { checkFreestanding } from "../sema/freestanding.jt";
-import { resolveNames } from "../sema/names.jt";
-import { checkOwnership } from "../sema/ownership.jt";
-import { checkPermissions } from "../sema/permissions.jt";
-import { WholeProgram, checked, isTestFile, ofFiles, wholeProgram } from "../sema/pipeline.jt";
-import { checkTypes } from "../sema/types/checker.jt";
+import { NO_ID } from "../syntax/tree.jt";
+import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import {
   cacheDirectory,
   computeBuildCacheKey,
+  computeCheckCacheKey,
   lookupCachedBuild,
+  lookupCachedCheck,
   storeCachedBuild,
+  storeCachedCheck,
 } from "./cache.jt";
 import { writeBitcode, writeObject, writeProgramObjects } from "./generator.jt";
 import {
@@ -129,51 +123,6 @@ function noMainDiagnostic(source: SourceFile): Diagnostic {
   return d;
 }
 
-function orderDiagnostics(diagnostics: Diagnostic[]): Diagnostic[] {
-  const items: Diagnostic[] = [];
-  for (let i: usize = 0; i < (diagnostics.length as usize); i += 1) {
-    items.push(cloneDiagnostic(diagnostics[i]));
-  }
-  items.sort((a: Diagnostic, b: Diagnostic): number => (
-    a.primary.span.start < b.primary.span.start
-      ? -1
-      : a.primary.span.start > b.primary.span.start
-      ? 1
-      : 0
-  ));
-  const out: Diagnostic[] = [];
-  for (let i: usize = 0; i < (items.length as usize); i += 1) {
-    if (out.length === 0 || !items[i].repeats(out[(out.length as usize) - 1])) {
-      out.push(cloneDiagnostic(items[i]));
-    }
-  }
-  return out;
-}
-
-function sameMethods(a: Map<ExprId, FunctionId>, b: Map<ExprId, FunctionId>): boolean {
-  if (a.size !== b.size) { return false; }
-  const keys = a.keys();
-  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
-    const k = keys[i];
-    const av = a.get(k);
-    const bv = b.get(k);
-    if (av === null || bv === null || av !== bv) { return false; }
-  }
-  return true;
-}
-
-function sameEffects(a: Map<ExprId, Effect>, b: Map<ExprId, Effect>): boolean {
-  if (a.size !== b.size) { return false; }
-  const keys = a.keys();
-  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
-    const k = keys[i];
-    const av = a.get(k);
-    const bv = b.get(k);
-    if (av === null || bv === null || !effectEquals(av, bv)) { return false; }
-  }
-  return true;
-}
-
 function prepareFromWhole(
   wp: WholeProgram,
   source: SourceFile,
@@ -182,98 +131,14 @@ function prepareFromWhole(
 ): Result<Program, BuildError> {
   const whole = wp.whole.clone();
   const parts = wp.parts.clone();
-  const parsed = parse(whole);
-  if (parsed.diagnostics.length > 0) {
-    return Err(rejectedError(ofFiles(parsed.diagnostics, parts)));
+  const chk = checked(whole, parts, runtime);
+  if (!chk.ok) {
+    return Err(rejectedError(ofFiles(chk.error, parts)));
   }
-  const tree = parsed.tree;
-  tree.libraries = parts.modules.clone();
-  tree.files = parts.names.clone();
-  if (isTestFile(whole.path)) {
-    tree.testsAsMain(parts.fileEnd);
-  }
-  let methods = new Map<ExprId, FunctionId>();
-  let effects = new Map<ExprId, Effect>();
-  let names = resolveNames(tree);
-  let flows = readFlows(tree, names, methods, effects);
-  let types = checkTypes(tree, names, flows);
-  while (true) {
-    while (!sameMethods(types.methodsCalled, methods) || !sameEffects(types.effects, effects)) {
-      methods = types.methodsCalled.clone();
-      effects = types.effects.clone();
-      flows = readFlows(tree, names, methods, effects);
-      types = checkTypes(tree, names, flows);
-    }
-    let copied = false;
-    for (let i: usize = 0; i < (types.instancesWanted.length as usize); i += 1) {
-      const want = types.instancesWanted[i];
-      const before = tree.fnInstances.length;
-      tree.instantiateFunction(want.fnId, want.madeFor);
-      if (tree.fnInstances.length > before) {
-        copied = true;
-      }
-    }
-    for (let i: usize = 0; i < (types.classInstancesWanted.length as usize); i += 1) {
-      const want = types.classInstancesWanted[i];
-      const before = tree.classInstances.length;
-      tree.instantiateClass(want.stmtId, want.madeFor);
-      if (tree.classInstances.length > before) {
-        copied = true;
-      }
-    }
-    if (!copied) {
-      break;
-    }
-    names = resolveNames(tree);
-    flows = readFlows(tree, names, methods, effects);
-    types = checkTypes(tree, names, flows);
-  }
-  const diagnostics: Diagnostic[] = [];
-  for (let i: usize = 0; i < (types.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(types.diagnostics[i]));
-  }
-  for (let i: usize = 0; i < (names.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(names.diagnostics[i]));
-  }
-  if (diagnostics.length > 0) {
-    return Err(rejectedError(ofFiles(orderDiagnostics(diagnostics), parts)));
-  }
-  const permErrors = checkPermissions(tree, names, parts);
-  if (permErrors.length > 0) {
-    return Err(rejectedError(ofFiles(orderDiagnostics(permErrors), parts)));
-  }
-  if (runtime === RuntimeMode.None) {
-    const runtimeErrors = checkFreestanding(tree, names, types);
-    if (runtimeErrors.length > 0) {
-      return Err(rejectedError(ofFiles(orderDiagnostics(runtimeErrors), parts)));
-    }
-  }
-  flows.withoutUnmatched(types.covered);
-  const ownership = checkOwnership(tree, names, types, flows);
-  if (ownership.diagnostics.length > 0) {
-    return Err(rejectedError(ofFiles(orderDiagnostics(ownership.diagnostics), parts)));
-  }
-  const evalRes = evaluateConstants(tree, names, types);
-  if (!evalRes.ok) {
-    return Err(rejectedError(ofFiles(evalRes.error, parts)));
-  }
-  const mainFn = types.mainFn;
-  if (requireMain && mainFn === NO_ID) {
+  if (requireMain && !chk.value.hasMain) {
     return Err(rejectedError([noMainDiagnostic(source)]));
   }
-  const hasMain = mainFn !== NO_ID;
-  return Ok({
-    source: whole,
-    parts,
-    tree,
-    names,
-    types,
-    ownership,
-    constants: evalRes.value,
-    hasMain,
-    mainFn,
-    noRuntime: runtime === RuntimeMode.None,
-  });
+  return Ok(chk.value);
 }
 
 function prepareProgram(
@@ -288,13 +153,31 @@ function prepareProgram(
   return prepareFromWhole(wp.value, source, runtime, requireMain);
 }
 
-export function checkSourceWith(source: SourceFile, runtime: RuntimeMode): Diagnostic[] {
+export function checkSourceWith(
+  source: SourceFile,
+  runtime: RuntimeMode,
+  noCache: boolean = false,
+): Diagnostic[] {
   const wp = wholeProgram(source);
   if (!wp.ok) {
     return wp.error;
   }
+  const cacheDir = cacheDirectory(noCache);
+  const checkKey = cacheDir !== null
+    ? computeCheckCacheKey(
+        wp.value.whole.text,
+        wp.value.parts.embedded,
+        runtime === RuntimeMode.None,
+      )
+    : "";
+  if (cacheDir !== null && lookupCachedCheck(cacheDir, checkKey)) {
+    return [];
+  }
   const chk = checked(wp.value.whole, wp.value.parts, runtime);
   if (chk.ok) {
+    if (cacheDir !== null) {
+      storeCachedCheck(cacheDir, checkKey);
+    }
     return [];
   }
   return ofFiles(chk.error, wp.value.parts);
@@ -323,6 +206,7 @@ export function buildProgram(
   const cacheKey = cacheDir !== null
     ? computeBuildCacheKey(
         wp.value.whole.text,
+        wp.value.parts.embedded,
         options.optimize,
         options.runtime === RuntimeMode.None,
         targetSpec.triple,

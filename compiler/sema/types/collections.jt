@@ -616,6 +616,40 @@ function nothingGivenBack(
   return tyError();
 }
 
+function checkJoinMethod(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  name: Name,
+  args: Argument[],
+  array: Ty,
+  element: Ty,
+): Ty {
+  eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [tyString()], 1, args);
+  const er = c.resolve(element);
+  const hasText =
+    er.kind === TypeKind.String ||
+    er.kind === TypeKind.Number ||
+    er.kind === TypeKind.F32 ||
+    er.kind === TypeKind.Integer ||
+    er.kind === TypeKind.Boolean;
+  if (!hasText) {
+    const described = c.described(tree, array);
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidOperand,
+      `\`join\` takes an array of strings, numbers or \`boolean\`s, and this is ${described}`,
+      name.span,
+      "the elements have no text",
+    ));
+    return tyError();
+  }
+  return tyString();
+}
+
 export function arrayRead(
   mut c: TypeState,
   tree: Tree,
@@ -635,25 +669,7 @@ export function arrayRead(
   const text = tree.text(name.symbol);
   const num = tyNumber();
   if (text === "join") {
-    eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [tyString()], 1, args);
-    const er = c.resolve(element);
-    const hasText =
-      er.kind === TypeKind.String ||
-      er.kind === TypeKind.Number ||
-      er.kind === TypeKind.F32 ||
-      er.kind === TypeKind.Integer ||
-      er.kind === TypeKind.Boolean;
-    if (!hasText) {
-      const described = c.described(tree, array);
-      c.diagnostics.push(new Diagnostic(
-        ErrorName.InvalidOperand,
-        `\`join\` takes an array of strings, numbers or \`boolean\`s, and this is ${described}`,
-        name.span,
-        "the elements have no text",
-      ));
-      return tyError();
-    }
-    return tyString();
+    return checkJoinMethod(c, tree, names, flows, eng, body, id, name, args, array, element);
   }
   if (text === "includes" || text === "indexOf" || text === "lastIndexOf") {
     eng.libraryArguments(c, tree, names, flows, body, id, name.clone(), [element.clone()], 0, args);
@@ -2662,6 +2678,19 @@ export function lazyMethodCall(
     d.setHelp("put both tests in the one function, as in `filter((x) => first(x) && second(x))`");
     c.diagnostics.push(d);
     return tyError();
+  }
+  if (text === "join") {
+    const foundRaw = c.exprs.get(object);
+    const found = foundRaw !== null ? foundRaw.clone() : tyError();
+    const element = elementsOf(c, found.clone());
+    if (element === null) {
+      return tyError();
+    }
+    const pair = goneThrough(c, tree, names, body, object, callee);
+    if (pair === null) {
+      return tyError();
+    }
+    return checkJoinMethod(c, tree, names, flows, eng, body, id, name, args, found, element);
   }
   const through = `${text}Picked`;
   const fnId = names.arrayMethodCalled(tree, through);

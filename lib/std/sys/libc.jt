@@ -4,6 +4,7 @@ import { platformErrno, platformWriteFd } from "std/sys/platform";
 declare function jolt_string_to_bytes(text: string): Bytes;
 declare function jolt_string_from_bytes(bytes: Bytes): string;
 declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize): string;
+declare function jolt_string_from_owned_buf(block: Pointer<u8>, length: usize): string;
 declare function jolt_bytes_from_ptr(src: Pointer<u8>, length: usize): Bytes;
 declare function jolt_bytes_alloc(length: usize): Bytes;
 declare function jolt_bytes_append_string(place: Pointer<Pointer<u8>>, text: string): void;
@@ -15,6 +16,8 @@ declare function jolt_bytes_reserve_tail(place: Pointer<Pointer<u8>>, extra: usi
 declare function jolt_bytes_advance(place: Pointer<Pointer<u8>>, count: usize): void;
 @extern("C")
 declare function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): void;
+
+export const STR_HEADER_SIZE: usize = 16;
 
 @extern("C")
 export declare function malloc(size: usize): Pointer<u8>?;
@@ -64,6 +67,23 @@ export const ERR_EACCES: i32 = 13;
 export const ERR_EEXIST: i32 = 17;
 export const ERR_EPIPE: i32 = 32;
 
+// Caller passes `unsafe Pointer.of(text).cast<u8>()` so SSO bytes stay valid on the caller's stack frame.
+export function stringViewPtr(slot: Pointer<u8>): Pointer<u8> {
+  const buf = unsafe slot.add(16).cast<usize>().read();
+  if ((buf & 0x8000_0000_0000_0000) !== 0) {
+    return slot;
+  }
+  return unsafe slot.cast<Pointer<u8>>().read();
+}
+
+export function stringViewLen(slot: Pointer<u8>): usize {
+  const buf = unsafe slot.add(16).cast<usize>().read();
+  if ((buf & 0x8000_0000_0000_0000) !== 0) {
+    return ((unsafe slot[23]) & 0x7f) as usize;
+  }
+  return unsafe slot.add(8).cast<usize>().read();
+}
+
 export function stringToBytes(text: string): Bytes {
   return jolt_string_to_bytes(text);
 }
@@ -74,6 +94,10 @@ export function stringFromBytes(bytes: Bytes): string {
 
 export function stringFromPtr(ptr: Pointer<u8>, len: usize): string {
   return jolt_string_from_ptr(ptr, len);
+}
+
+export function stringFromOwnedBuf(block: Pointer<u8>, len: usize): string {
+  return jolt_string_from_owned_buf(block, len);
 }
 
 export function bytesFromPtr(ptr: Pointer<u8>, len: usize): Bytes {

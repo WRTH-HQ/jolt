@@ -1,0 +1,14 @@
+// types #arrays-map-and-set: shrinking an array inside a loop still checks element bounds
+function main() {
+  const items: i32[] = [10, 20, 30];
+  let sum: i32 = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    if (i === 1) {
+      items.pop();
+      items.pop();
+    }
+    // stops: index-out-of-range
+    sum += items[i];
+  }
+  console.log(sum);
+}

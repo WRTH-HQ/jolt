@@ -1169,7 +1169,7 @@ class Formatter {
     parts.push(this.paramsAfter(recv, ps, lower));
     if (fn.hasResult) {
       parts.push(this.arena.text(": "));
-      parts.push(this.resultType(fn.resultIsRef, fn.resultType, false));
+      parts.push(this.resultType(fn.resultIsRef, fn.resultIsMut, fn.resultType, false));
     }
     if (fn.bodyKind === FunctionBodyKind.Block) {
       parts.push(this.arena.text(" "));
@@ -1208,7 +1208,7 @@ class Formatter {
     parts.push(this.arrowParams(fn.params.clone(), lower));
     if (fn.hasResult) {
       parts.push(this.arena.text(": "));
-      parts.push(this.resultType(fn.resultIsRef, fn.resultType, false));
+      parts.push(this.resultType(fn.resultIsRef, fn.resultIsMut, fn.resultType, false));
     }
     parts.push(this.arena.text(" =>"));
     if (fn.bodyKind === FunctionBodyKind.Block) {
@@ -1389,10 +1389,13 @@ class Formatter {
     return this.typeAt(id, LEVEL_UNION, true);
   }
 
-  resultType(isRef: boolean, tyId: TypeId, afterAs: boolean): DocId {
+  resultType(isRef: boolean, isMut: boolean, tyId: TypeId, afterAs: boolean): DocId {
     const t = this.typeAt(tyId, LEVEL_UNION, afterAs);
     if (isRef) {
       return this.arena.concat([this.arena.text("ref "), t]);
+    }
+    if (isMut) {
+      return this.arena.concat([this.arena.text("mut "), t]);
     }
     return t;
   }
@@ -1501,7 +1504,7 @@ class Formatter {
           this.readParams({ start: t.a, len: t.b }),
           this.tree.typeSpan(id).start,
         );
-        const res = this.resultType(isRef, t.c, afterAs);
+        const res = this.resultType(isRef, false, t.c, afterAs);
         return this.arena.concat([this.arena.text(modeText), ps, this.arena.text(" => "), res]);
       }
     }
