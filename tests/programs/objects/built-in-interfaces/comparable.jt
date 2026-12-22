@@ -1,0 +1,37 @@
+// objects #built-in-interfaces: ordering operators on a class with compare
+class Version {
+  major: number;
+  minor: number;
+
+  constructor(major: number, minor: number) {
+    this.major = major;
+    this.minor = minor;
+  }
+
+  compare(other: Version): number {
+    if (this.major !== other.major) {
+      return this.major - other.major;
+    }
+    return this.minor - other.minor;
+  }
+}
+
+function smaller<T extends Comparable>(a: T, b: T): T {
+  return a <= b ? a : b;
+}
+
+function main() {
+  const a = new Version(1, 2);
+  const b = new Version(1, 9);
+  const c = new Version(2, 0);
+  const a2 = new Version(1, 2);
+
+  // prints: true false true true
+  console.log(a < b, b < a, a <= a2, a >= a2);
+  // prints: true false true false
+  console.log(c > b, a > c, c >= b, b >= c);
+
+  const pick = smaller(new Version(2, 1), new Version(1, 8));
+  // prints: 1 8
+  console.log(pick.major, pick.minor);
+}

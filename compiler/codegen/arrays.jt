@@ -1736,6 +1736,8 @@ function elementsJoined(
   parts: ViewParts,
   ty: Ty,
   args: Argument[],
+  hasPicked: boolean,
+  pickedTest: ExprId,
 ): LlvmValue {
   const elemTy = elementTyOf(prog, ty);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
@@ -1746,12 +1748,16 @@ function elementsJoined(
   const text = eng.newText(g, prog);
   const lengthAdded = g.roomOf(g.sizeType);
   llvmBuildStore(g.builder, llvmConstNull(g.sizeType), lengthAdded);
+  const picks: PickedClosure = hasPicked
+    ? picking(g, prog, eng, pickedTest)
+    : { held: Pointer.null<u8>(), callable: 0 };
 
   const fn = g.currentFunction();
   const at = g.roomOf(g.sizeType);
   llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
   const test = llvmAppendBasicBlock(g.context, fn, "test");
   const body = llvmAppendBasicBlock(g.context, fn, "element");
+  const step = llvmAppendBasicBlock(g.context, fn, "step");
   const end = llvmAppendBasicBlock(g.context, fn, "end");
   llvmBuildBr(g.builder, test);
 
@@ -1762,13 +1768,23 @@ function elementsJoined(
 
   llvmPositionAtEnd(g.builder, body);
   const slot = llvmBuildGEP2(g.builder, elemLlvm, parts.elements, [index], "place");
+  if (hasPicked) {
+    const keep = picked(g, prog, eng, picks, slot, elemTy.clone(), index);
+    const taken = llvmAppendBasicBlock(g.context, fn, "picked");
+    llvmBuildCondBr(g.builder, keep, taken, step);
+    llvmPositionAtEnd(g.builder, taken);
+  }
   const held = llvmBuildLoad2(g.builder, elemLlvm, slot, "held");
   const added = llvmBuildLoad2(g.builder, g.sizeType, lengthAdded, "added");
   g.call(g.runtime.textAdd.string, [text, betweenParts.bytes, added], "");
   llvmBuildStore(g.builder, betweenParts.length, lengthAdded);
   const writers = g.runtime.textAdd.clone();
   eng.writeValue(g, prog, writers, [text], held, elemTy.clone());
-  const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+  llvmBuildBr(g.builder, step);
+
+  llvmPositionAtEnd(g.builder, step);
+  const curIdx = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
+  const next = llvmBuildAdd(g.builder, curIdx, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, next, at);
   llvmBuildBr(g.builder, test);
 
@@ -1888,7 +1904,7 @@ export function elementsRead(
   args: Argument[],
 ): LlvmValue {
   if (method === "join") {
-    return elementsJoined(g, prog, eng, parts, ty, args);
+    return elementsJoined(g, prog, eng, parts, ty, args, false, 0);
   }
   return elementSearched(g, prog, eng, id, parts, ty, method, args);
 }
@@ -2557,6 +2573,17 @@ export function viewMethod(
     const parts = elementsOf(g, prog, eng, objExpr);
     elementsMoved(g, prog, eng, parts, ty, text, args);
     return { hasValue: false, value: Pointer.null<u8>() };
+  }
+  if (text === "join") {
+    const callExpr = prog.tree.expr(id);
+    const eff = prog.types.effects.get(callExpr.a);
+    if (eff !== null && eff.hasPicked) {
+      const parts = elementsOf(g, prog, eng, eff.pickedFrom);
+      return {
+        hasValue: true,
+        value: elementsJoined(g, prog, eng, parts, ty, args, true, eff.pickedTest),
+      };
+    }
   }
   const parts = elementsOf(g, prog, eng, objExpr);
   return { hasValue: true, value: elementsRead(g, prog, eng, id, parts, ty, text, args) };

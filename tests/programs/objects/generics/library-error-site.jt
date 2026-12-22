@@ -1,0 +1,12 @@
+// objects #generics: library generic errors point at the caller site
+async function work(): Promise<number> {
+  return 1;
+}
+
+async function main() {
+  // error: unused-promise
+  const m = new Map<string, Promise<number>>();
+  m.set("a", work());
+  console.log(m.size);
+  console.log("trailing");
+}

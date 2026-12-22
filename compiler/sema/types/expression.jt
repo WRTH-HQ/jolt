@@ -1060,6 +1060,14 @@ function operator(
       if (areOrdered(c, left.ty.clone(), right.ty.clone())) {
         return tyBoolean();
       }
+      if (
+        leftRes.kind === TypeKind.Object &&
+        rightRes.kind === TypeKind.Object &&
+        leftRes.id === rightRes.id &&
+        c.classes.compare(leftRes.id) !== null
+      ) {
+        return tyBoolean();
+      }
       const leftIsParam = leftRes.kind === TypeKind.Object && isTypeParameter(c, leftRes.id);
       const rightIsParam = rightRes.kind === TypeKind.Object && isTypeParameter(c, rightRes.id);
       if (leftIsParam || rightIsParam) {

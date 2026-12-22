@@ -309,6 +309,7 @@ export type FunctionNode = {
   params: Range;
   hasResult: boolean;
   resultIsRef: boolean;
+  resultIsMut: boolean;
   resultType: TypeId;
   bodyKind: FunctionBodyKind;
   bodyId: u32;
@@ -1285,6 +1286,7 @@ export class Tree {
       params: emptyRange(),
       hasResult: false,
       resultIsRef: false,
+      resultIsMut: false,
       resultType: NO_ID,
       bodyKind: FunctionBodyKind.Block,
       bodyId: bodyStmt,
@@ -1992,6 +1994,7 @@ export class Tree {
         a.params.len !== b.params.len ||
         a.hasResult !== b.hasResult ||
         a.resultIsRef !== b.resultIsRef ||
+        a.resultIsMut !== b.resultIsMut ||
         a.resultType !== b.resultType ||
         a.bodyKind !== b.bodyKind ||
         a.bodyId !== b.bodyId
@@ -2176,6 +2179,7 @@ function remapFunctionNode(
     params: moveRange(f.params, start.extraParams, end.extraParams, to.extraParams),
     hasResult: f.hasResult,
     resultIsRef: f.resultIsRef,
+    resultIsMut: f.resultIsMut,
     resultType: moveId(f.resultType, start.types, end.types, to.types),
     bodyKind: f.bodyKind,
     bodyId,

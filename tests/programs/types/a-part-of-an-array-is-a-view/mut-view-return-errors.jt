@@ -1,0 +1,20 @@
+// types #a-part-of-an-array-is-a-view: type errors on mutable view returns
+function nonMutSlice(items: number[]): mut View<number> {
+  // error: type-mismatch
+  return items.slice(1);
+}
+
+function nonMutViewParam(items: View<number>): mut View<number> {
+  // error: invalid-operand
+  return mut items.slice(1);
+}
+
+// error: invalid-operand
+function mutNonView(x: number): mut number {
+  return x;
+}
+
+function main() {
+  const nums = [1, 2, 3];
+  console.log(nonMutSlice(nums).length, nonMutViewParam(nums).length, mutNonView(1));
+}

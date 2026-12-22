@@ -3,6 +3,7 @@ import {
   cloneDiagnostic,
   sortDiagnosticsByStart,
 } from "../syntax/diagnostic.jt";
+import { Span } from "../syntax/source.jt";
 import { ExprId, FunctionId, Tree } from "../syntax/tree.jt";
 import { Names, VariableId } from "./names.jt";
 import { StepKind } from "./flowGraph.jt";
@@ -29,6 +30,21 @@ function pairKey(a: u32, b: u32): u64 {
 function appendDiagnostics(mut dest: Diagnostic[], src: Diagnostic[]): void {
   for (let i: usize = 0; i < (src.length as usize); i += 1) {
     dest.push(cloneDiagnostic(src[i]));
+  }
+}
+
+function appendRetargeted(
+  tree: Tree,
+  mut dest: Diagnostic[],
+  src: Diagnostic[],
+  libSite: Span?,
+): void {
+  for (let i: usize = 0; i < (src.length as usize); i += 1) {
+    const d = cloneDiagnostic(src[i]);
+    if (libSite !== null && tree.libraryIndexAt(d.primary.span.start) >= 0) {
+      d.primary.span = libSite.clone();
+    }
+    dest.push(d);
   }
 }
 
@@ -223,20 +239,21 @@ export function checkOwnership(
     const mapDiags = changedByTasksOfMap(tree, names, types, flows, modes, fnId, flow);
     const borrowDiags = protectedBorrows(tree, names, types, flows, modes, flow);
 
+    const libSite = types.librarySites.get(fnId)?.clone();
     if (isCopy) {
-      appendDiagnostics(inCopies, moved.diagnostics);
-      appendDiagnostics(inCopies, moveDiags);
-      appendDiagnostics(inCopies, passedDiags);
-      appendDiagnostics(inCopies, togetherDiags);
-      appendDiagnostics(inCopies, mapDiags);
-      appendDiagnostics(inCopies, borrowDiags);
+      appendRetargeted(tree, inCopies, moved.diagnostics, libSite);
+      appendRetargeted(tree, inCopies, moveDiags, libSite);
+      appendRetargeted(tree, inCopies, passedDiags, libSite);
+      appendRetargeted(tree, inCopies, togetherDiags, libSite);
+      appendRetargeted(tree, inCopies, mapDiags, libSite);
+      appendRetargeted(tree, inCopies, borrowDiags, libSite);
     } else {
-      appendDiagnostics(diagnostics, moved.diagnostics);
-      appendDiagnostics(diagnostics, moveDiags);
-      appendDiagnostics(diagnostics, passedDiags);
-      appendDiagnostics(diagnostics, togetherDiags);
-      appendDiagnostics(diagnostics, mapDiags);
-      appendDiagnostics(diagnostics, borrowDiags);
+      appendRetargeted(tree, diagnostics, moved.diagnostics, libSite);
+      appendRetargeted(tree, diagnostics, moveDiags, libSite);
+      appendRetargeted(tree, diagnostics, passedDiags, libSite);
+      appendRetargeted(tree, diagnostics, togetherDiags, libSite);
+      appendRetargeted(tree, diagnostics, mapDiags, libSite);
+      appendRetargeted(tree, diagnostics, borrowDiags, libSite);
     }
   }
 

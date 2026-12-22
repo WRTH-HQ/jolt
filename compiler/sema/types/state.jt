@@ -6,6 +6,7 @@ import {
   Argument,
   Attribute,
   BinaryOp,
+  ClassMemberKind,
   ExprId,
   ExprKind,
   FunctionBodyKind,
@@ -813,6 +814,9 @@ export class TypeState {
   classInstancesWanted: ClassInstanceWant[];
   checkedClasses: Set<StmtId>;
   bound: Map<FunctionId, Ty[]>;
+  instanceSites: Map<FunctionId, Span>;
+  classInstanceSites: Map<StmtId, Span>;
+  currentLibrarySite: Span?;
   pointers: Ty[];
   atomics: Ty[];
   copyParameters: Set<u32>;
@@ -924,6 +928,9 @@ export class TypeState {
     this.classInstancesWanted = [];
     this.checkedClasses = new Set<StmtId>();
     this.bound = new Map<FunctionId, Ty[]>();
+    this.instanceSites = new Map<FunctionId, Span>();
+    this.classInstanceSites = new Map<StmtId, Span>();
+    this.currentLibrarySite = null;
     this.pointers = [];
     this.atomics = [];
     this.copyParameters = new Set<u32>();
@@ -942,6 +949,28 @@ export class TypeState {
     this.dynamicInterfaceFunctions = new Set<FunctionId>();
     this.mainFn = NO_ID;
     this.diagnostics = [];
+  }
+
+  recordInstanceSite(tree: Tree, fnId: FunctionId, span: Span): void {
+    if (this.instanceSites.get(fnId) !== null) {
+      return;
+    }
+    if (tree.libraryIndexAt(span.start) < 0) {
+      this.instanceSites.set(fnId, span);
+    } else if (this.currentLibrarySite !== null) {
+      this.instanceSites.set(fnId, this.currentLibrarySite.clone());
+    }
+  }
+
+  recordClassInstanceSite(tree: Tree, stmtId: StmtId, span: Span): void {
+    if (this.classInstanceSites.get(stmtId) !== null) {
+      return;
+    }
+    if (tree.libraryIndexAt(span.start) < 0) {
+      this.classInstanceSites.set(stmtId, span);
+    } else if (this.currentLibrarySite !== null) {
+      this.classInstanceSites.set(stmtId, this.currentLibrarySite.clone());
+    }
   }
 
   resolve(ty: Ty): Ty {
@@ -2077,6 +2106,30 @@ export class TypeState {
     out.literals = this.literals.clone();
     out.conversions = this.conversions.clone();
     out.enumMembers = this.enumMembers.clone();
+    const fnSiteKeys = this.instanceSites.keys();
+    for (let i: usize = 0; i < (fnSiteKeys.length as usize); i += 1) {
+      const fnId = fnSiteKeys[i];
+      const site = this.instanceSites.get(fnId);
+      if (site !== null) {
+        out.librarySites.set(fnId, site.clone());
+      }
+    }
+    const clsSiteKeys = this.classInstanceSites.keys();
+    for (let i: usize = 0; i < (clsSiteKeys.length as usize); i += 1) {
+      const clsStmt = clsSiteKeys[i];
+      const site = this.classInstanceSites.get(clsStmt);
+      if (site === null) { continue; }
+      const st = tree.stmt(clsStmt);
+      if (st.kind !== StmtKind.Item) { continue; }
+      const item = tree.itemNode(st.a);
+      if (item.kind !== ItemKind.Class) { continue; }
+      for (let m: u32 = 0; m < item.f; m += 1) {
+        const member = tree.extraClassMembers[(item.e + m) as usize];
+        if (member.kind === ClassMemberKind.Method) {
+          out.librarySites.set(member.a, site.clone());
+        }
+      }
+    }
 
     const sigKeys = this.signatures.keys();
     for (let i: usize = 0; i < (sigKeys.length as usize); i += 1) {

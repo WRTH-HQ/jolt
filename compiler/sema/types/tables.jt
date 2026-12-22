@@ -305,6 +305,7 @@ export class ClassInfo {
   constants: Map<SymbolId, StaticConstEntry>;
   given: GivenField[];
   cleanupFn: FunctionId;
+  compareFn: FunctionId;
 
   constructor(name: SymbolId, object: u32) {
     this.name = name;
@@ -317,6 +318,7 @@ export class ClassInfo {
     this.constants = new Map<SymbolId, StaticConstEntry>();
     this.given = [];
     this.cleanupFn = NO_ID;
+    this.compareFn = NO_ID;
   }
 }
 
@@ -396,6 +398,20 @@ export class Classes {
     if (idx === null) { return null; }
     const c = this.items[idx].cleanupFn;
     return c !== NO_ID ? c : null;
+  }
+
+  compare(object: u32): FunctionId? {
+    const idx = this.byObject.get(object);
+    if (idx === null) { return null; }
+    const c = this.items[idx].compareFn;
+    return c !== NO_ID ? c : null;
+  }
+
+  clearCompare(object: u32): void {
+    const idx = this.byObject.get(object);
+    if (idx !== null) {
+      this.items[idx].compareFn = NO_ID;
+    }
   }
 
   constructorOf(object: u32): FunctionId? {
@@ -1285,6 +1301,7 @@ export class Types {
   boxedInterfaceKeys: Set<u64>;
   dynamicInterfaceFunctions: Set<FunctionId>;
   mainFn: FunctionId;
+  librarySites: Map<FunctionId, Span>;
   diagnostics: Diagnostic[];
 
   constructor() {
@@ -1349,6 +1366,7 @@ export class Types {
     this.boxedInterfaceKeys = new Set<u64>();
     this.dynamicInterfaceFunctions = new Set<FunctionId>();
     this.mainFn = NO_ID;
+    this.librarySites = new Map<FunctionId, Span>();
     this.diagnostics = [];
   }
 

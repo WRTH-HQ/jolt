@@ -571,6 +571,28 @@ export function ownValueOpt(
         return someResult(llvmBuildFDiv(g.builder, leftNum, rightNum, "quotient"));
       }
       const opTy = prog.types.usedAs(left);
+      if (
+        opTy.kind === TypeKind.Object &&
+        (op === BinaryOp.Less ||
+          op === BinaryOp.Greater ||
+          op === BinaryOp.LessEqual ||
+          op === BinaryOp.GreaterEqual)
+      ) {
+        const cmpFn = prog.types.classes.compare(opTy.id);
+        if (cmpFn !== null) {
+          const cmpRes = calledOn(g, prog, eng, id, cmpFn, left, [{ spread: false, value: right }]);
+          const zero = llvmConstReal(llvmDoubleType(g.context), 0.0);
+          let pred = RealPredicate.Olt;
+          if (op === BinaryOp.Greater) {
+            pred = RealPredicate.Ogt;
+          } else if (op === BinaryOp.LessEqual) {
+            pred = RealPredicate.Ole;
+          } else if (op === BinaryOp.GreaterEqual) {
+            pred = RealPredicate.Oge;
+          }
+          return someResult(llvmBuildFCmp(g.builder, pred, cmpRes.value, zero, "compared"));
+        }
+      }
       if (opTy.kind === TypeKind.String) {
         const requireConst = prog.tree.expr(right).kind !== ExprKind.String;
         const leftStr = borrowedString(g, prog, eng, left, requireConst);

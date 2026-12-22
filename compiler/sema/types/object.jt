@@ -16,6 +16,7 @@ import {
   ItemNode,
   NO_ID,
   Name,
+  ParamMode,
   PatternKind,
   PostfixOp,
   Property,
@@ -92,6 +93,7 @@ import {
   becauseWith,
   bodyOfModule,
   showsGiven,
+  signatureKnownResult,
   takerPlace,
 } from "./state.jt";
 import { readLayoutAttributes } from "./lowlevel.jt";
@@ -204,6 +206,22 @@ export function declaredType(
   }
   c.declaredInProgress.delete(stmt);
   c.declared.set(stmt, ty.clone());
+  if (ty.kind === TypeKind.Object) {
+    const cmpFn = c.classes.compare(ty.id);
+    if (cmpFn !== null) {
+      const sig = eng.signature(c, tree, names, flows, cmpFn);
+      const resTy = signatureKnownResult(sig);
+      const ok =
+        sig.hasParams &&
+        sig.params.length === 1 &&
+        tyEquals(c.resolve(sig.params[0].clone()), c.resolve(ty.clone())) &&
+        resTy !== null &&
+        c.resolve(resTy.clone()).kind === TypeKind.Number;
+      if (!ok) {
+        c.classes.clearCompare(ty.id);
+      }
+    }
+  }
   return ty;
 }
 
@@ -2085,6 +2103,15 @@ export function classType(
         known.setters.set(member.name.id, member.a);
       } else {
         known.methods.set(member.name.id, member.a);
+        if (!isPrivate && tree.text(member.name.id) === "compare") {
+          const cmpNode = tree.fnNode(member.a);
+          if (!cmpNode.isAsync && cmpNode.typeParams.len === 0 && cmpNode.params.len === 1) {
+            const p0 = tree.extraParams[cmpNode.params.start as usize];
+            if (p0.mode === ParamMode.None) {
+              known.compareFn = member.a;
+            }
+          }
+        }
       }
     } else {
       const fName: Name = { symbol: member.name.id, span: member.name.span.clone() };
@@ -3374,6 +3401,7 @@ export function copyCalled(
       c.conversions.delete(specializedArgs[i]);
     }
     c.bound.set(copy, types);
+    c.recordInstanceSite(tree, copy, tree.exprSpan(callee));
     c.methodsCalled.set(callee, copy);
     return copy;
   }
