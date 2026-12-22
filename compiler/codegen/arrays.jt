@@ -619,7 +619,7 @@ export function arrayWritten(
   return llvmBuildLoad2(g.builder, ptrTy, place, "array");
 }
 
-export function arrayLength(
+export function arrayLengthSize(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
@@ -628,13 +628,25 @@ export function arrayLength(
   const ptrTy = g.ptrType();
   const obj = objectPlace(g, prog, eng, objExpr);
   const block = llvmBuildLoad2(g.builder, ptrTy, obj.place, "array");
+  if (llvmIsInstruction(block)) {
+    g.tagHandle(block);
+  }
   const len = arrayLengthVal(g, prog, block);
-  const f64Ty = llvmDoubleType(g.context);
-  const num = llvmBuildUIToFP(g.builder, len, f64Ty, "length");
   if (obj.temp.present) {
     eng.releaseTemporary(g, prog, obj.temp.place, obj.temp.ty);
   }
-  return num;
+  return len;
+}
+
+export function arrayLength(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  objExpr: ExprId,
+): LlvmValue {
+  const len = arrayLengthSize(g, prog, eng, objExpr);
+  const f64Ty = llvmDoubleType(g.context);
+  return llvmBuildUIToFP(g.builder, len, f64Ty, "length");
 }
 
 export function checkedIndex(
@@ -2659,14 +2671,24 @@ function picked(
   return called.value;
 }
 
-export function viewLength(
+export function viewLengthSize(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
   objExpr: ExprId,
 ): LlvmValue {
   const parts = elementsOf(g, prog, eng, objExpr);
-  return llvmBuildUIToFP(g.builder, parts.length, llvmDoubleType(g.context), "length");
+  return parts.length;
+}
+
+export function viewLength(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  objExpr: ExprId,
+): LlvmValue {
+  const len = viewLengthSize(g, prog, eng, objExpr);
+  return llvmBuildUIToFP(g.builder, len, llvmDoubleType(g.context), "length");
 }
 
 export function showViewed(

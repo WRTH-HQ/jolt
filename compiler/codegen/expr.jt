@@ -37,6 +37,7 @@ import {
   integerFromId,
   numberTypeNamed,
   tyEquals,
+  tyInteger,
   tyNull,
   tyNumber,
   tyString,
@@ -152,6 +153,7 @@ import {
   stringLiteral,
   stringMember,
   stringMethod,
+  stringByteLengthSize,
   stringOwned,
   textMethod,
   widen,
@@ -228,6 +230,7 @@ import {
 import { jsonCalled } from "./json.jt";
 import {
   arrayLength,
+  arrayLengthSize,
   arrayMade,
   arrayMethod,
   arrayWritten,
@@ -241,6 +244,7 @@ import {
   push,
   spreadInto,
   viewLength,
+  viewLengthSize,
   viewMethod,
   viewOfAll,
 } from "./arrays.jt";
@@ -756,6 +760,31 @@ export function ownValueOpt(
       return call(g, prog, eng, ops, id, e.a, args, e.flags !== 0, argsRange);
     }
     case ExprKind.As: {
+      if (ty.kind === TypeKind.Integer) {
+        const inner = prog.tree.expr(e.a);
+        if (
+          inner.kind === ExprKind.Member &&
+          inner.flags === 0 &&
+          !stopsAtNull(prog, inner.a) &&
+          prog.types.methodsCalled.get(e.a) === null
+        ) {
+          const obj = inner.a;
+          const mName = prog.tree.text(prog.tree.extraNames[inner.b as usize].symbol);
+          const objTy = prog.types.of(obj);
+          if (objTy.kind === TypeKind.Array && mName === "length") {
+            const rawLen = arrayLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+          if (objTy.kind === TypeKind.View && mName === "length") {
+            const rawLen = viewLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+          if (prog.types.usedAs(obj).kind === TypeKind.String && mName === "byteLength") {
+            const rawLen = stringByteLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+        }
+      }
       const from = prog.types.usedAs(e.a);
       const val = eng.value(g, prog, e.a);
       return someResult(convert(g, prog, eng, val, from, ty, span));

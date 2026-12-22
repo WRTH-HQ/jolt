@@ -1526,6 +1526,20 @@ export function stringEqualInline(
   return phi;
 }
 
+export function stringByteLengthSize(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  object: ExprId,
+): LlvmValue {
+  const b = borrowedString(g, prog, eng, object, false);
+  const length = stringLength(g, prog, b.value);
+  if (b.owned) {
+    release(g, prog, eng, b.value, tyString());
+  }
+  return length;
+}
+
 export function stringMember(
   mut g: CodegenState,
   prog: Program,
