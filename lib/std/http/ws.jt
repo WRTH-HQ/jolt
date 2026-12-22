@@ -4,8 +4,17 @@ import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
 import { TlsStream } from "std/net/tls";
-import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow } from "std/net/tcp";
-import { bytesAlloc, malloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
+import {
+  bytesAlloc,
+  bytesFromPtr,
+  malloc,
+  memcpy,
+  stringFromBytes,
+  stringToBytes,
+  stringViewLen,
+  stringViewPtr,
+} from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";
 import {
   HttpError,
@@ -533,11 +542,47 @@ export class WebSocket {
     return Ok({ fin, opcode, payload });
   }
 
-  async sendText(text: string): Promise<Result<void, HttpError>> {
-    if (this.closed) {
-      return Err(new HttpError("other", "WebSocket is closed"));
+  private async sendPtrTcpFast(opcode: u8, ptr: Pointer<u8>, len: usize): Promise<Result<void, HttpError>> {
+    if (this.tcp !== null && len <= 4080) {
+      let wireBuf: Array<u8, 4096> = Array.fill(0);
+      const base = Pointer.of(wireBuf[0]);
+      wireBuf[0] = (0x80 | (opcode & 0x0f)) as u8;
+      const maskBit: u8 = this.isClient ? 0x80 : 0x00;
+      let hdrLen: usize = 2;
+      if (len < 126) {
+        wireBuf[1] = maskBit | (len as u8);
+      } else {
+        wireBuf[1] = maskBit | 126;
+        wireBuf[2] = ((len >> 8) & 0xff) as u8;
+        wireBuf[3] = (len & 0xff) as u8;
+        hdrLen = 4;
+      }
+      if (this.isClient) {
+        const maskU32 = nextWsMaskU32();
+        unsafe base.add(hdrLen).cast<u32>().write(maskU32);
+        hdrLen += 4;
+        if (len > 0) {
+          xorMaskPtr(unsafe base.add(hdrLen), ptr, len, maskU32);
+        }
+      } else if (len > 0) {
+        const _c = unsafe memcpy(base.add(hdrLen), ptr, len);
+      }
+      const total = hdrLen + len;
+      const fast = tcpWritePtrNow(this.tcp.fd, base, total);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const rest = bytesFromPtr(unsafe base.add(fast.value), total - fast.value);
+      const res = await writeAllBytes(this.tcp, rest);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
     }
-    const frame = encodeWsFrame(1, stringToBytes(text), this.isClient);
+    const frame = encodeWsFrame(opcode, bytesFromPtr(ptr, len), this.isClient);
     if (this.tcp !== null) {
       const total = frame.length as usize;
       const fast = tcpWriteNow(this.tcp.fd, frame);
@@ -556,27 +601,23 @@ export class WebSocket {
     return await this.writeRaw(frame);
   }
 
+  async sendText(text: string): Promise<Result<void, HttpError>> {
+    if (this.closed) {
+      return Err(new HttpError("other", "WebSocket is closed"));
+    }
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    const ptr = len > 0 ? stringViewPtr(slot) : Pointer.null<u8>();
+    return await this.sendPtrTcpFast(1, ptr, len);
+  }
+
   async sendBytes(data: Bytes): Promise<Result<void, HttpError>> {
     if (this.closed) {
       return Err(new HttpError("other", "WebSocket is closed"));
     }
-    const frame = encodeWsFrame(2, data, this.isClient);
-    if (this.tcp !== null) {
-      const total = frame.length as usize;
-      const fast = tcpWriteNow(this.tcp.fd, frame);
-      if (!fast.ok) {
-        return Err(new HttpError("network", fast.error.message));
-      }
-      if (fast.value >= total) {
-        return Ok();
-      }
-      const res = await writeAllBytes(this.tcp, sliceBytes(frame, fast.value, total));
-      if (!res.ok) {
-        return Err(new HttpError("network", res.error.message));
-      }
-      return Ok();
-    }
-    return await this.writeRaw(frame);
+    const len = data.length as usize;
+    const ptr = len > 0 ? data.pointer() : Pointer.null<u8>();
+    return await this.sendPtrTcpFast(2, ptr, len);
   }
 
   async ping(payload: Bytes? = null): Promise<Result<void, HttpError>> {
@@ -627,8 +668,17 @@ export class WebSocket {
       }
 
       if (frame.opcode === 1 || frame.opcode === 2) {
+        if (frame.fin) {
+          if (frame.opcode === 1) {
+            if (!isValidUtf8Bytes(frame.payload)) {
+              return Err(new HttpError("protocol", "WebSocket text frame is not valid UTF-8"));
+            }
+            return Ok({ kind: "text", text: stringFromBytes(frame.payload), data: [] });
+          }
+          return Ok({ kind: "binary", text: "", data: frame.payload.drain() });
+        }
         msgKind = frame.opcode;
-        assembled = frame.payload.clone();
+        assembled = frame.payload.drain();
       } else if (frame.opcode === 0) {
         if (msgKind === 0) {
           return Err(new HttpError("protocol", "unexpected WebSocket continuation frame"));

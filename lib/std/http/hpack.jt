@@ -1,5 +1,14 @@
-import { isValidUtf8Bytes } from "std/io/utf8";
-import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { Atomic, Pointer } from "std/mem";
+import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
+import {
+  bytesAppendPtr,
+  calloc,
+  free,
+  stringFromBytes,
+  stringFromPtr,
+  stringViewLen,
+  stringViewPtr,
+} from "std/sys/libc";
 import { HttpError } from "std/http/types";
 
 export type HpackHeader = {
@@ -154,32 +163,54 @@ const HPACK_HUFF_LENS: Array<u8, 256> = [
   26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
 ];
 
+const HPACK_HUFF_STATE: Atomic<u32> = new Atomic<u32>(0);
+const HPACK_HUFF_PTR: Atomic<usize> = new Atomic<usize>(0);
+// Layout: counts[31] (u32, 124 bytes) + syms[257] (u32, 1028 bytes) = 1152 bytes.
+const HUFF_SYMS_OFF: usize = 31 * 4;
+
+function getHpackHuffTable(): Pointer<u8> {
+  if (HPACK_HUFF_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<u8>(HPACK_HUFF_PTR.load());
+  }
+  if (HPACK_HUFF_STATE.compareExchange(0, 1)) {
+    const raw = unsafe calloc(1, (31 + 257) * 4);
+    const tbl = raw ?? Pointer.null<u8>();
+    if (!tbl.isNull()) {
+      const counts = unsafe tbl.cast<u32>();
+      const syms = unsafe tbl.add(HUFF_SYMS_OFF).cast<u32>();
+      let offsets: Array<u32, 31> = Array.fill(0);
+      for (let sym: usize = 0; sym < 256; sym += 1) {
+        const bits = HPACK_HUFF_LENS[sym] as usize;
+        unsafe counts.add(bits).write((counts.add(bits).read()) + 1);
+      }
+      unsafe counts.add(30).write((counts.add(30).read()) + 1);
+      for (let len: usize = 1; len < 30; len += 1) {
+        offsets[len + 1] = offsets[len] + (unsafe counts.add(len).read());
+      }
+      for (let sym: usize = 0; sym < 256; sym += 1) {
+        const bits = HPACK_HUFF_LENS[sym] as usize;
+        const slot = offsets[bits] as usize;
+        unsafe syms.add(slot).write(sym as u32);
+        offsets[bits] += 1;
+      }
+      unsafe syms.add(offsets[30] as usize).write(256);
+    }
+    HPACK_HUFF_PTR.store(tbl.address());
+    HPACK_HUFF_STATE.store(2);
+    return tbl;
+  }
+  while (HPACK_HUFF_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<u8>(HPACK_HUFF_PTR.load());
+}
+
 function decodeHpackHuffman(raw: Bytes, start: usize, end: usize): Result<Bytes, HttpError> {
-  const counts: u32[] = [];
-  const offsets: u32[] = [];
-  for (let i: usize = 0; i <= 30; i += 1) {
-    counts.push(0);
-    offsets.push(0);
+  const tbl = getHpackHuffTable();
+  if (tbl.isNull()) {
+    return Err(new HttpError("other", "out of memory"));
   }
-  for (let sym: usize = 0; sym < 256; sym += 1) {
-    const bits = HPACK_HUFF_LENS[sym] as usize;
-    counts[bits] += 1;
-  }
-  counts[30] += 1;
-  for (let len: usize = 1; len < 30; len += 1) {
-    offsets[len + 1] = offsets[len] + counts[len];
-  }
-  const syms: u32[] = [];
-  for (let i: usize = 0; i < 257; i += 1) {
-    syms.push(0);
-  }
-  for (let sym: usize = 0; sym < 256; sym += 1) {
-    const bits = HPACK_HUFF_LENS[sym] as usize;
-    const slot = offsets[bits] as usize;
-    syms[slot] = sym as u32;
-    offsets[bits] += 1;
-  }
-  syms[offsets[30] as usize] = 256;
+  const counts = unsafe tbl.cast<u32>();
+  const syms = unsafe tbl.add(HUFF_SYMS_OFF).cast<u32>();
+  const rawPtr = raw.pointer();
 
   const out: Bytes = [];
   let code: u32 = 0;
@@ -188,7 +219,7 @@ function decodeHpackHuffman(raw: Bytes, start: usize, end: usize): Result<Bytes,
   let blen: usize = 0;
 
   for (let p: usize = start; p < end; p += 1) {
-    const byte = raw[p] as u32;
+    const byte = (unsafe rawPtr[p]) as u32;
     let shift: i32 = 7;
     while (shift >= 0) {
       const bit = (byte >> (shift as u32)) & 1;
@@ -197,9 +228,9 @@ function decodeHpackHuffman(raw: Bytes, start: usize, end: usize): Result<Bytes,
         return Err(new HttpError("protocol", "invalid HPACK Huffman code"));
       }
       code = (code << 1) | bit;
-      const cnt = counts[blen];
+      const cnt = unsafe counts.add(blen).read();
       if (code >= first && code - first < cnt) {
-        const sym = syms[(index + (code - first)) as usize];
+        const sym = unsafe syms.add((index + (code - first)) as usize).read();
         if (sym === 256) {
           return Err(new HttpError("protocol", "HPACK Huffman string contains EOS"));
         }
@@ -282,18 +313,22 @@ function decodeString(data: Bytes, pos: usize, end: usize): Result<DecodedString
   if (strEnd > end) {
     return Err(new HttpError("protocol", "truncated HPACK string"));
   }
-  let raw: Bytes = [];
   if (huffman) {
-    raw = try decodeHpackHuffman(data, strStart, strEnd);
-  } else {
-    for (let i: usize = strStart; i < strEnd; i += 1) {
-      raw.push(data[i]);
+    const raw = try decodeHpackHuffman(data, strStart, strEnd);
+    if (!isValidUtf8Bytes(raw)) {
+      return Err(new HttpError("protocol", "HPACK header string is not valid UTF-8"));
     }
+    return Ok({ text: stringFromBytes(raw), next: strEnd });
   }
-  if (!isValidUtf8Bytes(raw)) {
+  const strLen = strEnd - strStart;
+  if (strLen === 0) {
+    return Ok({ text: "", next: strEnd });
+  }
+  const p = unsafe data.pointer().add(strStart);
+  if (!isValidUtf8Ptr(p, strLen)) {
     return Err(new HttpError("protocol", "HPACK header string is not valid UTF-8"));
   }
-  return Ok({ text: stringFromBytes(raw), next: strEnd });
+  return Ok({ text: stringFromPtr(p, strLen), next: strEnd });
 }
 
 function encodeInt(mut out: Bytes, value: usize, prefixBits: u32, prefixMask: u8): void {
@@ -312,10 +347,11 @@ function encodeInt(mut out: Bytes, value: usize, prefixBits: u32, prefixMask: u8
 }
 
 function encodeString(mut out: Bytes, text: string): void {
-  const raw = stringToBytes(text);
-  encodeInt(out, raw.length as usize, 7, 0x00);
-  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
-    out.push(raw[i]);
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  encodeInt(out, len, 7, 0x00);
+  if (len > 0) {
+    bytesAppendPtr(out, stringViewPtr(slot), len);
   }
 }
 
@@ -337,10 +373,27 @@ function findStaticName(name: string): usize {
   return 0;
 }
 
+function isAsciiLower(text: string): boolean {
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len === 0) {
+    return true;
+  }
+  const ptr = stringViewPtr(slot);
+  for (let i: usize = 0; i < len; i += 1) {
+    const c = unsafe ptr[i];
+    if (c >= 65 && c <= 90) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function hpackEncode(headers: HpackHeader[]): Bytes {
   const out: Bytes = [];
   for (let i: usize = 0; i < (headers.length as usize); i += 1) {
-    const name = headers[i].name.toLowerCase();
+    const rawName = headers[i].name;
+    const name = isAsciiLower(rawName) ? rawName.clone() : rawName.toLowerCase();
     const value = headers[i].value.clone();
     const exact = findStaticExact(name, value);
     if (exact > 0) {
@@ -363,6 +416,7 @@ export function hpackEncode(headers: HpackHeader[]): Bytes {
 export class HpackDecoder {
   private dynNames: string[] = [];
   private dynValues: string[] = [];
+  private dynHead: usize = 0;
   private dynSize: usize = 0;
   private maxSize: usize = 4096;
 
@@ -371,15 +425,41 @@ export class HpackDecoder {
     this.evict();
   }
 
-  private evict(): void {
-    while (this.dynSize > this.maxSize && this.dynNames.length > 0) {
-      const n = this.dynNames.shift();
-      const v = this.dynValues.shift();
-      if (n !== null && v !== null) {
-        const entry = (n.byteLength as usize) + (v.byteLength as usize) + 32;
-        this.dynSize = this.dynSize >= entry ? this.dynSize - entry : 0;
-      }
+  private compactIfNeeded(): void {
+    const total = this.dynNames.length as usize;
+    if (this.dynHead === 0) {
+      return;
     }
+    if (this.dynHead >= total) {
+      this.dynNames = [];
+      this.dynValues = [];
+      this.dynHead = 0;
+      return;
+    }
+    if (this.dynHead >= 64 && this.dynHead * 2 >= total) {
+      const nextNames: string[] = [];
+      const nextValues: string[] = [];
+      for (let i = this.dynHead; i < total; i += 1) {
+        nextNames.push(this.dynNames[i].clone());
+        nextValues.push(this.dynValues[i].clone());
+      }
+      this.dynNames = nextNames;
+      this.dynValues = nextValues;
+      this.dynHead = 0;
+    }
+  }
+
+  private evict(): void {
+    const total = this.dynNames.length as usize;
+    while (this.dynSize > this.maxSize && this.dynHead < total) {
+      const entry =
+        (this.dynNames[this.dynHead].byteLength as usize) +
+        (this.dynValues[this.dynHead].byteLength as usize) +
+        32;
+      this.dynHead += 1;
+      this.dynSize = this.dynSize >= entry ? this.dynSize - entry : 0;
+    }
+    this.compactIfNeeded();
   }
 
   private insert(name: string, value: string): void {
@@ -387,17 +467,20 @@ export class HpackDecoder {
     if (entry > this.maxSize) {
       this.dynNames = [];
       this.dynValues = [];
+      this.dynHead = 0;
       this.dynSize = 0;
       return;
     }
-    while (this.dynSize + entry > this.maxSize && this.dynNames.length > 0) {
-      const n = this.dynNames.shift();
-      const v = this.dynValues.shift();
-      if (n !== null && v !== null) {
-        const oldEntry = (n.byteLength as usize) + (v.byteLength as usize) + 32;
-        this.dynSize = this.dynSize >= oldEntry ? this.dynSize - oldEntry : 0;
-      }
+    const total = this.dynNames.length as usize;
+    while (this.dynSize + entry > this.maxSize && this.dynHead < total) {
+      const oldEntry =
+        (this.dynNames[this.dynHead].byteLength as usize) +
+        (this.dynValues[this.dynHead].byteLength as usize) +
+        32;
+      this.dynHead += 1;
+      this.dynSize = this.dynSize >= oldEntry ? this.dynSize - oldEntry : 0;
     }
+    this.compactIfNeeded();
     this.dynNames.push(name);
     this.dynValues.push(value);
     this.dynSize += entry;
@@ -414,11 +497,12 @@ export class HpackDecoder {
       });
     }
     const dynOffset = index - 62;
-    const dynLen = this.dynNames.length as usize;
+    const total = this.dynNames.length as usize;
+    const dynLen = total - this.dynHead;
     if (dynOffset >= dynLen) {
       return Err(new HttpError("protocol", `HPACK dynamic table index ${index} out of range`));
     }
-    const slot = dynLen - 1 - dynOffset;
+    const slot = total - 1 - dynOffset;
     return Ok({
       name: this.dynNames[slot].clone(),
       value: this.dynValues[slot].clone(),

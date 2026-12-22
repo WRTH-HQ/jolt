@@ -665,30 +665,70 @@ export async function readHttpRequestFromBuf(
     sep = findHeaderEnd(buf);
   }
   const sepLen = sep as usize;
-  if (!isValidUtf8Ptr(buf.pointer(), sepLen)) {
+  const basePtr = buf.pointer();
+  if (!isValidUtf8Ptr(basePtr, sepLen)) {
     return Err(new HttpError("protocol", "HTTP headers are not valid UTF-8"));
   }
-  const head = stringFromPtr(buf.pointer(), sepLen);
-  consumeBytes(buf, sepLen + 4);
 
   let firstLine = "";
-  let isFirst = true;
   const headers = new Map<string, string>();
-  for (const line of head.split("\r\n")) {
+  let lineStart: usize = 0;
+  let isFirst = true;
+  let keyLower: Array<u8, 128> = Array.fill(0);
+  while (lineStart <= sepLen) {
+    const rem = sepLen - lineStart;
+    const nlPtr = rem > 0 ? (unsafe memchr(basePtr.add(lineStart), 10, rem)) : Pointer.null<u8>();
+    const rawEnd = nlPtr.isNull() ? sepLen : nlPtr.address() - basePtr.address();
+    let lineEnd = rawEnd;
+    if (lineEnd > lineStart && (unsafe basePtr[lineEnd - 1]) === 13) {
+      lineEnd -= 1;
+    }
     if (isFirst) {
-      firstLine = line;
+      firstLine = lineEnd > lineStart ? stringFromPtr(unsafe basePtr.add(lineStart), lineEnd - lineStart) : "";
       isFirst = false;
-    } else {
-      const colon = line.indexOf(":");
-      if (colon !== null) {
-        const key = line.slice(line.start, colon).trim().toLowerCase();
-        const val = line.slice(line.next(colon)).trim();
-        if (key.byteLength > 0) {
+    } else if (lineEnd > lineStart) {
+      const colonPtr = unsafe memchr(basePtr.add(lineStart), 58, lineEnd - lineStart);
+      if (!colonPtr.isNull()) {
+        const colon = colonPtr.address() - basePtr.address();
+        let kStart = lineStart;
+        let kEnd = colon;
+        while (kStart < kEnd && ((unsafe basePtr[kStart]) === 32 || (unsafe basePtr[kStart]) === 9)) {
+          kStart += 1;
+        }
+        while (kEnd > kStart && ((unsafe basePtr[kEnd - 1]) === 32 || (unsafe basePtr[kEnd - 1]) === 9)) {
+          kEnd -= 1;
+        }
+        const kLen = kEnd - kStart;
+        if (kLen > 0) {
+          let key = "";
+          if (kLen <= 128) {
+            for (let ki: usize = 0; ki < kLen; ki += 1) {
+              const ch = unsafe basePtr[kStart + ki];
+              keyLower[ki] = ch >= 65 && ch <= 90 ? ch + 32 : ch;
+            }
+            key = stringFromPtr(Pointer.of(keyLower[0]), kLen);
+          } else {
+            key = stringFromPtr(unsafe basePtr.add(kStart), kLen).toLowerCase();
+          }
+          let vStart = colon + 1;
+          let vEnd = lineEnd;
+          while (vStart < vEnd && ((unsafe basePtr[vStart]) === 32 || (unsafe basePtr[vStart]) === 9)) {
+            vStart += 1;
+          }
+          while (vEnd > vStart && ((unsafe basePtr[vEnd - 1]) === 32 || (unsafe basePtr[vEnd - 1]) === 9)) {
+            vEnd -= 1;
+          }
+          const val = vEnd > vStart ? stringFromPtr(unsafe basePtr.add(vStart), vEnd - vStart) : "";
           headers.set(key, val);
         }
       }
     }
+    if (nlPtr.isNull()) {
+      break;
+    }
+    lineStart = rawEnd + 1;
   }
+  consumeBytes(buf, sepLen + 4);
 
   const contentLenStr = headers.get("content-length");
   const transferEnc = headers.get("transfer-encoding");

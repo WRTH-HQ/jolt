@@ -305,7 +305,7 @@ async function handleConnection(
     return;
   }
   if (hasFullH2Preface(readBuf)) {
-    await handleH2ServerConnection(conn, null, readBuf, stop.toSignal(), handler);
+    await handleH2ServerConnection(conn, null, readBuf, stop.toSignal(), stop.handle, handler);
     return;
   }
   let resBuf: Bytes = [];
@@ -391,7 +391,7 @@ async function handleTlsConnection(
   }
   if (conn.protocol() === "h2" || hasFullH2Preface(first)) {
     if (hasFullH2Preface(first)) {
-      await handleH2ServerConnection(null, conn, first, signal, handler);
+      await handleH2ServerConnection(null, conn, first, signal, 0, handler);
     }
     conn.close();
     return;

@@ -1,17 +1,30 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { TlsStream } from "std/net/tls";
-import { NetError, TcpBind, TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
+import {
+  NetError,
+  TcpBind,
+  TcpConn,
+  tcpAcceptConnAbortable,
+  tcpReadNow,
+  tcpWaitReadable,
+  tcpWriteNow,
+  tcpWritePtrNow,
+} from "std/net/tcp";
 import {
   bytesAppendPtr,
   bytesFromPtr,
+  memchr,
   memcpy,
   stringFromBytes,
   stringFromPtr,
   stringToBytes,
+  stringViewLen,
+  stringViewPtr,
 } from "std/sys/libc";
 import { AbortController, AbortSignal, timeout } from "std/time";
 import {
+  AbortHandle,
   FetchOptions,
   HttpError,
   ParsedUrl,
@@ -133,20 +146,26 @@ function findSseSep(buf: Bytes, start: usize): i64 {
     return -1;
   }
   const ptr = buf.pointer();
-  for (let i = start; i + 1 < len; i += 1) {
-    const b0 = unsafe ptr.add(i).read();
-    if (b0 === 10 && (unsafe ptr.add(i + 1).read()) === 10) {
-      return i as i64;
+  let cur = start;
+  while (cur < len) {
+    const found = unsafe memchr(ptr.add(cur), 10, len - cur);
+    if (found.isNull()) {
+      return -1;
+    }
+    const nl = found.address() - ptr.address();
+    if (nl + 1 < len && (unsafe ptr.add(nl + 1).read()) === 10) {
+      return nl as i64;
     }
     if (
-      b0 === 13 &&
-      i + 3 < len &&
-      (unsafe ptr.add(i + 1).read()) === 10 &&
-      (unsafe ptr.add(i + 2).read()) === 13 &&
-      (unsafe ptr.add(i + 3).read()) === 10
+      nl > start &&
+      nl + 2 < len &&
+      (unsafe ptr.add(nl - 1).read()) === 13 &&
+      (unsafe ptr.add(nl + 1).read()) === 13 &&
+      (unsafe ptr.add(nl + 2).read()) === 10
     ) {
-      return i as i64;
+      return (nl - 1) as i64;
     }
+    cur = nl + 1;
   }
   return -1;
 }
@@ -802,50 +821,71 @@ export class HttpContext {
       const payloadStart: usize = 24;
       let p: usize = payloadStart;
       if (event.id !== null) {
-        const b = stringToBytes(event.id);
-        const bl = b.length as usize;
+        const s = event.id.clone();
+        const slot = unsafe Pointer.of(s).cast<u8>();
+        const bl = stringViewLen(slot);
         wireBuf[p] = 105; wireBuf[p + 1] = 100; wireBuf[p + 2] = 58; wireBuf[p + 3] = 32;
         p += 4;
         if (bl > 0) {
-          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
+          const _m = unsafe memcpy(basePtr.add(p), stringViewPtr(slot), bl);
           p += bl;
         }
         wireBuf[p] = 10;
         p += 1;
       }
       if (event.event !== null) {
-        const b = stringToBytes(event.event);
-        const bl = b.length as usize;
+        const s = event.event.clone();
+        const slot = unsafe Pointer.of(s).cast<u8>();
+        const bl = stringViewLen(slot);
         wireBuf[p] = 101; wireBuf[p + 1] = 118; wireBuf[p + 2] = 101;
         wireBuf[p + 3] = 110; wireBuf[p + 4] = 116; wireBuf[p + 5] = 58; wireBuf[p + 6] = 32;
         p += 7;
         if (bl > 0) {
-          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
+          const _m = unsafe memcpy(basePtr.add(p), stringViewPtr(slot), bl);
           p += bl;
         }
         wireBuf[p] = 10;
         p += 1;
       }
       if (event.retryMs !== null) {
-        const b = stringToBytes(`${Math.floor(event.retryMs) as i64}`);
-        const bl = b.length as usize;
         wireBuf[p] = 114; wireBuf[p + 1] = 101; wireBuf[p + 2] = 116;
         wireBuf[p + 3] = 114; wireBuf[p + 4] = 121; wireBuf[p + 5] = 58; wireBuf[p + 6] = 32;
         p += 7;
-        if (bl > 0) {
-          const _m = unsafe memcpy(basePtr.add(p), b.pointer(), bl);
-          p += bl;
+        let rv = Math.floor(event.retryMs) as i64;
+        if (rv < 0) {
+          wireBuf[p] = 45;
+          p += 1;
+          rv = 0 - rv;
+        }
+        let digits: Array<u8, 20> = Array.fill(0);
+        let dLen: usize = 0;
+        let uv = rv as u64;
+        if (uv === 0) {
+          digits[0] = 48;
+          dLen = 1;
+        } else {
+          while (uv > 0) {
+            digits[dLen] = (48 + (uv % 10)) as u8;
+            dLen += 1;
+            uv = uv.div(10);
+          }
+        }
+        while (dLen > 0) {
+          dLen -= 1;
+          wireBuf[p] = digits[dLen];
+          p += 1;
         }
         wireBuf[p] = 10;
         p += 1;
       }
-      const db = stringToBytes(event.data);
-      const dl = db.length as usize;
+      const dStr = event.data.clone();
+      const dSlot = unsafe Pointer.of(dStr).cast<u8>();
+      const dl = stringViewLen(dSlot);
       wireBuf[p] = 100; wireBuf[p + 1] = 97; wireBuf[p + 2] = 116;
       wireBuf[p + 3] = 97; wireBuf[p + 4] = 58; wireBuf[p + 5] = 32;
       p += 6;
       if (dl > 0) {
-        const _m = unsafe memcpy(basePtr.add(p), db.pointer(), dl);
+        const _m = unsafe memcpy(basePtr.add(p), stringViewPtr(dSlot), dl);
         p += dl;
       }
       wireBuf[p] = 10;
@@ -994,18 +1034,6 @@ export class HttpContext {
   }
 }
 
-async function waitListenerAccept(task: Promise<Result<TcpConn, NetError>>): Promise<TcpConn?> {
-  const conn = await task catch (_) {
-    return null;
-  };
-  return conn;
-}
-
-async function waitListenerStop(signal: AbortSignal): Promise<TcpConn?> {
-  await signal.untilAborted();
-  return null;
-}
-
 async function readIncomingExchange(
   conn: TcpConn,
   signal: AbortSignal,
@@ -1029,17 +1057,14 @@ async function readIncomingExchange(
 
 async function runHttpListener(
   listener: TcpBind,
-  signal: AbortSignal,
+  stop: AbortHandle,
   ch: Channel<HttpContext>,
 ): Promise<void> {
   const group = new TaskGroup();
   const readStopper = new AbortController();
-  while (!signal.aborted) {
-    const conn = await Promise.race([
-      waitListenerAccept(listener.accept()),
-      waitListenerStop(signal),
-    ]);
-    if (conn === null || signal.aborted) {
+  while (!stop.aborted) {
+    const conn = await tcpAcceptConnAbortable(listener.fd, stop.handle);
+    if (conn === null || stop.aborted) {
       break;
     }
     group.add(readIncomingExchange(conn, readStopper.signal, ch.clone()));
@@ -1052,13 +1077,13 @@ async function runHttpListener(
 
 export class HttpListener {
   public port: number;
-  private stopper: AbortController;
+  private stopper: AbortHandle;
   private exchanges: Channel<HttpContext>;
   private loopTask: Promise<void>?;
 
   constructor(
     port: number,
-    own stopper: AbortController,
+    own stopper: AbortHandle,
     own exchanges: Channel<HttpContext>,
     own loopTask: Promise<void>,
   ) {
@@ -1074,10 +1099,9 @@ export class HttpListener {
       return Err(new HttpError("network", err.message));
     };
     const boundPort = listener.localPort();
-    const stopper = new AbortController();
-    const internalSignal = stopper.signal;
+    const stopper = AbortHandle.create();
     const ch = new Channel<HttpContext>(64);
-    const loopTask = runHttpListener(listener, internalSignal, ch.clone());
+    const loopTask = runHttpListener(listener, stopper.retain(), ch.clone());
     return Ok(new HttpListener(boundPort, stopper, ch, loopTask));
   }
 
