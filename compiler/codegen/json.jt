@@ -67,7 +67,7 @@ import {
 } from "./llvm.jt";
 import { CodegenEngine, CodegenState, Program } from "./state.jt";
 import { expectBool, stringConstant } from "./values.jt";
-import { outcomeObject, pushToArray } from "./objects.jt";
+import { outcomeObject } from "./objects.jt";
 
 function signedMinBits(intTy: Integer): u64 {
   switch (intTy) {
@@ -971,7 +971,7 @@ function readJsonBody(
 
       llvmPositionAtEnd(g.builder, pushBb);
       const elemVal = llvmBuildLoad2(g.builder, elemLlvm, elemPlace, "elem");
-      pushToArray(g, prog, eng, arrPlace, ty.clone(), elemVal);
+      eng.pushArray(g, prog, arrPlace, ty.clone(), elemVal, true);
       llvmBuildBr(g.builder, loopBb);
 
       llvmPositionAtEnd(g.builder, doneBb);

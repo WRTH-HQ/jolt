@@ -28,6 +28,7 @@ import {
   elementSize,
   fixedArrayPlace,
   fixedArraysEqual,
+  push,
   runOf,
   showElements,
   showFixedElements,
@@ -755,6 +756,10 @@ class Engine implements CodegenEngine {
 
   arrayLengthVal(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue {
     return arrayLengthVal(g, prog, block);
+  }
+
+  pushArray(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty, val: LlvmValue, isUnique: boolean): void {
+    push(g, prog, this, place, ty.clone(), val, isUnique);
   }
 
   elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue {

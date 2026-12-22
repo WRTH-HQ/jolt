@@ -279,10 +279,6 @@ function ringPushFront(r: Pointer<RingBuf>, src: Pointer<u8>, element: usize): v
   }
 }
 
-function ringFrontPtr(rv: RingBuf, element: usize): Pointer<u8> {
-  return unsafe rv.data.add(rv.head * elemStride(element));
-}
-
 function ringAdvanceFront(r: Pointer<RingBuf>): void {
   unsafe {
     const rb = r.cast<u8>();
@@ -469,7 +465,7 @@ export function jolt_channel_release(channel: Pointer<u8>): void {
     let cv = ch.read();
     if (!cv.letGo.isNull()) {
       while (cv.ring.len > 0) {
-        const slot = ringFrontPtr(cv.ring, cv.element);
+        const slot = ringFrontPtrDirect(Pointer.of(cv.ring), cv.element);
         cv.letGo.call<void>(slot);
         ringAdvanceFront(Pointer.of(cv.ring));
       }
@@ -751,7 +747,7 @@ function putBackUnconsumedReceive(channel: Pointer<u8>, task: Pointer<u8>): void
     unsafe free(back);
     const receiver = pqPopFront(chReceiversPtr(base));
     if (!receiver.isNull()) {
-      const slot = ringFrontPtr(unsafe ring.read(), element);
+      const slot = ringFrontPtrDirect(ring, element);
       unsafe chReceivedFn(base).call<void>(slot, taskValuePtr(receiver));
       ringAdvanceFront(ring);
       wakeRecv = receiver;

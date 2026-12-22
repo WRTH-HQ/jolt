@@ -105,7 +105,7 @@ import {
   spawnedKey,
 } from "./state.jt";
 import { isCount } from "./values.jt";
-import { outcomeObject, pushToArray } from "./objects.jt";
+import { outcomeObject } from "./objects.jt";
 
 const KEPT_AT: u64 = 16;
 const EVERY: u64 = 0;
@@ -1342,7 +1342,7 @@ function valuesOfEvery(
   llvmPositionAtEnd(g.builder, next);
   const given = givenByMember(g, prog, members, index, each.clone());
   const val = extractOk ? eng.heldIn(g, prog, given.value, each, true) : given.value;
-  pushToArray(g, prog, eng, place, arrayTy, val);
+  eng.pushArray(g, prog, place, arrayTy, val, true);
   const after = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
   llvmBuildStore(g.builder, after, at);
   llvmBuildBr(g.builder, test);

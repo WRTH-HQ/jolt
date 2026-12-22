@@ -1568,6 +1568,7 @@ export interface CodegenEngine {
   // Arrays, fixed arrays & views
   arrayElements(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
   arrayLengthVal(mut g: CodegenState, prog: Program, block: LlvmValue): LlvmValue;
+  pushArray(mut g: CodegenState, prog: Program, place: LlvmValue, ty: Ty, val: LlvmValue, isUnique: boolean): void;
   elementSize(g: CodegenState, prog: Program, elemTy: Ty): LlvmValue;
   runOf(mut g: CodegenState, prog: Program, arrayId: u32, retain: boolean): LlvmValue;
   arraysEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, arrayId: u32): LlvmValue;

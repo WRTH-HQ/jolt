@@ -727,6 +727,39 @@ function parseHeaderBlockPtr(basePtr: Pointer<u8>, sepLen: usize): HeaderBlock {
   return { firstStart, firstEnd, headers };
 }
 
+function buildParsedRequest(
+  method: string,
+  fullUrl: string,
+  path: string,
+  query: string,
+  isHttp10: boolean,
+  own headers: Map<string, string>,
+  own bodyBytes: Bytes,
+): ParsedRequest {
+  const connHdr = headers.get("connection");
+  let keepAlive = !isHttp10;
+  if (connHdr !== null) {
+    const lower = connHdr.toLowerCase();
+    if (lower.includes("close")) {
+      keepAlive = false;
+    } else if (lower.includes("keep-alive")) {
+      keepAlive = true;
+    }
+  }
+  return {
+    request: new Request(
+      method,
+      fullUrl,
+      path,
+      query,
+      headers,
+      decodeUtf8OrEmpty(bodyBytes),
+      bodyBytes,
+    ),
+    keepAlive,
+  };
+}
+
 function parseRequestFromPtr(
   basePtr: Pointer<u8>,
   lineStart: usize,
@@ -792,28 +825,7 @@ function parseRequestFromPtr(
     }
   }
 
-  const connHdr = headers.get("connection");
-  let keepAlive = !isHttp10;
-  if (connHdr !== null) {
-    const lower = connHdr.toLowerCase();
-    if (lower.includes("close")) {
-      keepAlive = false;
-    } else if (lower.includes("keep-alive")) {
-      keepAlive = true;
-    }
-  }
-  return {
-    request: new Request(
-      method,
-      fullUrl,
-      path,
-      query,
-      headers,
-      decodeUtf8OrEmpty(bodyBytes),
-      bodyBytes,
-    ),
-    keepAlive,
-  };
+  return buildParsedRequest(method, fullUrl, path, query, isHttp10, headers, bodyBytes);
 }
 
 export async function readHttpRequestFromBuf(
@@ -1422,28 +1434,7 @@ export function parseRequestMessage(
     path = fullUrl.slice(fullUrl.start, qMark);
     query = fullUrl.slice(fullUrl.next(qMark));
   }
-  const connHdr = headers.get("connection");
-  let keepAlive = version !== "HTTP/1.0";
-  if (connHdr !== null) {
-    const lower = connHdr.toLowerCase();
-    if (lower.includes("close")) {
-      keepAlive = false;
-    } else if (lower.includes("keep-alive")) {
-      keepAlive = true;
-    }
-  }
-  return {
-    request: new Request(
-      method,
-      fullUrl,
-      path,
-      query,
-      headers,
-      decodeUtf8OrEmpty(bodyBytes),
-      bodyBytes,
-    ),
-    keepAlive,
-  };
+  return buildParsedRequest(method, fullUrl, path, query, version === "HTTP/1.0", headers.clone(), bodyBytes.clone());
 }
 
 export function parseRequest(head: string, bodyBytes: Bytes): ParsedRequest? {
