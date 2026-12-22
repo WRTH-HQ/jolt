@@ -91,6 +91,7 @@ import {
   Classes,
   EnumValue,
   Enums,
+  ExprTypes,
   Field,
   FixedArrays,
   FunctionType,
@@ -249,25 +250,53 @@ export function factEquals(a: Fact, b: Fact): boolean {
   return pathEquals(a.path, b.path) && showsEquals(a.shows, b.shows);
 }
 
+function mix64(h: u64, v: u64): u64 {
+  const x = h ^ v;
+  return x ^ (x << 13) ^ (x >> 7) ^ (x << 17);
+}
+
+function factHash(f: Fact): u64 {
+  let h: u64 = mix64(0x9e3779b97f4a7c15, f.path.root as u64);
+  for (let i: usize = 0; i < (f.path.fields.length as usize); i += 1) {
+    h = mix64(h, f.path.fields[i] as u64);
+  }
+  h = mix64(h, f.shows.kind as u64);
+  if (f.shows.kind === ShowsKind.Is || f.shows.kind === ShowsKind.IsNot) {
+    h = mix64(h, ((f.shows.ty.kind as u64) << 40) | ((f.shows.ty.extra as u64) << 32) | (f.shows.ty.id as u64));
+  } else if (f.shows.kind === ShowsKind.IsString || f.shows.kind === ShowsKind.IsNotString) {
+    h = mix64(h, f.shows.strNum as u64);
+  }
+  return h;
+}
+
 export class Known {
   items: Fact[];
-  keys: Set<string>;
+  hashes: u64[];
 
   constructor() {
     this.items = [];
-    this.keys = new Set<string>();
+    this.hashes = [];
+  }
+
+  hasHash(h: u64, f: Fact): boolean {
+    for (let i: usize = 0; i < (this.hashes.length as usize); i += 1) {
+      if (this.hashes[i] === h && factEquals(this.items[i], f)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   insert(f: Fact): boolean {
-    const k = factKey(f);
-    if (this.keys.has(k)) { return false; }
-    this.keys.add(k);
+    const h = factHash(f);
+    if (this.hasHash(h, f)) { return false; }
+    this.hashes.push(h);
     this.items.push(f);
     return true;
   }
 
   contains(f: Fact): boolean {
-    return this.keys.has(factKey(f));
+    return this.hasHash(factHash(f), f);
   }
 
   isEmpty(): boolean {
@@ -282,37 +311,40 @@ export class Known {
 
   extendKnown(other: Known): void {
     for (let i: usize = 0; i < (other.items.length as usize); i += 1) {
-      this.insert(other.items[i].clone());
+      const h = other.hashes[i];
+      if (!this.hasHash(h, other.items[i])) {
+        this.hashes.push(h);
+        this.items.push(other.items[i].clone());
+      }
     }
   }
 
   retainIn(other: Known): void {
+    if (this.items.length === 0) { return; }
     const kept: Fact[] = [];
-    const newKeys = new Set<string>();
+    const keptHashes: u64[] = [];
     for (let i: usize = 0; i < (this.items.length as usize); i += 1) {
-      const f = this.items[i].clone();
-      const k = factKey(f);
-      if (other.keys.has(k)) {
-        kept.push(f);
-        newKeys.add(k);
+      const h = this.hashes[i];
+      if (other.hasHash(h, this.items[i])) {
+        kept.push(this.items[i].clone());
+        keptHashes.push(h);
       }
     }
     this.items = kept;
-    this.keys = newKeys;
+    this.hashes = keptHashes;
   }
 
   cloneKnown(): Known {
     const out = new Known();
-    for (let i: usize = 0; i < (this.items.length as usize); i += 1) {
-      out.insert(this.items[i].clone());
-    }
+    out.items = this.items.clone();
+    out.hashes = this.hashes.clone();
     return out;
   }
 
   rebuildKeys(): void {
-    this.keys = new Set<string>();
+    this.hashes = [];
     for (let i: usize = 0; i < (this.items.length as usize); i += 1) {
-      this.keys.add(factKey(this.items[i]));
+      this.hashes.push(factHash(this.items[i]));
     }
   }
 }
@@ -693,7 +725,7 @@ export class TypeState {
   signatures: Map<FunctionId, Signature>;
   checked: Set<FunctionId>;
   variables: Map<VariableId, Ty>;
-  exprs: Map<ExprId, Ty>;
+  exprs: ExprTypes;
   decisions: Decisions;
   literals: Map<ExprId, IntLiteral>;
   overflowLiterals: Set<ExprId>;
@@ -763,6 +795,10 @@ export class TypeState {
   interfaces: Interfaces;
   toImplement: ToImplementEntry[];
   implemented: Implemented[];
+  lacksOk: Set<u64>;
+  lacksErr: Map<u64, string>;
+  implementedPairs: Set<u64>;
+  hasTaskGroups: boolean;
   interfaceAllowed: boolean;
   viewAllowed: boolean;
   instancesWanted: InstanceWant[];
@@ -800,7 +836,7 @@ export class TypeState {
     this.signatures = new Map<FunctionId, Signature>();
     this.checked = new Set<FunctionId>();
     this.variables = new Map<VariableId, Ty>();
-    this.exprs = new Map<ExprId, Ty>();
+    this.exprs = new ExprTypes();
     this.decisions = new Decisions();
     this.literals = new Map<ExprId, IntLiteral>();
     this.overflowLiterals = new Set<ExprId>();
@@ -870,6 +906,10 @@ export class TypeState {
     this.interfaces = new Interfaces();
     this.toImplement = [];
     this.implemented = [];
+    this.lacksOk = new Set<u64>();
+    this.lacksErr = new Map<u64, string>();
+    this.implementedPairs = new Set<u64>();
+    this.hasTaskGroups = false;
     this.interfaceAllowed = false;
     this.viewAllowed = false;
     this.instancesWanted = [];
@@ -2074,14 +2114,15 @@ export class TypeState {
       }
     }
 
-    const exprKeys = this.exprs.keys();
-    for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
-      const e = exprKeys[i];
-      const t = this.exprs.get(e);
-      if (t !== null) {
-        out.exprs.set(e, this.decisions.resolve(t));
+    if (this.decisions.count() > 0) {
+      const n = this.exprs.items.length as usize;
+      for (let i: usize = 0; i < n; i += 1) {
+        if (this.exprs.present[i] !== 0 && this.exprs.items[i].kind === TypeKind.Undecided) {
+          this.exprs.items[i] = this.decisions.resolve(this.exprs.items[i]);
+        }
       }
     }
+    out.exprs = this.exprs.clone();
 
     const brKeys = this.borrowedResults.keys();
     for (let i: usize = 0; i < (brKeys.length as usize); i += 1) {

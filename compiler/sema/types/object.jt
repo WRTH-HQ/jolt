@@ -3164,6 +3164,14 @@ export function lacks(
   cls: u32,
   iface: u32,
 ): string? {
+  const key = ((cls as u64) << 32) | (iface as u64);
+  if (c.lacksOk.has(key)) {
+    return null;
+  }
+  const cachedErr = c.lacksErr.get(key);
+  if (cachedErr !== null) {
+    return cachedErr;
+  }
   const asks = c.typeText(tree, tyObject(iface));
   const fields = c.objects.fields(iface);
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
@@ -3171,17 +3179,27 @@ export function lacks(
     const text = tree.text(field.name);
     const found = c.objects.field(cls, field.name);
     if (found === null) {
-      return `has no field \`${text}\``;
+      const msg = `has no field \`${text}\``;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     if (c.classes.isPrivate(cls, field.name)) {
-      return `keeps its field \`${text}\` private`;
+      const msg = `keeps its field \`${text}\` private`;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     if (!tyEquals(c.resolve(found.ty.clone()), c.resolve(field.ty.clone()))) {
-      return `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+      const msg = `has ${c.described(tree, found.ty)} as its field \`${text}\`, where \`${asks}\` asks for ${c.described(tree, field.ty)}`;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
   }
   const methods = c.interfaces.methods(iface);
-  if (methods === null) { return null; }
+  if (methods === null) {
+    c.lacksOk.add(key);
+    return null;
+  }
+  let stable = true;
   for (let i: usize = 0; i < (methods.length as usize); i += 1) {
     const name = methods[i].name;
     const asked = methods[i].fnId;
@@ -3200,9 +3218,13 @@ export function lacks(
     }
     if (by === null) {
       if (c.classes.isPrivate(cls, name.symbol)) {
-        return `keeps its method \`${text}\` private`;
+        const msg = `keeps its method \`${text}\` private`;
+        c.lacksErr.set(key, msg.clone());
+        return msg;
       }
-      return `has no method \`${text}\``;
+      const msg = `has no method \`${text}\``;
+      c.lacksErr.set(key, msg.clone());
+      return msg;
     }
     const bySig = eng.signature(c, tree, names, flows, by);
     let hasWanted = false;
@@ -3218,6 +3240,7 @@ export function lacks(
       hasWanted = askedSig.hasParams;
       wanted = askedSig.params;
       const askedRes = eng.result(c, tree, names, flows, asked);
+      if (askedRes === null) { stable = false; }
       gives = askedRes !== null ? c.resolve(askedRes) : tyVoid();
     }
     let paramsMatch = bySig.hasParams === hasWanted;
@@ -3234,10 +3257,18 @@ export function lacks(
       }
     }
     const retRes = eng.result(c, tree, names, flows, by);
+    if (retRes === null) { stable = false; }
     const returnsDiff = retRes !== null && !tyEquals(c.resolve(retRes), gives);
     if (!paramsMatch || returnsDiff) {
-      return `has a method \`${text}\` of another type than \`${asks}\` asks for`;
+      const msg = `has a method \`${text}\` of another type than \`${asks}\` asks for`;
+      if (stable) {
+        c.lacksErr.set(key, msg.clone());
+      }
+      return msg;
     }
+  }
+  if (stable) {
+    c.lacksOk.add(key);
   }
   return null;
 }
@@ -3351,6 +3382,11 @@ export function copyCalled(
 }
 
 export function implementedBy(mut c: TypeState, cls: u32, iface: u32): void {
+  const key = ((cls as u64) << 32) | (iface as u64);
+  if (c.implementedPairs.has(key)) {
+    return;
+  }
+  c.implementedPairs.add(key);
   const methods = c.interfaces.methods(iface);
   if (methods === null) { return; }
   for (let i: usize = 0; i < (methods.length as usize); i += 1) {

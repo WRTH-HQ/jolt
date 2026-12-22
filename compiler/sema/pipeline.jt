@@ -4,7 +4,7 @@ import { parse } from "../syntax/parser.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile } from "../syntax/source.jt";
 import { discoverStdModuleNames, loadStdModules } from "../syntax/sysroot.jt";
-import { ExprId, FunctionId, ModuleOffset, Tree } from "../syntax/tree.jt";
+import { ExprId, FunctionId, ModuleOffset, NO_ID, Tree } from "../syntax/tree.jt";
 import { Constants, evaluateConstants } from "./evaluate.jt";
 import { Flows, readFlows } from "./flow.jt";
 import { Effect, effectEquals } from "./flowGraph.jt";
@@ -30,11 +30,16 @@ export type WholeProgram = {
 };
 
 export type CheckedProgram = {
+  source: SourceFile;
+  parts: Parts;
   tree: Tree;
   names: Names;
   types: Types;
   ownership: Ownership;
   constants: Constants;
+  hasMain: boolean;
+  mainFn: FunctionId;
+  noRuntime: boolean;
 };
 
 export class Analysis {
@@ -78,16 +83,19 @@ export function wholeProgram(source: SourceFile): Result<WholeProgram, Diagnosti
   }
   const others = loaded.value.files;
   const stdImports = loaded.value.stdImports;
-  let wholeText = source.text.clone();
-  const fileEnd = wholeText.byteLength as u32;
+  const chunks: string[] = [source.text.clone()];
+  let offset = source.text.byteLength as u32;
+  const fileEnd = offset;
   const files: IndexedSource[] = [];
   const names: ModuleOffset[] = [];
   const packages: PackageSpan[] = [];
   for (let i: usize = 0; i < (others.length as usize); i += 1) {
-    wholeText += "\n";
-    const start = wholeText.byteLength as u32;
-    wholeText += others[i].source.text;
-    const end = wholeText.byteLength as u32;
+    offset += 1;
+    const start = offset;
+    const text = others[i].source.text;
+    chunks.push(text.clone());
+    offset += text.byteLength as u32;
+    const end = offset;
     const pkg = others[i].packageInfo;
     if (pkg !== null) {
       packages.push({ start, end, info: pkg.clone() });
@@ -98,11 +106,12 @@ export function wholeProgram(source: SourceFile): Result<WholeProgram, Diagnosti
   const modules: ModuleOffset[] = [];
   const loadedStd = loadStdModules(stdImports);
   for (let i: usize = 0; i < (loadedStd.length as usize); i += 1) {
-    wholeText += "\n";
-    modules.push({ name: loadedStd[i].name.clone(), offset: wholeText.byteLength as u32 });
-    wholeText += loadedStd[i].source;
+    offset += 1;
+    modules.push({ name: loadedStd[i].name.clone(), offset });
+    chunks.push(loadedStd[i].source.clone());
+    offset += loadedStd[i].source.byteLength as u32;
   }
-  const whole = new SourceFile(source.path.clone(), wholeText);
+  const whole = new SourceFile(source.path.clone(), chunks.join("\n"));
   const parts = new Parts(fileEnd, files, names, modules, packages);
   return Ok({ whole, parts });
 }
@@ -177,6 +186,38 @@ function effectsEqual(a: Map<ExprId, Effect>, b: Map<ExprId, Effect>): boolean {
   return true;
 }
 
+function instantiateNeeded(mut tree: Tree, types: Types): boolean {
+  let copied = false;
+  for (let i: usize = 0; i < (types.instancesWanted.length as usize); i += 1) {
+    const want = types.instancesWanted[i];
+    const before = tree.fnInstances.length;
+    tree.instantiateFunction(want.fnId, want.madeFor);
+    if (tree.fnInstances.length > before) {
+      copied = true;
+    }
+  }
+  for (let i: usize = 0; i < (types.classInstancesWanted.length as usize); i += 1) {
+    const want = types.classInstancesWanted[i];
+    const before = tree.classInstances.length;
+    tree.instantiateClass(want.stmtId, want.madeFor);
+    if (tree.classInstances.length > before) {
+      copied = true;
+    }
+  }
+  return copied;
+}
+
+function collectNameAndTypeDiags(types: Types, names: Names): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  for (let i: usize = 0; i < (types.diagnostics.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(types.diagnostics[i]));
+  }
+  for (let i: usize = 0; i < (names.diagnostics.length as usize); i += 1) {
+    diagnostics.push(cloneDiagnostic(names.diagnostics[i]));
+  }
+  return diagnostics;
+}
+
 export function checked(
   source: SourceFile,
   parts: Parts,
@@ -198,43 +239,19 @@ export function checked(
   let flows = readFlows(tree, names, methods, effects);
   let types = checkTypes(tree, names, flows);
   while (true) {
-    while (!methodsEqual(types.methodsCalled, methods) || !effectsEqual(types.effects, effects)) {
-      methods = types.methodsCalled.clone();
-      effects = types.effects.clone();
-      flows = readFlows(tree, names, methods, effects);
-      types = checkTypes(tree, names, flows);
-    }
-    let copied = false;
-    for (let i: usize = 0; i < (types.instancesWanted.length as usize); i += 1) {
-      const want = types.instancesWanted[i];
-      const before = tree.fnInstances.length;
-      tree.instantiateFunction(want.fnId, want.madeFor);
-      if (tree.fnInstances.length > before) {
-        copied = true;
-      }
-    }
-    for (let i: usize = 0; i < (types.classInstancesWanted.length as usize); i += 1) {
-      const want = types.classInstancesWanted[i];
-      const before = tree.classInstances.length;
-      tree.instantiateClass(want.stmtId, want.madeFor);
-      if (tree.classInstances.length > before) {
-        copied = true;
-      }
-    }
-    if (!copied) {
+    const copied = instantiateNeeded(tree, types);
+    if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
       break;
     }
-    names = resolveNames(tree);
+    methods = types.methodsCalled.clone();
+    effects = types.effects.clone();
+    if (copied) {
+      names = resolveNames(tree);
+    }
     flows = readFlows(tree, names, methods, effects);
     types = checkTypes(tree, names, flows);
   }
-  const diagnostics: Diagnostic[] = [];
-  for (let i: usize = 0; i < (types.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(types.diagnostics[i]));
-  }
-  for (let i: usize = 0; i < (names.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(names.diagnostics[i]));
-  }
+  const diagnostics = collectNameAndTypeDiags(types, names);
   if (diagnostics.length > 0) {
     return Err(inOrder(diagnostics));
   }
@@ -257,12 +274,18 @@ export function checked(
   if (!evalRes.ok) {
     return Err(evalRes.error);
   }
+  const mainFn = types.mainFn;
   return Ok({
+    source: source.clone(),
+    parts: parts.clone(),
     tree,
     names,
     types,
     ownership,
     constants: evalRes.value,
+    hasMain: mainFn !== NO_ID,
+    mainFn,
+    noRuntime: runtime === RuntimeMode.None,
   });
 }
 
@@ -297,43 +320,19 @@ export function analyze(source: SourceFile, runtime: RuntimeMode): Analysis {
   let flows = readFlows(tree, names, methods, effects);
   let types = checkTypes(tree, names, flows);
   while (true) {
-    while (!methodsEqual(types.methodsCalled, methods) || !effectsEqual(types.effects, effects)) {
-      methods = types.methodsCalled.clone();
-      effects = types.effects.clone();
-      flows = readFlows(tree, names, methods, effects);
-      types = checkTypes(tree, names, flows);
-    }
-    let copied = false;
-    for (let i: usize = 0; i < (types.instancesWanted.length as usize); i += 1) {
-      const want = types.instancesWanted[i];
-      const before = tree.fnInstances.length;
-      tree.instantiateFunction(want.fnId, want.madeFor);
-      if (tree.fnInstances.length > before) {
-        copied = true;
-      }
-    }
-    for (let i: usize = 0; i < (types.classInstancesWanted.length as usize); i += 1) {
-      const want = types.classInstancesWanted[i];
-      const before = tree.classInstances.length;
-      tree.instantiateClass(want.stmtId, want.madeFor);
-      if (tree.classInstances.length > before) {
-        copied = true;
-      }
-    }
-    if (!copied) {
+    const copied = instantiateNeeded(tree, types);
+    if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
       break;
     }
-    names = resolveNames(tree);
+    methods = types.methodsCalled.clone();
+    effects = types.effects.clone();
+    if (copied) {
+      names = resolveNames(tree);
+    }
     flows = readFlows(tree, names, methods, effects);
     types = checkTypes(tree, names, flows);
   }
-  const diagnostics: Diagnostic[] = [];
-  for (let i: usize = 0; i < (types.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(types.diagnostics[i]));
-  }
-  for (let i: usize = 0; i < (names.diagnostics.length as usize); i += 1) {
-    diagnostics.push(cloneDiagnostic(names.diagnostics[i]));
-  }
+  const diagnostics = collectNameAndTypeDiags(types, names);
   if (diagnostics.length > 0) {
     const diags = ofFiles(inOrder(diagnostics), wp.parts);
     return new Analysis(wp.whole.clone(), wp.parts.clone(), tree, names, types, diags);

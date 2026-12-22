@@ -1440,17 +1440,16 @@ export function writeProgramObjects(
   }
 
   if (cguCount > 1) {
-    if (linkedCore) {
-      const dceOpts = llvmCreatePassBuilderOptions();
-      const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);
-      llvmDisposePassBuilderOptions(dceOpts);
-      if (dceErr !== null) {
-        llvmModuleDispose(mod);
-        llvmDisposeTargetData(targetData);
-        llvmDisposeTargetMachine(machine);
-        llvmContextDispose(ctx);
-        return Err(dceErr);
-      }
+    // Strip unused internal functions before promoteForCguSplit turns them External.
+    const dceOpts = llvmCreatePassBuilderOptions();
+    const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);
+    llvmDisposePassBuilderOptions(dceOpts);
+    if (dceErr !== null) {
+      llvmModuleDispose(mod);
+      llvmDisposeTargetData(targetData);
+      llvmDisposeTargetMachine(machine);
+      llvmContextDispose(ctx);
+      return Err(dceErr);
     }
     llvmDisposeTargetData(targetData);
     llvmDisposeTargetMachine(machine);
@@ -1477,7 +1476,7 @@ export function writeProgramObjects(
       : "default<O3>"
     : programHasTasks
     ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "";
+    : "globaldce";
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);

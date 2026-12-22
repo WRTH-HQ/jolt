@@ -372,7 +372,9 @@ function exportKey(module: string, sym: SymbolId): string {
 
 export class Names {
   variables: Variable[];
-  uses: Map<ExprId, Definition>;
+  useKinds: u8[];
+  useIds: u32[];
+  useExprs: ExprId[];
   typeUses: Map<TypeId, TypeDefinition>;
   arrayLengths: Map<TypeId, VariableId>;
   bindings: Map<PatternId, VariableId>;
@@ -384,6 +386,10 @@ export class Names {
   returnedBy: Map<FunctionId, FunctionId>;
   closureNames: Map<FunctionId, VariableId>;
   methods: MethodEntry[];
+  methodClass: Map<FunctionId, StmtId>;
+  methodStatic: Map<u64, FunctionId>;
+  methodHasReceiver: Set<FunctionId>;
+  classCtor: Map<StmtId, FunctionId>;
   receivers: Map<FunctionId, VariableId>;
   arrayMethods: Map<SymbolId, FunctionId>;
   exports: Map<string, Exported>;
@@ -411,7 +417,9 @@ export class Names {
 
   constructor() {
     this.variables = [];
-    this.uses = new Map<ExprId, Definition>();
+    this.useKinds = [];
+    this.useIds = [];
+    this.useExprs = [];
     this.typeUses = new Map<TypeId, TypeDefinition>();
     this.arrayLengths = new Map<TypeId, VariableId>();
     this.bindings = new Map<PatternId, VariableId>();
@@ -423,6 +431,10 @@ export class Names {
     this.returnedBy = new Map<FunctionId, FunctionId>();
     this.closureNames = new Map<FunctionId, VariableId>();
     this.methods = [];
+    this.methodClass = new Map<FunctionId, StmtId>();
+    this.methodStatic = new Map<u64, FunctionId>();
+    this.methodHasReceiver = new Set<FunctionId>();
+    this.classCtor = new Map<StmtId, FunctionId>();
     this.receivers = new Map<FunctionId, VariableId>();
     this.arrayMethods = new Map<SymbolId, FunctionId>();
     this.exports = new Map<string, Exported>();
@@ -449,9 +461,47 @@ export class Names {
     this.diagnostics = [];
   }
 
+  recordUse(expr: ExprId, def: Definition): void {
+    const idx = expr as usize;
+    while ((this.useKinds.length as usize) <= idx) {
+      this.useKinds.push(0);
+      this.useIds.push(0);
+    }
+    if (this.useKinds[idx] === 0) {
+      this.useExprs.push(expr);
+    }
+    this.useKinds[idx] = (def.kind as u8) + 1;
+    this.useIds[idx] = def.id;
+  }
+
+  addMethod(tree: Tree, entry: MethodEntry): void {
+    this.methods.push(entry.clone());
+    this.methodClass.set(entry.method, entry.classStmt);
+    if (entry.hasStaticName) {
+      this.methodStatic.set(pairKey(entry.classStmt, entry.staticName), entry.method);
+    } else {
+      this.methodHasReceiver.add(entry.method);
+    }
+    if (tree.fnNode(entry.method).kind === FunctionKind.Constructor) {
+      this.classCtor.set(entry.classStmt, entry.method);
+    }
+  }
+
   definition(expr: ExprId): Definition? {
-    const d = this.uses.get(expr);
-    return d !== null ? d.clone() : null;
+    const idx = expr as usize;
+    if (idx >= (this.useKinds.length as usize)) {
+      return null;
+    }
+    const tag = this.useKinds[idx];
+    if (tag === 0) {
+      return null;
+    }
+    const id = this.useIds[idx];
+    if (tag === 1) { return { kind: DefKind.Variable, id }; }
+    if (tag === 2) { return { kind: DefKind.Function, id }; }
+    if (tag === 3) { return { kind: DefKind.Item, id }; }
+    if (tag === 4) { return { kind: DefKind.Global, id }; }
+    return { kind: DefKind.Builtin, id };
   }
 
   typeDefinition(ty: TypeId): TypeDefinition? {
@@ -574,31 +624,15 @@ export class Names {
   }
 
   classOf(fnId: FunctionId): StmtId? {
-    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
-      if (this.methods[i].method === fnId) {
-        return this.methods[i].classStmt;
-      }
-    }
-    return null;
+    return this.methodClass.get(fnId);
   }
 
   staticMethod(cls: StmtId, name: SymbolId): FunctionId? {
-    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
-      const m = this.methods[i];
-      if (m.classStmt === cls && m.hasStaticName && m.staticName === name) {
-        return m.method;
-      }
-    }
-    return null;
+    return this.methodStatic.get(pairKey(cls, name));
   }
 
   hasReceiver(fnId: FunctionId): boolean {
-    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
-      if (this.methods[i].method === fnId && !this.methods[i].hasStaticName) {
-        return true;
-      }
-    }
-    return false;
+    return this.methodHasReceiver.has(fnId);
   }
 
   classAround(fnId: FunctionId): StmtId? {
@@ -633,13 +667,7 @@ export class Names {
   }
 
   constructorOf(tree: Tree, cls: StmtId): FunctionId? {
-    for (let i: usize = 0; i < (this.methods.length as usize); i += 1) {
-      const m = this.methods[i];
-      if (m.classStmt === cls && tree.fnNode(m.method).kind === FunctionKind.Constructor) {
-        return m.method;
-      }
-    }
-    return null;
+    return this.classCtor.get(cls);
   }
 
   functionCalled(expr: ExprId): FunctionId? {
@@ -1485,7 +1513,7 @@ class Resolver {
             m.modifiers.isStatic &&
             m.name.kind === PropertyNameKind.Name
           ) {
-            this.names.methods.push({
+            this.names.addMethod(this.tree, {
               method: m.a,
               classStmt: stmtId,
               hasStaticName: true,
@@ -1996,7 +2024,7 @@ class Resolver {
       } else {
         this.propertyName(m.name.clone());
         if (!m.modifiers.isStatic) {
-          this.names.methods.push({
+          this.names.addMethod(this.tree, {
             method: m.a,
             classStmt: stmtId,
             hasStaticName: false,
@@ -2012,7 +2040,7 @@ class Resolver {
           if (this.tree.fnInstances[j].of === m.a) {
             const copyFn = this.tree.fnInstances[j].functionId;
             if (!m.modifiers.isStatic) {
-              this.names.methods.push({
+              this.names.addMethod(this.tree, {
                 method: copyFn,
                 classStmt: stmtId,
                 hasStaticName: false,
@@ -2387,7 +2415,7 @@ class Resolver {
         const sym = this.tree.thisSymbol();
         const found = this.scopes.value(sym);
         if (found.kind === FoundKind.Value) {
-          this.names.uses.set(id, found.definition.clone());
+          this.names.recordUse(id, found.definition.clone());
           this.captured(sym, found.definition, id);
         }
         break;
@@ -2395,7 +2423,7 @@ class Resolver {
       case ExprKind.Name: {
         const def = this.value({ symbol: e.a, span: this.tree.exprSpan(id) });
         if (def !== null) {
-          this.names.uses.set(id, def.clone());
+          this.names.recordUse(id, def.clone());
           this.captured(e.a, def, id);
         }
         break;
@@ -2489,7 +2517,7 @@ class Resolver {
             } else {
               const exp = this.names.exported(this.tree, mod.clone(), memberName.symbol);
               if (exp !== null && exp.hasValue) {
-                this.names.uses.set(id, exp.value);
+                this.names.recordUse(id, exp.value);
               } else if (exp !== null) {
                 const shownOpt = this.names.namespaceShown(objDef.id);
                 const shown = shownOpt !== null ? shownOpt : mod;
@@ -2520,7 +2548,7 @@ class Resolver {
           }
           const staticM = this.names.staticMethod(objDef.id, memberName.symbol);
           if (staticM !== null) {
-            this.names.uses.set(id, defFunction(staticM));
+            this.names.recordUse(id, defFunction(staticM));
           }
         }
         break;

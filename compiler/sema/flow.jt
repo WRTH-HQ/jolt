@@ -137,7 +137,8 @@ export class Flows {
   captured: Map<u64, usize>;
   closuresUsed: Map<ExprId, ClosureUse>;
   runAgainMap: Map<u64, ExprId>;
-  passedFrom: Map<u64, PassedEdge[]>;
+  passedFromIndex: Map<u64, usize>;
+  passedFromBuckets: PassedEdge[][];
   changedRead: Map<u64, Done>;
   changedChange: Map<u64, Done>;
   calleeOf: Map<ExprId, ExprId>;
@@ -155,7 +156,8 @@ export class Flows {
     this.captured = new Map<u64, usize>();
     this.closuresUsed = new Map<ExprId, ClosureUse>();
     this.runAgainMap = new Map<u64, ExprId>();
-    this.passedFrom = new Map<u64, PassedEdge[]>();
+    this.passedFromIndex = new Map<u64, usize>();
+    this.passedFromBuckets = [];
     this.changedRead = new Map<u64, Done>();
     this.changedChange = new Map<u64, Done>();
     this.calleeOf = new Map<ExprId, ExprId>();
@@ -416,9 +418,9 @@ export class Flows {
     while (unfollowed.length > 0) {
       const k = unfollowed.pop();
       if (k === null) { break; }
-      const edges = this.passedFrom.get(k);
-      if (edges !== null) {
-        const list = edges.clone();
+      const bucketIdx = this.passedFromIndex.get(k);
+      if (bucketIdx !== null) {
+        const list = this.passedFromBuckets[bucketIdx];
         for (let i: usize = 0; i < (list.length as usize); i += 1) {
           const edge = list[i];
           if (!counts(edge.path, edge.at)) { continue; }
@@ -474,6 +476,9 @@ function collectOrigins(flows: Flows): Map<VariableId, Origin> {
 }
 
 function computeResultFrom(flows: Flows): Map<FunctionId, usize[]> {
+  const index = new Map<FunctionId, usize>();
+  const buckets: usize[][] = [];
+  const fnIds: FunctionId[] = [];
   const out = new Map<FunctionId, usize[]>();
   while (true) {
     let added = false;
@@ -497,16 +502,17 @@ function computeResultFrom(flows: Flows): Map<FunctionId, usize[]> {
           for (let i: usize = 0; i < (srcs.length as usize); i += 1) {
             const lp = flows.lentParameterIn(fnId, srcs[i].path.root);
             if (lp === null) { continue; }
-            const existing = out.get(fnId);
-            if (existing !== null) {
-              if (!containsUsize(existing, lp.index)) {
-                const list = existing.clone();
-                list.push(lp.index);
-                out.set(fnId, list);
+            const slot = index.get(fnId);
+            if (slot !== null) {
+              if (!containsUsize(buckets[slot], lp.index)) {
+                buckets[slot].push(lp.index);
                 added = true;
               }
             } else {
-              out.set(fnId, [lp.index]);
+              const next = buckets.length as usize;
+              index.set(fnId, next);
+              fnIds.push(fnId);
+              buckets.push([lp.index]);
               added = true;
             }
           }
@@ -514,7 +520,13 @@ function computeResultFrom(flows: Flows): Map<FunctionId, usize[]> {
       }
     }
     if (!added) {
+      for (let i: usize = 0; i < (fnIds.length as usize); i += 1) {
+        out.set(fnIds[i], buckets[i].clone());
+      }
       return out;
+    }
+    for (let i: usize = 0; i < (fnIds.length as usize); i += 1) {
+      out.set(fnIds[i], buckets[i].clone());
     }
   }
 }
@@ -852,7 +864,8 @@ export function readFlows(
   const given = new Map<u64, Done>();
   const givenKeys: u64[] = [];
   const lent: LentRecord[] = [];
-  const passedFrom = new Map<u64, PassedEdge[]>();
+  const passedFromIndex = new Map<u64, usize>();
+  const passedFromBuckets: PassedEdge[][] = [];
 
   for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
     const inside = flows.functions[fi].fnId;
@@ -882,13 +895,13 @@ export function readFlows(
                 at: s.at,
                 span: tree.exprSpan(s.at),
               };
-              const existing = passedFrom.get(tk);
-              if (existing !== null) {
-                const list = existing.clone();
-                list.push(edge);
-                passedFrom.set(tk, list);
+              const bucketIdx = passedFromIndex.get(tk);
+              if (bucketIdx !== null) {
+                passedFromBuckets[bucketIdx].push(edge);
               } else {
-                passedFrom.set(tk, [edge]);
+                const idx = passedFromBuckets.length as usize;
+                passedFromBuckets.push([edge]);
+                passedFromIndex.set(tk, idx);
               }
             }
           }
@@ -903,7 +916,8 @@ export function readFlows(
   }
 
   flows.runAgainMap = computeRunAgain(flows, tree);
-  flows.passedFrom = passedFrom;
+  flows.passedFromIndex = passedFromIndex;
+  flows.passedFromBuckets = passedFromBuckets;
   flows.passedOn(given, givenKeys, (_p: Path, _at: ExprId): boolean => true);
   flows.given = given;
   computeChangedThrough(flows, tree, lent, changedRead, changedChange);

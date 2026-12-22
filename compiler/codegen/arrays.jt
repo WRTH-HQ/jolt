@@ -772,25 +772,107 @@ export function holdsArray(
   return holdsArraySeen(g, prog, eng, ty, seen);
 }
 
-function copiedFields(
+function arrayCloneHelper(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arrayId: u32,
+): LlvmValue {
+  const existing = g.arrayCloneCode.get(arrayId);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(ptrTy, [ptrTy], false);
+  const code = llvmAddFunction(g.module, `jolt.array.clone.${arrayId}`, fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.arrayCloneCode.set(arrayId, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const val = llvmGetParam(code, 0);
+  const ty = tyArray(arrayId);
+  const elemTy = prog.types.arrays.element(arrayId);
+  const copy = g.roomOf(ptrTy);
+  llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), copy);
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+  const length = arrayLengthVal(g, prog, val);
+  const elements = arrayElements(g, prog, val);
+
+  const at = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
+  const test = llvmAppendBasicBlock(g.context, code, "test");
+  const body = llvmAppendBasicBlock(g.context, code, "element");
+  const end = llvmAppendBasicBlock(g.context, code, "end");
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, test);
+  const index = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, length, "more");
+  llvmBuildCondBr(g.builder, more, body, end);
+
+  llvmPositionAtEnd(g.builder, body);
+  const slot = llvmBuildGEP2(g.builder, elemLlvm, elements, [index], "place");
+  const held = llvmBuildLoad2(g.builder, elemLlvm, slot, "held");
+  eng.retain(g, prog, held, elemTy.clone());
+  const own = copied(g, prog, eng, held, elemTy.clone());
+  push(g, prog, eng, copy, ty.clone(), own);
+  const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+  llvmBuildStore(g.builder, next, at);
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, end);
+  eng.release(g, prog, val, ty);
+  const result = llvmBuildLoad2(g.builder, ptrTy, copy, "copy");
+  llvmBuildRet(g.builder, result);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+function objectCloneHelper(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
   obj: u32,
-  val: LlvmValue,
 ): LlvmValue {
-  let made = val;
+  const existing = g.objectCloneCode.get(obj);
+  if (existing !== null) {
+    return existing;
+  }
+  const ptrTy = g.ptrType();
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const code = llvmAddFunction(g.module, `jolt.obj.clone.${obj}`, fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.objectCloneCode.set(obj, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const place = llvmGetParam(code, 0);
+  const structTy = g.objectType(prog.types, obj);
   const fields = prog.types.objects.fields(obj);
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
     const fieldTy = fields[i].ty.clone();
     if (!holdsArray(g, prog, eng, fieldTy.clone())) {
       continue;
     }
-    const inside = llvmBuildExtractValue(g.builder, made, i as u32, "inside");
-    const own = copied(g, prog, eng, inside, fieldTy);
-    made = llvmBuildInsertValue(g.builder, made, own, i as u32, "copied");
+    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, i as u32, "field");
+    if (
+      fieldTy.kind === TypeKind.Object &&
+      !prog.types.interfaces.hasMethods(fieldTy.id) &&
+      !prog.types.objects.isRecursive(fieldTy.id)
+    ) {
+      const nestedFn = objectCloneHelper(g, prog, eng, fieldTy.id);
+      g.call(nestedFn, [fieldPtr], "");
+    } else {
+      const fieldLlvm = g.llvmType(prog.types, fieldTy.clone());
+      const inside = llvmBuildLoad2(g.builder, fieldLlvm, fieldPtr, "inside");
+      const own = copied(g, prog, eng, inside, fieldTy);
+      llvmBuildStore(g.builder, own, fieldPtr);
+    }
   }
-  return made;
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return code;
 }
 
 // ownership #1
@@ -813,39 +895,8 @@ export function copied(
         eng.release(g, prog, val, ty);
         return cloned;
       }
-      const ptrTy = g.ptrType();
-      const copy = g.roomOf(ptrTy);
-      llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), copy);
-      const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-      const length = arrayLengthVal(g, prog, val);
-      const elements = arrayElements(g, prog, val);
-
-      const fn = g.currentFunction();
-      const at = g.roomOf(g.sizeType);
-      llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
-      const test = llvmAppendBasicBlock(g.context, fn, "test");
-      const body = llvmAppendBasicBlock(g.context, fn, "element");
-      const end = llvmAppendBasicBlock(g.context, fn, "end");
-      llvmBuildBr(g.builder, test);
-
-      llvmPositionAtEnd(g.builder, test);
-      const index = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
-      const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, length, "more");
-      llvmBuildCondBr(g.builder, more, body, end);
-
-      llvmPositionAtEnd(g.builder, body);
-      const slot = llvmBuildGEP2(g.builder, elemLlvm, elements, [index], "place");
-      const held = llvmBuildLoad2(g.builder, elemLlvm, slot, "held");
-      eng.retain(g, prog, held, elemTy.clone());
-      const own = copied(g, prog, eng, held, elemTy.clone());
-      push(g, prog, eng, copy, ty.clone(), own);
-      const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
-      llvmBuildStore(g.builder, next, at);
-      llvmBuildBr(g.builder, test);
-
-      llvmPositionAtEnd(g.builder, end);
-      eng.release(g, prog, val, ty);
-      return llvmBuildLoad2(g.builder, ptrTy, copy, "copy");
+      const helper = arrayCloneHelper(g, prog, eng, ty.id);
+      return g.call(helper, [val], "copy");
     }
     case TypeKind.FixedArray:
       return copyFixedArray(g, prog, eng, val, ty.id);
@@ -863,7 +914,11 @@ export function copied(
         return val;
       }
       if (holdsArray(g, prog, eng, ty.clone())) {
-        return copiedFields(g, prog, eng, ty.id, val);
+        const place = g.room(prog.types, ty.clone());
+        llvmBuildStore(g.builder, val, place);
+        const helper = objectCloneHelper(g, prog, eng, ty.id);
+        g.call(helper, [place], "");
+        return llvmBuildLoad2(g.builder, g.objectType(prog.types, ty.id), place, "copied");
       }
       return val;
     }

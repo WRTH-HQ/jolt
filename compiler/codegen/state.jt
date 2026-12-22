@@ -13,6 +13,7 @@ import {
 } from "../syntax/tree.jt";
 import { Names, Together, VariableId } from "../sema/names.jt";
 import { Parts } from "../sema/parts.jt";
+import { CheckedProgram } from "../sema/pipeline.jt";
 import { Ownership } from "../sema/ownership.jt";
 import { Constants } from "../sema/evaluate.jt";
 import {
@@ -439,18 +440,7 @@ export type CallValueResult = {
   value: LlvmValue;
 };
 
-export type Program = {
-  source: SourceFile;
-  parts: Parts;
-  tree: Tree;
-  names: Names;
-  types: Types;
-  ownership: Ownership;
-  constants: Constants;
-  hasMain: boolean;
-  mainFn: FunctionId;
-  noRuntime: boolean;
-};
+export type Program = CheckedProgram;
 
 function declareFn(mod: LlvmModule, name: string, ret: LlvmType, params: LlvmType[]): LlvmValue {
   const fnTy = llvmFunctionType(ret, params, false);
@@ -760,6 +750,9 @@ export class CodegenState {
   lendsThroughMap: boolean;
   equalCode: Map<u32, LlvmValue>;
   hashCode: Map<u32, LlvmValue>;
+  objectCountCode: Map<u64, LlvmValue>;
+  arrayCloneCode: Map<u32, LlvmValue>;
+  objectCloneCode: Map<u32, LlvmValue>;
   boxDrops: Map<u32, LlvmValue>;
   boxClones: Map<u32, LlvmValue>;
   recursiveClones: Map<u32, LlvmValue>;
@@ -874,6 +867,9 @@ export class CodegenState {
     this.lendsThroughMap = false;
     this.equalCode = new Map<u32, LlvmValue>();
     this.hashCode = new Map<u32, LlvmValue>();
+    this.objectCountCode = new Map<u64, LlvmValue>();
+    this.arrayCloneCode = new Map<u32, LlvmValue>();
+    this.objectCloneCode = new Map<u32, LlvmValue>();
     this.boxDrops = new Map<u32, LlvmValue>();
     this.boxClones = new Map<u32, LlvmValue>();
     this.recursiveClones = new Map<u32, LlvmValue>();

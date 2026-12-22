@@ -258,7 +258,12 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
   while (!fn.isNull()) {
     if (!llvmGetFirstBasicBlock(fn).isNull()) {
       const link = llvmGetLinkage(fn);
-      if (link !== (Linkage.LinkOnceOdr as u32) && cguForName(llvmGetValueName(fn), job.cguCount) !== job.cguIndex) {
+      const owner = cguForName(llvmGetValueName(fn), job.cguCount);
+      if (link === (Linkage.LinkOnceOdr as u32)) {
+        if (owner === job.cguIndex) {
+          llvmSetLinkage(fn, Linkage.External);
+        }
+      } else if (owner !== job.cguIndex) {
         llvmSetSubprogram(fn, Pointer.null<u8>());
         llvmSetLinkage(fn, Linkage.AvailableExternally);
       }
@@ -266,7 +271,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     fn = llvmGetNextFunction(fn);
   }
 
-  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; LinkOnceOdr core helpers remain inlinable.
+  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; foreign LinkOnceOdr core helpers stay reachable for inlining.
   const stripOpts = llvmCreatePassBuilderOptions();
   const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
   llvmDisposePassBuilderOptions(stripOpts);
@@ -303,6 +308,21 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
         jobPtr.write(done);
       }
       return Pointer.null<u8>();
+    }
+  }
+
+  // Foreign core helpers can inline at -O3, then LLVM drops un-inlined bodies instead of emitting duplicates in every CGU.
+  if (job.optimize !== 0) {
+    let cfn = llvmGetFirstFunction(mod);
+    while (!cfn.isNull()) {
+      if (
+        !llvmGetFirstBasicBlock(cfn).isNull() &&
+        llvmGetLinkage(cfn) === (Linkage.LinkOnceOdr as u32)
+      ) {
+        llvmSetSubprogram(cfn, Pointer.null<u8>());
+        llvmSetLinkage(cfn, Linkage.AvailableExternally);
+      }
+      cfn = llvmGetNextFunction(cfn);
     }
   }
 

@@ -253,19 +253,33 @@ function ends(c: TypeState, flows: Flows, changes: Changes, fact: Fact): boolean
 }
 
 function retainNotEnded(c: TypeState, flows: Flows, mut body: Body, changes: Changes): void {
-  if (changes.isEmpty()) { return; }
+  if (body.known.items.length === 0 || changes.isEmpty()) { return; }
+  let removed = false;
+  const keepFlags: boolean[] = [];
+  const count = body.known.items.length as usize;
+  for (let i: usize = 0; i < count; i += 1) {
+    if (ends(c, flows, changes, body.known.items[i])) {
+      keepFlags.push(false);
+      removed = true;
+    } else {
+      keepFlags.push(true);
+    }
+  }
+  if (!removed) { return; }
   const kept: Fact[] = [];
-  for (let i: usize = 0; i < (body.known.items.length as usize); i += 1) {
-    const f = body.known.items[i].clone();
-    if (!ends(c, flows, changes, f)) {
-      kept.push(f);
+  const keptHashes: u64[] = [];
+  for (let i: usize = 0; i < count; i += 1) {
+    if (keepFlags[i]) {
+      kept.push(body.known.items[i].clone());
+      keptHashes.push(body.known.hashes[i]);
     }
   }
   body.known.items = kept;
-  body.known.rebuildKeys();
+  body.known.hashes = keptHashes;
 }
 
 export function forgetWithin(c: TypeState, flows: Flows, mut body: Body, path: Path): void {
+  if (body.known.items.length === 0) { return; }
   const changes = new Changes();
   assigned(c, flows, changes, path);
   retainNotEnded(c, flows, body, changes);

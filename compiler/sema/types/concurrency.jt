@@ -1433,6 +1433,7 @@ export function taskGroupMade(
     }
     c.wrongArgumentCount(tree.exprSpan(id), "TaskGroup", false, makeSpan(0, 0), args, 0, 0);
   }
+  c.hasTaskGroups = true;
   return tyTaskGroup();
 }
 
@@ -1529,6 +1530,9 @@ export function taskGroupMethodCall(
 }
 
 export function taskGroupsKeptByOwner(mut c: TypeState, tree: Tree): void {
+  if (!c.hasTaskGroups) {
+    return;
+  }
   const wrong: Span[] = [];
   const keys = c.exprs.keys();
   for (let i: usize = 0; i < (keys.length as usize); i += 1) {

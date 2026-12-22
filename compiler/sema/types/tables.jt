@@ -324,16 +324,21 @@ export class Classes {
   items: ClassInfo[];
   byStatement: Map<StmtId, usize>;
   byObject: Map<u32, usize>;
+  hasAnyCleanup: boolean;
 
   constructor() {
     this.items = [];
     this.byStatement = new Map<StmtId, usize>();
     this.byObject = new Map<u32, usize>();
+    this.hasAnyCleanup = false;
   }
 
   add(stmt: StmtId, info: ClassInfo): usize {
     const idx = this.items.length as usize;
     const obj = info.object;
+    if (info.cleanupFn !== NO_ID) {
+      this.hasAnyCleanup = true;
+    }
     this.items.push(info);
     this.byStatement.set(stmt, idx);
     this.byObject.set(obj, idx);
@@ -1110,6 +1115,16 @@ export function hasCleanup(
   unions: Unions,
   ty: Ty,
 ): boolean {
+  if (!classes.hasAnyCleanup) {
+    return false;
+  }
+  if (
+    ty.kind !== TypeKind.Object &&
+    ty.kind !== TypeKind.Optional &&
+    ty.kind !== TypeKind.Union
+  ) {
+    return false;
+  }
   const seen = new Set<u32>();
   return hasCleanupSeen(classes, objects, optionals, unions, ty, seen);
 }
@@ -1148,11 +1163,71 @@ function hasCleanupSeen(
   return false;
 }
 
+export class ExprTypes {
+  present: u8[];
+  items: Ty[];
+  keysList: ExprId[];
+  hasDeletes: boolean;
+
+  constructor() {
+    this.present = [];
+    this.items = [];
+    this.keysList = [];
+    this.hasDeletes = false;
+  }
+
+  get(id: ExprId): Ty? {
+    const idx = id as usize;
+    if (idx >= (this.present.length as usize) || this.present[idx] === 0) {
+      return null;
+    }
+    const t = this.items[idx];
+    return { kind: t.kind, id: t.id, extra: t.extra };
+  }
+
+  set(id: ExprId, ty: Ty): void {
+    const idx = id as usize;
+    while ((this.present.length as usize) <= idx) {
+      this.present.push(0);
+      this.items.push(tyError());
+    }
+    if (this.present[idx] === 0) {
+      this.present[idx] = 1;
+      this.keysList.push(id);
+    }
+    this.items[idx] = { kind: ty.kind, id: ty.id, extra: ty.extra };
+  }
+
+  delete(id: ExprId): void {
+    const idx = id as usize;
+    if (idx < (this.present.length as usize) && this.present[idx] !== 0) {
+      this.present[idx] = 0;
+      this.hasDeletes = true;
+    }
+  }
+
+  keys(): ExprId[] {
+    if (!this.hasDeletes) {
+      return this.keysList.clone();
+    }
+    const out: ExprId[] = [];
+    const seen = new Set<ExprId>();
+    for (let i: usize = 0; i < (this.keysList.length as usize); i += 1) {
+      const k = this.keysList[i];
+      if (this.present[k as usize] !== 0 && !seen.has(k)) {
+        seen.add(k);
+        out.push(k);
+      }
+    }
+    return out;
+  }
+}
+
 export class Types {
   results: Map<FunctionId, Ty>;
   params: Map<FunctionId, Ty[]>;
   variables: Map<VariableId, Ty>;
-  exprs: Map<ExprId, Ty>;
+  exprs: ExprTypes;
   literals: Map<ExprId, IntLiteral>;
   conversions: Map<ExprId, Ty>;
   objects: Objects;
@@ -1216,7 +1291,7 @@ export class Types {
     this.results = new Map<FunctionId, Ty>();
     this.params = new Map<FunctionId, Ty[]>();
     this.variables = new Map<VariableId, Ty>();
-    this.exprs = new Map<ExprId, Ty>();
+    this.exprs = new ExprTypes();
     this.literals = new Map<ExprId, IntLiteral>();
     this.conversions = new Map<ExprId, Ty>();
     this.objects = new Objects();

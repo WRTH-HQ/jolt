@@ -177,6 +177,7 @@ export function writtenType(
         } else if (text === "Promise") {
           return promiseType(c, tree, names, flows, eng, id);
         } else if (text === "TaskGroup") {
+          c.hasTaskGroups = true;
           ty = tyTaskGroup();
         } else if (text === "CrashError") {
           ty = crashErrorType(c, tree);

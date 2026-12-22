@@ -107,6 +107,17 @@ export class DebugInfo {
     pointerBits: u64,
     optimize: boolean,
   ) {
+    if (optimize) {
+      this.context = context;
+      this.builder = Pointer.null<u8>();
+      this.compileUnit = Pointer.null<u8>();
+      this.segments = [];
+      this.pointerBits = pointerBits;
+      this.optimize = optimize;
+      this.hasCurrent = false;
+      this.current = { scope: Pointer.null<u8>(), file: Pointer.null<u8>() };
+      return;
+    }
     const i32Ty = llvmInt32Type(context);
     llvmAddModuleFlag(
       mod,
@@ -180,6 +191,7 @@ export class DebugInfo {
     fnVal: LlvmValue,
     info: FunctionDebugInfo,
   ): void {
+    if (this.builder.isNull()) { return; }
     const loc = this.locate(source, info.offset);
     const paramList: LlvmMetadata[] = [];
     const retDi = this.diType(info.returnTy);
@@ -220,6 +232,7 @@ export class DebugInfo {
   }
 
   leaveFunction(irBuilder: LlvmBuilder): void {
+    if (this.builder.isNull()) { return; }
     this.hasCurrent = false;
     llvmSetCurrentDebugLocation(irBuilder, Pointer.null<u8>());
   }
@@ -297,10 +310,12 @@ export class DebugInfo {
   }
 
   finalize(): void {
+    if (this.builder.isNull()) { return; }
     llvmDiFinalize(this.builder);
   }
 
   dispose(): void {
+    if (this.builder.isNull()) { return; }
     llvmDiDisposeBuilder(this.builder);
   }
 

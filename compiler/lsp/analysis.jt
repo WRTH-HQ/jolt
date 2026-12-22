@@ -247,7 +247,7 @@ export function definition(
   let hasBestExpr = false;
   let bestExprSpan = makeSpan(0, 0);
   let bestDef: Definition = { kind: DefKind.Variable, id: 0 };
-  const useKeys = names.uses.keys();
+  const useKeys = names.useExprs;
   for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
     const exprId = useKeys[i];
     const defn = names.definition(exprId);
@@ -586,7 +586,7 @@ function targetAtOffset(analysis: Analysis, offset: u32): SymbolTarget? {
   let hasBestExpr = false;
   let bestExprSpan = makeSpan(0, 0);
   let bestDef: Definition = { kind: DefKind.Variable, id: 0 };
-  const useKeys = names.uses.keys();
+  const useKeys = names.useExprs;
   for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
     const exprId = useKeys[i];
     const defn = names.definition(exprId);
@@ -667,7 +667,7 @@ function collectTargetSpans(
     }
   }
 
-  const useKeys = names.uses.keys();
+  const useKeys = names.useExprs;
   for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
     const exprId = useKeys[i];
     const defn = names.definition(exprId);
@@ -1229,7 +1229,7 @@ export function semanticTokensFull(text: string, analysis: Analysis): Json {
     pushSemToken(raw, fileEnd, v.name.span.clone(), kind);
   }
 
-  const useKeys = names.uses.keys();
+  const useKeys = names.useExprs;
   for (let i: usize = 0; i < (useKeys.length as usize); i += 1) {
     const exprId = useKeys[i];
     const defn = names.definition(exprId);

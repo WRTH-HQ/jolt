@@ -916,38 +916,87 @@ function rootOf(tree: Tree, startId: ExprId): ExprId {
 }
 
 export function cleanupLimits(mut c: TypeState, tree: Tree, names: Names, eng: TypeEngine): void {
+  if (!c.classes.hasAnyCleanup) {
+    return;
+  }
+  const cleanupCache = new Map<u64, boolean>();
+  const tyHasCleanup = (ty: Ty): boolean => {
+    const r = c.resolve(ty);
+    if (
+      r.kind !== TypeKind.Object &&
+      r.kind !== TypeKind.Optional &&
+      r.kind !== TypeKind.Union
+    ) {
+      return false;
+    }
+    const key = ((r.kind as u64) << 32) | (r.id as u64);
+    const hit = cleanupCache.get(key);
+    if (hit !== null) { return hit; }
+    const val = c.hasCleanup(r);
+    cleanupCache.set(key, val);
+    return val;
+  };
+
   const readInPlace = new Set<ExprId>();
-  const exprKeys = c.exprs.keys().clone();
+  const candidates: ExprId[] = [];
+  const exprKeys = c.exprs.keys();
   for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
     const id = exprKeys[i];
     const e = tree.expr(id);
     if (e.kind === ExprKind.Member) {
       readInPlace.add(e.a);
+      const idTy = c.exprs.get(id);
+      if (idTy !== null && tyHasCleanup(idTy)) {
+        candidates.push(id);
+      }
+      continue;
+    }
+    if (e.kind === ExprKind.Conditional) {
+      const idTy = c.exprs.get(id);
+      if (idTy !== null && tyHasCleanup(idTy)) {
+        candidates.push(id);
+      }
+      continue;
+    }
+    if (e.kind === ExprKind.Binary) {
+      const op = binaryOpFromU8(e.op);
+      if (op === BinaryOp.NullishOr) {
+        const idTy = c.exprs.get(id);
+        if (idTy !== null && tyHasCleanup(idTy)) {
+          candidates.push(id);
+        }
+      } else if (op === BinaryOp.Equal || op === BinaryOp.NotEqual) {
+        const aTy = c.exprs.get(e.a);
+        const bTy = c.exprs.get(e.b);
+        if ((aTy !== null && tyHasCleanup(aTy)) || (bTy !== null && tyHasCleanup(bTy))) {
+          candidates.push(id);
+        }
+      }
     }
   }
-  exprKeys.sort((a: ExprId, b: ExprId): number => {
+  candidates.sort((a: ExprId, b: ExprId): number => {
     const sa = tree.exprSpan(a);
     const sb = tree.exprSpan(b);
     if (sa.start !== sb.start) { return sa.start < sb.start ? -1 : 1; }
     if (sa.end !== sb.end) { return sa.end < sb.end ? -1 : 1; }
     return 0;
   });
-  for (let i: usize = 0; i < (exprKeys.length as usize); i += 1) {
-    const id = exprKeys[i];
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    const id = candidates[i];
     const span = tree.exprSpan(id);
     const e = tree.expr(id);
     const idTy = c.exprs.get(id);
     if (idTy === null) { continue; }
     if (
       (e.kind === ExprKind.Conditional || (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.NullishOr)) &&
-      c.hasCleanup(idTy) &&
+      tyHasCleanup(idTy) &&
       !eng.isNewObject(c, tree, names, id) &&
       !picksInPlace(c, tree, names, eng, id)
     ) {
       c.unbuilt(span, "a choice between an object with a cleanup that has a name and another value");
     } else if (
       e.kind === ExprKind.Member &&
-      c.hasCleanup(idTy) &&
+      tyHasCleanup(idTy) &&
       !readInPlace.has(id) &&
       eng.lentPath(c, tree, names, id) === null &&
       eng.isNewObject(c, tree, names, rootOf(tree, e.a))
@@ -961,7 +1010,7 @@ export function cleanupLimits(mut c: TypeState, tree: Tree, names: Names, eng: T
       for (let j: usize = 0; j < 2; j += 1) {
         const side = sides[j];
         const found = c.exprs.get(side);
-        if (found !== null && c.hasCleanup(found) && eng.isNewObject(c, tree, names, side)) {
+        if (found !== null && tyHasCleanup(found) && eng.isNewObject(c, tree, names, side)) {
           c.unbuilt(tree.exprSpan(side), "comparing an object with a cleanup that has no name");
         }
       }
