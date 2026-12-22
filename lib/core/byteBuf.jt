@@ -9,7 +9,9 @@ export type ByteBuf = {
 };
 
 export const INLINE_CAP_BIT: usize = 0x8000_0000_0000_0000;
-const CAP_MASK: usize = 0x7fff_ffff_ffff_ffff;
+export const PREFIX_CAP_BIT: usize = 0x4000_0000_0000_0000;
+const CAP_MASK: usize = 0x3fff_ffff_ffff_ffff;
+const STR_PREFIX_BYTES: usize = 16;
 
 export function bufNew(): ByteBuf {
   return { data: Pointer.null<u8>(), len: 0, cap: 0 };
@@ -22,11 +24,23 @@ export function bufWithCapacity(cap: usize): ByteBuf {
   return { data: rawAlloc(cap), len: 0, cap };
 }
 
+export function bufWithPrefixCapacity(cap: usize): ByteBuf {
+  if (cap === 0) {
+    return { data: Pointer.null<u8>(), len: 0, cap: PREFIX_CAP_BIT };
+  }
+  const block = rawAlloc(STR_PREFIX_BYTES + cap);
+  return { data: unsafe block.add(STR_PREFIX_BYTES), len: 0, cap: PREFIX_CAP_BIT | cap };
+}
+
 export function bufFree(buf: Pointer<ByteBuf>): void {
   unsafe {
     const b = buf.read();
     if (!b.data.isNull() && (b.cap & INLINE_CAP_BIT) === 0) {
-      free(b.data);
+      if ((b.cap & PREFIX_CAP_BIT) !== 0) {
+        free(b.data.sub(STR_PREFIX_BYTES));
+      } else {
+        free(b.data);
+      }
     }
     buf.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
   }
@@ -36,6 +50,7 @@ export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
   unsafe {
     const b = buf.read();
     const isInline = (b.cap & INLINE_CAP_BIT) !== 0;
+    const hasPrefix = (b.cap & PREFIX_CAP_BIT) !== 0;
     const realCap = b.cap & CAP_MASK;
     const need = b.len + extra;
     if (need <= realCap) {
@@ -44,6 +59,25 @@ export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
     let nextCap: usize = realCap === 0 ? 64 : realCap * 2;
     while (nextCap < need) {
       nextCap = nextCap * 2;
+    }
+    if (hasPrefix) {
+      let nextBlock = Pointer.null<u8>();
+      if (isInline) {
+        nextBlock = rawAlloc(STR_PREFIX_BYTES + nextCap);
+        if (b.len > 0) {
+          memcpy(nextBlock.add(STR_PREFIX_BYTES), b.data, b.len);
+        }
+      } else if (b.data.isNull()) {
+        nextBlock = rawAlloc(STR_PREFIX_BYTES + nextCap);
+      } else {
+        nextBlock = rawRealloc(b.data.sub(STR_PREFIX_BYTES), STR_PREFIX_BYTES + nextCap);
+      }
+      buf.write({
+        data: nextBlock.add(STR_PREFIX_BYTES),
+        len: b.len,
+        cap: PREFIX_CAP_BIT | nextCap,
+      });
+      return;
     }
     let nextData = Pointer.null<u8>();
     if (isInline) {

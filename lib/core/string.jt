@@ -2,13 +2,14 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import {
   ByteBuf,
   INLINE_CAP_BIT,
+  PREFIX_CAP_BIT,
   bufFree,
   bufPushByte,
   bufPushBytes,
   bufPushI64,
   bufPushLit,
   bufPushU64,
-  bufWithCapacity,
+  bufWithPrefixCapacity,
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
@@ -343,7 +344,7 @@ export function jolt_text_new(): Pointer<ByteBuf> {
           unsafe ptr.write({
             data: slot.add(TEXT_BUF_SIZE),
             len: 0,
-            cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+            cap: INLINE_CAP_BIT | PREFIX_CAP_BIT | TEXT_INLINE_CAP,
           });
           return ptr;
         }
@@ -353,7 +354,7 @@ export function jolt_text_new(): Pointer<ByteBuf> {
     }
   }
   const ptr = unsafe rawAlloc(TEXT_BUF_SIZE).cast<ByteBuf>();
-  unsafe ptr.write(bufWithCapacity(TEXT_INLINE_CAP));
+  unsafe ptr.write(bufWithPrefixCapacity(TEXT_INLINE_CAP));
   return ptr;
 }
 
@@ -402,16 +403,26 @@ export function jolt_text_init(slot: Pointer<u8>): void {
   unsafe ptr.write({
     data: slot.add(TEXT_BUF_SIZE),
     len: 0,
-    cap: INLINE_CAP_BIT | TEXT_INLINE_CAP,
+    cap: INLINE_CAP_BIT | PREFIX_CAP_BIT | TEXT_INLINE_CAP,
   });
+}
+
+function finishTextBuf(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
+  const b = unsafe text.read();
+  if ((b.cap & INLINE_CAP_BIT) === 0 && (b.cap & PREFIX_CAP_BIT) !== 0 && !b.data.isNull()) {
+    const block = unsafe b.data.sub(HEADER_SIZE);
+    unsafe text.write({ data: Pointer.null<u8>(), len: 0, cap: 0 });
+    jolt_string_from_owned_buf(block, b.len, result);
+    return;
+  }
+  const made = joltStringNew(b.data, b.len);
+  bufFree(text);
+  unsafe result.write(made);
 }
 
 @extern("C")
 export function jolt_text_finish_inline(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
-  const b = unsafe text.read();
-  const made = joltStringNew(b.data, b.len);
-  bufFree(text);
-  unsafe result.write(made);
+  finishTextBuf(text, result);
 }
 
 @extern("C")
@@ -421,13 +432,10 @@ export function jolt_text_drop_inline(text: Pointer<ByteBuf>): void {
 
 @extern("C")
 export function jolt_text_finish(text: Pointer<ByteBuf>, result: Pointer<JoltString>): void {
-  const b = unsafe text.read();
-  const made = joltStringNew(b.data, b.len);
-  bufFree(text);
+  finishTextBuf(text, result);
   if (!releaseTextSlot(text)) {
     unsafe free(text.cast<u8>());
   }
-  unsafe result.write(made);
 }
 
 @extern("C")

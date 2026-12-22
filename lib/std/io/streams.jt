@@ -1,12 +1,19 @@
-import { Pointer } from "std/mem";
+import { Atomic, Pointer, sizeOf } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import {
   ERR_EINTR,
   ERR_EPIPE,
+  bytesAdvance,
+  bytesAppendPtr,
+  bytesReserveTail,
+  calloc,
   errnoMessage,
   errnoValue,
+  free,
+  memchr,
   stringFromBytes,
-  stringToBytes,
+  stringViewLen,
+  stringViewPtr,
   writeAllFd,
 } from "std/sys/libc";
 import { platformReadFd } from "std/sys/platform";
@@ -25,12 +32,58 @@ function errnoToIoError(errnum: i32): IoError {
   return new IoError(kind, errnoMessage(errnum));
 }
 
+const STDIN_BUF_CAP: usize = 4096;
+const STDIN_POS_OFF: usize = 0;
+const STDIN_LEN_OFF: usize = 8;
+const STDIN_DATA_OFF: usize = 16;
+const STDIN_STATE_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+function getStdinState(): Pointer<u8> {
+  const cur = STDIN_STATE_PTR.load();
+  if (cur !== 0) {
+    return unsafe Pointer.fromAddress<u8>(cur);
+  }
+  const block = unsafe calloc(1, STDIN_DATA_OFF + STDIN_BUF_CAP);
+  if (block === null) {
+    return Pointer.null<u8>();
+  }
+  if (STDIN_STATE_PTR.compareExchange(0, block.address())) {
+    return block;
+  }
+  unsafe free(block);
+  return unsafe Pointer.fromAddress<u8>(STDIN_STATE_PTR.load());
+}
+
 export function readLine(): Result<string?, IoError> {
+  const st = getStdinState();
+  if (st.isNull()) {
+    return Err(new IoError("other", "out of memory"));
+  }
+  const posPtr = unsafe st.add(STDIN_POS_OFF).cast<usize>();
+  const lenPtr = unsafe st.add(STDIN_LEN_OFF).cast<usize>();
+  const dataPtr = unsafe st.add(STDIN_DATA_OFF);
   const out: Bytes = [];
-  let byte: u8 = 0;
   let sawAny = false;
   while (true) {
-    const n = platformReadFd(0, Pointer.of(byte), 1);
+    const pos = unsafe posPtr.read();
+    const len = unsafe lenPtr.read();
+    if (pos < len) {
+      sawAny = true;
+      const base = unsafe dataPtr.add(pos);
+      const avail = len - pos;
+      const nl = unsafe memchr(base, 10, avail);
+      if (!nl.isNull()) {
+        const take = nl.address() - base.address();
+        if (take > 0) {
+          bytesAppendPtr(out, base, take);
+        }
+        unsafe posPtr.write(pos + take + 1);
+        break;
+      }
+      bytesAppendPtr(out, base, avail);
+      unsafe posPtr.write(len);
+    }
+    const n = platformReadFd(0, dataPtr, STDIN_BUF_CAP);
     if (n < 0) {
       const err = errnoValue();
       if (err === ERR_EINTR) {
@@ -41,11 +94,10 @@ export function readLine(): Result<string?, IoError> {
     if (n === 0) {
       break;
     }
-    sawAny = true;
-    if (byte === 10) {
-      break;
+    unsafe {
+      posPtr.write(0);
+      lenPtr.write(n as usize);
     }
-    out.push(byte);
   }
   if (!sawAny) {
     return Ok(null);
@@ -61,9 +113,24 @@ export function readLine(): Result<string?, IoError> {
 
 export function readAllBytes(): Result<Bytes, IoError> {
   const out: Bytes = [];
-  let chunk: Array<u8, 4096> = Array.fill(0);
+  const cur = STDIN_STATE_PTR.load();
+  if (cur !== 0) {
+    const st = unsafe Pointer.fromAddress<u8>(cur);
+    const posPtr = unsafe st.add(STDIN_POS_OFF).cast<usize>();
+    const lenPtr = unsafe st.add(STDIN_LEN_OFF).cast<usize>();
+    const pos = unsafe posPtr.read();
+    const len = unsafe lenPtr.read();
+    if (pos < len) {
+      bytesAppendPtr(out, unsafe st.add(STDIN_DATA_OFF + pos), len - pos);
+      unsafe {
+        posPtr.write(0);
+        lenPtr.write(0);
+      }
+    }
+  }
   while (true) {
-    const n = platformReadFd(0, Pointer.of(chunk[0]), 4096);
+    const dst = bytesReserveTail(out, 65536);
+    const n = platformReadFd(0, dst, 65536);
     if (n < 0) {
       const err = errnoValue();
       if (err === ERR_EINTR) {
@@ -74,9 +141,7 @@ export function readAllBytes(): Result<Bytes, IoError> {
     if (n === 0) {
       break;
     }
-    for (let i: usize = 0; i < (n as usize); i += 1) {
-      out.push(chunk[i]);
-    }
+    bytesAdvance(out, n as usize);
   }
   return Ok(out);
 }
@@ -90,22 +155,24 @@ export function readAll(): Result<string, IoError> {
 }
 
 export function writeStdout(text: string): Result<void, IoError> {
-  const bytes = stringToBytes(text);
-  if (bytes.length === 0) {
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len === 0) {
     return Ok();
   }
-  if (!writeAllFd(1, bytes.pointer(), bytes.length as usize)) {
+  if (!writeAllFd(1, stringViewPtr(slot), len)) {
     return Err(errnoToIoError(errnoValue()));
   }
   return Ok();
 }
 
 export function writeStderr(text: string): Result<void, IoError> {
-  const bytes = stringToBytes(text);
-  if (bytes.length === 0) {
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len === 0) {
     return Ok();
   }
-  if (!writeAllFd(2, bytes.pointer(), bytes.length as usize)) {
+  if (!writeAllFd(2, stringViewPtr(slot), len)) {
     return Err(errnoToIoError(errnoValue()));
   }
   return Ok();

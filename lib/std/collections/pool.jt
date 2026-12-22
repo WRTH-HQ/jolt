@@ -5,15 +5,9 @@ export class Handle {
   ) {}
 }
 
-class PoolSlot<T> {
-  constructor(
-    public value: T?,
-    public generation: number,
-  ) {}
-}
-
 export class Pool<T> {
-  private slots: PoolSlot<T>[] = [];
+  private values: (T?)[] = [];
+  private generations: number[] = [];
   private freeList: number[] = [];
   private count: number = 0;
 
@@ -28,60 +22,58 @@ export class Pool<T> {
   insert(value: T): Handle {
     const reused = this.freeList.pop();
     if (reused !== null) {
-      const gen = this.slots[reused].generation;
-      this.slots[reused].value = value;
+      const gen = this.generations[reused];
+      this.values[reused] = value;
       this.count += 1;
       return new Handle(reused, gen);
     }
-    const idx = this.slots.length;
-    this.slots.push(new PoolSlot(value, 1));
+    const idx = this.values.length;
+    this.values.push(value);
+    this.generations.push(1);
     this.count += 1;
     return new Handle(idx, 1);
   }
 
   has(handle: Handle): boolean {
-    if (handle.index < 0 || handle.index >= this.slots.length) {
+    if (handle.index < 0 || handle.index >= this.values.length) {
       return false;
     }
-    const slot = this.slots[handle.index];
-    return slot.generation === handle.generation && slot.value !== null;
+    return this.generations[handle.index] === handle.generation && this.values[handle.index] !== null;
   }
 
   get(handle: Handle): T? {
-    if (handle.index < 0 || handle.index >= this.slots.length) {
+    if (handle.index < 0 || handle.index >= this.values.length) {
       return null;
     }
-    const slot = this.slots[handle.index];
-    if (slot.generation !== handle.generation) {
+    if (this.generations[handle.index] !== handle.generation) {
       return null;
     }
-    return slot.value;
+    return this.values[handle.index];
   }
 
   set(handle: Handle, value: T): boolean {
-    if (handle.index < 0 || handle.index >= this.slots.length) {
+    if (handle.index < 0 || handle.index >= this.values.length) {
       return false;
     }
-    const slot = this.slots[handle.index];
-    if (slot.generation !== handle.generation || slot.value === null) {
+    if (this.generations[handle.index] !== handle.generation || this.values[handle.index] === null) {
       return false;
     }
-    this.slots[handle.index].value = value;
+    this.values[handle.index] = value;
     return true;
   }
 
   remove(handle: Handle): T? {
-    if (handle.index < 0 || handle.index >= this.slots.length) {
+    if (handle.index < 0 || handle.index >= this.values.length) {
       return null;
     }
     if (
-      this.slots[handle.index].generation !== handle.generation ||
-      this.slots[handle.index].value === null
+      this.generations[handle.index] !== handle.generation ||
+      this.values[handle.index] === null
     ) {
       return null;
     }
-    const removed = this.slots[handle.index].value.take();
-    this.slots[handle.index].generation += 1;
+    const removed = this.values[handle.index].take();
+    this.generations[handle.index] += 1;
     this.freeList.push(handle.index);
     this.count -= 1;
     return removed;

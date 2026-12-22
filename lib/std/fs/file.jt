@@ -1,7 +1,7 @@
 import { Pointer } from "std/mem";
 import { Reader, Writer } from "std/io/buffer";
 import { IoError } from "std/io/streams";
-import { isValidUtf8Bytes } from "std/io/utf8";
+import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
 import {
   ERR_EACCES,
   ERR_EINTR,
@@ -10,13 +10,19 @@ import {
   O_RDONLY,
   O_RDWR,
   O_WRONLY,
+  STR_HEADER_SIZE,
   bytesAdvance,
   bytesReserveTail,
   cstrBytes,
   errnoMessage,
   errnoValue,
+  free,
+  malloc,
+  memcpy,
   stringFromBytes,
-  stringToBytes,
+  stringFromOwnedBuf,
+  stringViewLen,
+  stringViewPtr,
   writeAllFd,
 } from "std/sys/libc";
 import {
@@ -72,6 +78,16 @@ export function fsErrorFromErrno(path: string, errnum: i32): IoError {
 }
 
 export function statModePath(path: string): i32 {
+  const slot = unsafe Pointer.of(path).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len < 512) {
+    let stack: Array<u8, 512> = Array.fill(0);
+    if (len > 0) {
+      const _m = unsafe memcpy(Pointer.of(stack[0]), stringViewPtr(slot), len);
+    }
+    stack[len] = 0;
+    return platformStatPath(Pointer.of(stack[0]));
+  }
   const cpath = cstrBytes(path);
   return platformStatPath(cpath.pointer());
 }
@@ -109,8 +125,21 @@ export class File implements Reader, Writer {
     if (mode - mode !== 0.0 || mode < 0.0) {
       return Err(new IoError("other", "invalid file mode", path));
     }
-    const cpath = cstrBytes(path);
-    if (platformChmod(cpath.pointer(), Math.floor(mode) as u32) !== 0) {
+    const slot = unsafe Pointer.of(path).cast<u8>();
+    const len = stringViewLen(slot);
+    let rc: i32 = 0;
+    if (len < 512) {
+      let stack: Array<u8, 512> = Array.fill(0);
+      if (len > 0) {
+        const _m = unsafe memcpy(Pointer.of(stack[0]), stringViewPtr(slot), len);
+      }
+      stack[len] = 0;
+      rc = platformChmod(Pointer.of(stack[0]), Math.floor(mode) as u32);
+    } else {
+      const cpath = cstrBytes(path);
+      rc = platformChmod(cpath.pointer(), Math.floor(mode) as u32);
+    }
+    if (rc !== 0) {
       return Err(fsErrorFromErrno(path, errnoValue()));
     }
     return Ok();
@@ -125,9 +154,10 @@ export class File implements Reader, Writer {
       return Ok(out);
     }
     const target = maxBytes as usize;
+    const maxChunk: usize = 16 * 1024 * 1024;
     while ((out.length as usize) < target) {
       const rem = target - (out.length as usize);
-      const want: usize = rem < 65536 ? rem : 65536;
+      const want: usize = rem < maxChunk ? rem : maxChunk;
       const dst = bytesReserveTail(out, want);
       const n = platformReadFd(this.fd, dst, want);
       if (n < 0) {
@@ -150,9 +180,10 @@ export class File implements Reader, Writer {
       return Err(new IoError("other", "file is closed", this.path));
     }
     const out: Bytes = [];
+    const chunk: usize = 262144;
     while (true) {
-      const dst = bytesReserveTail(out, 65536);
-      const n = platformReadFd(this.fd, dst, 65536);
+      const dst = bytesReserveTail(out, chunk);
+      const n = platformReadFd(this.fd, dst, chunk);
       if (n < 0) {
         const err = errnoValue();
         if (err === ERR_EINTR) {
@@ -179,7 +210,15 @@ export class File implements Reader, Writer {
   }
 
   writeText(text: string): Result<void, IoError> {
-    return this.write(stringToBytes(text));
+    if (this.fd < 0) {
+      return Err(new IoError("other", "file is closed", this.path));
+    }
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    if (len > 0 && !writeAllFd(this.fd, stringViewPtr(slot), len)) {
+      return Err(fsErrorFromErrno(this.path, errnoValue()));
+    }
+    return Ok();
   }
 
   seek(offset: number, whence: "start" | "current" | "end" = "start"): Result<number, IoError> {
@@ -221,9 +260,38 @@ export class File implements Reader, Writer {
   }
 }
 
-function openWithFlags(path: string, flags: i32, mode: u32): Result<File, IoError> {
+function statInfoPath(path: string): StatInfo {
+  const slot = unsafe Pointer.of(path).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len < 512) {
+    let stack: Array<u8, 512> = Array.fill(0);
+    if (len > 0) {
+      const _m = unsafe memcpy(Pointer.of(stack[0]), stringViewPtr(slot), len);
+    }
+    stack[len] = 0;
+    return platformStatInfo(Pointer.of(stack[0]));
+  }
   const cpath = cstrBytes(path);
-  const fd = platformOpen(cpath.pointer(), flags, mode);
+  return platformStatInfo(cpath.pointer());
+}
+
+function openFdRaw(path: string, flags: i32, mode: u32): i32 {
+  const slot = unsafe Pointer.of(path).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len < 512) {
+    let stack: Array<u8, 512> = Array.fill(0);
+    if (len > 0) {
+      const _m = unsafe memcpy(Pointer.of(stack[0]), stringViewPtr(slot), len);
+    }
+    stack[len] = 0;
+    return platformOpen(Pointer.of(stack[0]), flags, mode);
+  }
+  const cpath = cstrBytes(path);
+  return platformOpen(cpath.pointer(), flags, mode);
+}
+
+function openWithFlags(path: string, flags: i32, mode: u32): Result<File, IoError> {
+  const fd = openFdRaw(path, flags, mode);
   if (fd < 0) {
     return Err(fsErrorFromErrno(path, errnoValue()));
   }
@@ -231,8 +299,7 @@ function openWithFlags(path: string, flags: i32, mode: u32): Result<File, IoErro
 }
 
 export function stat(path: string): Result<FileInfo, IoError> {
-  const cpath = cstrBytes(path);
-  const st = platformStatInfo(cpath.pointer());
+  const st = statInfoPath(path);
   if (!st.ok) {
     return Err(fsErrorFromErrno(path, st.errCode));
   }
@@ -240,11 +307,105 @@ export function stat(path: string): Result<FileInfo, IoError> {
 }
 
 export function readBytes(path: string): Result<Bytes, IoError> {
-  const file = try File.open(path);
-  return file.readAll();
+  const fd = openFdRaw(path, O_RDONLY, 0);
+  if (fd < 0) {
+    return Err(fsErrorFromErrno(path, errnoValue()));
+  }
+  const st = statInfoPath(path);
+  const out: Bytes = [];
+  if (st.ok && (st.mode & 0xf000) === 0x8000 && st.size > 0) {
+    const expected = st.size as usize;
+    let remaining = expected;
+    while (remaining > 0) {
+      const dst = bytesReserveTail(out, remaining);
+      const n = platformReadFd(fd, dst, remaining);
+      if (n < 0) {
+        const err = errnoValue();
+        if (err === ERR_EINTR) {
+          continue;
+        }
+        const _c = platformCloseFd(fd);
+        return Err(fsErrorFromErrno(path, err));
+      }
+      if (n === 0) {
+        const _c = platformCloseFd(fd);
+        return Ok(out);
+      }
+      const got = n as usize;
+      bytesAdvance(out, got);
+      remaining = got < remaining ? remaining - got : 0;
+    }
+  }
+  const chunk: usize = 262144;
+  while (true) {
+    const dst = bytesReserveTail(out, chunk);
+    const n = platformReadFd(fd, dst, chunk);
+    if (n < 0) {
+      const err = errnoValue();
+      if (err === ERR_EINTR) {
+        continue;
+      }
+      const _c = platformCloseFd(fd);
+      return Err(fsErrorFromErrno(path, err));
+    }
+    if (n === 0) {
+      break;
+    }
+    bytesAdvance(out, n as usize);
+  }
+  const _c = platformCloseFd(fd);
+  return Ok(out);
 }
 
 export function readText(path: string): Result<string, IoError> {
+  const st = statInfoPath(path);
+  if (st.ok && (st.mode & 0xf000) === 0x8000 && st.size > 0) {
+    const fd = openFdRaw(path, O_RDONLY, 0);
+    if (fd < 0) {
+      return Err(fsErrorFromErrno(path, errnoValue()));
+    }
+    const size = st.size as usize;
+    const block = unsafe malloc(STR_HEADER_SIZE + size);
+    if (block !== null) {
+      const data = unsafe block.add(STR_HEADER_SIZE);
+      let total: usize = 0;
+      let grew = false;
+      while (total < size) {
+        const n = platformReadFd(fd, unsafe data.add(total), size - total);
+        if (n < 0) {
+          const err = errnoValue();
+          if (err === ERR_EINTR) {
+            continue;
+          }
+          unsafe free(block);
+          const _c = platformCloseFd(fd);
+          return Err(fsErrorFromErrno(path, err));
+        }
+        if (n === 0) {
+          break;
+        }
+        total += n as usize;
+      }
+      if (total === size) {
+        let probe: u8 = 0;
+        const extra = platformReadFd(fd, Pointer.of(probe), 1);
+        if (extra > 0) {
+          grew = true;
+        }
+      }
+      const _c = platformCloseFd(fd);
+      if (!grew) {
+        if (!isValidUtf8Ptr(data, total)) {
+          unsafe free(block);
+          return Err(new IoError("not-text", "file contains invalid UTF-8", path));
+        }
+        return Ok(stringFromOwnedBuf(block, total));
+      }
+      unsafe free(block);
+    } else {
+      const _c = platformCloseFd(fd);
+    }
+  }
   const bytes = try readBytes(path);
   if (!isValidUtf8Bytes(bytes)) {
     return Err(new IoError("not-text", "file contains invalid UTF-8", path));
@@ -258,7 +419,8 @@ export function writeBytes(path: string, data: Bytes): Result<void, IoError> {
 }
 
 export function writeText(path: string, text: string): Result<void, IoError> {
-  return writeBytes(path, stringToBytes(text));
+  const file = try File.create(path);
+  return file.writeText(text);
 }
 
 export function appendBytes(path: string, data: Bytes): Result<void, IoError> {
@@ -267,7 +429,8 @@ export function appendBytes(path: string, data: Bytes): Result<void, IoError> {
 }
 
 export function appendText(path: string, text: string): Result<void, IoError> {
-  return appendBytes(path, stringToBytes(text));
+  const file = try File.open(path, "a");
+  return file.writeText(text);
 }
 
 export function rename(fromPath: string, toPath: string): Result<void, IoError> {
