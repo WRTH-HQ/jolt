@@ -1,9 +1,8 @@
 import { stringToBytes } from "std/sys/libc";
 import { nowMs } from "std/time/clock";
+import { DateTimeError, TimeZone, ZoneOffset } from "std/time/timezone";
 
-export class DateTimeError {
-  constructor(public message: string) {}
-}
+export { DateTimeError };
 
 function floorDiv(a: i64, b: i64): i64 {
   return Math.floor((a as number) / (b as number)) as i64;
@@ -348,5 +347,266 @@ export class DateTime {
 
   addSeconds(deltaSeconds: number): DateTime {
     return this.addMs(deltaSeconds * 1000.0);
+  }
+
+  addDays(deltaDays: number): DateTime {
+    const whole = Math.trunc(deltaDays);
+    return this.addMs(whole * 86400000.0);
+  }
+
+  addMonths(deltaMonths: number): DateTime {
+    const whole = Math.trunc(deltaMonths) as i64;
+    const totalMonths = (this.year as i64) * 12 + ((this.month as i64) - 1) + whole;
+    const newYear = floorDiv(totalMonths, 12);
+    const newMonth = floorMod(totalMonths, 12) + 1;
+    const maxDay = DateTime.daysInMonth(newYear as number, newMonth as number);
+    const clampedDay = this.day > maxDay ? maxDay : this.day;
+    return new DateTime(
+      newYear as number,
+      newMonth as number,
+      clampedDay,
+      this.hour,
+      this.minute,
+      this.second,
+      this.millisecond,
+    );
+  }
+
+  addYears(deltaYears: number): DateTime {
+    return this.addMonths(Math.trunc(deltaYears) * 12.0);
+  }
+
+  dayOfYear(): number {
+    const cur = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+    const jan1 = daysFromCivil(this.year as i64, 1, 1);
+    return (cur - jan1 + 1) as number;
+  }
+
+  startOfDay(): DateTime {
+    return new DateTime(this.year, this.month, this.day, 0, 0, 0, 0);
+  }
+
+  inZone(tz: TimeZone): ZonedDateTime {
+    return ZonedDateTime.fromUtc(this, tz);
+  }
+}
+
+function formatOffsetIso(offsetSeconds: number): string {
+  const totalSec = Math.trunc(offsetSeconds) as i32;
+  const sign = totalSec < 0 ? "-" : "+";
+  const absSec = totalSec < 0 ? -totalSec : totalSec;
+  const hh = Math.floor((absSec as number) / 3600.0) as i32;
+  const rem = absSec - hh * 3600;
+  const mm = Math.floor((rem as number) / 60.0) as i32;
+  return `${sign}${pad2(hh as number)}:${pad2(mm as number)}`;
+}
+
+export class ZonedDateTime {
+  public year: number;
+  public month: number;
+  public day: number;
+  public hour: number;
+  public minute: number;
+  public second: number;
+  public millisecond: number;
+  public offsetSeconds: number;
+  public offsetMinutes: number;
+  public isDst: boolean;
+  public abbreviation: string;
+  public timeZoneName: string;
+  private utcMs: number;
+  private zone: TimeZone;
+
+  constructor(
+    year: number,
+    month: number,
+    day: number,
+    hour: number,
+    minute: number,
+    second: number,
+    millisecond: number,
+    offsetSeconds: number,
+    offsetMinutes: number,
+    isDst: boolean,
+    abbreviation: string,
+    timeZoneName: string,
+    utcMs: number,
+    own zone: TimeZone,
+  ) {
+    this.year = year;
+    this.month = month;
+    this.day = day;
+    this.hour = hour;
+    this.minute = minute;
+    this.second = second;
+    this.millisecond = millisecond;
+    this.offsetSeconds = offsetSeconds;
+    this.offsetMinutes = offsetMinutes;
+    this.isDst = isDst;
+    this.abbreviation = abbreviation;
+    this.timeZoneName = timeZoneName;
+    this.utcMs = utcMs;
+    this.zone = zone;
+  }
+
+  static fromMs(utcMs: number, tz: TimeZone): ZonedDateTime {
+    const utcSec = Math.floor(utcMs / 1000.0);
+    const info: ZoneOffset = tz.offsetAt(utcSec);
+    const localDt = DateTime.fromMs(utcMs + info.offsetSeconds * 1000.0);
+    return new ZonedDateTime(
+      localDt.year,
+      localDt.month,
+      localDt.day,
+      localDt.hour,
+      localDt.minute,
+      localDt.second,
+      localDt.millisecond,
+      info.offsetSeconds,
+      info.offsetMinutes,
+      info.isDst,
+      info.abbreviation,
+      tz.name.clone(),
+      utcMs,
+      tz.clone(),
+    );
+  }
+
+  static fromUtc(dt: DateTime, tz: TimeZone): ZonedDateTime {
+    return ZonedDateTime.fromMs(dt.toMs(), tz);
+  }
+
+  static now(tz: TimeZone): ZonedDateTime {
+    return ZonedDateTime.fromMs(nowMs(), tz);
+  }
+
+  static fromLocal(
+    tz: TimeZone,
+    year: number,
+    month: number,
+    day: number,
+    hour: number = 0,
+    minute: number = 0,
+    second: number = 0,
+    millisecond: number = 0,
+  ): Result<ZonedDateTime, DateTimeError> {
+    const wall = try DateTime.fromUtc(year, month, day, hour, minute, second, millisecond);
+    const wallMs = wall.toMs();
+    const wallSec = Math.floor(wallMs / 1000.0);
+    // Two-pass fixed-point resolves DST boundaries, preferring the earlier offset on fall-back.
+    const guess1 = tz.offsetAt(wallSec - 3600.0);
+    const utc1 = wallMs - guess1.offsetSeconds * 1000.0;
+    const info1 = tz.offsetAt(Math.floor(utc1 / 1000.0));
+    if (info1.offsetSeconds === guess1.offsetSeconds) {
+      return Ok(ZonedDateTime.fromMs(utc1, tz));
+    }
+    const utc2 = wallMs - info1.offsetSeconds * 1000.0;
+    return Ok(ZonedDateTime.fromMs(utc2, tz));
+  }
+
+  toUtc(): DateTime {
+    return DateTime.fromMs(this.utcMs);
+  }
+
+  toMs(): number {
+    return this.utcMs;
+  }
+
+  toSeconds(): number {
+    return Math.floor(this.utcMs / 1000.0);
+  }
+
+  weekday(): number {
+    const days = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+    return floorMod(days + 4, 7) as number;
+  }
+
+  dayOfYear(): number {
+    const cur = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+    const jan1 = daysFromCivil(this.year as i64, 1, 1);
+    return (cur - jan1 + 1) as number;
+  }
+
+  startOfDay(): ZonedDateTime {
+    const res = ZonedDateTime.fromLocal(this.zone, this.year, this.month, this.day, 0, 0, 0, 0);
+    if (res.ok) {
+      return res.value;
+    }
+    return ZonedDateTime.fromMs(this.utcMs, this.zone);
+  }
+
+  inZone(tz: TimeZone): ZonedDateTime {
+    return ZonedDateTime.fromMs(this.utcMs, tz);
+  }
+
+  addMs(deltaMs: number): ZonedDateTime {
+    return ZonedDateTime.fromMs(this.utcMs + deltaMs, this.zone);
+  }
+
+  addSeconds(deltaSeconds: number): ZonedDateTime {
+    return this.addMs(deltaSeconds * 1000.0);
+  }
+
+  addDays(deltaDays: number): ZonedDateTime {
+    const local = new DateTime(
+      this.year,
+      this.month,
+      this.day,
+      this.hour,
+      this.minute,
+      this.second,
+      this.millisecond,
+    ).addDays(deltaDays);
+    const res = ZonedDateTime.fromLocal(
+      this.zone,
+      local.year,
+      local.month,
+      local.day,
+      local.hour,
+      local.minute,
+      local.second,
+      local.millisecond,
+    );
+    return res.ok ? res.value : ZonedDateTime.fromMs(this.utcMs + Math.trunc(deltaDays) * 86400000.0, this.zone);
+  }
+
+  addMonths(deltaMonths: number): ZonedDateTime {
+    const local = new DateTime(
+      this.year,
+      this.month,
+      this.day,
+      this.hour,
+      this.minute,
+      this.second,
+      this.millisecond,
+    ).addMonths(deltaMonths);
+    const res = ZonedDateTime.fromLocal(
+      this.zone,
+      local.year,
+      local.month,
+      local.day,
+      local.hour,
+      local.minute,
+      local.second,
+      local.millisecond,
+    );
+    return res.ok ? res.value : ZonedDateTime.fromMs(this.utcMs, this.zone);
+  }
+
+  addYears(deltaYears: number): ZonedDateTime {
+    return this.addMonths(Math.trunc(deltaYears) * 12.0);
+  }
+
+  toIso(): string {
+    const core = `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}T${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)}`;
+    const frac = this.millisecond !== 0 ? `.${pad3(this.millisecond)}` : "";
+    if (this.offsetSeconds === 0 && (this.timeZoneName === "UTC" || this.timeZoneName === "Etc/UTC")) {
+      return `${core}${frac}Z`;
+    }
+    return `${core}${frac}${formatOffsetIso(this.offsetSeconds)}`;
+  }
+
+  toIsoZoned(): string {
+    const base = this.toIso();
+    return `${base}[${this.timeZoneName}]`;
   }
 }

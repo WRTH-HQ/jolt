@@ -16,6 +16,7 @@ import { ByteBuffer, Io, Utf8 } from "std/io";
 import { parseValue } from "std/json";
 import { RegExp } from "std/regex";
 import { Assert, Suite, bench, describe, expect, skip, test } from "std/test";
+import { DateTime, TimeZone, ZonedDateTime } from "std/time";
 
 function makeResult(ok: boolean): Result<number, string> {
   return ok ? Ok(7) : Err("nope");
@@ -267,6 +268,89 @@ describe("collections stress and invariants", () => {
       const cur = pq.pop() ?? 0;
       Assert.gte(cur, prev);
       prev = cur;
+    }
+  });
+});
+
+describe("std/time calendar and timezone", () => {
+  test("DateTime calendar math and ZonedDateTime conversions", () => {
+    const jan31 = DateTime.fromUtc(2024, 1, 31, 14, 30, 0, 0);
+    Assert.isOk(jan31);
+    if (jan31.ok) {
+      const dt = jan31.value;
+      Assert.eq(dt.dayOfYear(), 31);
+      const feb = dt.addMonths(1);
+      Assert.eq(feb.year, 2024);
+      Assert.eq(feb.month, 2);
+      Assert.eq(feb.day, 29);
+      Assert.eq(feb.dayOfYear(), 60);
+      const nextYear = feb.addYears(1);
+      Assert.eq(nextYear.year, 2025);
+      Assert.eq(nextYear.month, 2);
+      Assert.eq(nextYear.day, 28);
+      const plusTen = dt.addDays(10);
+      Assert.eq(plusTen.month, 2);
+      Assert.eq(plusTen.day, 10);
+      Assert.eq(dt.startOfDay().toIso(), "2024-01-31T00:00:00Z");
+
+      const utcZ = dt.inZone(TimeZone.utc());
+      Assert.eq(utcZ.toIso(), "2024-01-31T14:30:00Z");
+
+      const istRes = TimeZone.fixed(330, "Asia/Kolkata");
+      Assert.isOk(istRes);
+      if (istRes.ok) {
+        const ist = dt.inZone(istRes.value);
+        Assert.eq(ist.hour, 20);
+        Assert.eq(ist.minute, 0);
+        Assert.eq(ist.offsetMinutes, 330);
+        Assert.eq(ist.toIso(), "2024-01-31T20:00:00+05:30");
+        Assert.eq(ist.toIsoZoned(), "2024-01-31T20:00:00+05:30[Asia/Kolkata]");
+        Assert.eq(ist.toUtc().toIso(), "2024-01-31T14:30:00Z");
+      }
+    }
+
+    Assert.isErr(TimeZone.fixed(2000), "offset > 18h must fail");
+    Assert.isErr(TimeZone.named("../etc/passwd"), "path traversal must fail");
+
+    const posixNy = TimeZone.named("EST5EDT,M3.2.0,M11.1.0");
+    Assert.isOk(posixNy);
+    if (posixNy.ok) {
+      const tz = posixNy.value;
+      const winter = DateTime.parse("2024-01-15T12:00:00Z");
+      const summer = DateTime.parse("2024-07-15T12:00:00Z");
+      Assert.isOk(winter);
+      Assert.isOk(summer);
+      if (winter.ok && summer.ok) {
+        const zw = winter.value.inZone(tz);
+        const zs = summer.value.inZone(tz);
+        Assert.eq(zw.offsetMinutes, -300);
+        Assert.eq(zw.isDst, false);
+        Assert.eq(zw.abbreviation, "EST");
+        Assert.eq(zw.hour, 7);
+        Assert.eq(zs.offsetMinutes, -240);
+        Assert.eq(zs.isDst, true);
+        Assert.eq(zs.abbreviation, "EDT");
+        Assert.eq(zs.hour, 8);
+      }
+      const localRes = ZonedDateTime.fromLocal(tz, 2024, 7, 15, 8, 0, 0, 0);
+      Assert.isOk(localRes);
+      if (localRes.ok) {
+        Assert.eq(localRes.value.toUtc().toIso(), "2024-07-15T12:00:00Z");
+        const nextDay = localRes.value.addDays(1);
+        Assert.eq(nextDay.day, 16);
+        Assert.eq(nextDay.hour, 8);
+      }
+    }
+
+    const ianaNy = TimeZone.named("America/New_York");
+    if (ianaNy.ok) {
+      const summer = DateTime.parse("2024-07-15T12:00:00Z");
+      if (summer.ok) {
+        const z = summer.value.inZone(ianaNy.value);
+        Assert.eq(z.offsetMinutes, -240);
+        Assert.eq(z.isDst, true);
+        Assert.eq(z.abbreviation, "EDT");
+      }
     }
   });
 });

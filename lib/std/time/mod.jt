@@ -1,6 +1,7 @@
 export { AbortController, AbortSignal } from "std/time/abort";
 export { monotonicMs, nowMs } from "std/time/clock";
-export { DateTime, DateTimeError } from "std/time/datetime";
+export { DateTime, DateTimeError, ZonedDateTime } from "std/time/datetime";
+export { TimeZone, ZoneOffset } from "std/time/timezone";
 
 declare function jolt_time_sleep(milliseconds: number): Promise<void>;
 

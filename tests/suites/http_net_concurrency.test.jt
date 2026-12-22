@@ -3,11 +3,13 @@ import {
   Cookie,
   HttpClient,
   HttpError,
+  HttpListener,
   Multipart,
   Request,
   Response,
   Router,
   Static,
+  WebSocket,
   fetch,
   serveAsync,
 } from "std/http";
@@ -320,5 +322,68 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
       }
       const _rm = removeDir(td.value);
     }
+  }
+});
+
+async function wsServeOne(listener: HttpListener): Promise<string> {
+  const ctx = await listener.accept();
+  if (ctx === null) {
+    return "";
+  }
+  const wsRes = await ctx.upgrade();
+  if (!wsRes.ok) {
+    ctx.close();
+    return "";
+  }
+  const ws = wsRes.value;
+  let seen = "";
+  while (true) {
+    const msgRes = await ws.receive();
+    if (!msgRes.ok || msgRes.value === null) {
+      break;
+    }
+    const msg = msgRes.value;
+    if (msg.kind === "text") {
+      seen = msg.text.clone();
+      const _s = await ws.sendText(`echo:${msg.text}`);
+    } else {
+      const _s = await ws.sendBytes(msg.data);
+    }
+  }
+  await ws.close();
+  return seen;
+}
+
+async function wsClientSession(port: number): Promise<string> {
+  const wsRes = await WebSocket.connect(`ws://127.0.0.1:${port}/ws`, null);
+  if (!wsRes.ok) {
+    return "";
+  }
+  const ws = wsRes.value;
+  const _st = await ws.sendText("hello-ws");
+  const r1 = await ws.receive();
+  const txt = r1.ok && r1.value !== null ? r1.value.text : "";
+  const _sb = await ws.sendBytes([1, 2, 3, 250]);
+  const r2 = await ws.receive();
+  const binOk =
+    r2.ok &&
+    r2.value !== null &&
+    r2.value.kind === "binary" &&
+    r2.value.data.length === 4 &&
+    r2.value.data[3] === 250;
+  await ws.close();
+  return `${txt}|bin=${binOk}`;
+}
+
+testAsync("live WebSocket server upgrade and text/binary framing", async () => {
+  const lRes = await HttpListener.bind({ host: "127.0.0.1", port: 0, tls: null });
+  Assert.ok(lRes.ok, "HttpListener.bind should succeed");
+  if (lRes.ok) {
+    const listener = lRes.value;
+    const port = listener.port;
+    const [srvGot, cliGot] = await Promise.all([wsServeOne(listener), wsClientSession(port)]);
+    await listener.close();
+    Assert.eq(srvGot, "hello-ws");
+    Assert.eq(cliGot, "echo:hello-ws|bin=true");
   }
 });
