@@ -1,0 +1,14 @@
+// errors #try-pass-the-error-up: `try` on an optional in a function that returns `Result`
+function find(n: number): number? {
+  return n > 0 ? n : null;
+}
+
+function twice(n: number): Result<number, string> {
+  // error: try-outside-result
+  const m = try find(n);
+  return Ok(m * 2);
+}
+
+function main() {
+  console.log(twice(1) catch 0);
+}

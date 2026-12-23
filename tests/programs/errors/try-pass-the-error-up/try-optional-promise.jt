@@ -1,0 +1,14 @@
+// errors #try-pass-the-error-up: `try` before a call that gives a promise of an optional
+async function fetch(ok: boolean): Promise<number?> {
+  return ok ? 1 : null;
+}
+
+async function twice(ok: boolean): Promise<number?> {
+  // error: invalid-operand
+  const n = try fetch(ok);
+  return n * 2;
+}
+
+async function main() {
+  console.log((await twice(true)) ?? 0);
+}

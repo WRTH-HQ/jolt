@@ -1,0 +1,229 @@
+// errors #try-pass-the-error-up: `try` on optionals across values, borrows, boxed optionals, and async
+class User {
+  constructor(public name: string, public age: number) {}
+}
+
+class Wrapper {
+  constructor(public tag: string, public user: User?) {}
+}
+
+class Node {
+  constructor(public value: number, public next: Node?) {}
+}
+
+class Guard {
+  constructor(public name: string) {}
+  [Symbol.dispose](): void {
+    console.log("drop:" + this.name);
+  }
+}
+
+function findNumber(x: number): number? {
+  if (x < 0) {
+    return null;
+  }
+  return x * 10;
+}
+
+function addTwo(a: number, b: number): number? {
+  const x = try findNumber(a);
+  const y = try findNumber(b);
+  return x + y;
+}
+
+function findInt(x: i64): i128? {
+  if (x < 0) {
+    return null;
+  }
+  return (x as i128) * 100;
+}
+
+function scaleInt(x: i64): i128? {
+  const n = try findInt(x);
+  return n + 7;
+}
+
+function findLabel(ok: boolean): string? {
+  if (!ok) {
+    return null;
+  }
+  return "found-" + "item";
+}
+
+function labelled(ok: boolean): string? {
+  const prefix = "prefix-" + "owned";
+  const items = ["a", "b", "c"];
+  const label = try findLabel(ok);
+  return prefix + ":" + label + ":" + items.length;
+}
+
+function makeUser(ok: boolean): User? {
+  if (!ok) {
+    return null;
+  }
+  return new User("ada", 36);
+}
+
+function ownedUserName(ok: boolean): string? {
+  const scratch = "temp-" + "string";
+  const u = try makeUser(ok);
+  return scratch + ":" + u.name;
+}
+
+function ownedLocalTake(ok: boolean): User? {
+  const maybe: User? = ok ? new User("grace", 42) : null;
+  const u = try maybe;
+  return u;
+}
+
+function mapUserName(users: Map<string, User>, id: string): string? {
+  const user = try users.get(id);
+  return user.name;
+}
+
+function mapUserDirect(users: Map<string, User>, id: string): string? {
+  return (try users.get(id)).name;
+}
+
+function findBorrowedUser(users: Map<string, User>, id: string): User? {
+  const user = try users.get(id);
+  return user;
+}
+
+function findBorrowedDirect(users: Map<string, User>, id: string): User? {
+  return try users.get(id);
+}
+
+function borrowedParamName(u: User?): string? {
+  return (try u).name;
+}
+
+function makeWrapper(ok: boolean): Wrapper {
+  return new Wrapper("wrap-" + "owned", ok ? new User("linus", 55) : null);
+}
+
+function wrapperUserName(ok: boolean): string? {
+  return (try makeWrapper(ok).user).name;
+}
+
+function thirdNodeValue(head: Node?): number? {
+  const a = try head;
+  const b = try a.next;
+  const c = try b.next;
+  return c.value;
+}
+
+function thirdNodeOwned(depth: number): number? {
+  let root: Node? = depth >= 1 ? new Node(3, null) : null;
+  if (depth >= 2) {
+    root = new Node(2, root);
+  }
+  if (depth >= 3) {
+    root = new Node(1, root);
+  }
+  const a = try root;
+  const b = try a.next;
+  const c = try b.next;
+  return c.value;
+}
+
+function withGuard(ok: boolean): string? {
+  const g = new Guard(ok ? "ok" : "early");
+  const label = try findLabel(ok);
+  return g.name + ":" + label;
+}
+
+function cloneAndMutate(mut users: Map<string, User>, id: string): string? {
+  const user = (try users.get(id)).clone();
+  const also = try users.get(id)?.clone();
+  users.set("c", new User("charlie", 40));
+  return user.name + ":" + also.name;
+}
+
+async function fetchOpt(ok: boolean): Promise<string?> {
+  if (!ok) {
+    return null;
+  }
+  return "async-" + "ok";
+}
+
+async function loadAsync(ok: boolean): Promise<string?> {
+  const held = "held-" + "local";
+  const val = try await fetchOpt(ok);
+  return held + ":" + val;
+}
+
+async function main() {
+  // prints: 30
+  console.log(addTwo(1, 2) ?? -1);
+  // prints: -1
+  console.log(addTwo(1, -2) ?? -1);
+  // prints: 507
+  console.log(scaleInt(5) ?? 0);
+  // prints: 0
+  console.log(scaleInt(-1) ?? 0);
+  // prints: prefix-owned:found-item:3
+  console.log(labelled(true) ?? "none");
+  // prints: none
+  console.log(labelled(false) ?? "none");
+  // prints: temp-string:ada
+  console.log(ownedUserName(true) ?? "none");
+  // prints: none
+  console.log(ownedUserName(false) ?? "none");
+
+  const t1 = ownedLocalTake(true);
+  const t2 = ownedLocalTake(false);
+  // prints: grace none
+  console.log(t1 !== null ? t1.name : "none", t2 !== null ? t2.name : "none");
+
+  const users = new Map<string, User>();
+  users.set("a", new User("alice", 30));
+  users.set("b", new User("bob", 25));
+
+  // prints: alice none
+  console.log(mapUserName(users, "a") ?? "none", mapUserName(users, "z") ?? "none");
+  // prints: bob none
+  console.log(mapUserDirect(users, "b") ?? "none", mapUserDirect(users, "z") ?? "none");
+
+  const b1 = findBorrowedUser(users, "a");
+  const b2 = findBorrowedUser(users, "z");
+  // prints: alice none
+  console.log(b1 !== null ? b1.name : "none", b2 !== null ? b2.name : "none");
+
+  const d1 = findBorrowedDirect(users, "b");
+  const d2 = findBorrowedDirect(users, "z");
+  // prints: bob none
+  console.log(d1 !== null ? d1.name : "none", d2 !== null ? d2.name : "none");
+
+  const presentUser: User? = new User("carol", 28);
+  const absentUser: User? = null;
+  // prints: carol none
+  console.log(borrowedParamName(presentUser) ?? "none", borrowedParamName(absentUser) ?? "none");
+
+  // prints: linus none
+  console.log(wrapperUserName(true) ?? "none", wrapperUserName(false) ?? "none");
+
+  const list3: Node? = new Node(10, new Node(20, new Node(30, null)));
+  const list2: Node? = new Node(10, new Node(20, null));
+  // prints: 30 -1
+  console.log(thirdNodeValue(list3) ?? -1, thirdNodeValue(list2) ?? -1);
+  // prints: 3 -1 -1
+  console.log(thirdNodeOwned(3) ?? -1, thirdNodeOwned(2) ?? -1, thirdNodeOwned(0) ?? -1);
+
+  // prints: held-local:async-ok none
+  console.log((await loadAsync(true)) ?? "none", (await loadAsync(false)) ?? "none");
+
+  // prints: drop:early
+  const g0 = withGuard(false);
+  // prints: none
+  console.log(g0 ?? "none");
+  // prints: drop:ok
+  const g1 = withGuard(true);
+  // prints: ok:found-item
+  console.log(g1 ?? "none");
+
+  let m2 = new Map<string, User>();
+  m2.set("a", new User("alice", 30));
+  // prints: alice:alice 2
+  console.log(cloneAndMutate(m2, "a") ?? "none", m2.size);
+}

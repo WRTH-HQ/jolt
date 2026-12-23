@@ -49,6 +49,7 @@ export enum TakerKind {
   Array,
   Return,
   Result,
+  Try,
   Closure,
   Task,
   Await,

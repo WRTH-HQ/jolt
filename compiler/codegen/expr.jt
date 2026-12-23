@@ -2708,6 +2708,9 @@ function declarator(
   }
   if (decl.init !== NO_ID && prog.ownership.borrows(variable) && !isView) {
     const obj = objectPlace(g, prog, eng, decl.init);
+    if (obj.temp.present) {
+      eng.ownOnceMade(g, prog, obj.temp.place, obj.temp.ty);
+    }
     g.variables.set(variable, obj.place);
     return;
   }

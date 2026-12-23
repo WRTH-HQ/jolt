@@ -17,6 +17,7 @@ import {
   PropertyNameKind,
   SymbolId,
   Tree,
+  UnaryOp,
   binaryOpFromU8,
 } from "../syntax/tree.jt";
 import { DefKind, VariableId } from "../sema/names.jt";
@@ -590,6 +591,8 @@ export function hasPlace(g: CodegenState, prog: Program, id: ExprId): boolean {
       return e.flags === 0 && !stopsAtNull(prog, e.a);
     case ExprKind.Postfix:
       return e.op === (PostfixOp.NonNull as u8);
+    case ExprKind.Unary:
+      return e.op === (UnaryOp.Try as u8) && prog.types.of(e.a).kind === TypeKind.Optional;
     case ExprKind.Assign:
       return true;
     case ExprKind.Index:
@@ -646,6 +649,12 @@ function lasts(prog: Program, id: ExprId): boolean {
       return e.flags === 0 && !stopsAtNull(prog, e.a) && lasts(prog, e.a);
     case ExprKind.Postfix:
       return e.op === (PostfixOp.NonNull as u8) && lasts(prog, e.a);
+    case ExprKind.Unary:
+      return (
+        e.op === (UnaryOp.Try as u8) &&
+        prog.types.of(e.a).kind === TypeKind.Optional &&
+        lasts(prog, e.a)
+      );
     case ExprKind.Assign:
       return true;
     case ExprKind.Call:
@@ -809,6 +818,12 @@ export function isKept(prog: Program, id: ExprId): boolean {
       return e.flags === 0 && !stopsAtNull(prog, e.a) && isKept(prog, e.a);
     case ExprKind.Postfix:
       return e.op === (PostfixOp.NonNull as u8) && isKept(prog, e.a);
+    case ExprKind.Unary:
+      return (
+        e.op === (UnaryOp.Try as u8) &&
+        prog.types.of(e.a).kind === TypeKind.Optional &&
+        isKept(prog, e.a)
+      );
     default:
       return false;
   }
@@ -922,6 +937,29 @@ export function objectPlace(
     guardPresent(g, prog, eng, present, prog.tree.exprSpan(id));
     const narrowed = eng.narrowedPlace(g, prog, innerObj.place, opTy, ty);
     return { place: narrowed, temp: innerObj.temp };
+  }
+  if (e.kind === ExprKind.Unary && e.op === (UnaryOp.Try as u8)) {
+    const operand = e.a;
+    const opTy = prog.types.of(operand);
+    if (opTy.kind === TypeKind.Optional) {
+      if (isLentOrNull(g, prog, operand)) {
+        const address = lentAddress(g, prog, eng, operand);
+        const present = hasObject(g, prog, address);
+        branchOptionalTry(g, prog, eng, present, tempNone());
+        return { place: address, temp: tempNone() };
+      }
+      const innerObj = objectPlace(g, prog, eng, operand);
+      const loaded = llvmBuildLoad2(
+        g.builder,
+        g.llvmType(prog.types, opTy.clone()),
+        innerObj.place,
+        "value",
+      );
+      const present = eng.isPresent(g, prog, loaded, opTy.clone());
+      branchOptionalTry(g, prog, eng, present, innerObj.temp.clone());
+      const narrowed = eng.narrowedPlace(g, prog, innerObj.place, opTy, ty);
+      return { place: narrowed, temp: innerObj.temp };
+    }
   }
   if (
     (e.kind === ExprKind.Conditional || e.kind === ExprKind.Binary) &&
@@ -2440,6 +2478,32 @@ export function heldIn(
   return llvmBuildExtractValue(g.builder, obj, idx, "held");
 }
 
+function branchOptionalTry(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  present: LlvmValue,
+  temp: Temporary,
+): void {
+  const fn = g.currentFunction();
+  const absent = llvmAppendBasicBlock(g.context, fn, "absent");
+  const wentOn = llvmAppendBasicBlock(g.context, fn, "went_on");
+  llvmBuildCondBr(g.builder, present, wentOn, absent);
+
+  llvmPositionAtEnd(g.builder, absent);
+  if (temp.present) {
+    releaseTemporary(g, prog, eng, temp.place, temp.ty);
+  }
+  eng.letGoOfHeld(g, prog);
+  eng.releaseScopes(g, prog);
+  const nullRet = g.hasBorrowedResult
+    ? llvmConstPointerNull(g.ptrType())
+    : eng.nullValue(g, prog, g.returning.clone());
+  eng.giveBack(g, prog, true, nullRet);
+
+  llvmPositionAtEnd(g.builder, wentOn);
+}
+
 // errors #try-pass-the-error-up
 export function tried(
   mut g: CodegenState,
@@ -2449,6 +2513,21 @@ export function tried(
   operand: ExprId,
 ): CallValueResult {
   const ty = prog.types.of(operand);
+  if (ty.kind === TypeKind.Optional) {
+    const val = eng.value(g, prog, operand);
+    const present = eng.isPresent(g, prog, val, ty.clone());
+    branchOptionalTry(g, prog, eng, present, tempNone());
+    const inner = innerTy(prog, ty.clone());
+    if (inner.kind === TypeKind.Void) {
+      return { hasValue: false, value: Pointer.null<u8>() };
+    }
+    const inside = eng.unwrapped(g, prog, val, ty.clone());
+    if (isBoxedOptional(g, prog, ty.clone())) {
+      eng.retain(g, prog, inside, inner);
+      eng.release(g, prog, val, ty);
+    }
+    return { hasValue: true, value: inside };
+  }
   const outcome = prog.types.outcomes.of(ty.clone());
   if (outcome === null) {
     return { hasValue: false, value: Pointer.null<u8>() };

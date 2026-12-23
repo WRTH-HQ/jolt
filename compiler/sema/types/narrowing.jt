@@ -2365,16 +2365,22 @@ export function triedExpr(
   const operandSpan = tree.exprSpan(operand);
   const outcome = c.outcome(found.clone());
   if (outcome === null) {
+    const resolved = c.resolve(found.clone());
+    if (resolved.kind === TypeKind.Optional) {
+      return triedOptional(c, tree, names, body, keyword, resolved);
+    }
     if (isPromisedResult(c, found.clone())) {
       resultNotAwaited(c, tree, "try", "passes on", operand, found);
-    } else if (c.resolve(found.clone()).kind !== TypeKind.Error) {
+    } else if (isPromisedOptional(c, found.clone())) {
+      optionalNotAwaited(c, tree, operand, found);
+    } else if (resolved.kind !== TypeKind.Error) {
       const desc = c.described(tree, found);
       const edit: Edit = { span: makeSpan(start, operandSpan.start), replacement: "" };
       const d = new Diagnostic(
         ErrorName.InvalidOperand,
-        `\`try\` passes on the error of a \`Result\`, and this is ${desc}`,
+        `\`try\` passes on the error of a \`Result\` or \`null\` of an optional, and this is ${desc}`,
         operandSpan,
-        `this is ${desc}, which cannot fail`,
+        `this is ${desc}, which cannot fail or be \`null\``,
       );
       d.setFix("remove the `try`", [edit]);
       c.diagnostics.push(d);
@@ -2417,9 +2423,40 @@ export function triedExpr(
   return outcome.value.clone();
 }
 
+function triedOptional(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  body: Body,
+  keyword: Span,
+  resolved: Ty,
+): Ty {
+  const inner = c.optionals.inner(resolved.id);
+  const name = body.hasFunction ? c.functionName(tree, names, body.fnId) : "the module";
+  const retIsOptional = body.hasResult && c.resolve(body.result.clone()).kind === TypeKind.Optional;
+  if (!retIsOptional) {
+    const isAsync = body.hasFunction && tree.fnNode(body.fnId).isAsync;
+    const written = isAsync ? "Promise<...?>" : "...?";
+    const d = new Diagnostic(
+      ErrorName.TryOutsideResult,
+      `\`try\` on an optional is used in ${name}, which does not return an optional`,
+      keyword,
+      "`null` has nowhere to go from here",
+    );
+    d.setHelp(`write \`${written}\` as the result type of ${name}, or deal with \`null\` here with \`??\``);
+    c.diagnostics.push(d);
+  }
+  return inner.clone();
+}
+
 function isPromisedResult(c: TypeState, found: Ty): boolean {
   const r = c.resolve(found);
   return r.kind === TypeKind.Promise && c.outcome(c.promises.awaited(r.id)) !== null;
+}
+
+function isPromisedOptional(c: TypeState, found: Ty): boolean {
+  const r = c.resolve(found);
+  return r.kind === TypeKind.Promise && c.resolve(c.promises.awaited(r.id)).kind === TypeKind.Optional;
 }
 
 function resultNotAwaited(
@@ -2438,6 +2475,25 @@ function resultNotAwaited(
     `\`${word}\` ${does} the error of a \`Result\`, and this is ${desc}`,
     span,
     "the `Result` is there once this is awaited",
+  );
+  d.setFix("wait for it first", [edit]);
+  c.diagnostics.push(d);
+}
+
+function optionalNotAwaited(
+  mut c: TypeState,
+  tree: Tree,
+  operand: ExprId,
+  found: Ty,
+): void {
+  const desc = c.described(tree, found);
+  const span = tree.exprSpan(operand);
+  const edit: Edit = { span: makeSpan(span.start, span.start), replacement: "await " };
+  const d = new Diagnostic(
+    ErrorName.InvalidOperand,
+    `\`try\` passes on \`null\` of an optional, and this is ${desc}`,
+    span,
+    "the optional is there once this is awaited",
   );
   d.setFix("wait for it first", [edit]);
   c.diagnostics.push(d);
@@ -3001,7 +3057,10 @@ export function borrowedCallIn(c: TypeState, tree: Tree, id: ExprId): ExprId? {
     }
     return borrowedCallIn(c, tree, e.a);
   }
-  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
+  if (
+    (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) ||
+    (e.kind === ExprKind.Unary && e.op === (UnaryOp.Try as u8))
+  ) {
     return borrowedCallIn(c, tree, e.a);
   }
   return null;
@@ -3063,7 +3122,10 @@ export function readFrom(c: TypeState, tree: Tree, names: Names, id: ExprId): Pa
     }
     return paths;
   }
-  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
+  if (
+    (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) ||
+    (e.kind === ExprKind.Unary && e.op === (UnaryOp.Try as u8))
+  ) {
     return readFrom(c, tree, names, e.a);
   }
   return [];

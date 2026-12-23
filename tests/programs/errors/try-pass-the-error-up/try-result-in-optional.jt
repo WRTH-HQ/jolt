@@ -1,0 +1,17 @@
+// errors #try-pass-the-error-up: `try` on a `Result` in a function that returns an optional
+function parse(text: string): Result<number, string> {
+  if (text === "") {
+    return Err("empty");
+  }
+  return Ok(1);
+}
+
+function twice(text: string): number? {
+  // error: try-outside-result
+  const m = try parse(text);
+  return m * 2;
+}
+
+function main() {
+  console.log(twice("x") ?? 0);
+}

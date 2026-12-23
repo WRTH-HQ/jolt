@@ -52,8 +52,23 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
 - **Errors combine as unions.** `IoError` and `ParseError` both fit
   `IoError | ParseError`, so there is nothing to convert.
 - **With `await`**: `const res = try await client.get(url);` The promise
-  is awaited first, and `try` checks the `Result` it gives. `try` in front
-  of the promise itself is a compile error that says to add `await`.
+  is awaited first, and `try` checks the `Result` or optional it gives.
+  `try` in front of the promise itself is a compile error that says to add
+  `await`.
+- **With optionals (`T?`)**: inside a function that returns `U?` (or
+  `Promise<U?>`), `try` unwraps a `T?` and returns `null` early if it is
+  absent:
+
+  ```ts
+  function userEmail(users: Map<string, User>, id: string): string? {
+    const user = try users.get(id);
+    return user.email;
+  }
+  ```
+
+  `try` on `T?` only works in functions that return an optional, and `try`
+  on `Result` only works in functions that return `Result`, so `null` and
+  `Err` never mix silently.
 
 ## `catch`: deal with it here
 
@@ -280,7 +295,7 @@ closure gives `conn` to `handle`, so `conn` moves into the isolated task;
 ## `T?` or `Result`
 
 - Return `T?` when "nothing there" is a normal answer: `map.get(key)`,
-  `items.find(...)`. Use `??`, `?.` and `!` on it, as in TypeScript.
+  `items.find(...)`. Use `??`, `?.`, `!`, and `try` on it.
 - Return `Result` when the operation failed and the caller needs to know why.
   Use `try` and `catch` on it.
 
@@ -297,7 +312,5 @@ if (r.ok) uploaded += 1;
 
 ## Open questions
 
-- **`try` on `T?`.** Whether `try find(id)` may return `null` early from a
-  function that returns an optional.
 - **Adding context.** A standard way to wrap an error with "while doing X"
   as it passes up.

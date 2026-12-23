@@ -1,0 +1,17 @@
+// errors #try-pass-the-error-up: `try` on a borrowed optional still keeps the borrow alive
+class User {
+  constructor(public name: string) {}
+}
+
+function bad(mut users: Map<string, User>, id: string): string? {
+  const user = try users.get(id);
+  // error: borrowed-while-changed
+  users.set("other", new User("eve"));
+  return user.name;
+}
+
+function main() {
+  let users = new Map<string, User>();
+  users.set("a", new User("alice"));
+  console.log(bad(users, "a") ?? "none");
+}

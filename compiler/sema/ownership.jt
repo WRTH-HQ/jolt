@@ -179,7 +179,7 @@ export function checkOwnership(
   types: Types,
   flows: Flows,
 ): Ownership {
-  const modes = computeModes(tree, types, flows);
+  const modes = computeModes(tree, names, types, flows);
   let diagnostics: Diagnostic[] = [];
   appendDiagnostics(diagnostics, modes.keptThoughLent(tree, names, flows));
   appendDiagnostics(diagnostics, modes.keptByPassed(tree, names, types, flows));

@@ -7,7 +7,7 @@ import { Flow, StepKind, TakerKind, ToKind } from "../flowGraph.jt";
 import { ByKind, ClosureUse, ClosureUseKind, Done, Flows, doneLabel } from "../flow.jt";
 import { Types } from "../types/tables.jt";
 import { Bits } from "./bits.jt";
-import { Modes, SecondNameKind, hasConstant } from "./modes.jt";
+import { Modes, SecondNameKind, hasConstant, isOptionalTryTake } from "./modes.jt";
 import { PromiseMoves, promisesNotUsed, stepKey } from "./promises.jt";
 
 // concurrency #A
@@ -390,6 +390,9 @@ class MoveTracker {
         let siteInto = intoSimple(IntoKind.Object);
 
         if (s.kind === StepKind.Take) {
+          if (isOptionalTryTake(types, s.taker.kind, s.at)) {
+            continue;
+          }
           if (
             !modes.passesObject(types, flows, s.path, s.at) &&
             !modes.takenWithFunction(flows, s.path.root, s.at, s.taker)
@@ -413,7 +416,11 @@ class MoveTracker {
           siteAt = s.at;
           if (s.taker.kind === TakerKind.Place) {
             siteInto = intoPlace(s.taker.path.clone());
-          } else if (s.taker.kind === TakerKind.Object || s.taker.kind === TakerKind.Result) {
+          } else if (
+            s.taker.kind === TakerKind.Object ||
+            s.taker.kind === TakerKind.Result ||
+            s.taker.kind === TakerKind.Try
+          ) {
             siteInto = intoSimple(IntoKind.Object);
           } else if (s.taker.kind === TakerKind.Array) {
             siteInto = intoSimple(IntoKind.Array);
