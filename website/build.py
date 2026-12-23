@@ -126,7 +126,7 @@ async function main() {
   await serve("127.0.0.1:8080", handle);
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
-        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("0", "Leaks")],
+        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("41 ms", "Compile")],
     },
     {
         "id": "async",
@@ -148,8 +148,8 @@ async function main() {
   await jobs.send(12);
   console.log(await out.receive());
 }""",
-        "out": "compiled workers.jt in 34ms\n144\nexited 0 (all tasks joined)",
-        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("0", "Data races")],
+        "out": "compiled workers.jt in 34ms\n144",
+        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("34 ms", "Compile")],
     },
     {
         "id": "json",
@@ -170,8 +170,8 @@ function main(): Result<void, JsonError> {
   console.log(`${cfg.name}:${cfg.port}`);
   return Ok();
 }""",
-        "out": "compiled config.jt in 29ms\napi:8080\nexited 0 (0 allocations leaked)",
-        "metrics": [("191 MB/s", "Throughput"), ("#1", "vs C/Rust/Go"), ("0", "Leaks")],
+        "out": "compiled config.jt in 29ms\napi:8080",
+        "metrics": [("191 MB/s", "Throughput"), ("29 ms", "Compile"), ("1.05 MB", "Binary")],
     },
 ]
 
@@ -928,7 +928,7 @@ def build_homepage(version: str) -> str:
         <div class="bench-stage">
           {bench_views_html}
           <div class="bench-foot-row">
-            <span>17/21 Top-3 · 15/21 lowest RAM · 22/22 zero leaks</span>
+            <span>3-run medians across 21 workloads</span>
             <a class="text-link" href="benchmarks/">Full 21-workload report →</a>
           </div>
         </div>
@@ -940,7 +940,7 @@ def build_homepage(version: str) -> str:
         <div class="sec-head">
           <div>
             <h2 class="sec-h2">Everything in one binary.</h2>
-            <p class="sec-sub">No setup, no runtime, no memory leaks.</p>
+            <p class="sec-sub">Compiler, formatter, test runner, and LSP included.</p>
           </div>
           <a class="text-link" href="docs/tooling/cli/">CLI manual →</a>
         </div>
@@ -1063,8 +1063,20 @@ def _fmt_latency_html(raw: str) -> str:
 
 def filter_changelog_from(md_text: str, min_version: tuple[int, int, int]) -> str:
     kept: list[str] = []
+    started = False
     for line in md_text.splitlines():
-        m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", line.strip())
+        stripped = line.strip()
+        if not started:
+            if stripped.startswith("# ") and not kept:
+                kept.append(line)
+                kept.append("")
+                continue
+            m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", stripped)
+            if not m:
+                continue
+            started = True
+        else:
+            m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", stripped)
         if m:
             ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
             if ver < min_version:
@@ -1084,8 +1096,6 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
 
     default_w = workloads[0]
     default_jolt = next((r for r in default_w["rows"] if _is_jolt_lang(r["lang"])), None)
-    default_errors = sum(int(r["errors"]) for r in default_w["rows"])
-    default_dropped = sum(int(r["dropped"]) for r in default_w["rows"])
 
     rail_html = "".join(
         (
@@ -1181,24 +1191,24 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
 
       <div class="proof-ribbon">
         <div class="proof-cell">
-          <span class="proof-val"><span class="accent">17</span> / 21</span>
-          <span class="proof-label">Top-3 finishes</span>
-          <span class="proof-sub">5× #1, 7× #2, 5× #3</span>
+          <span class="proof-val"><span class="accent">21</span></span>
+          <span class="proof-label">Workloads</span>
+          <span class="proof-sub">Simple, advanced, and stress</span>
+        </div>
+        <div class="proof-cell">
+          <span class="proof-val"><span class="accent">5</span></span>
+          <span class="proof-label">Languages</span>
+          <span class="proof-sub">Jolt, C, Rust, Go, and Node.js</span>
         </div>
         <div class="proof-cell">
           <span class="proof-val"><span class="accent">15</span> / 21</span>
-          <span class="proof-label">Lowest peak RSS</span>
-          <span class="proof-sub">Beats C, Rust, Go &amp; Node</span>
+          <span class="proof-label">Lowest peak RAM</span>
+          <span class="proof-sub">Median RSS across suite</span>
         </div>
         <div class="proof-cell">
-          <span class="proof-val"><span class="accent">0</span> / 21</span>
-          <span class="proof-label">Last-place finishes</span>
-          <span class="proof-sub">0 errors, 0 dropped across suite</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">22</span> / 22</span>
-          <span class="proof-label">Zero-leak audit</span>
-          <span class="proof-sub">Verified with JOLT_CHECK_MEMORY=1</span>
+          <span class="proof-val"><span class="accent">1.05</span> MB</span>
+          <span class="proof-label">Release binary</span>
+          <span class="proof-sub">Stripped native executable</span>
         </div>
       </div>
 
@@ -1228,7 +1238,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
             <div class="explorer-head">
               <div class="explorer-title-row">
                 <h2 id="exp-name" class="explorer-name">{html.escape(default_w["id"])}</h2>
-                <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])} · Jolt #{default_jolt["rank"] if default_jolt else "-"} · {default_dropped} dropped · {default_errors} errors</span>
+                <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])}</span>
               </div>
               <p id="exp-desc" class="explorer-desc">{html.escape(default_w["description"])}</p>
             </div>

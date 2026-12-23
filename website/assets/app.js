@@ -235,7 +235,7 @@
   /* Interactive CLI & Stdlib chips */
   const cliMap = {
     build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (1.05 MB · stripped)",
-    test: "$ jolt test\n✓ 48 passed (0 failed, 0 leaks) in 118ms",
+    test: "$ jolt test\n✓ 48 passed in 118ms",
     fmt: "$ jolt fmt\n✓ formatted 14 files in 9ms",
     init: "$ jolt init my-api\n✓ created my-api/jolt.json\n✓ created my-api/src/main.jt",
   };
@@ -475,19 +475,9 @@
       const w = benchData.workloads.find((item) => item.id === activeId) || benchData.workloads[0];
       if (!w) return;
       const jolt = w.rows.find((r) => isJoltLang(r.lang));
-      const totalErrors = w.rows.reduce((acc, r) => acc + (Number(r.errors) || 0), 0);
-      const totalDropped = w.rows.reduce((acc, r) => acc + (Number(r.dropped) || 0), 0);
 
       nameEl.textContent = w.id;
-      metaEl.textContent =
-        w.tier +
-        " · Jolt #" +
-        (jolt ? jolt.rank : "-") +
-        " · " +
-        totalDropped +
-        " dropped · " +
-        totalErrors +
-        " errors";
+      metaEl.textContent = w.tier;
       descEl.textContent = w.description;
 
       const isRam = activeMetric === "ram";
