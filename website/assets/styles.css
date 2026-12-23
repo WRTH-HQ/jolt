@@ -1003,23 +1003,19 @@ input:focus-visible {
 /* Footer */
 .site-footer {
   margin-top: auto;
-  padding: 36px 0;
+  padding: 16px 0;
   border-top: 1px solid var(--border);
   background: var(--bg-elevated);
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
 }
 
 .footer-inner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
 }
-
-.footer-links { display: flex; flex-wrap: wrap; gap: 22px; }
-.footer-links a:hover { color: var(--text); }
 
 /* Docs Layout */
 .docs-layout {

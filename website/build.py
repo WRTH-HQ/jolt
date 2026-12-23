@@ -726,12 +726,6 @@ def render_shell(
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>Jolt v{html.escape(version)} · MIT License</div>
-      <div class="footer-links">
-        <a href="{base}docs/overview/getting-started/">Docs</a>
-        <a href="{base}benchmarks/">Benchmarks</a>
-        <a href="{base}changelog/">Changelog</a>
-        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
-      </div>
     </div>
   </footer>
 
