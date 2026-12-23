@@ -387,27 +387,6 @@ function toTwoComp(limbs: u32[], neg: boolean): u32[] {
   return out;
 }
 
-function fromTwoComp(tc: u32[], ext: u32): BigInt {
-  if (ext === 0) {
-    const out = tc.clone();
-    trimLimbs(out);
-    return new BigInt(false, out);
-  }
-  const out: u32[] = [];
-  const len = tc.length as usize;
-  let carry: u64 = 1;
-  for (let i: usize = 0; i < len; i += 1) {
-    const sum = (~tc[i] as u64) + carry;
-    out.push((sum & LIMB_MASK) as u32);
-    carry = sum >> 32;
-  }
-  if (carry !== 0) {
-    out.push(carry as u32);
-  }
-  trimLimbs(out);
-  return new BigInt(out.length > 0, out);
-}
-
 function digitValue(b: u8): i32 {
   if (b >= 48 && b <= 57) {
     return (b - 48) as i32;
@@ -451,50 +430,68 @@ export class BigInt {
   private negative: boolean;
   private limbs: u32[];
 
-  constructor(negative: boolean, limbs: u32[]) {
-    this.negative = limbs.length > 0 && negative;
-    this.limbs = limbs;
+  constructor(value: i128 = 0) {
+    this.negative = false;
+    this.limbs = [];
+    if (value === 0) {
+      return;
+    }
+    let mag: u128 = 0;
+    if (value < 0) {
+      this.negative = true;
+      const minVal: i128 = -170141183460469231731687303715884105728;
+      mag = value === minVal ? (1 as u128) << 127 : (0 - value) as u128;
+    } else {
+      mag = value as u128;
+    }
+    let v = mag;
+    while (v !== 0) {
+      this.limbs.push((v & 0xffff_ffff as u128) as u32);
+      v = v >> 32;
+    }
+  }
+
+  private static fromParts(negative: boolean, limbs: u32[]): BigInt {
+    const out = new BigInt(0);
+    out.negative = limbs.length > 0 && negative;
+    out.limbs = limbs;
+    return out;
+  }
+
+  private static fromTwoComp(tc: u32[], ext: u32): BigInt {
+    if (ext === 0) {
+      const out = tc.clone();
+      trimLimbs(out);
+      return BigInt.fromParts(false, out);
+    }
+    const out: u32[] = [];
+    const len = tc.length as usize;
+    let carry: u64 = 1;
+    for (let i: usize = 0; i < len; i += 1) {
+      const sum = (~tc[i] as u64) + carry;
+      out.push((sum & LIMB_MASK) as u32);
+      carry = sum >> 32;
+    }
+    if (carry !== 0) {
+      out.push(carry as u32);
+    }
+    trimLimbs(out);
+    return BigInt.fromParts(out.length > 0, out);
   }
 
   static zero(): BigInt {
-    return new BigInt(false, []);
+    return new BigInt(0);
   }
 
   static one(): BigInt {
-    return new BigInt(false, [1]);
+    return BigInt.fromParts(false, [1]);
   }
 
-  static fromU64(value: u64): BigInt {
-    if (value === 0) {
-      return BigInt.zero();
-    }
-    const lo = (value & LIMB_MASK) as u32;
-    const hi = (value >> 32) as u32;
-    if (hi === 0) {
-      return new BigInt(false, [lo]);
-    }
-    return new BigInt(false, [lo, hi]);
+  static from(value: i128): BigInt {
+    return new BigInt(value);
   }
 
-  static fromI64(value: i64): BigInt {
-    if (value === 0) {
-      return BigInt.zero();
-    }
-    if (value < 0) {
-      const mag: u64 = value === -9223372036854775807 - 1
-        ? 0x8000_0000_0000_0000 as u64
-        : (0 - value) as u64;
-      const lo = (mag & LIMB_MASK) as u32;
-      const hi = (mag >> 32) as u32;
-      if (hi === 0) {
-        return new BigInt(true, [lo]);
-      }
-      return new BigInt(true, [lo, hi]);
-    }
-    return BigInt.fromU64(value as u64);
-  }
-
-  static fromU128(value: u128): BigInt {
+  static fromUnsigned(value: u128): BigInt {
     if (value === 0) {
       return BigInt.zero();
     }
@@ -504,27 +501,7 @@ export class BigInt {
       limbs.push((v & 0xffff_ffff as u128) as u32);
       v = v >> 32;
     }
-    return new BigInt(false, limbs);
-  }
-
-  static fromI128(value: i128): BigInt {
-    if (value === 0) {
-      return BigInt.zero();
-    }
-    if (value < 0) {
-      const minVal: i128 = -170141183460469231731687303715884105728;
-      const mag: u128 = value === minVal
-        ? (1 as u128) << 127
-        : (0 - value) as u128;
-      const limbs: u32[] = [];
-      let v = mag;
-      while (v !== 0) {
-        limbs.push((v & 0xffff_ffff as u128) as u32);
-        v = v >> 32;
-      }
-      return new BigInt(true, limbs);
-    }
-    return BigInt.fromU128(value as u128);
+    return BigInt.fromParts(false, limbs);
   }
 
   static fromNumber(value: number): Result<BigInt, BigIntError> {
@@ -547,22 +524,19 @@ export class BigInt {
     const mantissa: u64 = frac | 0x0010_0000_0000_0000;
     const exp2 = rawExp - 1075;
     if (exp2 >= 0) {
-      const base = BigInt.fromU64(mantissa);
+      const base = BigInt.fromUnsigned(mantissa);
       const shifted = shlMag(base.limbs, exp2 as usize);
-      return Ok(new BigInt(neg, shifted));
+      return Ok(BigInt.fromParts(neg, shifted));
     }
     const whole = mantissa >> ((0 - exp2) as u64);
-    const out = BigInt.fromU64(whole);
+    const out = BigInt.fromUnsigned(whole);
     if (neg) {
       return Ok(out.neg());
     }
     return Ok(out);
   }
 
-  static parseRadix(text: string, radix: u32): Result<BigInt, BigIntError> {
-    if (radix < 2 || radix > 36) {
-      return Err(new BigIntError("radix must be between 2 and 36"));
-    }
+  static parse(text: string, radix: u32? = null): Result<BigInt, BigIntError> {
     const raw = stringToBytes(text);
     const len = raw.length as usize;
     let pos: usize = 0;
@@ -595,11 +569,33 @@ export class BigInt {
     if (pos >= end) {
       return Err(new BigIntError("missing digits in BigInt string"));
     }
+    let base: u32 = 10;
+    if (radix !== null) {
+      if (radix < 2 || radix > 36) {
+        return Err(new BigIntError("radix must be between 2 and 36"));
+      }
+      base = radix;
+    } else if (pos + 2 <= end && raw[pos] === 48) {
+      const p = raw[pos + 1];
+      if (p === 120 || p === 88) {
+        base = 16;
+        pos += 2;
+      } else if (p === 98 || p === 66) {
+        base = 2;
+        pos += 2;
+      } else if (p === 111 || p === 79) {
+        base = 8;
+        pos += 2;
+      }
+    }
+    if (pos >= end) {
+      return Err(new BigIntError("missing digits in BigInt string"));
+    }
     const limbs: u32[] = [];
     let digitCount: usize = 0;
     let chunkVal: u64 = 0;
     let chunkMul: u64 = 1;
-    const r = radix as u64;
+    const r = base as u64;
     const maxChunk: u64 = (LIMB_BASE - 1).div(r);
     while (pos < end) {
       const b = raw[pos];
@@ -608,7 +604,7 @@ export class BigInt {
         continue;
       }
       const d = digitValue(b);
-      if (d < 0 || (d as u32) >= radix) {
+      if (d < 0 || (d as u32) >= base) {
         return Err(new BigIntError("invalid digit for radix in BigInt string"));
       }
       digitCount += 1;
@@ -627,67 +623,10 @@ export class BigInt {
       mulAddSmall(limbs, chunkMul as u32, chunkVal as u32);
     }
     trimLimbs(limbs);
-    return Ok(new BigInt(neg, limbs));
+    return Ok(BigInt.fromParts(neg, limbs));
   }
 
-  static parse(text: string): Result<BigInt, BigIntError> {
-    const raw = stringToBytes(text);
-    const len = raw.length as usize;
-    let pos: usize = 0;
-    while (
-      pos < len &&
-      (raw[pos] === 32 || raw[pos] === 9 || raw[pos] === 10 || raw[pos] === 13)
-    ) {
-      pos += 1;
-    }
-    let end = len;
-    while (
-      end > pos &&
-      (raw[end - 1] === 32 ||
-        raw[end - 1] === 9 ||
-        raw[end - 1] === 10 ||
-        raw[end - 1] === 13)
-    ) {
-      end -= 1;
-    }
-    if (pos >= end) {
-      return Err(new BigIntError("empty BigInt string"));
-    }
-    let neg = false;
-    if (raw[pos] === 45) {
-      neg = true;
-      pos += 1;
-    } else if (raw[pos] === 43) {
-      pos += 1;
-    }
-    if (pos >= end) {
-      return Err(new BigIntError("missing digits in BigInt string"));
-    }
-    let radix: u32 = 10;
-    if (pos + 2 <= end && raw[pos] === 48) {
-      const p = raw[pos + 1];
-      if (p === 120 || p === 88) {
-        radix = 16;
-        pos += 2;
-      } else if (p === 98 || p === 66) {
-        radix = 2;
-        pos += 2;
-      } else if (p === 111 || p === 79) {
-        radix = 8;
-        pos += 2;
-      }
-    }
-    const sub: Bytes = [];
-    if (neg) {
-      sub.push(45);
-    }
-    for (let i = pos; i < end; i += 1) {
-      sub.push(raw[i]);
-    }
-    return BigInt.parseRadix(stringFromBytes(sub), radix);
-  }
-
-  static fromBytesBE(bytes: Bytes, negative: boolean = false): BigInt {
+  static fromBytes(bytes: Bytes, negative: boolean = false): BigInt {
     const len = bytes.length as usize;
     let start: usize = 0;
     while (start < len && bytes[start] === 0) {
@@ -709,10 +648,10 @@ export class BigInt {
       limbs.push(word);
     }
     trimLimbs(limbs);
-    return new BigInt(negative, limbs);
+    return BigInt.fromParts(negative, limbs);
   }
 
-  static fromBytesLE(bytes: Bytes, negative: boolean = false): BigInt {
+  static fromBytesLe(bytes: Bytes, negative: boolean = false): BigInt {
     let end = bytes.length as usize;
     while (end > 0 && bytes[end - 1] === 0) {
       end -= 1;
@@ -733,11 +672,11 @@ export class BigInt {
       limbs.push(word);
     }
     trimLimbs(limbs);
-    return new BigInt(negative, limbs);
+    return BigInt.fromParts(negative, limbs);
   }
 
   clone(): BigInt {
-    return new BigInt(this.negative, this.limbs.clone());
+    return BigInt.fromParts(this.negative, this.limbs.clone());
   }
 
   isZero(): boolean {
@@ -776,20 +715,20 @@ export class BigInt {
     return (len - 1) * 32 + ((32 - clz32(top)) as usize);
   }
 
-  testBit(bit: usize): boolean {
+  bit(index: usize): boolean {
     if (!this.negative) {
-      const idx = bit >> 5;
+      const idx = index >> 5;
       if (idx >= (this.limbs.length as usize)) {
         return false;
       }
-      return (this.limbs[idx] >> ((bit & 31) as u32) & 1) !== 0;
+      return (this.limbs[idx] >> ((index & 31) as u32) & 1) !== 0;
     }
     const tc = toTwoComp(this.limbs, true);
-    const idx = bit >> 5;
+    const idx = index >> 5;
     if (idx >= (tc.length as usize)) {
       return true;
     }
-    return (tc[idx] >> ((bit & 31) as u32) & 1) !== 0;
+    return (tc[idx] >> ((index & 31) as u32) & 1) !== 0;
   }
 
   compare(other: BigInt): i32 {
@@ -829,14 +768,14 @@ export class BigInt {
     if (this.limbs.length === 0) {
       return BigInt.zero();
     }
-    return new BigInt(!this.negative, this.limbs.clone());
+    return BigInt.fromParts(!this.negative, this.limbs.clone());
   }
 
   abs(): BigInt {
     if (this.limbs.length === 0) {
       return BigInt.zero();
     }
-    return new BigInt(false, this.limbs.clone());
+    return BigInt.fromParts(false, this.limbs.clone());
   }
 
   add(other: BigInt): BigInt {
@@ -847,16 +786,16 @@ export class BigInt {
       return this.clone();
     }
     if (this.negative === other.negative) {
-      return new BigInt(this.negative, addMag(this.limbs, other.limbs));
+      return BigInt.fromParts(this.negative, addMag(this.limbs, other.limbs));
     }
     const cmp = cmpMag(this.limbs, other.limbs);
     if (cmp === 0) {
       return BigInt.zero();
     }
     if (cmp > 0) {
-      return new BigInt(this.negative, subMag(this.limbs, other.limbs));
+      return BigInt.fromParts(this.negative, subMag(this.limbs, other.limbs));
     }
-    return new BigInt(other.negative, subMag(other.limbs, this.limbs));
+    return BigInt.fromParts(other.negative, subMag(other.limbs, this.limbs));
   }
 
   sub(other: BigInt): BigInt {
@@ -867,23 +806,23 @@ export class BigInt {
       return other.neg();
     }
     if (this.negative !== other.negative) {
-      return new BigInt(this.negative, addMag(this.limbs, other.limbs));
+      return BigInt.fromParts(this.negative, addMag(this.limbs, other.limbs));
     }
     const cmp = cmpMag(this.limbs, other.limbs);
     if (cmp === 0) {
       return BigInt.zero();
     }
     if (cmp > 0) {
-      return new BigInt(this.negative, subMag(this.limbs, other.limbs));
+      return BigInt.fromParts(this.negative, subMag(this.limbs, other.limbs));
     }
-    return new BigInt(!this.negative, subMag(other.limbs, this.limbs));
+    return BigInt.fromParts(!this.negative, subMag(other.limbs, this.limbs));
   }
 
   mul(other: BigInt): BigInt {
     if (this.limbs.length === 0 || other.limbs.length === 0) {
       return BigInt.zero();
     }
-    return new BigInt(
+    return BigInt.fromParts(
       this.negative !== other.negative,
       mulMag(this.limbs, other.limbs),
     );
@@ -900,8 +839,8 @@ export class BigInt {
     const qNeg = this.negative !== divisor.negative;
     const rNeg = this.negative;
     return Ok({
-      quotient: new BigInt(qNeg, res.q.clone()),
-      remainder: new BigInt(rNeg, res.r),
+      quotient: BigInt.fromParts(qNeg, res.q.clone()),
+      remainder: BigInt.fromParts(rNeg, res.r),
     });
   }
 
@@ -954,7 +893,7 @@ export class BigInt {
     let result = BigInt.one();
     const bits = exponent.bitLength();
     for (let i: usize = 0; i < bits; i += 1) {
-      if (exponent.testBit(i)) {
+      if (exponent.bit(i)) {
         result = try result.mul(base).rem(modulus);
       }
       if (i + 1 < bits) {
@@ -970,12 +909,12 @@ export class BigInt {
     while (!b.isZero()) {
       const dr = divRemMag(a.limbs, b.limbs);
       a = b;
-      b = new BigInt(false, dr.r);
+      b = BigInt.fromParts(false, dr.r);
     }
     return a;
   }
 
-  isqrt(): Result<BigInt, BigIntError> {
+  sqrt(): Result<BigInt, BigIntError> {
     if (this.isNegative()) {
       return Err(new BigIntError("square root of negative BigInt"));
     }
@@ -986,7 +925,7 @@ export class BigInt {
     let x = BigInt.one().shl(bits + 1 >> 1);
     while (true) {
       const dr = divRemMag(this.limbs, x.limbs);
-      const q = new BigInt(false, dr.q);
+      const q = BigInt.fromParts(false, dr.q);
       const next = x.add(q).shr(1);
       if (next.gte(x)) {
         return Ok(x);
@@ -999,7 +938,7 @@ export class BigInt {
     if (this.limbs.length === 0 || bits === 0) {
       return this.clone();
     }
-    return new BigInt(this.negative, shlMag(this.limbs, bits));
+    return BigInt.fromParts(this.negative, shlMag(this.limbs, bits));
   }
 
   shr(bits: usize): BigInt {
@@ -1008,15 +947,15 @@ export class BigInt {
     }
     const shifted = shrMag(this.limbs, bits);
     if (!this.negative) {
-      return new BigInt(false, shifted);
+      return BigInt.fromParts(false, shifted);
     }
     if (hasLowBitsSet(this.limbs, bits)) {
-      return new BigInt(true, addMag(shifted, [1]));
+      return BigInt.fromParts(true, addMag(shifted, [1]));
     }
-    return new BigInt(true, shifted);
+    return BigInt.fromParts(true, shifted);
   }
 
-  bitAnd(other: BigInt): BigInt {
+  and(other: BigInt): BigInt {
     const aTc = toTwoComp(this.limbs, this.negative);
     const bTc = toTwoComp(other.limbs, other.negative);
     const aExt: u32 = this.negative ? 0xffff_ffff : 0;
@@ -1030,10 +969,10 @@ export class BigInt {
       const bv: u32 = i < bl ? bTc[i] : bExt;
       out.push(av & bv);
     }
-    return fromTwoComp(out, aExt & bExt);
+    return BigInt.fromTwoComp(out, aExt & bExt);
   }
 
-  bitOr(other: BigInt): BigInt {
+  or(other: BigInt): BigInt {
     const aTc = toTwoComp(this.limbs, this.negative);
     const bTc = toTwoComp(other.limbs, other.negative);
     const aExt: u32 = this.negative ? 0xffff_ffff : 0;
@@ -1047,10 +986,10 @@ export class BigInt {
       const bv: u32 = i < bl ? bTc[i] : bExt;
       out.push(av | bv);
     }
-    return fromTwoComp(out, aExt | bExt);
+    return BigInt.fromTwoComp(out, aExt | bExt);
   }
 
-  bitXor(other: BigInt): BigInt {
+  xor(other: BigInt): BigInt {
     const aTc = toTwoComp(this.limbs, this.negative);
     const bTc = toTwoComp(other.limbs, other.negative);
     const aExt: u32 = this.negative ? 0xffff_ffff : 0;
@@ -1064,10 +1003,10 @@ export class BigInt {
       const bv: u32 = i < bl ? bTc[i] : bExt;
       out.push(av ^ bv);
     }
-    return fromTwoComp(out, aExt ^ bExt);
+    return BigInt.fromTwoComp(out, aExt ^ bExt);
   }
 
-  bitNot(): BigInt {
+  not(): BigInt {
     return this.add(BigInt.one()).neg();
   }
 
@@ -1177,7 +1116,7 @@ export class BigInt {
     return this.negative ? 0.0 - val : val;
   }
 
-  toBytesBE(): Bytes {
+  toBytes(): Bytes {
     if (this.limbs.length === 0) {
       return [0];
     }
@@ -1209,7 +1148,7 @@ export class BigInt {
     return out;
   }
 
-  toBytesLE(): Bytes {
+  toBytesLe(): Bytes {
     if (this.limbs.length === 0) {
       return [0];
     }

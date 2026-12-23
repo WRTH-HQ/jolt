@@ -12,9 +12,9 @@ function main() {
   const i128Min: i128 = -170141183460469231731687303715884105728;
   const i128Max: i128 = 170141183460469231731687303715884105727;
   const u128Max: u128 = 340282366920938463463374607431768211455;
-  const bMin = BigInt.fromI128(i128Min);
-  const bMax = BigInt.fromI128(i128Max);
-  const bUMax = BigInt.fromU128(u128Max);
+  const bMin = BigInt.from(i128Min);
+  const bMax = new BigInt(i128Max);
+  const bUMax = BigInt.fromUnsigned(u128Max);
   // prints: true true true true true
   console.log(
     bMin.toI128() === i128Min,
@@ -26,7 +26,7 @@ function main() {
 
   let fact = BigInt.one();
   for (let i: u64 = 2; i <= 50; i += 1) {
-    fact = fact.mul(BigInt.fromU64(i));
+    fact = fact.mul(BigInt.fromUnsigned(i));
   }
   // prints: 30414093201713378043612608166064768844377641568960512000000000000
   console.log(fact.toString());
@@ -35,7 +35,7 @@ function main() {
   let allRadixOk = true;
   for (let r: u32 = 2; r <= 36; r += 1) {
     const s = must(big.toRadix(r));
-    const back = must(BigInt.parseRadix(s, r));
+    const back = must(BigInt.parse(s, r));
     if (!back.equals(big)) {
       allRadixOk = false;
     }
@@ -46,7 +46,7 @@ function main() {
   const u1 = must(BigInt.parse("0x7fff_ffff_8000_0000_0000_0000"));
   const v1 = must(BigInt.parse("0x8000_0000_ffff_ffff"));
   const dr1 = must(u1.divRem(v1));
-  const drNeg = must(BigInt.fromI64(-17).divRem(BigInt.fromI64(5)));
+  const drNeg = must(BigInt.from(-17).divRem(BigInt.from(5)));
   // prints: true true -3 -2
   console.log(
     dr1.quotient.mul(v1).add(dr1.remainder).equals(u1),
@@ -57,52 +57,52 @@ function main() {
 
   let fact25 = BigInt.one();
   for (let i: u64 = 2; i <= 25; i += 1) {
-    fact25 = fact25.mul(BigInt.fromU64(i));
+    fact25 = fact25.mul(BigInt.fromUnsigned(i));
   }
   const drFact = must(fact.divRem(fact25));
   // prints: true true
   console.log(drFact.remainder.isZero(), drFact.quotient.mul(fact25).equals(fact));
 
-  const p256 = BigInt.fromU64(2).pow(256);
-  const root = must(p256.isqrt());
-  const rootMinus = must(p256.sub(BigInt.one()).isqrt());
+  const p256 = BigInt.from(2).pow(256);
+  const root = must(p256.sqrt());
+  const rootMinus = must(p256.sub(BigInt.one()).sqrt());
   const m127 = BigInt.one().shl(127).sub(BigInt.one());
-  const flt = must(BigInt.fromU64(3).modPow(m127.sub(BigInt.one()), m127));
-  const g = BigInt.fromU64(48).mul(p256).gcd(BigInt.fromU64(18).mul(p256));
+  const flt = must(BigInt.from(3).modPow(m127.sub(BigInt.one()), m127));
+  const g = BigInt.from(48).mul(p256).gcd(BigInt.from(18).mul(p256));
   // prints: true true true true
   console.log(
-    root.equals(BigInt.fromU64(2).pow(128)),
-    rootMinus.equals(BigInt.fromU64(2).pow(128).sub(BigInt.one())),
+    root.equals(BigInt.from(2).pow(128)),
+    rootMinus.equals(BigInt.from(2).pow(128).sub(BigInt.one())),
     flt.equals(BigInt.one()),
-    g.equals(BigInt.fromU64(6).mul(p256)),
+    g.equals(BigInt.from(6).mul(p256)),
   );
 
   // prints: -7 -5 6 -43 -3 -1 -1
   console.log(
-    BigInt.fromI64(-5).bitAnd(BigInt.fromI64(-3)).toI64(),
-    BigInt.fromI64(-5).bitOr(BigInt.fromI64(3)).toI64(),
-    BigInt.fromI64(-5).bitXor(BigInt.fromI64(-3)).toI64(),
-    BigInt.fromI64(42).bitNot().toI64(),
-    BigInt.fromI64(-5).shr(1).toI64(),
-    BigInt.fromI64(-1).shr(200).toI64(),
-    BigInt.fromI64(-1).shl(100).shr(100).toI64(),
+    BigInt.from(-5).and(BigInt.from(-3)).toI64(),
+    BigInt.from(-5).or(BigInt.from(3)).toI64(),
+    BigInt.from(-5).xor(BigInt.from(-3)).toI64(),
+    BigInt.from(42).not().toI64(),
+    BigInt.from(-5).shr(1).toI64(),
+    BigInt.from(-1).shr(200).toI64(),
+    BigInt.from(-1).shl(100).shr(100).toI64(),
   );
 
-  const be = big.toBytesBE();
-  const le = big.toBytesLE();
+  const be = big.toBytes();
+  const le = big.toBytesLe();
   const num200 = BigInt.one().shl(200);
   const f200 = num200.toNumber();
   const roundtrip200 = must(BigInt.fromNumber(f200));
   // prints: true true true true
   console.log(
-    BigInt.fromBytesBE(be).equals(big),
-    BigInt.fromBytesLE(le).equals(big),
-    BigInt.fromBytesBE(be, true).equals(big.neg()),
+    BigInt.fromBytes(be).equals(big),
+    BigInt.fromBytesLe(le).equals(big),
+    BigInt.fromBytes(be, true).equals(big.neg()),
     roundtrip200.equals(num200),
   );
 
   const errDiv = BigInt.one().div(BigInt.zero());
-  const errSqrt = BigInt.fromI64(-1).isqrt();
+  const errSqrt = BigInt.from(-1).sqrt();
   const errParse = BigInt.parse("0x");
   const errNum = BigInt.fromNumber(1.5);
   // prints: false false false false

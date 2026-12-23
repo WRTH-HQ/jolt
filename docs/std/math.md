@@ -24,18 +24,18 @@ For unsigned 64-bit integers (`u64`), `gcd(a, b)` computes the greatest common d
 
 `BigInt` represents arbitrary-precision signed integers backed by base-2^32 limbs, with `BigIntError` for fallible operations and `BigIntDivRem` (`{ quotient, remainder }`) for combined division and remainder.
 
-- **Construction:** `BigInt.zero()`, `BigInt.one()`, `BigInt.fromI64(n)`, `BigInt.fromU64(n)`, `BigInt.fromI128(n)`, `BigInt.fromU128(n)`, `BigInt.fromNumber(n)`, `BigInt.parse(text)` (decimal, `0x`, `0b`, `0o`, with `_` separators), `BigInt.parseRadix(text, radix)`, `BigInt.fromBytesBE(bytes, negative?)`, and `BigInt.fromBytesLE(bytes, negative?)`.
-- **Arithmetic:** `add`, `sub`, `mul`, `divRem`, `div`, `rem`, `neg`, `abs`, `pow(exp)`, `modPow(exp, modulus)`, `gcd`, and `isqrt`.
-- **Bitwise and shifts:** two's-complement `shl`, `shr`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitLength`, and `testBit`.
+- **Construction:** `new BigInt(value?)`, `BigInt.zero()`, `BigInt.one()`, `BigInt.from(n)` (any signed integer up to `i128`), `BigInt.fromUnsigned(n)` (any unsigned integer up to `u128`), `BigInt.fromNumber(n)`, `BigInt.parse(text, radix?)` (auto-detects `0x`, `0b`, `0o`, or decimal when `radix` is omitted; supports `_` separators and explicit radices 2 through 36), `BigInt.fromBytes(bytes, negative?)` (big-endian), and `BigInt.fromBytesLe(bytes, negative?)` (little-endian).
+- **Arithmetic:** `add`, `sub`, `mul`, `divRem`, `div`, `rem`, `neg`, `abs`, `pow(exp)`, `modPow(exp, modulus)`, `gcd`, and `sqrt`.
+- **Bitwise and shifts:** two's-complement `and`, `or`, `xor`, `not`, `shl`, `shr`, `bitLength`, and `bit(index)`.
 - **Comparisons and predicates:** `compare`, `equals`, `lt`, `lte`, `gt`, `gte`, `isZero`, `isNegative`, `isPositive`, `isEven`, `isOdd`, and `sign`.
-- **Formatting and conversion:** `toString()`, `toRadix(radix)` (bases 2 through 36), `toI64()`, `toU64()`, `toI128()`, `toU128()`, `toNumber()`, `toBytesBE()`, and `toBytesLE()`.
+- **Formatting and conversion:** `toString()`, `toRadix(radix)` (bases 2 through 36), `toI64()`, `toU64()`, `toI128()`, `toU128()`, `toNumber()`, `toBytes()`, and `toBytesLe()`.
 
 ```ts
 import { BigInt } from "std/math";
 
 function main(): void {
   const m127 = BigInt.one().shl(127).sub(BigInt.one());
-  const r = BigInt.fromU64(3).modPow(m127.sub(BigInt.one()), m127);
+  const r = BigInt.from(3).modPow(m127.sub(BigInt.one()), m127);
   if (r.ok) {
     console.log(r.value.toString());
   }
