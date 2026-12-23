@@ -3,6 +3,50 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.8
+
+Release v0.8.8 includes 8 features, 3 fixes, 2 refactors, 1 CI update: add @target conditional compilation; add blocking() and bounded thread pool; support try on optional T?.
+
+feat:
+- **compiler:** add @target conditional compilation ([`f01b058`](https://github.com/rink3y/jolt/commit/f01b058e591b62e63c481bce242ff0a721989d0879d8d9a3b5754c7f86562d2a))
+- **concurrency:** add blocking() and bounded thread pool ([`6ec5a21`](https://github.com/rink3y/jolt/commit/6ec5a21e22360dfed61342b7b53dc3c90b9df0d540ea99f6648220652e844b3a))
+- **errors:** support try on optional T? ([`e9ffbeb`](https://github.com/rink3y/jolt/commit/e9ffbeb96cba3bb2c0532cf00a0d34d84121c6635c9f262d60f8ff2c31582e2d))
+- **math:** add arbitrary-precision BigInt ([`9d928bb`](https://github.com/rink3y/jolt/commit/9d928bb594cbb4afc379d964015fa292162a08c966675842162e74830befefd3))
+- **types:** add i128 and u128 primitive integers ([`c0ff06f`](https://github.com/rink3y/jolt/commit/c0ff06f42634e7bcb45d6634204ad32ba496ef0019403e049a280d03e8909098))
+- **website:** keep homepage terminal idle until Run is pressed ([`1f54698`](https://github.com/rink3y/jolt/commit/1f546987597760847fb6df05b232b353201cd781674cef8b4e94c01de3788323))
+- **website:** add benchmark workload explorer and trim changelog ([`1c94d26`](https://github.com/rink3y/jolt/commit/1c94d26ec927a1d20dbff43503999a6e25b660a8518fcd95752ec1ede3ece4f6))
+- **website,docs:** add static website, logo, and refresh README ([`a051db3`](https://github.com/rink3y/jolt/commit/a051db3c3d00cdc5441eb29b78b26b131e9dc3a760fcd6ce76e054a08d807236))
+
+fix:
+- **build:** use bootstrap compiler stdlib during stage 1 ([`a0175b2`](https://github.com/rink3y/jolt/commit/a0175b2b58af7b8d3c67cd6260abace355a6e52b1764dc10eb0f25cbc63f1b71))
+- **website:** harden Cmd/Ctrl+K search shortcut and modal escaping ([`85c7946`](https://github.com/rink3y/jolt/commit/85c79468ed36ade4e517dda5841faeb4e4e2ae67d94d0e76591aa5bab4c3779c))
+- **website:** strip leading markdown nav bars without arrows ([`5cb2f9b`](https://github.com/rink3y/jolt/commit/5cb2f9b18d0a176afbd54d28a196f2370c8acfce88a9fa0856708cd2e961965b))
+
+refactor:
+- **math:** simplify BigInt API naming ([`122eb87`](https://github.com/rink3y/jolt/commit/122eb8771de610d8c11d21fbc14831775e5d5986028fe87783fc77faf967f9b1))
+- **docs:** organize docs into section folders for auto-discovery ([`eda8432`](https://github.com/rink3y/jolt/commit/eda84327ee8083a0332ccb79f17783ca1682b0e2bcd99abae24661cc2567e7ec))
+
+test:
+- **math:** cover all integer widths in BigInt constructors ([`7665ee6`](https://github.com/rink3y/jolt/commit/7665ee6bf3d627cdfd04b19c22a74c227a8e3beb590f8c36657cb3d8fe451194))
+
+docs:
+- structure language guide with clear subsections ([`cf17564`](https://github.com/rink3y/jolt/commit/cf17564f1da5b1e4ca27edebac92c740eb5e82624175268a5e8c3004ffd4df96))
+- drop trailing next-steps and stub sections ([`e085e65`](https://github.com/rink3y/jolt/commit/e085e656c6d6fcdbae498b38cbf376297031f3153b34ba68077b6132878c2445))
+- rewrite guide as standalone Jolt docs ([`230e1bd`](https://github.com/rink3y/jolt/commit/230e1bd1c1ecdfebc8f274f1bc28468bd11abfe4697dbdc3d7bd38be07c1ae52))
+- simplify README layout and cut filler tables ([`980a751`](https://github.com/rink3y/jolt/commit/980a751bc818549ce1f72191ec6e4d611c322b1a7b0b56b201896355ac60d13f))
+- remove pinned version number from README ([`f0c59c7`](https://github.com/rink3y/jolt/commit/f0c59c715f8809bdaf60c426e27cd5c8f8527f85d7d9cbbd11252c440836e3fa))
+
+ci:
+- **release:** skip releases and CI for docs and website-only changes ([`7b9841e`](https://github.com/rink3y/jolt/commit/7b9841e408c3529e813bbf044d68630ace7661cf4a8481fe69b9a6b317fd9983))
+
+chore:
+- **website:** remove footer links and tighten footer padding ([`66f6b8b`](https://github.com/rink3y/jolt/commit/66f6b8b7cb6b619ecb523cfeabc793d6c76eae6a3c51fd10c63ba52c32f7a5ec))
+- **website:** trim benchmarks page clutter and label latency percentiles ([`13e8763`](https://github.com/rink3y/jolt/commit/13e8763aa4eefe9d4441c70f798e5ff8c40dc593c484f78a82812f03a8896707))
+- **website:** trim changelog intro and remove repetitive stat copy ([`d098d07`](https://github.com/rink3y/jolt/commit/d098d07d7c5e460ba4465c5f3a3ec83cfc047c3b0145ea3e497399a329cc0680))
+- **website:** remove redundant Stdlib link from header and footer nav ([`61b5706`](https://github.com/rink3y/jolt/commit/61b5706844b1f77380feca9075327fe6141183a49914852fb35873dd1afeaf70))
+
+**Full Changelog**: [`v0.8.7...v0.8.8`](https://github.com/rink3y/jolt/compare/v0.8.7...v0.8.8)
+
 ## v0.8.7
 
 Release v0.8.7 includes 5 features, 2 fixes, 15 performance improvements, 3 refactors, 4 CI updates: add semver registry, publish, check cache, and VSIX; add TimeZone, ZonedDateTime, calendar math, and WS tests; add embedded files, radix, getter borrows, generics.
