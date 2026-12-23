@@ -3,6 +3,19 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.8
+
+Release v0.8.8 includes 1 feature: add static website, logo, and refresh README.
+
+feat:
+- **website,docs:** add static website, logo, and refresh README ([`a051db3`](https://github.com/rink3y/jolt/commit/a051db3c3d00cdc5441eb29b78b26b131e9dc3a760fcd6ce76e054a08d807236))
+
+docs:
+- simplify README layout and cut filler tables ([`980a751`](https://github.com/rink3y/jolt/commit/980a751bc818549ce1f72191ec6e4d611c322b1a7b0b56b201896355ac60d13f))
+- remove pinned version number from README ([`f0c59c7`](https://github.com/rink3y/jolt/commit/f0c59c715f8809bdaf60c426e27cd5c8f8527f85d7d9cbbd11252c440836e3fa))
+
+**Full Changelog**: [`v0.8.7...v0.8.8`](https://github.com/rink3y/jolt/compare/v0.8.7...v0.8.8)
+
 ## v0.8.7
 
 Release v0.8.7 includes 5 features, 2 fixes, 15 performance improvements, 3 refactors, 4 CI updates: add semver registry, publish, check cache, and VSIX; add TimeZone, ZonedDateTime, calendar math, and WS tests; add embedded files, radix, getter borrows, generics.
