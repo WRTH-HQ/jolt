@@ -248,16 +248,6 @@ def bump_version_files(version: str) -> None:
         r'^(\s*"version"\s*:\s*")[^"]+(")',
         rf"\g<1>{version}\g<2>",
     )
-    readme = ROOT / "README.md"
-    readme_text = readme.read_text(encoding="utf-8")
-    updated_readme, count = re.subn(
-        r"(\(`v)\d+\.\d+\.\d+(`\))",
-        rf"\g<1>{version}\g<2>",
-        readme_text,
-        count=1,
-    )
-    if count == 1:
-        readme.write_text(updated_readme, encoding="utf-8")
 
 
 def update_changelog(next_tag: str, notes: str) -> None:
@@ -306,7 +296,6 @@ def upsert_release_pr(next_tag: str, notes: str) -> None:
             "compiler/cli/main.jt",
             "compiler/lsp/server.jt",
             "editors/vscode/package.json",
-            "README.md",
             "CHANGELOG.md",
         ]
     )
