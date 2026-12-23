@@ -3,6 +3,12 @@ name: Release PR
 on:
   push:
     branches: [main]
+    paths:
+      - "compiler/**"
+      - "lib/**"
+      - "editors/**"
+      - "scripts/**"
+      - "Makefile"
   workflow_dispatch:
     inputs:
       version:
