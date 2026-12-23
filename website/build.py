@@ -57,7 +57,7 @@ def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]
         meta_path = sdir / "_section.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
         section_title = meta.get("title") or sdir.name.replace("-", " ").title()
-        nav_key = meta.get("nav") or ("std" if sdir.name == "std" else "docs")
+        nav_key = meta.get("nav") or "docs"
 
         items: list[tuple[str, str, str]] = []
         seen: set[str] = set()
@@ -695,7 +695,6 @@ def render_shell(
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="{base}docs/overview/getting-started/"{nav_cls("docs")}>Docs</a>
-          <a href="{base}docs/std/"{nav_cls("std")}>Stdlib</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
         </nav>
@@ -729,7 +728,6 @@ def render_shell(
       <div>Jolt v{html.escape(version)} · MIT License</div>
       <div class="footer-links">
         <a href="{base}docs/overview/getting-started/">Docs</a>
-        <a href="{base}docs/std/">Stdlib</a>
         <a href="{base}benchmarks/">Benchmarks</a>
         <a href="{base}changelog/">Changelog</a>
         <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
