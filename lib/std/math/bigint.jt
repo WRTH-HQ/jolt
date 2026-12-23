@@ -1,0 +1,1366 @@
+import { Pointer } from "std/mem";
+
+declare function jolt_string_to_bytes(text: string): Bytes;
+declare function jolt_string_from_bytes(bytes: Bytes): string;
+
+function stringToBytes(text: string): Bytes {
+  return jolt_string_to_bytes(text);
+}
+
+function stringFromBytes(bytes: Bytes): string {
+  return jolt_string_from_bytes(bytes);
+}
+
+export class BigIntError {
+  constructor(public message: string) {}
+}
+
+export type BigIntDivRem = {
+  quotient: BigInt;
+  remainder: BigInt;
+};
+
+const LIMB_BASE: u64 = 0x1_0000_0000;
+const LIMB_MASK: u64 = 0xffff_ffff;
+const DEC_CHUNK_BASE: u32 = 1_000_000_000;
+
+function trimLimbs(mut limbs: u32[]): void {
+  while (limbs.length > 0 && limbs[(limbs.length as usize) - 1] === 0) {
+    const _dropped = limbs.pop();
+  }
+}
+
+function clz32(v: u32): u32 {
+  if (v === 0) {
+    return 32;
+  }
+  let x = v;
+  let n: u32 = 0;
+  if ((x & 0xffff_0000) === 0) {
+    n += 16;
+    x = x << 16;
+  }
+  if ((x & 0xff00_0000) === 0) {
+    n += 8;
+    x = x << 8;
+  }
+  if ((x & 0xf000_0000) === 0) {
+    n += 4;
+    x = x << 4;
+  }
+  if ((x & 0xc000_0000) === 0) {
+    n += 2;
+    x = x << 2;
+  }
+  if ((x & 0x8000_0000) === 0) {
+    n += 1;
+  }
+  return n;
+}
+
+function cmpMag(a: u32[], b: u32[]): i32 {
+  const al = a.length as usize;
+  const bl = b.length as usize;
+  if (al !== bl) {
+    return al < bl ? -1 : 1;
+  }
+  let i = al;
+  while (i > 0) {
+    i -= 1;
+    if (a[i] !== b[i]) {
+      return a[i] < b[i] ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+function addMag(a: u32[], b: u32[]): u32[] {
+  const al = a.length as usize;
+  const bl = b.length as usize;
+  const maxLen = al > bl ? al : bl;
+  const out: u32[] = [];
+  let carry: u64 = 0;
+  for (let i: usize = 0; i < maxLen; i += 1) {
+    const av: u64 = i < al ? a[i] as u64 : 0;
+    const bv: u64 = i < bl ? b[i] as u64 : 0;
+    const sum = av + bv + carry;
+    out.push((sum & LIMB_MASK) as u32);
+    carry = sum >> 32;
+  }
+  if (carry !== 0) {
+    out.push(carry as u32);
+  }
+  return out;
+}
+
+// Requires cmpMag(a, b) >= 0.
+function subMag(a: u32[], b: u32[]): u32[] {
+  const al = a.length as usize;
+  const bl = b.length as usize;
+  const out: u32[] = [];
+  let borrow: i64 = 0;
+  for (let i: usize = 0; i < al; i += 1) {
+    const av: i64 = a[i] as i64;
+    const bv: i64 = i < bl ? b[i] as i64 : 0;
+    let diff = av - bv - borrow;
+    if (diff < 0) {
+      diff += LIMB_BASE as i64;
+      borrow = 1;
+    } else {
+      borrow = 0;
+    }
+    out.push(diff as u32);
+  }
+  trimLimbs(out);
+  return out;
+}
+
+function mulMag(a: u32[], b: u32[]): u32[] {
+  const al = a.length as usize;
+  const bl = b.length as usize;
+  if (al === 0 || bl === 0) {
+    return [];
+  }
+  const out: u32[] = [];
+  const total = al + bl;
+  for (let i: usize = 0; i < total; i += 1) {
+    out.push(0);
+  }
+  for (let i: usize = 0; i < al; i += 1) {
+    const av = a[i] as u64;
+    if (av === 0) {
+      continue;
+    }
+    let carry: u64 = 0;
+    for (let j: usize = 0; j < bl; j += 1) {
+      const prod = av * (b[j] as u64) + (out[i + j] as u64) + carry;
+      out[i + j] = (prod & LIMB_MASK) as u32;
+      carry = prod >> 32;
+    }
+    out[i + bl] = ((out[i + bl] as u64) + carry) as u32;
+  }
+  trimLimbs(out);
+  return out;
+}
+
+function mulAddSmall(mut limbs: u32[], mul: u32, add: u32): void {
+  const m = mul as u64;
+  let carry = add as u64;
+  const len = limbs.length as usize;
+  for (let i: usize = 0; i < len; i += 1) {
+    const prod = (limbs[i] as u64) * m + carry;
+    limbs[i] = (prod & LIMB_MASK) as u32;
+    carry = prod >> 32;
+  }
+  if (carry !== 0) {
+    limbs.push(carry as u32);
+  }
+}
+
+function divRemSmallInPlace(mut limbs: u32[], divisor: u32): u32 {
+  const d = divisor as u64;
+  let rem: u64 = 0;
+  let i = limbs.length as usize;
+  while (i > 0) {
+    i -= 1;
+    const cur = rem << 32 | limbs[i] as u64;
+    limbs[i] = cur.div(d) as u32;
+    rem = cur % d;
+  }
+  trimLimbs(limbs);
+  return rem as u32;
+}
+
+type MagDivRem = {
+  q: u32[];
+  r: u32[];
+};
+
+function divRemMag(u: u32[], v: u32[]): MagDivRem {
+  const cmp = cmpMag(u, v);
+  if (cmp < 0) {
+    return { q: [], r: u.clone() };
+  }
+  if (cmp === 0) {
+    return { q: [1], r: [] };
+  }
+  const n = v.length as usize;
+  if (n === 1) {
+    const q = u.clone();
+    const rem = divRemSmallInPlace(q, v[0]);
+    const r: u32[] = [];
+    if (rem !== 0) {
+      r.push(rem);
+    }
+    return { q, r };
+  }
+
+  // Knuth Algorithm D over base 2^32.
+  const m = (u.length as usize) - n;
+  const shift = clz32(v[n - 1]);
+
+  const vn: u32[] = [];
+  if (shift === 0) {
+    for (let i: usize = 0; i < n; i += 1) {
+      vn.push(v[i]);
+    }
+  } else {
+    let prev: u32 = 0;
+    const rshift = 32 - shift;
+    for (let i: usize = 0; i < n; i += 1) {
+      const cur = v[i];
+      vn.push(cur << shift | prev);
+      prev = cur >> rshift;
+    }
+  }
+
+  const un: u32[] = [];
+  const uLen = u.length as usize;
+  if (shift === 0) {
+    for (let i: usize = 0; i < uLen; i += 1) {
+      un.push(u[i]);
+    }
+    un.push(0);
+  } else {
+    let prev: u32 = 0;
+    const rshift = 32 - shift;
+    for (let i: usize = 0; i < uLen; i += 1) {
+      const cur = u[i];
+      un.push(cur << shift | prev);
+      prev = cur >> rshift;
+    }
+    un.push(prev);
+  }
+
+  const q: u32[] = [];
+  for (let i: usize = 0; i <= m; i += 1) {
+    q.push(0);
+  }
+
+  const vn1 = vn[n - 1] as u64;
+  const vn2 = vn[n - 2] as u64;
+
+  let j = m + 1;
+  while (j > 0) {
+    j -= 1;
+    const uTop = (un[j + n] as u64) << 32 | un[j + n - 1] as u64;
+    let qhat = uTop.div(vn1);
+    let rhat = uTop % vn1;
+    const uNext = un[j + n - 2] as u64;
+    while (qhat >= LIMB_BASE || qhat * vn2 > (rhat << 32 | uNext)) {
+      qhat -= 1;
+      rhat += vn1;
+      if (rhat >= LIMB_BASE) {
+        break;
+      }
+    }
+
+    let borrow: i64 = 0;
+    for (let i: usize = 0; i < n; i += 1) {
+      const p = qhat * (vn[i] as u64);
+      const t = (un[j + i] as i64) - ((p & LIMB_MASK) as i64) - borrow;
+      un[j + i] = (t & LIMB_MASK as i64) as u32;
+      borrow = ((p >> 32) as i64) - (t >> 32);
+    }
+    const tLast = (un[j + n] as i64) - borrow;
+    un[j + n] = (tLast & LIMB_MASK as i64) as u32;
+
+    if (tLast < 0) {
+      qhat -= 1;
+      let carry: u64 = 0;
+      for (let i: usize = 0; i < n; i += 1) {
+        const sum = (un[j + i] as u64) + (vn[i] as u64) + carry;
+        un[j + i] = (sum & LIMB_MASK) as u32;
+        carry = sum >> 32;
+      }
+      un[j + n] = ((un[j + n] as u64) + carry & LIMB_MASK) as u32;
+    }
+
+    q[j] = qhat as u32;
+  }
+
+  const r: u32[] = [];
+  if (shift === 0) {
+    for (let i: usize = 0; i < n; i += 1) {
+      r.push(un[i]);
+    }
+  } else {
+    const lshift = 32 - shift;
+    for (let i: usize = 0; i < n; i += 1) {
+      const hi: u32 = i + 1 < n ? un[i + 1] << lshift : 0;
+      r.push(un[i] >> shift | hi);
+    }
+  }
+
+  trimLimbs(q);
+  trimLimbs(r);
+  return { q, r };
+}
+
+function shlMag(limbs: u32[], bits: usize): u32[] {
+  if (limbs.length === 0 || bits === 0) {
+    return limbs.clone();
+  }
+  const wordShift = bits >> 5;
+  const bitShift = (bits & 31) as u32;
+  const out: u32[] = [];
+  for (let i: usize = 0; i < wordShift; i += 1) {
+    out.push(0);
+  }
+  const len = limbs.length as usize;
+  if (bitShift === 0) {
+    for (let i: usize = 0; i < len; i += 1) {
+      out.push(limbs[i]);
+    }
+  } else {
+    let carry: u32 = 0;
+    const rshift = 32 - bitShift;
+    for (let i: usize = 0; i < len; i += 1) {
+      const cur = limbs[i];
+      out.push(cur << bitShift | carry);
+      carry = cur >> rshift;
+    }
+    if (carry !== 0) {
+      out.push(carry);
+    }
+  }
+  return out;
+}
+
+function shrMag(limbs: u32[], bits: usize): u32[] {
+  const len = limbs.length as usize;
+  if (len === 0 || bits === 0) {
+    return limbs.clone();
+  }
+  const wordShift = bits >> 5;
+  if (wordShift >= len) {
+    return [];
+  }
+  const bitShift = (bits & 31) as u32;
+  const out: u32[] = [];
+  if (bitShift === 0) {
+    for (let i = wordShift; i < len; i += 1) {
+      out.push(limbs[i]);
+    }
+  } else {
+    const lshift = 32 - bitShift;
+    for (let i = wordShift; i < len; i += 1) {
+      const hi: u32 = i + 1 < len ? limbs[i + 1] << lshift : 0;
+      out.push(limbs[i] >> bitShift | hi);
+    }
+  }
+  trimLimbs(out);
+  return out;
+}
+
+function hasLowBitsSet(limbs: u32[], bits: usize): boolean {
+  const len = limbs.length as usize;
+  const fullWords = bits >> 5;
+  const limit = fullWords < len ? fullWords : len;
+  for (let i: usize = 0; i < limit; i += 1) {
+    if (limbs[i] !== 0) {
+      return true;
+    }
+  }
+  const remBits = (bits & 31) as u32;
+  if (remBits > 0 && fullWords < len) {
+    const mask: u32 = ((1 as u32) << remBits) - 1;
+    if ((limbs[fullWords] & mask) !== 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function toTwoComp(limbs: u32[], neg: boolean): u32[] {
+  if (!neg) {
+    return limbs.clone();
+  }
+  const out: u32[] = [];
+  const len = limbs.length as usize;
+  let carry: u64 = 1;
+  for (let i: usize = 0; i < len; i += 1) {
+    const sum = (~limbs[i] as u64) + carry;
+    out.push((sum & LIMB_MASK) as u32);
+    carry = sum >> 32;
+  }
+  return out;
+}
+
+function fromTwoComp(tc: u32[], ext: u32): BigInt {
+  if (ext === 0) {
+    const out = tc.clone();
+    trimLimbs(out);
+    return new BigInt(false, out);
+  }
+  const out: u32[] = [];
+  const len = tc.length as usize;
+  let carry: u64 = 1;
+  for (let i: usize = 0; i < len; i += 1) {
+    const sum = (~tc[i] as u64) + carry;
+    out.push((sum & LIMB_MASK) as u32);
+    carry = sum >> 32;
+  }
+  if (carry !== 0) {
+    out.push(carry as u32);
+  }
+  trimLimbs(out);
+  return new BigInt(out.length > 0, out);
+}
+
+function digitValue(b: u8): i32 {
+  if (b >= 48 && b <= 57) {
+    return (b - 48) as i32;
+  }
+  if (b >= 97 && b <= 122) {
+    return (b - 87) as i32;
+  }
+  if (b >= 65 && b <= 90) {
+    return (b - 55) as i32;
+  }
+  return -1;
+}
+
+function digitByte(d: u32): u8 {
+  return d < 10 ? (48 + d) as u8 : (87 + d) as u8;
+}
+
+function pow2F64(exp: i32): f64 {
+  let result: f64 = 1.0;
+  let e = exp;
+  while (e >= 512) {
+    result *= 13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096.0;
+    e -= 512;
+  }
+  while (e >= 64) {
+    result *= 18446744073709551616.0;
+    e -= 64;
+  }
+  while (e >= 32) {
+    result *= 4294967296.0;
+    e -= 32;
+  }
+  while (e > 0) {
+    result *= 2.0;
+    e -= 1;
+  }
+  return result;
+}
+
+export class BigInt {
+  private negative: boolean;
+  private limbs: u32[];
+
+  constructor(negative: boolean, limbs: u32[]) {
+    this.negative = limbs.length > 0 && negative;
+    this.limbs = limbs;
+  }
+
+  static zero(): BigInt {
+    return new BigInt(false, []);
+  }
+
+  static one(): BigInt {
+    return new BigInt(false, [1]);
+  }
+
+  static fromU64(value: u64): BigInt {
+    if (value === 0) {
+      return BigInt.zero();
+    }
+    const lo = (value & LIMB_MASK) as u32;
+    const hi = (value >> 32) as u32;
+    if (hi === 0) {
+      return new BigInt(false, [lo]);
+    }
+    return new BigInt(false, [lo, hi]);
+  }
+
+  static fromI64(value: i64): BigInt {
+    if (value === 0) {
+      return BigInt.zero();
+    }
+    if (value < 0) {
+      const mag: u64 = value === -9223372036854775807 - 1
+        ? 0x8000_0000_0000_0000 as u64
+        : (0 - value) as u64;
+      const lo = (mag & LIMB_MASK) as u32;
+      const hi = (mag >> 32) as u32;
+      if (hi === 0) {
+        return new BigInt(true, [lo]);
+      }
+      return new BigInt(true, [lo, hi]);
+    }
+    return BigInt.fromU64(value as u64);
+  }
+
+  static fromU128(value: u128): BigInt {
+    if (value === 0) {
+      return BigInt.zero();
+    }
+    const limbs: u32[] = [];
+    let v = value;
+    while (v !== 0) {
+      limbs.push((v & 0xffff_ffff as u128) as u32);
+      v = v >> 32;
+    }
+    return new BigInt(false, limbs);
+  }
+
+  static fromI128(value: i128): BigInt {
+    if (value === 0) {
+      return BigInt.zero();
+    }
+    if (value < 0) {
+      const minVal: i128 = -170141183460469231731687303715884105728;
+      const mag: u128 = value === minVal
+        ? (1 as u128) << 127
+        : (0 - value) as u128;
+      const limbs: u32[] = [];
+      let v = mag;
+      while (v !== 0) {
+        limbs.push((v & 0xffff_ffff as u128) as u32);
+        v = v >> 32;
+      }
+      return new BigInt(true, limbs);
+    }
+    return BigInt.fromU128(value as u128);
+  }
+
+  static fromNumber(value: number): Result<BigInt, BigIntError> {
+    if (value !== value || value === 1.0 / 0.0 || value === -1.0 / 0.0) {
+      return Err(new BigIntError("cannot convert non-finite number to BigInt"));
+    }
+    if (Math.trunc(value) !== value) {
+      return Err(
+        new BigIntError("cannot convert non-integer number to BigInt"),
+      );
+    }
+    if (value === 0.0) {
+      return Ok(BigInt.zero());
+    }
+    let tmp = value;
+    const bits = unsafe Pointer.of(tmp).cast<u64>().read();
+    const neg = bits >> 63 !== 0;
+    const rawExp = (bits >> 52 & 0x7ff) as i32;
+    const frac = bits & 0x000f_ffff_ffff_ffff;
+    const mantissa: u64 = frac | 0x0010_0000_0000_0000;
+    const exp2 = rawExp - 1075;
+    if (exp2 >= 0) {
+      const base = BigInt.fromU64(mantissa);
+      const shifted = shlMag(base.limbs, exp2 as usize);
+      return Ok(new BigInt(neg, shifted));
+    }
+    const whole = mantissa >> ((0 - exp2) as u64);
+    const out = BigInt.fromU64(whole);
+    if (neg) {
+      return Ok(out.neg());
+    }
+    return Ok(out);
+  }
+
+  static parseRadix(text: string, radix: u32): Result<BigInt, BigIntError> {
+    if (radix < 2 || radix > 36) {
+      return Err(new BigIntError("radix must be between 2 and 36"));
+    }
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    let pos: usize = 0;
+    while (
+      pos < len &&
+      (raw[pos] === 32 || raw[pos] === 9 || raw[pos] === 10 || raw[pos] === 13)
+    ) {
+      pos += 1;
+    }
+    let end = len;
+    while (
+      end > pos &&
+      (raw[end - 1] === 32 ||
+        raw[end - 1] === 9 ||
+        raw[end - 1] === 10 ||
+        raw[end - 1] === 13)
+    ) {
+      end -= 1;
+    }
+    if (pos >= end) {
+      return Err(new BigIntError("empty BigInt string"));
+    }
+    let neg = false;
+    if (raw[pos] === 45) {
+      neg = true;
+      pos += 1;
+    } else if (raw[pos] === 43) {
+      pos += 1;
+    }
+    if (pos >= end) {
+      return Err(new BigIntError("missing digits in BigInt string"));
+    }
+    const limbs: u32[] = [];
+    let digitCount: usize = 0;
+    let chunkVal: u64 = 0;
+    let chunkMul: u64 = 1;
+    const r = radix as u64;
+    const maxChunk: u64 = (LIMB_BASE - 1).div(r);
+    while (pos < end) {
+      const b = raw[pos];
+      pos += 1;
+      if (b === 95) {
+        continue;
+      }
+      const d = digitValue(b);
+      if (d < 0 || (d as u32) >= radix) {
+        return Err(new BigIntError("invalid digit for radix in BigInt string"));
+      }
+      digitCount += 1;
+      chunkVal = chunkVal * r + (d as u64);
+      chunkMul *= r;
+      if (chunkMul > maxChunk) {
+        mulAddSmall(limbs, chunkMul as u32, chunkVal as u32);
+        chunkVal = 0;
+        chunkMul = 1;
+      }
+    }
+    if (digitCount === 0) {
+      return Err(new BigIntError("missing digits in BigInt string"));
+    }
+    if (chunkMul > 1) {
+      mulAddSmall(limbs, chunkMul as u32, chunkVal as u32);
+    }
+    trimLimbs(limbs);
+    return Ok(new BigInt(neg, limbs));
+  }
+
+  static parse(text: string): Result<BigInt, BigIntError> {
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    let pos: usize = 0;
+    while (
+      pos < len &&
+      (raw[pos] === 32 || raw[pos] === 9 || raw[pos] === 10 || raw[pos] === 13)
+    ) {
+      pos += 1;
+    }
+    let end = len;
+    while (
+      end > pos &&
+      (raw[end - 1] === 32 ||
+        raw[end - 1] === 9 ||
+        raw[end - 1] === 10 ||
+        raw[end - 1] === 13)
+    ) {
+      end -= 1;
+    }
+    if (pos >= end) {
+      return Err(new BigIntError("empty BigInt string"));
+    }
+    let neg = false;
+    if (raw[pos] === 45) {
+      neg = true;
+      pos += 1;
+    } else if (raw[pos] === 43) {
+      pos += 1;
+    }
+    if (pos >= end) {
+      return Err(new BigIntError("missing digits in BigInt string"));
+    }
+    let radix: u32 = 10;
+    if (pos + 2 <= end && raw[pos] === 48) {
+      const p = raw[pos + 1];
+      if (p === 120 || p === 88) {
+        radix = 16;
+        pos += 2;
+      } else if (p === 98 || p === 66) {
+        radix = 2;
+        pos += 2;
+      } else if (p === 111 || p === 79) {
+        radix = 8;
+        pos += 2;
+      }
+    }
+    const sub: Bytes = [];
+    if (neg) {
+      sub.push(45);
+    }
+    for (let i = pos; i < end; i += 1) {
+      sub.push(raw[i]);
+    }
+    return BigInt.parseRadix(stringFromBytes(sub), radix);
+  }
+
+  static fromBytesBE(bytes: Bytes, negative: boolean = false): BigInt {
+    const len = bytes.length as usize;
+    let start: usize = 0;
+    while (start < len && bytes[start] === 0) {
+      start += 1;
+    }
+    if (start === len) {
+      return BigInt.zero();
+    }
+    const limbs: u32[] = [];
+    let pos = len;
+    while (pos > start) {
+      let word: u32 = 0;
+      let shift: u32 = 0;
+      while (shift < 32 && pos > start) {
+        pos -= 1;
+        word = word | (bytes[pos] as u32) << shift;
+        shift += 8;
+      }
+      limbs.push(word);
+    }
+    trimLimbs(limbs);
+    return new BigInt(negative, limbs);
+  }
+
+  static fromBytesLE(bytes: Bytes, negative: boolean = false): BigInt {
+    let end = bytes.length as usize;
+    while (end > 0 && bytes[end - 1] === 0) {
+      end -= 1;
+    }
+    if (end === 0) {
+      return BigInt.zero();
+    }
+    const limbs: u32[] = [];
+    let pos: usize = 0;
+    while (pos < end) {
+      let word: u32 = 0;
+      let shift: u32 = 0;
+      while (shift < 32 && pos < end) {
+        word = word | (bytes[pos] as u32) << shift;
+        pos += 1;
+        shift += 8;
+      }
+      limbs.push(word);
+    }
+    trimLimbs(limbs);
+    return new BigInt(negative, limbs);
+  }
+
+  clone(): BigInt {
+    return new BigInt(this.negative, this.limbs.clone());
+  }
+
+  isZero(): boolean {
+    return this.limbs.length === 0;
+  }
+
+  isNegative(): boolean {
+    return this.negative && this.limbs.length > 0;
+  }
+
+  isPositive(): boolean {
+    return !this.negative && this.limbs.length > 0;
+  }
+
+  isEven(): boolean {
+    return this.limbs.length === 0 || (this.limbs[0] & 1) === 0;
+  }
+
+  isOdd(): boolean {
+    return this.limbs.length > 0 && (this.limbs[0] & 1) !== 0;
+  }
+
+  sign(): i32 {
+    if (this.limbs.length === 0) {
+      return 0;
+    }
+    return this.negative ? -1 : 1;
+  }
+
+  bitLength(): usize {
+    const len = this.limbs.length as usize;
+    if (len === 0) {
+      return 0;
+    }
+    const top = this.limbs[len - 1];
+    return (len - 1) * 32 + ((32 - clz32(top)) as usize);
+  }
+
+  testBit(bit: usize): boolean {
+    if (!this.negative) {
+      const idx = bit >> 5;
+      if (idx >= (this.limbs.length as usize)) {
+        return false;
+      }
+      return (this.limbs[idx] >> ((bit & 31) as u32) & 1) !== 0;
+    }
+    const tc = toTwoComp(this.limbs, true);
+    const idx = bit >> 5;
+    if (idx >= (tc.length as usize)) {
+      return true;
+    }
+    return (tc[idx] >> ((bit & 31) as u32) & 1) !== 0;
+  }
+
+  compare(other: BigInt): i32 {
+    const aZero = this.limbs.length === 0;
+    const bZero = other.limbs.length === 0;
+    if (aZero && bZero) {
+      return 0;
+    }
+    if (this.negative !== other.negative) {
+      return this.negative ? -1 : 1;
+    }
+    const mag = cmpMag(this.limbs, other.limbs);
+    return this.negative ? 0 - mag : mag;
+  }
+
+  equals(other: BigInt): boolean {
+    return this.compare(other) === 0;
+  }
+
+  lt(other: BigInt): boolean {
+    return this.compare(other) < 0;
+  }
+
+  lte(other: BigInt): boolean {
+    return this.compare(other) <= 0;
+  }
+
+  gt(other: BigInt): boolean {
+    return this.compare(other) > 0;
+  }
+
+  gte(other: BigInt): boolean {
+    return this.compare(other) >= 0;
+  }
+
+  neg(): BigInt {
+    if (this.limbs.length === 0) {
+      return BigInt.zero();
+    }
+    return new BigInt(!this.negative, this.limbs.clone());
+  }
+
+  abs(): BigInt {
+    if (this.limbs.length === 0) {
+      return BigInt.zero();
+    }
+    return new BigInt(false, this.limbs.clone());
+  }
+
+  add(other: BigInt): BigInt {
+    if (this.limbs.length === 0) {
+      return other.clone();
+    }
+    if (other.limbs.length === 0) {
+      return this.clone();
+    }
+    if (this.negative === other.negative) {
+      return new BigInt(this.negative, addMag(this.limbs, other.limbs));
+    }
+    const cmp = cmpMag(this.limbs, other.limbs);
+    if (cmp === 0) {
+      return BigInt.zero();
+    }
+    if (cmp > 0) {
+      return new BigInt(this.negative, subMag(this.limbs, other.limbs));
+    }
+    return new BigInt(other.negative, subMag(other.limbs, this.limbs));
+  }
+
+  sub(other: BigInt): BigInt {
+    if (other.limbs.length === 0) {
+      return this.clone();
+    }
+    if (this.limbs.length === 0) {
+      return other.neg();
+    }
+    if (this.negative !== other.negative) {
+      return new BigInt(this.negative, addMag(this.limbs, other.limbs));
+    }
+    const cmp = cmpMag(this.limbs, other.limbs);
+    if (cmp === 0) {
+      return BigInt.zero();
+    }
+    if (cmp > 0) {
+      return new BigInt(this.negative, subMag(this.limbs, other.limbs));
+    }
+    return new BigInt(!this.negative, subMag(other.limbs, this.limbs));
+  }
+
+  mul(other: BigInt): BigInt {
+    if (this.limbs.length === 0 || other.limbs.length === 0) {
+      return BigInt.zero();
+    }
+    return new BigInt(
+      this.negative !== other.negative,
+      mulMag(this.limbs, other.limbs),
+    );
+  }
+
+  divRem(divisor: BigInt): Result<BigIntDivRem, BigIntError> {
+    if (divisor.limbs.length === 0) {
+      return Err(new BigIntError("division by zero"));
+    }
+    if (this.limbs.length === 0) {
+      return Ok({ quotient: BigInt.zero(), remainder: BigInt.zero() });
+    }
+    const res = divRemMag(this.limbs, divisor.limbs);
+    const qNeg = this.negative !== divisor.negative;
+    const rNeg = this.negative;
+    return Ok({
+      quotient: new BigInt(qNeg, res.q.clone()),
+      remainder: new BigInt(rNeg, res.r),
+    });
+  }
+
+  div(divisor: BigInt): Result<BigInt, BigIntError> {
+    const res = try this.divRem(divisor);
+    return Ok(res.quotient);
+  }
+
+  rem(divisor: BigInt): Result<BigInt, BigIntError> {
+    const res = try this.divRem(divisor);
+    return Ok(res.remainder);
+  }
+
+  pow(exponent: u32): BigInt {
+    if (exponent === 0) {
+      return BigInt.one();
+    }
+    if (this.limbs.length === 0) {
+      return BigInt.zero();
+    }
+    let base = this.clone();
+    let result = BigInt.one();
+    let e = exponent;
+    while (e > 0) {
+      if ((e & 1) !== 0) {
+        result = result.mul(base);
+      }
+      e = e >> 1;
+      if (e > 0) {
+        base = base.mul(base);
+      }
+    }
+    return result;
+  }
+
+  modPow(exponent: BigInt, modulus: BigInt): Result<BigInt, BigIntError> {
+    if (exponent.isNegative()) {
+      return Err(new BigIntError("modPow exponent must not be negative"));
+    }
+    if (!modulus.isPositive()) {
+      return Err(new BigIntError("modPow modulus must be positive"));
+    }
+    if (modulus.limbs.length === 1 && modulus.limbs[0] === 1) {
+      return Ok(BigInt.zero());
+    }
+    let base = try this.rem(modulus);
+    if (base.isNegative()) {
+      base = base.add(modulus);
+    }
+    let result = BigInt.one();
+    const bits = exponent.bitLength();
+    for (let i: usize = 0; i < bits; i += 1) {
+      if (exponent.testBit(i)) {
+        result = try result.mul(base).rem(modulus);
+      }
+      if (i + 1 < bits) {
+        base = try base.mul(base).rem(modulus);
+      }
+    }
+    return Ok(result);
+  }
+
+  gcd(other: BigInt): BigInt {
+    let a = this.abs();
+    let b = other.abs();
+    while (!b.isZero()) {
+      const dr = divRemMag(a.limbs, b.limbs);
+      a = b;
+      b = new BigInt(false, dr.r);
+    }
+    return a;
+  }
+
+  isqrt(): Result<BigInt, BigIntError> {
+    if (this.isNegative()) {
+      return Err(new BigIntError("square root of negative BigInt"));
+    }
+    if (this.limbs.length === 0) {
+      return Ok(BigInt.zero());
+    }
+    const bits = this.bitLength();
+    let x = BigInt.one().shl(bits + 1 >> 1);
+    while (true) {
+      const dr = divRemMag(this.limbs, x.limbs);
+      const q = new BigInt(false, dr.q);
+      const next = x.add(q).shr(1);
+      if (next.gte(x)) {
+        return Ok(x);
+      }
+      x = next;
+    }
+  }
+
+  shl(bits: usize): BigInt {
+    if (this.limbs.length === 0 || bits === 0) {
+      return this.clone();
+    }
+    return new BigInt(this.negative, shlMag(this.limbs, bits));
+  }
+
+  shr(bits: usize): BigInt {
+    if (this.limbs.length === 0 || bits === 0) {
+      return this.clone();
+    }
+    const shifted = shrMag(this.limbs, bits);
+    if (!this.negative) {
+      return new BigInt(false, shifted);
+    }
+    if (hasLowBitsSet(this.limbs, bits)) {
+      return new BigInt(true, addMag(shifted, [1]));
+    }
+    return new BigInt(true, shifted);
+  }
+
+  bitAnd(other: BigInt): BigInt {
+    const aTc = toTwoComp(this.limbs, this.negative);
+    const bTc = toTwoComp(other.limbs, other.negative);
+    const aExt: u32 = this.negative ? 0xffff_ffff : 0;
+    const bExt: u32 = other.negative ? 0xffff_ffff : 0;
+    const al = aTc.length as usize;
+    const bl = bTc.length as usize;
+    const maxLen = al > bl ? al : bl;
+    const out: u32[] = [];
+    for (let i: usize = 0; i < maxLen; i += 1) {
+      const av: u32 = i < al ? aTc[i] : aExt;
+      const bv: u32 = i < bl ? bTc[i] : bExt;
+      out.push(av & bv);
+    }
+    return fromTwoComp(out, aExt & bExt);
+  }
+
+  bitOr(other: BigInt): BigInt {
+    const aTc = toTwoComp(this.limbs, this.negative);
+    const bTc = toTwoComp(other.limbs, other.negative);
+    const aExt: u32 = this.negative ? 0xffff_ffff : 0;
+    const bExt: u32 = other.negative ? 0xffff_ffff : 0;
+    const al = aTc.length as usize;
+    const bl = bTc.length as usize;
+    const maxLen = al > bl ? al : bl;
+    const out: u32[] = [];
+    for (let i: usize = 0; i < maxLen; i += 1) {
+      const av: u32 = i < al ? aTc[i] : aExt;
+      const bv: u32 = i < bl ? bTc[i] : bExt;
+      out.push(av | bv);
+    }
+    return fromTwoComp(out, aExt | bExt);
+  }
+
+  bitXor(other: BigInt): BigInt {
+    const aTc = toTwoComp(this.limbs, this.negative);
+    const bTc = toTwoComp(other.limbs, other.negative);
+    const aExt: u32 = this.negative ? 0xffff_ffff : 0;
+    const bExt: u32 = other.negative ? 0xffff_ffff : 0;
+    const al = aTc.length as usize;
+    const bl = bTc.length as usize;
+    const maxLen = al > bl ? al : bl;
+    const out: u32[] = [];
+    for (let i: usize = 0; i < maxLen; i += 1) {
+      const av: u32 = i < al ? aTc[i] : aExt;
+      const bv: u32 = i < bl ? bTc[i] : bExt;
+      out.push(av ^ bv);
+    }
+    return fromTwoComp(out, aExt ^ bExt);
+  }
+
+  bitNot(): BigInt {
+    return this.add(BigInt.one()).neg();
+  }
+
+  toU64(): u64? {
+    if (this.negative || this.limbs.length > 2) {
+      return null;
+    }
+    if (this.limbs.length === 0) {
+      return 0;
+    }
+    if (this.limbs.length === 1) {
+      return this.limbs[0] as u64;
+    }
+    return (this.limbs[0] as u64) | (this.limbs[1] as u64) << 32;
+  }
+
+  toI64(): i64? {
+    if (this.limbs.length === 0) {
+      return 0;
+    }
+    if (this.limbs.length > 2) {
+      return null;
+    }
+    const mag: u64 = this.limbs.length === 1
+      ? this.limbs[0] as u64
+      : (this.limbs[0] as u64) | (this.limbs[1] as u64) << 32;
+    if (this.negative) {
+      if (mag > 0x8000_0000_0000_0000) {
+        return null;
+      }
+      if (mag === 0x8000_0000_0000_0000) {
+        return -9223372036854775807 - 1;
+      }
+      return 0 - (mag as i64);
+    }
+    if (mag > 0x7fff_ffff_ffff_ffff) {
+      return null;
+    }
+    return mag as i64;
+  }
+
+  toU128(): u128? {
+    if (this.negative || this.limbs.length > 4) {
+      return null;
+    }
+    let out: u128 = 0;
+    const len = this.limbs.length as usize;
+    for (let i: usize = 0; i < len; i += 1) {
+      out = out | (this.limbs[i] as u128) << ((i * 32) as u32);
+    }
+    return out;
+  }
+
+  toI128(): i128? {
+    if (this.limbs.length === 0) {
+      return 0;
+    }
+    if (this.limbs.length > 4) {
+      return null;
+    }
+    let mag: u128 = 0;
+    const len = this.limbs.length as usize;
+    for (let i: usize = 0; i < len; i += 1) {
+      mag = mag | (this.limbs[i] as u128) << ((i * 32) as u32);
+    }
+    const maxNeg: u128 = (1 as u128) << 127;
+    if (this.negative) {
+      if (mag > maxNeg) {
+        return null;
+      }
+      if (mag === maxNeg) {
+        return -170141183460469231731687303715884105728;
+      }
+      return 0 - (mag as i128);
+    }
+    if (mag >= maxNeg) {
+      return null;
+    }
+    return mag as i128;
+  }
+
+  toNumber(): number {
+    const bits = this.bitLength();
+    if (bits === 0) {
+      return 0.0;
+    }
+    if (bits > 1024) {
+      return this.negative ? -1.0 / 0.0 : 1.0 / 0.0;
+    }
+    if (bits <= 64) {
+      const lo = this.limbs[0] as u64;
+      const hi: u64 = this.limbs.length > 1 ? this.limbs[1] as u64 : 0;
+      const val = (hi << 32 | lo) as f64;
+      return this.negative ? 0.0 - val : val;
+    }
+    const shift = bits - 55;
+    const topLimbs = shrMag(this.limbs, shift);
+    let top: u64 = topLimbs[0] as u64;
+    if (topLimbs.length > 1) {
+      top = top | (topLimbs[1] as u64) << 32;
+    }
+    const sticky = hasLowBitsSet(this.limbs, shift);
+    if (sticky) {
+      top = top | 1;
+    }
+    const val = (top as f64) * pow2F64(shift as i32);
+    return this.negative ? 0.0 - val : val;
+  }
+
+  toBytesBE(): Bytes {
+    if (this.limbs.length === 0) {
+      return [0];
+    }
+    const len = this.limbs.length as usize;
+    const out: Bytes = [];
+    let top = this.limbs[len - 1];
+    let topBytes: u32 = 4;
+    if (top < 0x100) {
+      topBytes = 1;
+    } else if (top < 0x1_0000) {
+      topBytes = 2;
+    } else if (top < 0x100_0000) {
+      topBytes = 3;
+    }
+    let s = topBytes * 8;
+    while (s > 0) {
+      s -= 8;
+      out.push((top >> s & 0xff) as u8);
+    }
+    let i = len - 1;
+    while (i > 0) {
+      i -= 1;
+      const w = this.limbs[i];
+      out.push((w >> 24 & 0xff) as u8);
+      out.push((w >> 16 & 0xff) as u8);
+      out.push((w >> 8 & 0xff) as u8);
+      out.push((w & 0xff) as u8);
+    }
+    return out;
+  }
+
+  toBytesLE(): Bytes {
+    if (this.limbs.length === 0) {
+      return [0];
+    }
+    const len = this.limbs.length as usize;
+    const out: Bytes = [];
+    for (let i: usize = 0; i + 1 < len; i += 1) {
+      const w = this.limbs[i];
+      out.push((w & 0xff) as u8);
+      out.push((w >> 8 & 0xff) as u8);
+      out.push((w >> 16 & 0xff) as u8);
+      out.push((w >> 24 & 0xff) as u8);
+    }
+    let top = this.limbs[len - 1];
+    while (top > 0) {
+      out.push((top & 0xff) as u8);
+      top = top >> 8;
+    }
+    return out;
+  }
+
+  toString(): string {
+    if (this.limbs.length === 0) {
+      return "0";
+    }
+    const work = this.limbs.clone();
+    const chunks: u32[] = [];
+    while (work.length > 0) {
+      chunks.push(divRemSmallInPlace(work, DEC_CHUNK_BASE));
+    }
+    const out: Bytes = [];
+    if (this.negative) {
+      out.push(45);
+    }
+    let i = chunks.length as usize;
+    i -= 1;
+    let first = chunks[i];
+    let firstBuf: Array<u8, 10> = Array.fill(0);
+    let fn: usize = 0;
+    if (first === 0) {
+      out.push(48);
+    } else {
+      while (first > 0) {
+        firstBuf[fn] = (48 + first % 10) as u8;
+        first = first.div(10);
+        fn += 1;
+      }
+      while (fn > 0) {
+        fn -= 1;
+        out.push(firstBuf[fn]);
+      }
+    }
+    while (i > 0) {
+      i -= 1;
+      let c = chunks[i];
+      let cBuf: Array<u8, 9> = Array.fill(48);
+      let k: usize = 9;
+      while (k > 0) {
+        k -= 1;
+        cBuf[k] = (48 + c % 10) as u8;
+        c = c.div(10);
+      }
+      for (let p: usize = 0; p < 9; p += 1) {
+        out.push(cBuf[p]);
+      }
+    }
+    return stringFromBytes(out);
+  }
+
+  toRadix(radix: u32): Result<string, BigIntError> {
+    if (radix < 2 || radix > 36) {
+      return Err(new BigIntError("radix must be between 2 and 36"));
+    }
+    if (radix === 10) {
+      return Ok(this.toString());
+    }
+    if (this.limbs.length === 0) {
+      return Ok("0");
+    }
+    if (radix === 16 || radix === 2 || radix === 8) {
+      const bitsPerDigit: u32 = radix === 16 ? 4 : radix === 8 ? 3 : 1;
+      const mask: u32 = radix - 1;
+      const rev: Bytes = [];
+      const totalBits = this.bitLength();
+      let bitPos: usize = 0;
+      while (bitPos < totalBits) {
+        const wordIdx = bitPos >> 5;
+        const bitOff = (bitPos & 31) as u32;
+        let val = this.limbs[wordIdx] >> bitOff;
+        if (
+          bitOff + bitsPerDigit > 32 &&
+          wordIdx + 1 < (this.limbs.length as usize)
+        ) {
+          val = val | this.limbs[wordIdx + 1] << 32 - bitOff;
+        }
+        rev.push(digitByte(val & mask));
+        bitPos += bitsPerDigit as usize;
+      }
+      const out: Bytes = [];
+      if (this.negative) {
+        out.push(45);
+      }
+      let k = rev.length as usize;
+      while (k > 0) {
+        k -= 1;
+        out.push(rev[k]);
+      }
+      return Ok(stringFromBytes(out));
+    }
+
+    let chunkBase: u64 = radix as u64;
+    let digitsPerChunk: usize = 1;
+    while (chunkBase * (radix as u64) < LIMB_BASE) {
+      chunkBase *= radix as u64;
+      digitsPerChunk += 1;
+    }
+    const work = this.limbs.clone();
+    const chunks: u32[] = [];
+    while (work.length > 0) {
+      chunks.push(divRemSmallInPlace(work, chunkBase as u32));
+    }
+    const out: Bytes = [];
+    if (this.negative) {
+      out.push(45);
+    }
+    let idx = chunks.length as usize;
+    idx -= 1;
+    let top = chunks[idx];
+    const topRev: Bytes = [];
+    while (top > 0) {
+      topRev.push(digitByte(top % radix));
+      top = top.div(radix);
+    }
+    let tk = topRev.length as usize;
+    while (tk > 0) {
+      tk -= 1;
+      out.push(topRev[tk]);
+    }
+    while (idx > 0) {
+      idx -= 1;
+      let c = chunks[idx];
+      const padRev: Bytes = [];
+      for (let d: usize = 0; d < digitsPerChunk; d += 1) {
+        padRev.push(digitByte(c % radix));
+        c = c.div(radix);
+      }
+      let pk = padRev.length as usize;
+      while (pk > 0) {
+        pk -= 1;
+        out.push(padRev[pk]);
+      }
+    }
+    return Ok(stringFromBytes(out));
+  }
+}

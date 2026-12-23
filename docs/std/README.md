@@ -34,7 +34,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 
 ### Math, memory, randomness, and testing
 
-- [`std/math`](math.md) exports mathematical constants, floating-point and trigonometric functions, integer helpers, and the `wrap`, `clamp`, and `safe` overflow namespaces.
+- [`std/math`](math.md) exports mathematical constants, floating-point and trigonometric functions, integer helpers, arbitrary-precision `BigInt`, and the `wrap`, `clamp`, and `safe` overflow namespaces.
 - [`std/mem`](mem.md) exposes `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, `alloc`, `free`, `sizeOf`, `alignOf`, alignment utilities, and inline `asm`.
 - [`std/random`](random.md) provides a fast non-cryptographic floating-point generator (`random`).
 - [`std/test`](test.md) provides `test` and `expect` for `*.test.jt` files run with `jolt test`.

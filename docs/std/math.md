@@ -1,10 +1,10 @@
 # Module `std/math`
 
 ```ts
-import { PI, sqrt, lerp, gcd, wrap, clamp, safe } from "std/math";
+import { PI, sqrt, lerp, gcd, wrap, clamp, safe, BigInt } from "std/math";
 ```
 
-`std/math` provides standard mathematical constants, IEEE 754 floating-point and trigonometric functions, unsigned integer number-theory helpers, and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
+`std/math` provides standard mathematical constants, IEEE 754 floating-point and trigonometric functions, unsigned integer number-theory helpers, arbitrary-precision integers (`BigInt`), and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
 
 ## Constants
 
@@ -20,9 +20,31 @@ Trigonometric and hyperbolic functions operate in radians: `sin`, `cos`, `tan`, 
 
 For unsigned 64-bit integers (`u64`), `gcd(a, b)` computes the greatest common divisor, `lcm(a, b)` computes the least common multiple, `isPowerOfTwo(n)` checks whether `n` is a non-zero power of two, and `nextPowerOfTwo(n)` returns the smallest power of two greater than or equal to `n`.
 
+## Arbitrary-precision integers (`BigInt`)
+
+`BigInt` represents arbitrary-precision signed integers backed by base-2^32 limbs, with `BigIntError` for fallible operations and `BigIntDivRem` (`{ quotient, remainder }`) for combined division and remainder.
+
+- **Construction:** `BigInt.zero()`, `BigInt.one()`, `BigInt.fromI64(n)`, `BigInt.fromU64(n)`, `BigInt.fromI128(n)`, `BigInt.fromU128(n)`, `BigInt.fromNumber(n)`, `BigInt.parse(text)` (decimal, `0x`, `0b`, `0o`, with `_` separators), `BigInt.parseRadix(text, radix)`, `BigInt.fromBytesBE(bytes, negative?)`, and `BigInt.fromBytesLE(bytes, negative?)`.
+- **Arithmetic:** `add`, `sub`, `mul`, `divRem`, `div`, `rem`, `neg`, `abs`, `pow(exp)`, `modPow(exp, modulus)`, `gcd`, and `isqrt`.
+- **Bitwise and shifts:** two's-complement `shl`, `shr`, `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `bitLength`, and `testBit`.
+- **Comparisons and predicates:** `compare`, `equals`, `lt`, `lte`, `gt`, `gte`, `isZero`, `isNegative`, `isPositive`, `isEven`, `isOdd`, and `sign`.
+- **Formatting and conversion:** `toString()`, `toRadix(radix)` (bases 2 through 36), `toI64()`, `toU64()`, `toI128()`, `toU128()`, `toNumber()`, `toBytesBE()`, and `toBytesLE()`.
+
+```ts
+import { BigInt } from "std/math";
+
+function main(): void {
+  const m127 = BigInt.one().shl(127).sub(BigInt.one());
+  const r = BigInt.fromU64(3).modPow(m127.sub(BigInt.one()), m127);
+  if (r.ok) {
+    console.log(r.value.toString());
+  }
+}
+```
+
 ## Overflow-mode arithmetic (`wrap`, `clamp`, `safe`)
 
-Ordinary integer arithmetic in Jolt (`+`, `-`, `*`) always checks for overflow and stops the program rather than wrapping silently. When you intentionally want wrapping, saturating, or fallible integer arithmetic — such as in hash functions, checksums, or saturating signal processing — import `wrap`, `clamp`, or `safe`:
+Ordinary integer arithmetic in Jolt (`+`, `-`, `*`) always checks for overflow in debug and test builds rather than wrapping silently. When you intentionally want wrapping, saturating, or fallible integer arithmetic (such as in hash functions, checksums, or saturating signal processing), import `wrap`, `clamp`, or `safe`:
 
 - `wrap.add(a, b)`, `wrap.sub(a, b)`, and `wrap.mul(a, b)` perform two's-complement wrapping arithmetic.
 - `clamp.add(a, b)`, `clamp.sub(a, b)`, and `clamp.mul(a, b)` saturate at the type's minimum or maximum value instead of overflowing.
