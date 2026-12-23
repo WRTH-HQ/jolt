@@ -38,6 +38,7 @@ import {
   LlvmTargetData,
   LlvmType,
   LlvmValue,
+  llvmAbiAlignmentOfType,
   llvmAbiSizeOfType,
   llvmAddFunction,
   llvmAddFunctionAttribute,
@@ -47,6 +48,7 @@ import {
   llvmBuildAlloca,
   llvmBuildCall2,
   llvmConstInt,
+  llvmConstInt128,
   llvmCreateBuilder,
   llvmCreateEnumAttribute,
   llvmDisposeBuilder,
@@ -128,6 +130,8 @@ export type Writers = {
   f32: LlvmValue;
   integer: LlvmValue;
   unsigned: LlvmValue;
+  i128: LlvmValue;
+  u128: LlvmValue;
   boolean: LlvmValue;
   string: LlvmValue;
 };
@@ -185,12 +189,16 @@ export type Runtime = {
   numberParse: LlvmValue;
   f32Parse: LlvmValue;
   integerParse: LlvmValue;
+  integer128Parse: LlvmValue;
   numberFixed: LlvmValue;
   numberRadix: LlvmValue;
   intRadix: LlvmValue;
+  int128Radix: LlvmValue;
   numberIsInteger: LlvmValue;
   math: MathFunctions;
   integerPower: LlvmValue;
+  integer128Power: LlvmValue;
+  int128MulChecked: LlvmValue;
   stringEqual: LlvmValue;
   textDrop: LlvmValue;
   taskRoom: LlvmValue;
@@ -200,6 +208,7 @@ export type Runtime = {
   taskAwait: LlvmValue;
   taskFinished: LlvmValue;
   taskLater: LlvmValue;
+  taskLaterBlocking: LlvmValue;
   taskTake: LlvmValue;
   taskHoldsValue: LlvmValue;
   taskRelease: LlvmValue;
@@ -366,10 +375,12 @@ export enum SpawnedKind {
 export type Spawned = {
   kind: SpawnedKind;
   id: u32;
+  blocking: boolean;
 };
 
 export function spawnedKey(s: Spawned): u64 {
-  return ((s.kind as u64) << 32) | (s.id as u64);
+  const tag: u64 = (s.kind as u64) | (s.blocking ? 2 : 0);
+  return (tag << 32) | (s.id as u64);
 }
 
 export type GroupCode = {
@@ -473,6 +484,12 @@ function makeWriters(
   pInt.push(i64Ty);
   const pUint = before.clone();
   pUint.push(i64Ty);
+  const pI128 = before.clone();
+  pI128.push(i64Ty);
+  pI128.push(i64Ty);
+  const pU128 = before.clone();
+  pU128.push(i64Ty);
+  pU128.push(i64Ty);
   const pBool = before.clone();
   pBool.push(i8Ty);
   const pStr = before.clone();
@@ -484,6 +501,8 @@ function makeWriters(
     f32: declareFn(mod, `${prefix}_f32`, voidTy, pF32),
     integer: declareFn(mod, `${prefix}_integer`, voidTy, pInt),
     unsigned: declareFn(mod, `${prefix}_unsigned`, voidTy, pUint),
+    i128: declareFn(mod, `${prefix}_i128`, voidTy, pI128),
+    u128: declareFn(mod, `${prefix}_u128`, voidTy, pU128),
     boolean: declareFn(mod, `${prefix}_boolean`, voidTy, pBool),
     string: declareFn(mod, `${prefix}_string`, voidTy, pStr),
   };
@@ -550,12 +569,16 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     numberParse: declareFn(mod, "jolt_number_parse", byte, [ptr, sizeTy, ptr]),
     f32Parse: declareFn(mod, "jolt_f32_parse", byte, [ptr, sizeTy, ptr]),
     integerParse: declareFn(mod, "jolt_integer_parse", byte, [ptr, sizeTy, num, i32Ty, byte, ptr]),
+    integer128Parse: declareFn(mod, "jolt_integer128_parse", byte, [ptr, sizeTy, num, byte, ptr, ptr]),
     numberFixed: declareFn(mod, "jolt_number_fixed", nothing, [num, num, ptr]),
     numberRadix: declareFn(mod, "jolt_number_radix", nothing, [num, i32Ty, ptr]),
     intRadix: declareFn(mod, "jolt_int_radix", nothing, [widest, byte, i32Ty, ptr]),
+    int128Radix: declareFn(mod, "jolt_int128_radix", nothing, [widest, widest, byte, i32Ty, ptr]),
     numberIsInteger: declareFn(mod, "jolt_number_is_integer", byte, [num]),
     math,
     integerPower: declareFn(mod, "jolt_integer_power", byte, [widest, widest, i32Ty, byte, ptr]),
+    integer128Power: declareFn(mod, "jolt_integer128_power", byte, [widest, widest, widest, widest, byte, ptr, ptr]),
+    int128MulChecked: declareFn(mod, "jolt_int128_mul_checked", byte, [widest, widest, widest, widest, byte, ptr, ptr]),
     stringEqual: declareFn(mod, "jolt_string_equal", byte, [ptr, sizeTy, ptr, sizeTy]),
     textDrop: declareFn(mod, "jolt_text_drop_inline", nothing, [ptr]),
     taskRoom: declareFn(mod, "jolt_task_room", ptr, [sizeTy]),
@@ -565,6 +588,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     taskAwait: declareFn(mod, "jolt_task_await", nothing, [ptr, ptr]),
     taskFinished: declareFn(mod, "jolt_task_finished", nothing, [ptr]),
     taskLater: declareFn(mod, "jolt_task_later", nothing, [ptr]),
+    taskLaterBlocking: declareFn(mod, "jolt_task_later_blocking", nothing, [ptr]),
     taskTake: declareFn(mod, "jolt_task_take", nothing, [ptr]),
     taskHoldsValue: declareFn(mod, "jolt_task_holds_value", byte, [ptr]),
     taskRelease: declareFn(mod, "jolt_task_release", nothing, [ptr]),
@@ -673,9 +697,11 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.numberParse,
     rt.f32Parse,
     rt.integerParse,
+    rt.integer128Parse,
     rt.numberFixed,
     rt.numberRadix,
     rt.intRadix,
+    rt.int128Radix,
     rt.numberIsInteger,
     rt.math.round,
     rt.math.sign,
@@ -687,6 +713,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.math.atan2,
     rt.math.hypot,
     rt.integerPower,
+    rt.integer128Power,
+    rt.int128MulChecked,
     rt.hashInteger,
     rt.hashNumber,
     rt.hashString,
@@ -743,6 +771,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.textAdd.f32,
     rt.textAdd.integer,
     rt.textAdd.unsigned,
+    rt.textAdd.i128,
+    rt.textAdd.u128,
     rt.textAdd.boolean,
     rt.textAdd.string,
     rt.textFinish,
@@ -840,6 +870,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.numberParse,
     rt.f32Parse,
     rt.integerParse,
+    rt.integer128Parse,
     rt.stringMethods.includes,
     rt.stringMethods.startsWith,
     rt.stringMethods.endsWith,
@@ -1123,11 +1154,16 @@ export class CodegenState {
     if (bits === 8) { return llvmInt8Type(this.context); }
     if (bits === 16) { return llvmInt16Type(this.context); }
     if (bits === 32) { return llvmInt32Type(this.context); }
+    if (bits === 128) { return llvmIntType(this.context, 128); }
     return llvmInt64Type(this.context);
   }
 
   integerConstant(intTy: Integer, value: u64): LlvmValue {
     return llvmConstInt(this.integerType(intTy), value, integerIsSigned(intTy));
+  }
+
+  integerConstant128(intTy: Integer, lo: u64, hi: u64): LlvmValue {
+    return llvmConstInt128(this.integerType(intTy), lo, hi);
   }
 
   interfaceFatType(): LlvmType {
@@ -1191,20 +1227,24 @@ export class CodegenState {
     return llvmStructType(this.context, [llvmInt1Type(this.context), this.llvmType(types, inner)], false);
   }
 
-  unionWords(types: Types, member: Ty): u32 {
-    const bytes = llvmAbiSizeOfType(this.target, this.llvmType(types, member));
-    const w = (bytes + 7).div(8);
-    return w > 0 ? (w as u32) : 1;
-  }
-
   unionType(types: Types, unionId: u32): LlvmType {
     const members = types.unions.members(unionId);
-    let maxWords: u32 = 1;
+    let maxBytes: u64 = 8;
+    let maxAlign: u32 = 8;
     for (let i: usize = 0; i < (members.length as usize); i += 1) {
-      const w = this.unionWords(types, members[i]);
-      if (w > maxWords) { maxWords = w; }
+      const mTy = this.llvmType(types, members[i]);
+      const bytes = llvmAbiSizeOfType(this.target, mTy);
+      if (bytes > maxBytes) { maxBytes = bytes; }
+      const align = llvmAbiAlignmentOfType(this.target, mTy);
+      if (align > maxAlign) { maxAlign = align; }
     }
-    const room = llvmArrayType(llvmInt64Type(this.context), maxWords);
+    if (maxAlign > 8) {
+      const quads = ((maxBytes + 15).div(16)) as u32;
+      const room = llvmArrayType(llvmIntType(this.context, 128), quads > 0 ? quads : 1);
+      return llvmStructType(this.context, [llvmInt32Type(this.context), room], false);
+    }
+    const words = ((maxBytes + 7).div(8)) as u32;
+    const room = llvmArrayType(llvmInt64Type(this.context), words > 0 ? words : 1);
     return llvmStructType(this.context, [llvmInt32Type(this.context), room], false);
   }
 
@@ -1386,7 +1426,9 @@ export class CodegenState {
         return;
       case TypeKind.Integer: {
         const bits = integerBits(integerFromId(ty.id));
-        if (bits === 64 || bits === 0) {
+        if (bits === 128) {
+          llvmSetMetadata(instr, this.tbaaKind, this.tbaaData);
+        } else if (bits === 64 || bits === 0) {
           llvmSetMetadata(instr, this.tbaaKind, this.tbaaI64);
         } else if (bits === 32) {
           llvmSetMetadata(instr, this.tbaaKind, this.tbaaI32);

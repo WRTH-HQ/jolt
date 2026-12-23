@@ -6,6 +6,7 @@ import { pid } from "std/process";
 import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
+import { TargetFilter, hostTargetFilter } from "../syntax/target.jt";
 import { NO_ID } from "../syntax/tree.jt";
 import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import {
@@ -128,10 +129,11 @@ function prepareFromWhole(
   source: SourceFile,
   runtime: RuntimeMode,
   requireMain: boolean,
+  target: TargetFilter,
 ): Result<Program, BuildError> {
   const whole = wp.whole.clone();
   const parts = wp.parts.clone();
-  const chk = checked(whole, parts, runtime);
+  const chk = checked(whole, parts, runtime, target);
   if (!chk.ok) {
     return Err(rejectedError(ofFiles(chk.error, parts)));
   }
@@ -145,20 +147,22 @@ function prepareProgram(
   source: SourceFile,
   runtime: RuntimeMode,
   requireMain: boolean,
+  target: TargetFilter,
 ): Result<Program, BuildError> {
-  const wp = wholeProgram(source);
+  const wp = wholeProgram(source, target.clone());
   if (!wp.ok) {
     return Err(rejectedError(wp.error));
   }
-  return prepareFromWhole(wp.value, source, runtime, requireMain);
+  return prepareFromWhole(wp.value, source, runtime, requireMain, target);
 }
 
 export function checkSourceWith(
   source: SourceFile,
   runtime: RuntimeMode,
   noCache: boolean = false,
+  target: TargetFilter = hostTargetFilter(),
 ): Diagnostic[] {
-  const wp = wholeProgram(source);
+  const wp = wholeProgram(source, target.clone());
   if (!wp.ok) {
     return wp.error;
   }
@@ -168,12 +172,13 @@ export function checkSourceWith(
         wp.value.whole.text,
         wp.value.parts.embedded,
         runtime === RuntimeMode.None,
+        `${target.os}-${target.arch}`,
       )
     : "";
   if (cacheDir !== null && lookupCachedCheck(cacheDir, checkKey)) {
     return [];
   }
-  const chk = checked(wp.value.whole, wp.value.parts, runtime);
+  const chk = checked(wp.value.whole, wp.value.parts, runtime, target);
   if (chk.ok) {
     if (cacheDir !== null) {
       storeCachedCheck(cacheDir, checkKey);
@@ -193,7 +198,11 @@ export function buildProgram(
     return Err(failedError(targetRes.error));
   }
   const targetSpec = targetRes.value;
-  const wp = wholeProgram(source);
+  const targetFilter: TargetFilter = {
+    os: targetSpec.os.clone(),
+    arch: targetSpec.arch.clone(),
+  };
+  const wp = wholeProgram(source, targetFilter.clone());
   if (!wp.ok) {
     return Err(rejectedError(wp.error));
   }
@@ -249,7 +258,7 @@ export function buildProgram(
       return Ok();
     }
   }
-  const prep = prepareFromWhole(wp.value, source, options.runtime, true);
+  const prep = prepareFromWhole(wp.value, source, options.runtime, true, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -315,7 +324,11 @@ export function buildObject(
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
-  const prep = prepareProgram(source, options.runtime, false);
+  const targetFilter: TargetFilter = {
+    os: targetRes.value.os.clone(),
+    arch: targetRes.value.arch.clone(),
+  };
+  const prep = prepareProgram(source, options.runtime, false, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -335,7 +348,11 @@ export function buildBitcode(
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
-  const prep = prepareProgram(source, options.runtime, false);
+  const targetFilter: TargetFilter = {
+    os: targetRes.value.os.clone(),
+    arch: targetRes.value.arch.clone(),
+  };
+  const prep = prepareProgram(source, options.runtime, false, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -356,7 +373,11 @@ export function buildShared(
     return Err(failedError(targetRes.error));
   }
   const targetSpec = targetRes.value;
-  const prep = prepareProgram(source, options.runtime, false);
+  const targetFilter: TargetFilter = {
+    os: targetSpec.os.clone(),
+    arch: targetSpec.arch.clone(),
+  };
+  const prep = prepareProgram(source, options.runtime, false, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -409,7 +430,11 @@ export function buildStatic(
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
   }
-  const prep = prepareProgram(source, options.runtime, false);
+  const targetFilter: TargetFilter = {
+    os: targetRes.value.os.clone(),
+    arch: targetRes.value.arch.clone(),
+  };
+  const prep = prepareProgram(source, options.runtime, false, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }

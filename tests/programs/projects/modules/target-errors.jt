@@ -1,0 +1,27 @@
+// projects #modules: invalid @target and export attribute diagnostics
+
+// error: invalid-attribute
+@target()
+const EMPTY = 1;
+
+@target(
+  // error: invalid-attribute
+  123,
+)
+const NON_STRING = 2;
+
+@target(
+  // error: invalid-attribute
+  "bsd",
+)
+const UNKNOWN = 3;
+
+const EXPORTED = 4;
+
+// error: invalid-attribute
+@extern("C")
+export { EXPORTED };
+
+function main(): void {
+  console.log(EMPTY, NON_STRING, UNKNOWN);
+}

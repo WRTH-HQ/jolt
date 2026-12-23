@@ -132,6 +132,7 @@ function pathReachedBy(
   }
   if (
     (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) ||
+    (e.kind === ExprKind.Unary && e.op === (UnaryOp.Try as u8)) ||
     e.kind === ExprKind.Assign
   ) {
     return pathReachedBy(tree, names, calls, e.a, inResults);

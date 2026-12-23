@@ -550,7 +550,7 @@ class Parser {
       );
     }
     if (tokenIsKeyword(tok, Keyword.Import)) {
-      return this.parseImport(start);
+      return this.parseImport(start, emptyRange());
     }
     if (tokenIsKeyword(tok, Keyword.Unsafe) && this.isPunct(1, Punct.LBrace)) {
       this.bump();
@@ -760,7 +760,7 @@ class Parser {
     return this.tree.pushImportNames(names);
   }
 
-  parseImport(start: u32): StmtId {
+  parseImport(start: u32, attributes: Range): StmtId {
     this.bump();
     let namesKind = ImportNamesKind.Default;
     let namesRange = emptyRange();
@@ -810,6 +810,7 @@ class Parser {
       singleName,
       source,
       attrs,
+      attributes,
     });
     return this.tree.addStmt(
       { kind: StmtKind.Import, flags: 0, a: impId, b: 0, c: 0, d: 0 },
@@ -856,6 +857,9 @@ class Parser {
       attrs.push({ name, args });
     }
     const attrRange = this.tree.pushAttrs(attrs);
+    if (this.atKeyword(Keyword.Import)) {
+      return this.parseImport(start, attrRange);
+    }
     const exported = this.eatKeyword(Keyword.Export);
     if (exported && this.atKeyword(Keyword.Default)) {
       const def = this.bump();
@@ -873,7 +877,7 @@ class Parser {
       const source = this.eatWord("from") ? this.parseStringLiteral() : NO_ID;
       this.finishStatement();
       return this.tree.addStmt(
-        { kind: StmtKind.ExportList, flags: 0, a: names.start, b: names.len, c: source, d: 0 },
+        { kind: StmtKind.ExportList, flags: attrRange.len as u8, a: names.start, b: names.len, c: source, d: attrRange.start },
         this.spanFrom(start),
       );
     }

@@ -34,6 +34,7 @@ import {
   Integer,
   Ty,
   TypeKind,
+  integerBits,
   integerFromId,
   numberTypeNamed,
   tyEquals,
@@ -327,11 +328,19 @@ function someResult(val: LlvmValue): CallValueResult {
   return { hasValue: true, value: val };
 }
 
-function intLitBits(v: IntLiteral): u64 {
-  if (v.neg && v.mag !== 0) {
-    return wrap.sub(0 as u64, v.mag);
+function intLitConstant(g: CodegenState, intTy: Integer, v: IntLiteral): LlvmValue {
+  let lo = v.lo;
+  let hi = v.hi;
+  if (v.neg && (lo !== 0 || hi !== 0)) {
+    const nLo = wrap.sub(0 as u64, lo);
+    const borrow: u64 = lo !== 0 ? 1 : 0;
+    hi = wrap.sub(wrap.sub(0 as u64, hi), borrow);
+    lo = nLo;
   }
-  return v.mag;
+  if (integerBits(intTy) === 128) {
+    return g.integerConstant128(intTy, lo, hi);
+  }
+  return g.integerConstant(intTy, lo);
 }
 
 function exprArgs(tree: Tree, start: u32, len: u32): Argument[] {
@@ -408,7 +417,7 @@ export function ownValueOpt(
     case ExprKind.Number: {
       const lit = prog.types.literals.get(id);
       if (ty.kind === TypeKind.Integer && lit !== null) {
-        return someResult(g.integerConstant(integerFromId(ty.id), intLitBits(lit)));
+        return someResult(intLitConstant(g, integerFromId(ty.id), lit));
       }
       const num = parseNumberLiteral(prog.tree.text(e.a));
       return someResult(llvmConstReal(g.llvmType(prog.types, ty), num));
@@ -503,7 +512,7 @@ export function ownValueOpt(
         case UnaryOp.Negate: {
           const lit = prog.types.literals.get(id);
           if (ty.kind === TypeKind.Integer && lit !== null) {
-            return someResult(g.integerConstant(integerFromId(ty.id), intLitBits(lit)));
+            return someResult(intLitConstant(g, integerFromId(ty.id), lit));
           }
           if (ty.kind === TypeKind.Integer) {
             const intTy = integerFromId(ty.id);
@@ -963,7 +972,7 @@ export function constValueToLlvm(
     return llvmConstReal(llvmFloatType(g.context), val.f32Val as f64);
   }
   if (val.kind === ValueKind.Integer && ty.kind === TypeKind.Integer) {
-    return g.integerConstant(integerFromId(ty.id), intLitBits(val.intVal));
+    return intLitConstant(g, integerFromId(ty.id), val.intVal);
   }
   if (val.kind === ValueKind.Boolean && ty.kind === TypeKind.Boolean) {
     return llvmConstInt(llvmInt1Type(g.context), val.boolVal ? 1 : 0, false);
@@ -973,7 +982,7 @@ export function constValueToLlvm(
     if (inner.kind !== TypeKind.Integer) {
       return null;
     }
-    return g.integerConstant(integerFromId(inner.id), intLitBits(val.intVal));
+    return intLitConstant(g, integerFromId(inner.id), val.intVal);
   }
   if (val.kind === ValueKind.Boolean && ty.kind === TypeKind.Atomic) {
     return llvmConstInt(llvmInt8Type(g.context), val.boolVal ? 1 : 0, false);
@@ -1268,7 +1277,7 @@ function enumMember(g: CodegenState, prog: Program, id: ExprId): LlvmValue {
   if (mem.kind === EnumValueKind.Whole) {
     const ofTy = prog.types.of(id);
     const kept = prog.types.enums.keptAs(ofTy.id);
-    return g.integerConstant(integerFromId(kept.id), intLitBits(mem.wholeVal));
+    return intLitConstant(g, integerFromId(kept.id), mem.wholeVal);
   }
   return llvmConstInt(llvmInt32Type(g.context), mem.strVal as u64, false);
 }
@@ -1606,7 +1615,10 @@ function call(
     return asmCalled(g, prog, eng, asmCall);
   }
   if (prog.names.isSpawn(prog.tree, callee)) {
-    return someResult(spawned(g, prog, eng, id, args));
+    return someResult(spawned(g, prog, eng, id, args, false));
+  }
+  if (prog.names.isBlocking(prog.tree, callee)) {
+    return someResult(spawned(g, prog, eng, id, args, true));
   }
   if (prog.names.isIsolate(prog.tree, callee)) {
     return someResult(isolated(g, prog, eng, id, args));
@@ -2699,6 +2711,9 @@ function declarator(
   }
   if (decl.init !== NO_ID && prog.ownership.borrows(variable) && !isView) {
     const obj = objectPlace(g, prog, eng, decl.init);
+    if (obj.temp.present) {
+      eng.ownOnceMade(g, prog, obj.temp.place, obj.temp.ty);
+    }
     g.variables.set(variable, obj.place);
     return;
   }

@@ -259,6 +259,7 @@ function globalFromText(text: string): Global? {
     text === "String" ||
     text === "Symbol" ||
     text === "TaskGroup" ||
+    text === "blocking" ||
     text === "isolate" ||
     text === "spawn"
   ) {
@@ -271,7 +272,7 @@ function allGlobalNames(): string[] {
   return [
     "console", "Array", "Box", "Channel", "Err", "Map", "Math", "Number",
     "Ok", "panic", "Pool", "Promise", "Set", "Shared", "String", "Symbol",
-    "TaskGroup", "isolate", "spawn",
+    "TaskGroup", "blocking", "isolate", "spawn",
   ];
 }
 
@@ -283,8 +284,9 @@ function globalTypeFromText(text: string): GlobalType? {
   if (text === "never") { return GlobalType.Never; }
   if (
     text === "f32" || text === "i8" || text === "i16" || text === "i32" ||
-    text === "i64" || text === "isize" || text === "u8" || text === "u16" ||
-    text === "u32" || text === "u64" || text === "usize"
+    text === "i64" || text === "i128" || text === "isize" || text === "u8" ||
+    text === "u16" || text === "u32" || text === "u64" || text === "u128" ||
+    text === "usize"
   ) {
     return GlobalType.SizedNumber;
   }
@@ -303,8 +305,8 @@ function globalTypeFromText(text: string): GlobalType? {
 
 function allGlobalTypeNames(): string[] {
   return [
-    "boolean", "f32", "f64", "i16", "i32", "i64", "i8", "isize", "never",
-    "number", "string", "u16", "u32", "u64", "u8", "usize", "void",
+    "boolean", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
+    "number", "string", "u128", "u16", "u32", "u64", "u8", "usize", "void",
     "Array", "Box", "Bytes", "Channel", "Clone", "Comparable", "Copy",
     "Equatable", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
     "Result", "Set", "Shared", "StringPos", "TaskGroup", "CrashError", "View", "Weak",
@@ -764,6 +766,11 @@ export class Names {
     return lib !== null && lib === "spawn";
   }
 
+  isBlocking(tree: Tree, callee: ExprId): boolean {
+    const lib = this.libraryCalled(tree, callee);
+    return lib !== null && lib === "blocking";
+  }
+
   isIsolate(tree: Tree, callee: ExprId): boolean {
     const lib = this.libraryCalled(tree, callee);
     return lib !== null && lib === "isolate";
@@ -816,7 +823,7 @@ export class Names {
     if (eachFn.isAsync || eachFn.bodyKind !== FunctionBodyKind.Expr) { return null; }
     const innerCall = tree.expr(eachFn.bodyId);
     if (innerCall.kind !== ExprKind.Call) { return null; }
-    if (this.isSpawn(tree, innerCall.a)) { return null; }
+    if (this.isSpawn(tree, innerCall.a) || this.isBlocking(tree, innerCall.a)) { return null; }
     return { mapped: mapCallee.a, each: eachExpr.a, call: eachFn.bodyId };
   }
 
@@ -843,7 +850,9 @@ export class Names {
   }
 
   spawned(tree: Tree, callee: ExprId, argsRange: Range): FunctionId? {
-    if (argsRange.len !== 1 || !this.isSpawn(tree, callee)) { return null; }
+    if (argsRange.len !== 1 || (!this.isSpawn(tree, callee) && !this.isBlocking(tree, callee))) {
+      return null;
+    }
     const arg = tree.extraArgs[argsRange.start as usize].clone();
     return this.functionPassed(tree, arg.value);
   }
@@ -1922,6 +1931,9 @@ class Resolver {
   item(stmtId: StmtId, it: ItemNode): void {
     for (let i: u32 = 0; i < it.attributes.len; i += 1) {
       const attr = this.tree.extraAttrs[(it.attributes.start + i) as usize].clone();
+      if (this.tree.text(attr.name.symbol) === "target") {
+        continue;
+      }
       for (let j: u32 = 0; j < attr.args.len; j += 1) {
         this.expr(this.tree.extraArgs[(attr.args.start + j) as usize].value);
       }
@@ -2584,7 +2596,10 @@ class Resolver {
           } else if (cDef !== null && cDef.kind === DefKind.Variable) {
             givesResult = this.names.closure(cDef.id) !== null;
           } else {
-            givesResult = this.names.isSpawn(this.tree, e.a) || this.names.isIsolate(this.tree, e.a);
+            givesResult =
+              this.names.isSpawn(this.tree, e.a) ||
+              this.names.isBlocking(this.tree, e.a) ||
+              this.names.isIsolate(this.tree, e.a);
           }
           const ce = this.tree.expr(e.a);
           if (givesResult && ce.kind === ExprKind.Name) {

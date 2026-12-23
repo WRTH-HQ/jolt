@@ -12,7 +12,7 @@ import {
   bufWithCapacity,
 } from "./byteBuf.jt";
 import { free, rawAlloc, rawRealloc } from "./libc.jt";
-import { pushF32, pushF64 } from "./number.jt";
+import { pushDecI128, pushDecU128, pushF32, pushF64 } from "./number.jt";
 import { joltStringCheckLive } from "./string.jt";
 
 @layout("C")
@@ -317,6 +317,26 @@ export function jolt_shown_add_unsigned(shown: Pointer<ShownState>, value: u64):
   unsafe {
     let state = shown.read();
     bufPushU64(Pointer.of(state.text), value);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_i128(shown: Pointer<ShownState>, lo: u64, hi: u64): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    pushDecI128(Pointer.of(state.text), lo, hi);
+    shown.write(state);
+  }
+}
+
+@extern("C")
+export function jolt_shown_add_u128(shown: Pointer<ShownState>, lo: u64, hi: u64): void {
+  shownNext(shown);
+  unsafe {
+    let state = shown.read();
+    pushDecU128(Pointer.of(state.text), lo, hi);
     shown.write(state);
   }
 }

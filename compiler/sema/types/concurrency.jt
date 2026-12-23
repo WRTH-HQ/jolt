@@ -637,27 +637,27 @@ export function timeoutCalled(
   return promiseOf(c, res);
 }
 
-function spawnTakesOne(mut c: TypeState, tree: Tree, span: Span, args: Argument[]): void {
+function spawnTakesOne(mut c: TypeState, tree: Tree, span: Span, args: Argument[], word: string): void {
   let at = makeSpan(span.end > 0 ? span.end - 1 : 0, span.end);
   let label = "the function to run is missing";
   if (args.length >= 2) {
     const firstExtra = tree.exprSpan(args[1].value);
     const lastExtra = tree.exprSpan(args[(args.length as usize) - 1].value);
     at = spanTo(firstExtra, lastExtra);
-    label = "`spawn` does not take more";
+    label = `\`${word}\` does not take more`;
   }
   const given = args.length === 0 ? "none is given" : `${args.length} are given`;
   const d = new Diagnostic(
     ErrorName.WrongArgumentCount,
-    `\`spawn\` takes 1 argument, and ${given}`,
+    `\`${word}\` takes 1 argument, and ${given}`,
     at,
     label,
   );
-  d.setHelp("pass the code of the task as one function, as in `spawn(() => work())`");
+  d.setHelp(`pass the code of the task as one function, as in \`${word}(() => work())\``);
   c.diagnostics.push(d);
 }
 
-function notATask(mut c: TypeState, tree: Tree, value: ExprId, found: Ty): void {
+function notATask(mut c: TypeState, tree: Tree, value: ExprId, found: Ty, word: string): void {
   const span = tree.exprSpan(value);
   const r = c.resolve(found);
   if (r.kind === TypeKind.Error) { return; }
@@ -668,7 +668,7 @@ function notATask(mut c: TypeState, tree: Tree, value: ExprId, found: Ty): void 
   const desc = c.described(tree, r);
   const d = new Diagnostic(
     ErrorName.TypeMismatch,
-    `\`spawn\` starts a task with a function, and this is ${desc}`,
+    `\`${word}\` starts a task with a function, and this is ${desc}`,
     span.clone(),
     `this is ${desc}`,
   );
@@ -676,12 +676,20 @@ function notATask(mut c: TypeState, tree: Tree, value: ExprId, found: Ty): void 
     const edit: Edit = { span: makeSpan(span.start, span.start), replacement: "() => " };
     d.setFix("to run this call in the task, write it as a function", [edit]);
   } else {
-    d.setHelp("write the code of the task as a function: `spawn(() => ...)`");
+    d.setHelp(`write the code of the task as a function: \`${word}(() => ...)\``);
   }
   c.diagnostics.push(d);
 }
 
-function taskTakesNothing(mut c: TypeState, tree: Tree, names: Names, value: ExprId, hasFn: boolean, fnId: FunctionId): void {
+function taskTakesNothing(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  value: ExprId,
+  hasFn: boolean,
+  fnId: FunctionId,
+  word: string,
+): void {
   let paramCount: usize = 0;
   if (hasFn) {
     paramCount = tree.fnNode(fnId).params.len as usize;
@@ -698,7 +706,7 @@ function taskTakesNothing(mut c: TypeState, tree: Tree, names: Names, value: Exp
   const span = tree.exprSpan(value);
   const d = new Diagnostic(
     ErrorName.TypeMismatch,
-    `\`spawn\` passes nothing to the function it runs, and this function takes ${count}`,
+    `\`${word}\` passes nothing to the function it runs, and this function takes ${count}`,
     span,
     "this takes a value that the task has no way to get",
   );
@@ -708,10 +716,21 @@ function taskTakesNothing(mut c: TypeState, tree: Tree, names: Names, value: Exp
     if (hasFn) {
       d.addSecondary(c.functionSpan(tree, names, fnId), `\`${nameText}\` is declared with ${count}`);
     }
-    d.setHelp(`call it in a function that takes nothing, as in \`spawn(() => ${nameText}(...))\``);
+    d.setHelp(`call it in a function that takes nothing, as in \`${word}(() => ${nameText}(...))\``);
   } else {
     d.setHelp("a function written here uses the variables around it, so it needs no parameter");
   }
+  c.diagnostics.push(d);
+}
+
+function blockingRequiresSync(mut c: TypeState, tree: Tree, value: ExprId, isAsyncFn: boolean): void {
+  const span = tree.exprSpan(value);
+  const message = isAsyncFn
+    ? "`blocking` runs a synchronous function, and this function is `async`"
+    : "`blocking` runs a synchronous function, and this returns a `Promise`";
+  const label = isAsyncFn ? "this function is `async`" : "this returns a `Promise`";
+  const d = new Diagnostic(ErrorName.TypeMismatch, message, span, label);
+  d.setHelp("use `spawn` for `async` work, and `blocking` only for synchronous blocking calls");
   c.diagnostics.push(d);
 }
 
@@ -724,7 +743,9 @@ function spawnedWithHeld(
   mut body: Body,
   id: ExprId,
   value: ExprId,
+  isBlocking: boolean,
 ): Ty {
+  const word = isBlocking ? "blocking" : "spawn";
   const returned = tree.expr(value).kind === ExprKind.Call ? names.result(value) : null;
   let hasGiven = false;
   let given = tyError();
@@ -740,14 +761,14 @@ function spawnedWithHeld(
     held = returned;
   } else {
     const found = hasGiven ? given : eng.value(c, tree, names, flows, body, value);
-    notATask(c, tree, value, found);
+    notATask(c, tree, value, found, word);
     return tyError();
   }
   const heldTy = c.variables.get(held);
   if (heldTy === null || heldTy.kind !== TypeKind.Function) { return tyError(); }
   const callable = heldTy.id;
   if (c.callables.get(callable).params.length > 0) {
-    taskTakesNothing(c, tree, names, value, false, NO_ID);
+    taskTakesNothing(c, tree, names, value, false, NO_ID, word);
     return tyError();
   }
   let res = tyError();
@@ -759,6 +780,11 @@ function spawnedWithHeld(
   } else {
     const ft = c.callables.get(callable);
     res = ft.result.clone();
+  }
+  const resolvedRes = c.resolve(res.clone());
+  if (isBlocking && resolvedRes.kind === TypeKind.Promise) {
+    blockingRequiresSync(c, tree, value, false);
+    return tyError();
   }
   return promiseOf(c, res);
 }
@@ -773,9 +799,37 @@ export function spawned(
   id: ExprId,
   args: Argument[],
 ): Ty {
+  return startedTask(c, tree, names, flows, eng, body, id, args, false);
+}
+
+export function blocked(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+): Ty {
+  return startedTask(c, tree, names, flows, eng, body, id, args, true);
+}
+
+function startedTask(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  args: Argument[],
+  isBlocking: boolean,
+): Ty {
+  const word = isBlocking ? "blocking" : "spawn";
   const span = tree.exprSpan(id);
   if (args.length !== 1) {
-    spawnTakesOne(c, tree, span, args);
+    spawnTakesOne(c, tree, span, args, word);
     return tyError();
   }
   const arg = args[0];
@@ -785,13 +839,13 @@ export function spawned(
   }
   const fnId = names.functionPassed(tree, value);
   if (fnId === null) {
-    const prom = spawnedWithHeld(c, tree, names, flows, eng, body, id, value);
+    const prom = spawnedWithHeld(c, tree, names, flows, eng, body, id, value, isBlocking);
     const resVar = names.result(id);
     if (resVar !== null) { c.variables.set(resVar, prom.clone()); }
     return prom;
   }
   if (tree.fnNode(fnId).params.len > 0) {
-    taskTakesNothing(c, tree, names, value, true, fnId);
+    taskTakesNothing(c, tree, names, value, true, fnId, word);
     return tyError();
   }
   const isCalled = c.awaitedCalls.has(id);
@@ -815,6 +869,10 @@ export function spawned(
     c.passedForResult.push({ call: value, fnId });
   }
   const decided = eng.decidedResult(c, fnRes, false, tyError());
+  if (isBlocking && (tree.fnNode(fnId).isAsync || decided.kind === TypeKind.Promise)) {
+    blockingRequiresSync(c, tree, value, tree.fnNode(fnId).isAsync);
+    return tyError();
+  }
   const prom = decided.kind === TypeKind.Promise ? decided : promiseOf(c, decided);
   const resVar = names.result(id);
   if (resVar !== null) { c.variables.set(resVar, prom.clone()); }
@@ -879,7 +937,7 @@ export function isolated(
     }
     const callable = rf.id;
     if (c.callables.get(callable).params.length > 0) {
-      taskTakesNothing(c, tree, names, value, false, NO_ID);
+      taskTakesNothing(c, tree, names, value, false, NO_ID, "isolate");
       return tyError();
     }
     const res = c.resolve(c.callables.get(callable).result);
@@ -896,7 +954,7 @@ export function isolated(
     return ty;
   }
   if (tree.fnNode(fnId).params.len > 0) {
-    taskTakesNothing(c, tree, names, value, true, fnId);
+    taskTakesNothing(c, tree, names, value, true, fnId, "isolate");
     return tyError();
   }
   const isAsyncFn = tree.fnNode(fnId).isAsync;

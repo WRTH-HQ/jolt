@@ -126,6 +126,7 @@ export function computeCheckCacheKey(
   wholeText: string,
   embedded: EmbeddedFile[],
   noRuntime: boolean,
+  targetKey: string,
 ): string {
   const srcHash = Sha256.hash(wholeText);
   const embHash = computeEmbeddedFingerprint(embedded);
@@ -134,6 +135,7 @@ export function computeCheckCacheKey(
     `check\n` +
     `${compilerFingerprint()}\n` +
     `${noRuntime ? "1" : "0"}\n` +
+    `${targetKey}\n` +
     `${embHash}\n` +
     `${srcHash}`;
   return Sha256.hash(header);

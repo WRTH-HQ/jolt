@@ -1,0 +1,138 @@
+// projects #the-standard-library: std/math BigInt arbitrary-precision arithmetic
+import { BigInt } from "std/math";
+
+function must<T, E>(r: Result<T, E>): T {
+  if (r.ok) {
+    return r.value;
+  }
+  panic("unexpected Err");
+}
+
+function main() {
+  const i128Min: i128 = -170141183460469231731687303715884105728;
+  const i128Max: i128 = 170141183460469231731687303715884105727;
+  const u128Max: u128 = 340282366920938463463374607431768211455;
+  const bMin = BigInt.from(i128Min);
+  const bMax = new BigInt(i128Max);
+  const bUMax = BigInt.fromUnsigned(u128Max);
+  // prints: true true true true true
+  console.log(
+    bMin.toI128() === i128Min,
+    bMax.toI128() === i128Max,
+    bUMax.toU128() === u128Max,
+    bUMax.toI128() === null,
+    bMin.sub(BigInt.one()).toI128() === null,
+  );
+
+  const vI8: i8 = -128;
+  const vI16: i16 = -32768;
+  const vI32: i32 = -2147483648;
+  const vI64: i64 = -9223372036854775808;
+  const vIsize: isize = -9223372036854775808;
+  const vU8: u8 = 255;
+  const vU16: u16 = 65535;
+  const vU32: u32 = 4294967295;
+  const vU64: u64 = 18446744073709551615;
+  const vUsize: usize = 18446744073709551615;
+  // prints: 0 -128 -32768 -2147483648 -9223372036854775808 -9223372036854775808
+  console.log(
+    new BigInt().toString(),
+    BigInt.from(vI8).toString(),
+    new BigInt(vI16).toString(),
+    BigInt.from(vI32).toString(),
+    BigInt.from(vI64).toString(),
+    BigInt.from(vIsize).toString(),
+  );
+  // prints: 255 65535 4294967295 18446744073709551615 18446744073709551615
+  console.log(
+    BigInt.fromUnsigned(vU8).toString(),
+    BigInt.fromUnsigned(vU16).toString(),
+    BigInt.fromUnsigned(vU32).toString(),
+    BigInt.fromUnsigned(vU64).toString(),
+    BigInt.fromUnsigned(vUsize).toString(),
+  );
+
+  let fact = BigInt.one();
+  for (let i: u64 = 2; i <= 50; i += 1) {
+    fact = fact.mul(BigInt.fromUnsigned(i));
+  }
+  // prints: 30414093201713378043612608166064768844377641568960512000000000000
+  console.log(fact.toString());
+
+  const big = must(BigInt.parse("0xdead_beef_cafe_babe_0123_4567_89ab_cdef_fedc_ba98_7654_3210"));
+  let allRadixOk = true;
+  for (let r: u32 = 2; r <= 36; r += 1) {
+    const s = must(big.toRadix(r));
+    const back = must(BigInt.parse(s, r));
+    if (!back.equals(big)) {
+      allRadixOk = false;
+    }
+  }
+  // prints: true
+  console.log(allRadixOk);
+
+  const u1 = must(BigInt.parse("0x7fff_ffff_8000_0000_0000_0000"));
+  const v1 = must(BigInt.parse("0x8000_0000_ffff_ffff"));
+  const dr1 = must(u1.divRem(v1));
+  const drNeg = must(BigInt.from(-17).divRem(BigInt.from(5)));
+  // prints: true true -3 -2
+  console.log(
+    dr1.quotient.mul(v1).add(dr1.remainder).equals(u1),
+    dr1.remainder.gte(BigInt.zero()) && dr1.remainder.lt(v1),
+    drNeg.quotient.toI64(),
+    drNeg.remainder.toI64(),
+  );
+
+  let fact25 = BigInt.one();
+  for (let i: u64 = 2; i <= 25; i += 1) {
+    fact25 = fact25.mul(BigInt.fromUnsigned(i));
+  }
+  const drFact = must(fact.divRem(fact25));
+  // prints: true true
+  console.log(drFact.remainder.isZero(), drFact.quotient.mul(fact25).equals(fact));
+
+  const p256 = BigInt.from(2).pow(256);
+  const root = must(p256.sqrt());
+  const rootMinus = must(p256.sub(BigInt.one()).sqrt());
+  const m127 = BigInt.one().shl(127).sub(BigInt.one());
+  const flt = must(BigInt.from(3).modPow(m127.sub(BigInt.one()), m127));
+  const g = BigInt.from(48).mul(p256).gcd(BigInt.from(18).mul(p256));
+  // prints: true true true true
+  console.log(
+    root.equals(BigInt.from(2).pow(128)),
+    rootMinus.equals(BigInt.from(2).pow(128).sub(BigInt.one())),
+    flt.equals(BigInt.one()),
+    g.equals(BigInt.from(6).mul(p256)),
+  );
+
+  // prints: -7 -5 6 -43 -3 -1 -1
+  console.log(
+    BigInt.from(-5).and(BigInt.from(-3)).toI64(),
+    BigInt.from(-5).or(BigInt.from(3)).toI64(),
+    BigInt.from(-5).xor(BigInt.from(-3)).toI64(),
+    BigInt.from(42).not().toI64(),
+    BigInt.from(-5).shr(1).toI64(),
+    BigInt.from(-1).shr(200).toI64(),
+    BigInt.from(-1).shl(100).shr(100).toI64(),
+  );
+
+  const be = big.toBytes();
+  const le = big.toBytesLe();
+  const num200 = BigInt.one().shl(200);
+  const f200 = num200.toNumber();
+  const roundtrip200 = must(BigInt.fromNumber(f200));
+  // prints: true true true true
+  console.log(
+    BigInt.fromBytes(be).equals(big),
+    BigInt.fromBytesLe(le).equals(big),
+    BigInt.fromBytes(be, true).equals(big.neg()),
+    roundtrip200.equals(num200),
+  );
+
+  const errDiv = BigInt.one().div(BigInt.zero());
+  const errSqrt = BigInt.from(-1).sqrt();
+  const errParse = BigInt.parse("0x");
+  const errNum = BigInt.fromNumber(1.5);
+  // prints: false false false false
+  console.log(errDiv.ok, errSqrt.ok, errParse.ok, errNum.ok);
+}

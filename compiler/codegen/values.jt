@@ -272,6 +272,7 @@ function integerMinF64(i: Integer): number {
     case Integer.I32: return -2147483648.0;
     case Integer.I64:
     case Integer.Isize: return -9223372036854775808.0;
+    case Integer.I128: return -170141183460469231731687303715884105728.0;
     default: return 0.0;
   }
 }
@@ -283,11 +284,13 @@ function integerAboveF64(i: Integer): number {
     case Integer.I32: return 2147483648.0;
     case Integer.I64:
     case Integer.Isize: return 9223372036854775808.0;
+    case Integer.I128: return 170141183460469231731687303715884105728.0;
     case Integer.U8: return 256.0;
     case Integer.U16: return 65536.0;
     case Integer.U32: return 4294967296.0;
     case Integer.U64:
     case Integer.Usize: return 18446744073709551616.0;
+    case Integer.U128: return 340282366920938463463374607431768211456.0;
   }
 }
 
@@ -312,9 +315,54 @@ function integerMaxBits(i: Integer): u64 {
     case Integer.U8: return 255;
     case Integer.U16: return 65535;
     case Integer.U32: return 4294967295;
-    case Integer.U64:
-    case Integer.Usize: return 0xffff_ffff_ffff_ffff;
+    default: return 0xffff_ffff_ffff_ffff;
   }
+}
+
+function integerMaxExp(i: Integer): u32 {
+  const bits = integerBits(i);
+  return integerIsSigned(i) ? bits - 1 : bits;
+}
+
+function integerMinConstant(g: CodegenState, ofTy: Integer, boundTy: Integer): LlvmValue {
+  if (boundTy === Integer.I128) {
+    return g.integerConstant128(ofTy, 0, 0x8000_0000_0000_0000);
+  }
+  return llvmConstInt(g.integerType(ofTy), integerMinBits(boundTy), integerIsSigned(boundTy));
+}
+
+function integerMaxConstant(g: CodegenState, ofTy: Integer, boundTy: Integer): LlvmValue {
+  if (boundTy === Integer.U128) {
+    return g.integerConstant128(ofTy, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff);
+  }
+  if (boundTy === Integer.I128) {
+    return g.integerConstant128(ofTy, 0xffff_ffff_ffff_ffff, 0x7fff_ffff_ffff_ffff);
+  }
+  return llvmConstInt(g.integerType(ofTy), integerMaxBits(boundTy), false);
+}
+
+export type Int128Parts = {
+  lo: LlvmValue;
+  hi: LlvmValue;
+};
+
+export function splitI128(g: CodegenState, val: LlvmValue): Int128Parts {
+  const i64Ty = llvmInt64Type(g.context);
+  const i128Ty = llvmTypeOf(val);
+  const lo = llvmBuildTrunc(g.builder, val, i64Ty, "lo");
+  const shift64 = llvmConstInt(i128Ty, 64, false);
+  const shifted = llvmBuildLShr(g.builder, val, shift64, "hi_shift");
+  const hi = llvmBuildTrunc(g.builder, shifted, i64Ty, "hi");
+  return { lo, hi };
+}
+
+export function joinI128(g: CodegenState, lo: LlvmValue, hi: LlvmValue): LlvmValue {
+  const i128Ty = g.integerType(Integer.U128);
+  const loWide = llvmBuildZExt(g.builder, lo, i128Ty, "lo128");
+  const hiWide = llvmBuildZExt(g.builder, hi, i128Ty, "hi128");
+  const shift64 = llvmConstInt(i128Ty, 64, false);
+  const hiShifted = llvmBuildShl(g.builder, hiWide, shift64, "hi_shl");
+  return llvmBuildOr(g.builder, hiShifted, loWide, "i128");
 }
 
 function integerMinGreater(to: Integer, from: Integer): boolean {
@@ -619,12 +667,12 @@ function guardRange(
   let hasFine = false;
   let fine = Pointer.null<u8>();
   if (integerMinGreater(to, from)) {
-    const low = g.integerConstant(from, integerMinBits(to));
+    const low = integerMinConstant(g, from, to);
     fine = llvmBuildICmp(g.builder, atLeast, val, low, "not_below");
     hasFine = true;
   }
-  if (integerMaxBits(to) < integerMaxBits(from)) {
-    const high = g.integerConstant(from, integerMaxBits(to));
+  if (integerMaxExp(to) < integerMaxExp(from)) {
+    const high = integerMaxConstant(g, from, to);
     const notAbove = llvmBuildICmp(g.builder, atMost, val, high, "not_above");
     if (hasFine) {
       fine = llvmBuildAnd(g.builder, fine, notAbove, "fine");
@@ -715,6 +763,31 @@ function overflowMessage(op: string, intTy: Integer): string {
   return `\`${op}\` gave a number that does not fit in ${integerDescribed(intTy)}`;
 }
 
+function mul128Checked(
+  mut g: CodegenState,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+): Int128Parts {
+  const i64Ty = llvmInt64Type(g.context);
+  const byteTy = llvmInt8Type(g.context);
+  const lp = splitI128(g, left);
+  const rp = splitI128(g, right);
+  const outLo = g.roomOf(i64Ty);
+  const outHi = g.roomOf(i64Ty);
+  const signedVal = llvmConstInt(byteTy, integerIsSigned(intTy) ? 1 : 0, false);
+  const ovByte = g.call(
+    g.runtime.int128MulChecked,
+    [lp.lo, lp.hi, rp.lo, rp.hi, signedVal, outLo, outHi],
+    "ov128",
+  );
+  const lo = llvmBuildLoad2(g.builder, i64Ty, outLo, "mul_lo");
+  const hi = llvmBuildLoad2(g.builder, i64Ty, outHi, "mul_hi");
+  const prod = joinI128(g, lo, hi);
+  const overflowed = llvmBuildICmp(g.builder, IntPredicate.Ne, ovByte, llvmConstNull(byteTy), "overflowed");
+  return { lo: prod, hi: overflowed };
+}
+
 export function checked(
   mut g: CodegenState,
   prog: Program,
@@ -733,6 +806,12 @@ export function checked(
       return llvmBuildSub(g.builder, left, right, "subtracted");
     }
     return llvmBuildMul(g.builder, left, right, "multiplied");
+  }
+  if (instruction === "mul" && integerBits(intTy) === 128) {
+    const res = mul128Checked(g, intTy, left, right);
+    const fine = llvmBuildNot(g.builder, res.hi, "fine");
+    guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage(op, intTy));
+    return res.lo;
   }
   const sign = integerIsSigned(intTy) ? "s" : "u";
   const name = `llvm.${sign}${instruction}.with.overflow`;
@@ -778,12 +857,20 @@ export function integerMath(
     const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
     return g.call(fnVal, [left, right], "clamped");
   }
-  const intrinsicName = `llvm.${sign}${op}.with.overflow`;
-  const intrinsicId = llvmLookupIntrinsicId(intrinsicName);
-  const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
-  const both = g.call(fnVal, [left, right], "safe");
-  const val = llvmBuildExtractValue(g.builder, both, 0, "result");
-  const overflowed = llvmBuildExtractValue(g.builder, both, 1, "overflowed");
+  let val = Pointer.null<u8>();
+  let overflowed = Pointer.null<u8>();
+  if (op === "mul" && integerBits(intTy) === 128) {
+    const res = mul128Checked(g, intTy, left, right);
+    val = res.lo;
+    overflowed = res.hi;
+  } else {
+    const intrinsicName = `llvm.${sign}${op}.with.overflow`;
+    const intrinsicId = llvmLookupIntrinsicId(intrinsicName);
+    const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
+    const both = g.call(fnVal, [left, right], "safe");
+    val = llvmBuildExtractValue(g.builder, both, 0, "result");
+    overflowed = llvmBuildExtractValue(g.builder, both, 1, "overflowed");
+  }
   const resultTy = prog.types.of(id);
   const some = eng.someValue(g, prog, val, resultTy.clone());
   const nullVal = eng.nullValue(g, prog, resultTy);
@@ -837,7 +924,7 @@ export function divide(
   if (!integerIsSigned(intTy)) {
     return llvmBuildUDiv(g.builder, left, right, "quotient");
   }
-  const lowest = g.integerConstant(intTy, integerMinBits(intTy));
+  const lowest = integerMinConstant(g, intTy, intTy);
   const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
   const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
   const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
@@ -855,6 +942,30 @@ function integerPower(
   right: LlvmValue,
   span: Span,
 ): LlvmValue {
+  if (integerBits(intTy) === 128) {
+    const i64Ty = llvmInt64Type(g.context);
+    const lp = splitI128(g, left);
+    const rp = splitI128(g, right);
+    const signedVal = llvmConstInt(llvmInt8Type(g.context), integerIsSigned(intTy) ? 1 : 0, false);
+    const outLo = g.roomOf(i64Ty);
+    const outHi = g.roomOf(i64Ty);
+    const fits = g.call(
+      g.runtime.integer128Power,
+      [lp.lo, lp.hi, rp.lo, rp.hi, signedVal, outLo, outHi],
+      "fits",
+    );
+    const fine = llvmBuildICmp(
+      g.builder,
+      IntPredicate.Ne,
+      fits,
+      llvmConstNull(llvmTypeOf(fits)),
+      "fine",
+    );
+    guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage(written, intTy));
+    const lo = llvmBuildLoad2(g.builder, i64Ty, outLo, "pow_lo");
+    const hi = llvmBuildLoad2(g.builder, i64Ty, outHi, "pow_hi");
+    return joinI128(g, lo, hi);
+  }
   const widest = integerIsSigned(intTy) ? Integer.I64 : Integer.U64;
   const wideLeft = resizeInteger(g, left, intTy, widest);
   const wideRight = resizeInteger(g, right, intTy, widest);
@@ -908,37 +1019,70 @@ export function parseCalled(
       ? eng.value(g, prog, args[1].value)
       : llvmConstReal(llvmDoubleType(g.context), 10.0);
     const widest = llvmInt64Type(g.context);
-    const place = g.roomOf(widest);
-    llvmBuildStore(g.builder, llvmConstNull(widest), place);
-    const bits = llvmConstInt(llvmInt32Type(g.context), integerBits(intTy) as u64, false);
     const isSigned = llvmConstInt(byteTy, integerIsSigned(intTy) ? 1 : 0, false);
-    code = parseCode(g, g.runtime.integerParse, [
-      parts.bytes,
-      parts.length,
-      base,
-      bits,
-      isSigned,
-      place,
-    ]);
-    // The runtime answers 2 for a base it cannot read in.
-    const fine = llvmBuildICmp(
-      g.builder,
-      IntPredicate.Ne,
-      code,
-      llvmConstInt(byteTy, 2, false),
-      "fine",
-    );
-    guard(
-      g,
-      prog,
-      fine,
-      Bug.InvalidBase,
-      span,
-      "`parse` was given a base that is no whole number from 2 to 36",
-    );
-    const wideRead = llvmBuildLoad2(g.builder, widest, place, "read");
-    const narrow = g.integerType(intTy);
-    read = llvmBuildTruncOrBitCast(g.builder, wideRead, narrow, "read");
+    if (integerBits(intTy) === 128) {
+      const placeLo = g.roomOf(widest);
+      const placeHi = g.roomOf(widest);
+      llvmBuildStore(g.builder, llvmConstNull(widest), placeLo);
+      llvmBuildStore(g.builder, llvmConstNull(widest), placeHi);
+      code = parseCode(g, g.runtime.integer128Parse, [
+        parts.bytes,
+        parts.length,
+        base,
+        isSigned,
+        placeLo,
+        placeHi,
+      ]);
+      const fine = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        code,
+        llvmConstInt(byteTy, 2, false),
+        "fine",
+      );
+      guard(
+        g,
+        prog,
+        fine,
+        Bug.InvalidBase,
+        span,
+        "`parse` was given a base that is no whole number from 2 to 36",
+      );
+      const loVal = llvmBuildLoad2(g.builder, widest, placeLo, "read_lo");
+      const hiVal = llvmBuildLoad2(g.builder, widest, placeHi, "read_hi");
+      read = joinI128(g, loVal, hiVal);
+    } else {
+      const place = g.roomOf(widest);
+      llvmBuildStore(g.builder, llvmConstNull(widest), place);
+      const bits = llvmConstInt(llvmInt32Type(g.context), integerBits(intTy) as u64, false);
+      code = parseCode(g, g.runtime.integerParse, [
+        parts.bytes,
+        parts.length,
+        base,
+        bits,
+        isSigned,
+        place,
+      ]);
+      // The runtime answers 2 for a base it cannot read in.
+      const fine = llvmBuildICmp(
+        g.builder,
+        IntPredicate.Ne,
+        code,
+        llvmConstInt(byteTy, 2, false),
+        "fine",
+      );
+      guard(
+        g,
+        prog,
+        fine,
+        Bug.InvalidBase,
+        span,
+        "`parse` was given a base that is no whole number from 2 to 36",
+      );
+      const wideRead = llvmBuildLoad2(g.builder, widest, place, "read");
+      const narrow = g.integerType(intTy);
+      read = llvmBuildTruncOrBitCast(g.builder, wideRead, narrow, "read");
+    }
   } else {
     const parseFn = target.kind === TypeKind.F32 ? g.runtime.f32Parse : g.runtime.numberParse;
     const llvmTy = g.llvmType(prog.types, target.clone());
@@ -1182,15 +1326,20 @@ export function textMethodOn(
     if (ty.kind === TypeKind.Integer) {
       const intKind = integerFromId(ty.id);
       const signed = integerIsSigned(intKind);
-      const wideTy = llvmInt64Type(g.context);
-      let wideVal = val;
-      if (integerBits(intKind) < 64) {
-        wideVal = signed
-          ? llvmBuildSExt(g.builder, val, wideTy, "wide")
-          : llvmBuildZExt(g.builder, val, wideTy, "wide");
-      }
       const unsFlag = llvmConstInt(llvmInt8Type(g.context), signed ? 0 : 1, false);
-      g.call(g.runtime.intRadix, [wideVal, unsFlag, radixI32, result], "");
+      if (integerBits(intKind) === 128) {
+        const parts = splitI128(g, val);
+        g.call(g.runtime.int128Radix, [parts.lo, parts.hi, unsFlag, radixI32, result], "");
+      } else {
+        const wideTy = llvmInt64Type(g.context);
+        let wideVal = val;
+        if (integerBits(intKind) < 64) {
+          wideVal = signed
+            ? llvmBuildSExt(g.builder, val, wideTy, "wide")
+            : llvmBuildZExt(g.builder, val, wideTy, "wide");
+        }
+        g.call(g.runtime.intRadix, [wideVal, unsFlag, radixI32, result], "");
+      }
     } else {
       const f64Val = ty.kind === TypeKind.F32
         ? llvmBuildFPExt(g.builder, val, numTy, "num")
@@ -2226,13 +2375,21 @@ export function writeValue(
     writer = writers.f32;
     callArgs.push(val);
   } else if (ty.kind === TypeKind.Integer) {
-    const widest = llvmInt64Type(g.context);
-    if (integerIsSigned(integerFromId(ty.id))) {
-      writer = writers.integer;
-      callArgs.push(llvmBuildSExt(g.builder, val, widest, "wide"));
+    const intKind = integerFromId(ty.id);
+    if (integerBits(intKind) === 128) {
+      const parts = splitI128(g, val);
+      writer = integerIsSigned(intKind) ? writers.i128 : writers.u128;
+      callArgs.push(parts.lo);
+      callArgs.push(parts.hi);
     } else {
-      writer = writers.unsigned;
-      callArgs.push(llvmBuildZExt(g.builder, val, widest, "wide"));
+      const widest = llvmInt64Type(g.context);
+      if (integerIsSigned(intKind)) {
+        writer = writers.integer;
+        callArgs.push(llvmBuildSExt(g.builder, val, widest, "wide"));
+      } else {
+        writer = writers.unsigned;
+        callArgs.push(llvmBuildZExt(g.builder, val, widest, "wide"));
+      }
     }
   } else if (ty.kind === TypeKind.Boolean) {
     writer = writers.boolean;
@@ -2331,8 +2488,17 @@ export function hashOf(
       const number = widen(g, prog, eng, val, ty, tyNumber());
       return hashed(g, g.runtime.hashNumber, [number]);
     }
+    case TypeKind.Integer: {
+      if (integerBits(integerFromId(ty.id)) === 128) {
+        const parts = splitI128(g, val);
+        const hLo = hashed(g, g.runtime.hashInteger, [parts.lo]);
+        const hHi = hashed(g, g.runtime.hashInteger, [parts.hi]);
+        return hashed(g, g.runtime.hashBoth, [hLo, hHi]);
+      }
+      const bits = llvmBuildZExtOrBitCast(g.builder, val, word, "bits");
+      return hashed(g, g.runtime.hashInteger, [bits]);
+    }
     case TypeKind.Boolean:
-    case TypeKind.Integer:
     case TypeKind.StringSet:
     case TypeKind.StringPos: {
       const bits = llvmBuildZExtOrBitCast(g.builder, val, word, "bits");

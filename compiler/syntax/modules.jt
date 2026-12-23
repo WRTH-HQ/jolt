@@ -14,6 +14,7 @@ import {
   parseProjectConfig,
 } from "./project.jt";
 import { SourceFile, Span, createSourceFile } from "./source.jt";
+import { TargetFilter, hostTargetFilter, stmtMatchesTarget } from "./target.jt";
 import { EmbeddedFile, ImportNamesKind, NO_ID, StmtKind, Tree } from "./tree.jt";
 
 export const ENTRY_MODULE: string = "./";
@@ -174,12 +175,15 @@ type ImportRef = {
   embedType: string;
 };
 
-function collectImports(tree: Tree): ImportRef[] {
+function collectImports(tree: Tree, target: TargetFilter, mut diagnostics: Diagnostic[]): ImportRef[] {
   const out: ImportRef[] = [];
   for (let i: usize = 0; i < tree.root.length; i += 1) {
     const sid = tree.root[i];
     const st = tree.stmt(sid);
     if (st.kind === StmtKind.Import) {
+      if (!stmtMatchesTarget(tree, sid, target, diagnostics)) {
+        continue;
+      }
       const imp = tree.importNode(st.a);
       let isEmbed = false;
       let embedType = "";
@@ -199,6 +203,9 @@ function collectImports(tree: Tree): ImportRef[] {
         embedType,
       });
     } else if (st.kind === StmtKind.ExportList && st.c !== NO_ID) {
+      if (!stmtMatchesTarget(tree, sid, target, diagnostics)) {
+        continue;
+      }
       out.push({
         source: stripQuotes(tree.text(st.c)),
         span: tree.stmtSpan(sid),
@@ -285,16 +292,22 @@ class ModuleReader {
   beingRead: string[];
   stdImports: string[];
   embedded: EmbeddedFile[];
+  target: TargetFilter;
 
-  constructor() {
+  constructor(target: TargetFilter) {
     this.files = [];
     this.beingRead = [ENTRY_MODULE];
     this.stdImports = [];
     this.embedded = [];
+    this.target = target;
   }
 
   importedBy(importer: string, tree: Tree, ctx: ScopeContext): Result<boolean, UnreadModules> {
-    const imports = collectImports(tree);
+    const attrDiags: Diagnostic[] = [];
+    const imports = collectImports(tree, this.target, attrDiags);
+    if (attrDiags.length > 0) {
+      return Err({ diagnostics: attrDiags, file: null });
+    }
     for (let i: usize = 0; i < imports.length; i += 1) {
       const src = imports[i].source.clone();
       const at = imports[i].span.clone();
@@ -541,7 +554,10 @@ class ModuleReader {
   }
 }
 
-export function loadProgramModules(entry: SourceFile): Result<LoadedModules, UnreadModules> {
+export function loadProgramModules(
+  entry: SourceFile,
+  target: TargetFilter = hostTargetFilter(),
+): Result<LoadedModules, UnreadModules> {
   const parsed = parse(entry);
   if (parsed.diagnostics.length > 0) {
     return Ok({ files: [], stdImports: [], embedded: [] });
@@ -566,7 +582,7 @@ export function loadProgramModules(entry: SourceFile): Result<LoadedModules, Unr
     deps,
     packageInfo: null,
   };
-  const reader = new ModuleReader();
+  const reader = new ModuleReader(target);
   try reader.importedBy(ENTRY_MODULE, parsed.tree, rootCtx);
   const stdImports = reader.stdImports.clone();
   const embedded = reader.embedded.clone();

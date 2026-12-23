@@ -108,7 +108,9 @@ export function valF32(n: f32): Value {
 }
 
 export function valInteger(v: IntLiteral): Value {
-  const norm: IntLiteral = v.mag === 0 ? { neg: false, mag: 0 } : { neg: v.neg, mag: v.mag };
+  const norm: IntLiteral = v.lo === 0 && v.hi === 0
+    ? { neg: false, lo: 0, hi: 0 }
+    : { neg: v.neg, lo: v.lo, hi: v.hi };
   return new Value(ValueKind.Integer, 0.0, 0.0 as f32, norm, false, "", [], [], []);
 }
 
@@ -351,20 +353,33 @@ type BigInt128 = {
   neg: boolean;
   hi: u64;
   lo: u64;
+  overflow: boolean;
+};
+
+type TwoComp128 = {
+  lo: u64;
+  hi: u64;
+};
+
+type DivRemU128 = {
+  qLo: u64;
+  qHi: u64;
+  rLo: u64;
+  rHi: u64;
 };
 
 function bigFromIntLit(v: IntLiteral): BigInt128 {
-  if (v.mag === 0) {
-    return { neg: false, hi: 0, lo: 0 };
+  if (v.lo === 0 && v.hi === 0) {
+    return { neg: false, hi: 0, lo: 0, overflow: false };
   }
-  return { neg: v.neg, hi: 0, lo: v.mag };
+  return { neg: v.neg, hi: v.hi, lo: v.lo, overflow: false };
 }
 
 function bigNeg(v: BigInt128): BigInt128 {
-  if (v.hi === 0 && v.lo === 0) {
-    return { neg: false, hi: 0, lo: 0 };
+  if (!v.overflow && v.hi === 0 && v.lo === 0) {
+    return { neg: false, hi: 0, lo: 0, overflow: false };
   }
-  return { neg: !v.neg, hi: v.hi, lo: v.lo };
+  return { neg: !v.neg, hi: v.hi, lo: v.lo, overflow: v.overflow };
 }
 
 function cmpMag(aHi: u64, aLo: u64, bHi: u64, bLo: u64): i32 {
@@ -381,6 +396,10 @@ function bigCmp(a: BigInt128, b: BigInt128): i32 {
   if (a.neg !== b.neg) {
     return a.neg ? -1 : 1;
   }
+  if (a.overflow !== b.overflow) {
+    const c = a.overflow ? 1 : -1;
+    return a.neg ? -c : c;
+  }
   const c = cmpMag(a.hi, a.lo, b.hi, b.lo);
   return a.neg ? -c : c;
 }
@@ -389,38 +408,39 @@ function bigAdd(a: BigInt128, b: BigInt128): BigInt128 {
   if (a.neg === b.neg) {
     const lo = wrap.add(a.lo, b.lo);
     const carry: u64 = lo < a.lo ? 1 : 0;
-    const hi = wrap.add(wrap.add(a.hi, b.hi), carry);
-    const neg = hi === 0 && lo === 0 ? false : a.neg;
-    return { neg, hi, lo };
+    const hiSum = wrap.add(a.hi, b.hi);
+    const carry1 = hiSum < a.hi;
+    const hi = wrap.add(hiSum, carry);
+    const carry2 = hi < hiSum;
+    const overflow = a.overflow || b.overflow || carry1 || carry2;
+    const neg = !overflow && hi === 0 && lo === 0 ? false : a.neg;
+    return { neg, hi, lo, overflow };
   }
   const c = cmpMag(a.hi, a.lo, b.hi, b.lo);
   if (c === 0) {
-    return { neg: false, hi: 0, lo: 0 };
+    return { neg: false, hi: 0, lo: 0, overflow: false };
   }
   if (c > 0) {
     const borrow: u64 = a.lo < b.lo ? 1 : 0;
     const lo = wrap.sub(a.lo, b.lo);
     const hi = a.hi - b.hi - borrow;
-    return { neg: a.neg, hi, lo };
+    return { neg: a.neg, hi, lo, overflow: false };
   }
   const borrow: u64 = b.lo < a.lo ? 1 : 0;
   const lo = wrap.sub(b.lo, a.lo);
   const hi = b.hi - a.hi - borrow;
-  return { neg: b.neg, hi, lo };
+  return { neg: b.neg, hi, lo, overflow: false };
 }
 
 function bigSub(a: BigInt128, b: BigInt128): BigInt128 {
   return bigAdd(a, bigNeg(b));
 }
 
-function bigMulIntLit(a: IntLiteral, b: IntLiteral): BigInt128 {
-  if (a.mag === 0 || b.mag === 0) {
-    return { neg: false, hi: 0, lo: 0 };
-  }
-  const xLo: u64 = a.mag & 0xffff_ffff;
-  const xHi: u64 = a.mag >> 32;
-  const yLo: u64 = b.mag & 0xffff_ffff;
-  const yHi: u64 = b.mag >> 32;
+function mulU64Wide(x: u64, y: u64): TwoComp128 {
+  const xLo: u64 = x & 0xffff_ffff;
+  const xHi: u64 = x >> 32;
+  const yLo: u64 = y & 0xffff_ffff;
+  const yHi: u64 = y >> 32;
   const p00 = xLo * yLo;
   const p01 = xLo * yHi;
   const p10 = xHi * yLo;
@@ -428,126 +448,213 @@ function bigMulIntLit(a: IntLiteral, b: IntLiteral): BigInt128 {
   const mid1 = (p00 >> 32) + (p01 & 0xffff_ffff) + (p10 & 0xffff_ffff);
   const lo = (p00 & 0xffff_ffff) | ((mid1 & 0xffff_ffff) << 32);
   const hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid1 >> 32);
-  return { neg: a.neg !== b.neg, hi, lo };
+  return { lo, hi };
+}
+
+function bigMulIntLit(a: IntLiteral, b: IntLiteral): BigInt128 {
+  if ((a.lo === 0 && a.hi === 0) || (b.lo === 0 && b.hi === 0)) {
+    return { neg: false, hi: 0, lo: 0, overflow: false };
+  }
+  const neg = a.neg !== b.neg;
+  const ll = mulU64Wide(a.lo, b.lo);
+  const lh = mulU64Wide(a.lo, b.hi);
+  const hl = mulU64Wide(a.hi, b.lo);
+  let overflow = (a.hi !== 0 && b.hi !== 0) || lh.hi !== 0 || hl.hi !== 0;
+  const h1 = wrap.add(ll.hi, lh.lo);
+  if (h1 < ll.hi) { overflow = true; }
+  const hi = wrap.add(h1, hl.lo);
+  if (hi < h1) { overflow = true; }
+  return { neg, hi, lo: ll.lo, overflow };
 }
 
 function bigToText(v: BigInt128): string {
-  if (v.hi === 0) {
-    return intLitToText({ neg: v.neg, mag: v.lo });
-  }
-  let w0: u64 = v.hi >> 32;
-  let w1: u64 = v.hi & 0xffff_ffff;
-  let w2: u64 = v.lo >> 32;
-  let w3: u64 = v.lo & 0xffff_ffff;
-  const digits: string[] = [];
-  while (w0 !== 0 || w1 !== 0 || w2 !== 0 || w3 !== 0) {
-    let rem: u64 = 0;
-    const c0 = (rem << 32) | w0;
-    w0 = c0.div(10);
-    rem = c0 % 10;
-    const c1 = (rem << 32) | w1;
-    w1 = c1.div(10);
-    rem = c1 % 10;
-    const c2 = (rem << 32) | w2;
-    w2 = c2.div(10);
-    rem = c2 % 10;
-    const c3 = (rem << 32) | w3;
-    w3 = c3.div(10);
-    rem = c3 % 10;
-    digits.push(`${rem}`);
-  }
-  let out = v.neg ? "-" : "";
-  let i = digits.length as usize;
-  while (i > 0) {
-    i -= 1;
-    out += digits[i];
-  }
-  return out;
+  return intLitToText({ neg: v.neg, lo: v.lo, hi: v.hi });
 }
 
-function intLitToTwoCompU64(v: IntLiteral): u64 {
-  if (!v.neg || v.mag === 0) {
-    return v.mag;
+function intLitToTwoComp128(v: IntLiteral): TwoComp128 {
+  if (!v.neg || (v.lo === 0 && v.hi === 0)) {
+    return { lo: v.lo, hi: v.hi };
   }
-  return wrap.sub(0 as u64, v.mag);
+  const lo = wrap.sub(0 as u64, v.lo);
+  const borrow: u64 = v.lo !== 0 ? 1 : 0;
+  const hi = wrap.sub(wrap.sub(0 as u64, v.hi), borrow);
+  return { lo, hi };
 }
 
-function bigToTwoCompU64(v: BigInt128): u64 {
-  if (!v.neg) {
-    return v.lo;
-  }
-  return wrap.sub(0 as u64, v.lo);
+function bigToTwoComp128(v: BigInt128): TwoComp128 {
+  return intLitToTwoComp128({ neg: v.neg, lo: v.lo, hi: v.hi });
 }
 
-function wrapU64(bits64: u64, of: Integer): IntLiteral {
+function wrap128(raw: TwoComp128, of: Integer): IntLiteral {
   const bits = integerBits(of);
+  if (bits === 128) {
+    if (integerIsSigned(of)) {
+      if ((raw.hi & 0x8000_0000_0000_0000) !== 0) {
+        const invLo = ~raw.lo;
+        const invHi = ~raw.hi;
+        const magLo = wrap.add(invLo, 1 as u64);
+        const carry: u64 = magLo === 0 ? 1 : 0;
+        const magHi = wrap.add(invHi, carry);
+        return { neg: true, lo: magLo, hi: magHi };
+      }
+      return { neg: false, lo: raw.lo, hi: raw.hi };
+    }
+    return { neg: false, lo: raw.lo, hi: raw.hi };
+  }
   const mask: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
-  const low = bits64 & mask;
+  const low = raw.lo & mask;
   if (integerIsSigned(of)) {
     const sign: u64 = (1 as u64) << (bits - 1);
     if ((low & sign) !== 0) {
-      return { neg: true, mag: (mask - low) + 1 };
+      return { neg: true, lo: (mask - low) + 1, hi: 0 };
     }
-    return { neg: false, mag: low };
+    return { neg: false, lo: low, hi: 0 };
   }
-  return { neg: false, mag: low };
+  return { neg: false, lo: low, hi: 0 };
 }
 
 function wrapBig(v: BigInt128, of: Integer): IntLiteral {
-  return wrapU64(bigToTwoCompU64(v), of);
+  return wrap128(bigToTwoComp128(v), of);
+}
+
+function shl128(v: TwoComp128, shift: u32): TwoComp128 {
+  if (shift === 0) { return v.clone(); }
+  if (shift >= 128) { return { lo: 0, hi: 0 }; }
+  if (shift >= 64) {
+    return { lo: 0, hi: v.lo << (shift - 64) };
+  }
+  return { lo: v.lo << shift, hi: (v.hi << shift) | (v.lo >> (64 - shift)) };
+}
+
+function shr128Unsigned(v: TwoComp128, shift: u32): TwoComp128 {
+  if (shift === 0) { return v.clone(); }
+  if (shift >= 128) { return { lo: 0, hi: 0 }; }
+  if (shift >= 64) {
+    return { lo: v.hi >> (shift - 64), hi: 0 };
+  }
+  return { lo: (v.lo >> shift) | (v.hi << (64 - shift)), hi: v.hi >> shift };
+}
+
+function shr128Signed(v: TwoComp128, shift: u32): TwoComp128 {
+  if (shift === 0) { return v.clone(); }
+  const isNeg = (v.hi & 0x8000_0000_0000_0000) !== 0;
+  if (!isNeg) { return shr128Unsigned(v, shift); }
+  if (shift >= 128) {
+    return { lo: 0xffff_ffff_ffff_ffff, hi: 0xffff_ffff_ffff_ffff };
+  }
+  if (shift >= 64) {
+    const s = shift - 64;
+    let lo = v.hi >> s;
+    if (s > 0) {
+      lo = lo | (0xffff_ffff_ffff_ffff << (64 - s));
+    }
+    return { lo, hi: 0xffff_ffff_ffff_ffff };
+  }
+  const hi = (v.hi >> shift) | (0xffff_ffff_ffff_ffff << (64 - shift));
+  const lo = (v.lo >> shift) | (v.hi << (64 - shift));
+  return { lo, hi };
+}
+
+function divRemU128(nLo: u64, nHi: u64, dLo: u64, dHi: u64): DivRemU128 {
+  if (nHi === 0 && dHi === 0) {
+    return { qLo: nLo.div(dLo), qHi: 0, rLo: nLo % dLo, rHi: 0 };
+  }
+  let qLo: u64 = 0;
+  let qHi: u64 = 0;
+  let rLo: u64 = 0;
+  let rHi: u64 = 0;
+  let bit: i32 = 127;
+  while (bit >= 0) {
+    rHi = (rHi << 1) | (rLo >> 63);
+    rLo = rLo << 1;
+    const nBit: u64 = bit >= 64
+      ? (nHi >> ((bit - 64) as u32)) & 1
+      : (nLo >> (bit as u32)) & 1;
+    rLo = rLo | nBit;
+    if (cmpMag(rHi, rLo, dHi, dLo) >= 0) {
+      const borrow: u64 = rLo < dLo ? 1 : 0;
+      rLo = wrap.sub(rLo, dLo);
+      rHi = rHi - dHi - borrow;
+      if (bit >= 64) {
+        qHi = qHi | ((1 as u64) << ((bit - 64) as u32));
+      } else {
+        qLo = qLo | ((1 as u64) << (bit as u32));
+      }
+    }
+    bit -= 1;
+  }
+  return { qLo, qHi, rLo, rHi };
 }
 
 function integerMinBig(of: Integer): BigInt128 {
   if (!integerIsSigned(of)) {
-    return { neg: false, hi: 0, lo: 0 };
+    return { neg: false, hi: 0, lo: 0, overflow: false };
   }
   const bits = integerBits(of);
+  if (bits === 128) {
+    return { neg: true, hi: 0x8000_0000_0000_0000, lo: 0, overflow: false };
+  }
   const minMag: u64 = bits === 64 ? 0x8000_0000_0000_0000 : (1 as u64) << (bits - 1);
-  return { neg: true, hi: 0, lo: minMag };
+  return { neg: true, hi: 0, lo: minMag, overflow: false };
 }
 
 function integerMaxBig(of: Integer): BigInt128 {
   const bits = integerBits(of);
+  if (bits === 128) {
+    if (integerIsSigned(of)) {
+      return { neg: false, hi: 0x7fff_ffff_ffff_ffff, lo: 0xffff_ffff_ffff_ffff, overflow: false };
+    }
+    return { neg: false, hi: 0xffff_ffff_ffff_ffff, lo: 0xffff_ffff_ffff_ffff, overflow: false };
+  }
   if (integerIsSigned(of)) {
     const maxMag: u64 = bits === 64 ? 0x7fff_ffff_ffff_ffff : ((1 as u64) << (bits - 1)) - 1;
-    return { neg: false, hi: 0, lo: maxMag };
+    return { neg: false, hi: 0, lo: maxMag, overflow: false };
   }
   const maxU: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
-  return { neg: false, hi: 0, lo: maxU };
+  return { neg: false, hi: 0, lo: maxU, overflow: false };
 }
 
 function integerMinF64(of: Integer): number {
+  if (of === Integer.I128) {
+    return -170141183460469231731687303715884105728.0;
+  }
   const minB = integerMinBig(of);
   return minB.neg ? -(minB.lo as number) : (minB.lo as number);
 }
 
 function integerMaxF64(of: Integer): number {
+  if (of === Integer.I128) {
+    return 170141183460469231731687303715884105728.0;
+  }
+  if (of === Integer.U128) {
+    return 340282366920938463463374607431768211456.0;
+  }
   return integerMaxBig(of).lo as number;
 }
 
 function intLitToF64(v: IntLiteral): number {
-  const mag = v.mag as number;
+  const mag = (v.hi as number) * 18446744073709551616.0 + (v.lo as number);
   return v.neg ? -mag : mag;
 }
 
 function intLitToF32(v: IntLiteral): f32 {
-  const mag = v.mag as f32;
-  return v.neg ? -mag : mag;
+  return intLitToF64(v) as f32;
 }
 
 function fitting(value: BigInt128, of: Integer, at: Span): Result<Value, Stopped> {
-  if (bigCmp(value, integerMinBig(of)) >= 0 && bigCmp(value, integerMaxBig(of)) <= 0) {
-    return Ok(valInteger({ neg: value.lo === 0 ? false : value.neg, mag: value.lo }));
+  if (!value.overflow && bigCmp(value, integerMinBig(of)) >= 0 && bigCmp(value, integerMaxBig(of)) <= 0) {
+    const isZero = value.lo === 0 && value.hi === 0;
+    return Ok(valInteger({ neg: isZero ? false : value.neg, lo: value.lo, hi: value.hi }));
   }
   return Err(stoppedBug(at, `${bigToText(value)} does not fit ${integerDescribed(of)}`));
 }
 
 function checkedShift(amount: IntLiteral, of: Integer, at: Span): Result<u32, Stopped> {
   const bits = integerBits(of) as u64;
-  if (amount.neg || amount.mag >= bits) {
+  if (amount.neg || amount.hi !== 0 || amount.lo >= bits) {
     return Err(stoppedBug(at, `shift of ${intLitToText(amount)} is outside 0..${bits}`));
   }
-  return Ok(amount.mag as u32);
+  return Ok(amount.lo as u32);
 }
 
 function floatToInt(value: number, to: Integer, at: Span): Result<Value, Stopped> {
@@ -555,17 +662,31 @@ function floatToInt(value: number, to: Integer, at: Span): Result<Value, Stopped
     return Err(stoppedBug(at, `${value} does not fit ${integerDescribed(to)}`));
   }
   const truncated = Math.trunc(value);
+  if (to === Integer.I128 || to === Integer.U128) {
+    const low = integerMinF64(to);
+    const above = integerMaxF64(to);
+    if (truncated < low || truncated >= above) {
+      return Err(stoppedBug(at, `${truncated} does not fit ${integerDescribed(to)}`));
+    }
+    const neg = truncated < 0.0;
+    const absVal = neg ? -truncated : truncated;
+    const hiFloat = Math.floor(absVal / 18446744073709551616.0);
+    const hi = hiFloat as u64;
+    const remFloat = absVal - hiFloat * 18446744073709551616.0;
+    const lo = remFloat as u64;
+    return fitting({ neg, hi, lo, overflow: false }, to, at);
+  }
   if (truncated < integerMinF64(to) || truncated > integerMaxF64(to)) {
     return Err(stoppedBug(at, `${truncated} does not fit ${integerDescribed(to)}`));
   }
   // `u64::MAX as f64` rounds up to 2^64, which overflows u64 casts and must fail in `fitting`.
   if (truncated >= 18446744073709551616.0) {
-    return fitting({ neg: false, hi: 1, lo: 0 }, to, at);
+    return fitting({ neg: false, hi: 1, lo: 0, overflow: false }, to, at);
   }
   if (truncated < 0.0) {
-    return fitting({ neg: true, hi: 0, lo: (-truncated) as u64 }, to, at);
+    return fitting({ neg: true, hi: 0, lo: (-truncated) as u64, overflow: false }, to, at);
   }
-  return fitting({ neg: false, hi: 0, lo: truncated as u64 }, to, at);
+  return fitting({ neg: false, hi: 0, lo: truncated as u64, overflow: false }, to, at);
 }
 
 function evalCheckedMath(
@@ -576,7 +697,7 @@ function evalCheckedMath(
   b: IntLiteral,
   span: Span,
 ): Result<Value, Stopped> {
-  let raw: BigInt128 = { neg: false, hi: 0, lo: 0 };
+  let raw: BigInt128 = { neg: false, hi: 0, lo: 0, overflow: false };
   if (op === "add") {
     raw = bigAdd(bigFromIntLit(a), bigFromIntLit(b));
   } else if (op === "sub") {
@@ -592,17 +713,19 @@ function evalCheckedMath(
   if (builtin === Builtin.Clamp) {
     const lo = integerMinBig(of);
     if (bigCmp(raw, lo) < 0) {
-      return Ok(valInteger({ neg: lo.neg, mag: lo.lo }));
+      return Ok(valInteger({ neg: lo.neg, lo: lo.lo, hi: lo.hi }));
     }
     const hi = integerMaxBig(of);
     if (bigCmp(raw, hi) > 0) {
-      return Ok(valInteger({ neg: hi.neg, mag: hi.lo }));
+      return Ok(valInteger({ neg: hi.neg, lo: hi.lo, hi: hi.hi }));
     }
-    return Ok(valInteger({ neg: raw.lo === 0 ? false : raw.neg, mag: raw.lo }));
+    const isZero = raw.lo === 0 && raw.hi === 0;
+    return Ok(valInteger({ neg: isZero ? false : raw.neg, lo: raw.lo, hi: raw.hi }));
   }
   if (builtin === Builtin.Safe) {
-    if (bigCmp(raw, integerMinBig(of)) >= 0 && bigCmp(raw, integerMaxBig(of)) <= 0) {
-      return Ok(valInteger({ neg: raw.lo === 0 ? false : raw.neg, mag: raw.lo }));
+    if (!raw.overflow && bigCmp(raw, integerMinBig(of)) >= 0 && bigCmp(raw, integerMaxBig(of)) <= 0) {
+      const isZero = raw.lo === 0 && raw.hi === 0;
+      return Ok(valInteger({ neg: isZero ? false : raw.neg, lo: raw.lo, hi: raw.hi }));
     }
     return Ok(valNull());
   }
@@ -611,10 +734,10 @@ function evalCheckedMath(
 
 function asIndex(value: Value, span: Span): Result<usize, Stopped> {
   if (value.kind === ValueKind.Integer) {
-    if (value.intVal.neg) {
+    if (value.intVal.neg || value.intVal.hi !== 0) {
       return Err(stoppedBug(span, `index ${intLitToText(value.intVal)} is out of range`));
     }
-    return Ok(value.intVal.mag as usize);
+    return Ok(value.intVal.lo as usize);
   }
   if (value.kind === ValueKind.Number) {
     const n = value.numVal;
@@ -1278,12 +1401,13 @@ class Evaluator {
         if (left.kind !== ValueKind.Integer || right.kind !== ValueKind.Integer) {
           return Err(stoppedNotBuilt(span, "integer division on these values"));
         }
-        if (right.intVal.mag === 0) {
+        if (right.intVal.lo === 0 && right.intVal.hi === 0) {
           return Err(stoppedBug(span, "division by zero"));
         }
-        const qMag = left.intVal.mag.div(right.intVal.mag);
-        const qNeg = qMag === 0 ? false : left.intVal.neg !== right.intVal.neg;
-        return fitting({ neg: qNeg, hi: 0, lo: qMag }, integerFromId(objTy.id), span);
+        const qr = divRemU128(left.intVal.lo, left.intVal.hi, right.intVal.lo, right.intVal.hi);
+        const qZero = qr.qLo === 0 && qr.qHi === 0;
+        const qNeg = qZero ? false : left.intVal.neg !== right.intVal.neg;
+        return fitting({ neg: qNeg, hi: qr.qHi, lo: qr.qLo, overflow: false }, integerFromId(objTy.id), span);
       }
     }
     let fnId: FunctionId? = types.methodsCalled.get(callee);
@@ -1439,8 +1563,8 @@ class Evaluator {
         const val = try this.value(tree, names, types, locals, operand);
         const ofTy = types.of(id);
         if (val.kind === ValueKind.Integer && ofTy.kind === TypeKind.Integer) {
-          const bits = ~intLitToTwoCompU64(val.intVal);
-          return Ok(valInteger(wrapU64(bits, integerFromId(ofTy.id))));
+          const tc = intLitToTwoComp128(val.intVal);
+          return Ok(valInteger(wrap128({ lo: ~tc.lo, hi: ~tc.hi }, integerFromId(ofTy.id))));
         }
         return Err(stoppedNotBuilt(span, "`~` on this value"));
       }
@@ -1589,50 +1713,60 @@ class Evaluator {
         case BinaryOp.Multiply:
           return fitting(bigMulIntLit(a, b), of, at);
         case BinaryOp.Remainder: {
-          if (b.mag === 0) {
+          if (b.lo === 0 && b.hi === 0) {
             return Err(stoppedBug(at, "remainder by zero"));
           }
           if (
             integerIsSigned(of) &&
             bigCmp(bigFromIntLit(a), integerMinBig(of)) === 0 &&
             b.neg &&
-            b.mag === 1
+            b.hi === 0 &&
+            b.lo === 1
           ) {
             return Ok(valInteger(intLitZero()));
           }
-          const rMag = a.mag % b.mag;
-          const rNeg = rMag === 0 ? false : a.neg;
-          return fitting({ neg: rNeg, hi: 0, lo: rMag }, of, at);
+          const qr = divRemU128(a.lo, a.hi, b.lo, b.hi);
+          const rZero = qr.rLo === 0 && qr.rHi === 0;
+          const rNeg = rZero ? false : a.neg;
+          return fitting({ neg: rNeg, hi: qr.rHi, lo: qr.rLo, overflow: false }, of, at);
         }
-        case BinaryOp.BitAnd:
-          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) & intLitToTwoCompU64(b), of)));
-        case BinaryOp.BitOr:
-          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) | intLitToTwoCompU64(b), of)));
-        case BinaryOp.BitXor:
-          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) ^ intLitToTwoCompU64(b), of)));
+        case BinaryOp.BitAnd: {
+          const atc = intLitToTwoComp128(a);
+          const btc = intLitToTwoComp128(b);
+          return Ok(valInteger(wrap128({ lo: atc.lo & btc.lo, hi: atc.hi & btc.hi }, of)));
+        }
+        case BinaryOp.BitOr: {
+          const atc = intLitToTwoComp128(a);
+          const btc = intLitToTwoComp128(b);
+          return Ok(valInteger(wrap128({ lo: atc.lo | btc.lo, hi: atc.hi | btc.hi }, of)));
+        }
+        case BinaryOp.BitXor: {
+          const atc = intLitToTwoComp128(a);
+          const btc = intLitToTwoComp128(b);
+          return Ok(valInteger(wrap128({ lo: atc.lo ^ btc.lo, hi: atc.hi ^ btc.hi }, of)));
+        }
         case BinaryOp.ShiftLeft: {
           const shift = try checkedShift(b, of, at);
-          return Ok(valInteger(wrapU64(intLitToTwoCompU64(a) << shift, of)));
+          return Ok(valInteger(wrap128(shl128(intLitToTwoComp128(a), shift), of)));
         }
         case BinaryOp.ShiftRight: {
           const shift = try checkedShift(b, of, at);
-          const aBits = intLitToTwoCompU64(a);
+          const aBits = intLitToTwoComp128(a);
           if (integerIsSigned(of)) {
-            let shifted = aBits >> shift;
-            if (shift > 0 && (aBits & 0x8000_0000_0000_0000) !== 0) {
-              const fill: u64 = 0xffff_ffff_ffff_ffff << (64 - shift);
-              shifted = shifted | fill;
-            }
-            return Ok(valInteger(wrapU64(shifted, of)));
+            return Ok(valInteger(wrap128(shr128Signed(aBits, shift), of)));
           }
-          return Ok(valInteger(intLitFromU64(aBits >> shift)));
+          return Ok(valInteger(wrap128(shr128Unsigned(aBits, shift), of)));
         }
         case BinaryOp.ShiftRightUnsigned: {
           const shift = try checkedShift(b, of, at);
           const bits = integerBits(of);
-          const mask: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
-          const shifted = (intLitToTwoCompU64(a) & mask) >> shift;
-          return Ok(valInteger(wrapU64(shifted, of)));
+          let masked = intLitToTwoComp128(a);
+          if (bits < 64) {
+            masked = { lo: masked.lo & (((1 as u64) << bits) - 1), hi: 0 };
+          } else if (bits === 64) {
+            masked = { lo: masked.lo, hi: 0 };
+          }
+          return Ok(valInteger(wrap128(shr128Unsigned(masked, shift), of)));
         }
         case BinaryOp.Less:
           return Ok(valBoolean(bigCmp(bigFromIntLit(a), bigFromIntLit(b)) < 0));

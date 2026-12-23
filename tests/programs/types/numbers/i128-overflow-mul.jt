@@ -1,0 +1,9 @@
+// types #numbers: checked i128 multiplication stops on overflow
+function main() {
+  const a: i128 = 10000000000000000000;
+  const b: i128 = 20000000000000000000;
+  // prints: 100000000000000000000000000000000000000
+  console.log(a * a);
+  // stops: integer-overflow
+  console.log(a * b);
+}

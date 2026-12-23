@@ -1586,8 +1586,8 @@ function constWholeLength(c: TypeState, tree: Tree, varId: VariableId): usize? {
   }
   const lit = c.literals.get(expr);
   if (lit !== null) {
-    if ((!lit.neg || lit.mag === 0) && lit.mag <= (MAX_FIXED_ARRAY_LENGTH as u64)) {
-      return lit.mag as usize;
+    if (lit.hi === 0 && (!lit.neg || lit.lo === 0) && lit.lo <= (MAX_FIXED_ARRAY_LENGTH as u64)) {
+      return lit.lo as usize;
     }
     return null;
   }

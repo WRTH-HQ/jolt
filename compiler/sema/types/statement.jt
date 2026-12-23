@@ -110,9 +110,9 @@ function caseValueOfNumber(v: number): CaseValue {
     if ((whole as number) === v) {
       if (whole < 0) {
         const mag = whole === (-9223372036854775807 - 1) ? (9223372036854775808 as u64) : ((-whole) as u64);
-        return caseValueWhole({ neg: true, mag });
+        return caseValueWhole({ neg: true, lo: mag, hi: 0 });
       }
-      return caseValueWhole({ neg: false, mag: whole as u64 });
+      return caseValueWhole({ neg: false, lo: whole as u64, hi: 0 });
     }
   }
   return { kind: CaseValueKind.Fraction, whole: intLitFromU64(0), fraction: v, text: "", boolVal: false };

@@ -19,7 +19,7 @@ import {
   writeAllFd,
 } from "./libc.jt";
 import { TEST_FAILED, TEST_RAN, TEST_SKIPPED } from "./memory.jt";
-import { pushF32, pushF64 } from "./number.jt";
+import { pushDecI128, pushDecU128, pushF32, pushF64 } from "./number.jt";
 import { ShownState, shownFinish } from "./show.jt";
 import { joltStringCheckLive } from "./string.jt";
 import { sysMemmem, sysMonotonicNs, sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
@@ -206,6 +206,22 @@ export function jolt_console_log_integer(stream: u32, value: i64): void {
 export function jolt_console_log_unsigned(stream: u32, value: u64): void {
   let buf = bufWithCapacity(32);
   bufPushU64(Pointer.of(buf), value);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_i128(stream: u32, lo: u64, hi: u64): void {
+  let buf = bufWithCapacity(48);
+  pushDecI128(Pointer.of(buf), lo, hi);
+  writeConsole(stream, buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+}
+
+@extern("C")
+export function jolt_console_log_u128(stream: u32, lo: u64, hi: u64): void {
+  let buf = bufWithCapacity(48);
+  pushDecU128(Pointer.of(buf), lo, hi);
   writeConsole(stream, buf.data, buf.len);
   bufFree(Pointer.of(buf));
 }

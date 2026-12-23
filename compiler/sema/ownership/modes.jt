@@ -14,6 +14,10 @@ import { ByKind, Done, FlowSource, Flows, firstDone, paramFromKey, paramKey } fr
 import { TypeKind } from "../types/ty.jt";
 import { Types } from "../types/tables.jt";
 
+export function isOptionalTryTake(types: Types, takerKind: TakerKind, at: ExprId): boolean {
+  return takerKind === TakerKind.Try && types.of(at).kind === TypeKind.Optional;
+}
+
 export enum SecondNameKind {
   Copy,
   Apart,
@@ -82,6 +86,7 @@ export class Modes {
   owners: Map<VariableId, Span>;
   changing: Set<VariableId>;
   ofMade: Set<VariableId>;
+  ownedResults: Set<VariableId>;
   givenAgain: Set<VariableId>;
   keyChanges: KeyChange[];
   constantChanges: ConstantChange[];
@@ -92,6 +97,7 @@ export class Modes {
     this.owners = new Map<VariableId, Span>();
     this.changing = new Set<VariableId>();
     this.ofMade = new Set<VariableId>();
+    this.ownedResults = new Set<VariableId>();
     this.givenAgain = new Set<VariableId>();
     this.keyChanges = [];
     this.constantChanges = [];
@@ -691,7 +697,24 @@ export class Modes {
     if (resultOf !== null && !types.returnsBorrow(resultOf)) {
       return [];
     }
-    return flows.namedFrom(name);
+    const raw = flows.namedFrom(name);
+    let hasOwned = false;
+    for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+      if (this.ownedResults.has(raw[i])) {
+        hasOwned = true;
+        break;
+      }
+    }
+    if (!hasOwned) {
+      return raw;
+    }
+    const out: VariableId[] = [];
+    for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+      if (!this.ownedResults.has(raw[i])) {
+        out.push(raw[i]);
+      }
+    }
+    return out;
   }
 
   namesBefore(types: Types, flows: Flows, variable: VariableId): VariableId[] {
@@ -745,7 +768,7 @@ export class Modes {
 }
 
 // ownership #2
-export function computeModes(tree: Tree, types: Types, flows: Flows): Modes {
+export function computeModes(tree: Tree, names: Names, types: Types, flows: Flows): Modes {
   const keptKeys: u64[] = [];
   const kept = flows.marked(ParamMode.Own, keptKeys);
   const modes = new Modes(kept, keptKeys);
@@ -760,8 +783,16 @@ export function computeModes(tree: Tree, types: Types, flows: Flows): Modes {
       const steps = blocks[bi].steps;
       for (let si: usize = 0; si < (steps.length as usize); si += 1) {
         const s = steps[si];
-        if (s.kind === StepKind.NamedResult && types.keyViews.has(s.at)) {
-          keyViews.add(s.variable);
+        if (s.kind === StepKind.NamedResult) {
+          if (types.keyViews.has(s.at)) {
+            keyViews.add(s.variable);
+          }
+          if (names.variable(s.variable).isResult) {
+            const resultOf = flows.namedResultOf(s.variable);
+            if (resultOf === null || !types.returnsBorrow(resultOf)) {
+              modes.ownedResults.add(s.variable);
+            }
+          }
         }
       }
     }
@@ -798,6 +829,9 @@ export function computeModes(tree: Tree, types: Types, flows: Flows): Modes {
       for (let si: usize = 0; si < (steps.length as usize); si += 1) {
         const s = steps[si];
         if (s.kind === StepKind.Take) {
+          if (isOptionalTryTake(types, s.taker.kind, s.at)) {
+            continue;
+          }
           if (
             s.taker.kind === TakerKind.Return &&
             modes.returnsBorrowOf(tree, types, flows, inside, s.path.clone())

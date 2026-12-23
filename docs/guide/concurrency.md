@@ -1,23 +1,26 @@
 # Concurrency in Jolt
 
-Jolt's concurrency takes one thing from each of three languages:
+Jolt provides one unit of concurrency: the **task**. Tasks are lightweight
+state machines scheduled across all CPU cores by the runtime, with compile-time
+ownership checks preventing data races:
 
-| From           | What                                                    | In Jolt                         |
-| -------------- | ------------------------------------------------------- | ------------------------------- |
-| **TypeScript** | The syntax                                              | `async`, `await`, `Promise.all` |
-| **Go**         | Cheap tasks on every core, and channels between them    | `spawn`, `Channel<T>`           |
-| **Rust**       | The compiler proves there are no data races             | Ownership rules, `Shared<T>`    |
-
-There is one kind of concurrent thing, the **task**. There is no separate
-thread API and no worker API. Tasks are cheap enough to start by the
-thousand, and the runtime in the standard library spreads them over all CPU
-cores.
+| Primitive | Purpose |
+| --------- | ------- |
+| `async` / `await` | Start and await asynchronous tasks |
+| `spawn` | Run a synchronous or asynchronous closure as a concurrent task |
+| `blocking` | Run a blocking synchronous function on the bounded OS thread pool |
+| `Channel<T>` | Move values safely between tasks over a bounded queue |
+| `Shared<T>` | Share synchronized mutable state across tasks |
+| `TaskGroup` | Own and join a dynamic set of tasks |
 
 ## Starting tasks
 
-Calling an `async` function starts a task, as in TypeScript. `await` waits
-for it. As in TypeScript, the function runs on the caller's task until its
-first `await`; from there it may continue on any core.
+### `async` and `await`
+
+Calling an `async` function starts a task and returns a `Promise<T>`. `await`
+suspends the current task until the promise completes. An `async` function
+runs on the caller's task up to its first `await`; after that it may resume on
+any worker core.
 
 ```ts
 type Price = Result<number, HttpError>;
@@ -37,12 +40,12 @@ async function quote(client: HttpClient, a: string, b: string): Promise<Price> {
 }
 ```
 
-The result type of an `async` function is written `Promise<T>`, where `T` is
-what the task gives: the type of the values its `return`s give. Left out,
-it is read from the body. A `return` gives a value and never a promise, so
-a task that hands on what another task gives waits for it first. `await`
-stands inside an `async` function, before a promise and before nothing
-else.
+The result type of an `async` function is `Promise<T>`, where `T` is the type
+of values returned by the function (inferred if omitted). `return` inside an
+`async` function returns a value `T`, not a promise, so delegating to another
+`async` function requires `return await other()`. `await` is valid inside
+`async` functions only and accepts only a `Promise<T>`. There are no `.then()`
+chains.
 
 ```ts
 async function double(n: number): Promise<number> {
@@ -54,29 +57,22 @@ async function quadruple(n: number): Promise<number> {
 }
 ```
 
-A closure can be `async` as well: `const job = async () => { ... }`. A call
-of it by its name starts a task as a call of an `async` function does.
+A closure can be `async` as well: `const job = async () => { ... }`. Calling
+it starts a task the same way as an `async` function.
 
-- **A task is one block of memory, and has no stack of its own.** The
-  block holds the variables of the `async` function between the places
-  it waits at. Starting a task makes that block, and that is all
-  starting one allocates; the block is freed when the promise is waited
-  for or let go of. So a task costs what its variables take, and a
-  program starts them by the thousand.
-- **A call runs the function up to the first place it waits at**, on the
-  task that called it, and returns the promise there. An `async`
-  function that never waits has run to its end when the call returns.
-- **`await` on a promise whose task is done takes the value at once.**
-  Otherwise the task that waits stops, other tasks go on, and it goes on
-  once the value is there, on the first core that is free.
-- **`sleep(milliseconds)` from `std/time` gives a promise that is done
-  once that time has passed.** `await sleep(0)` gives the core to the
-  tasks that were ready before it, and goes on after them.
-- **Tasks run on every core.** The thread the program started on and one
-  thread for each other core take the task that has waited longest from
-  one line, and run it until it waits or ends. Two tasks that run at the
-  same time print their lines in any order; a line is never mixed with
-  another. The threads for the other cores start when `main` first waits.
+- **Stackless allocation.** A task is a single heap block holding only the
+  local variables live across `await` points, with no dedicated OS stack. The
+  block is freed when the promise is awaited or dropped.
+- **Eager start up to the first wait.** Calling an `async` function executes
+  synchronously until its first suspension point. An `async` function that
+  never suspends finishes before returning its promise.
+- **Fast path on completed promises.** `await` on an already-finished promise
+  takes the value immediately; otherwise the waiting task yields its core and
+  resumes when the result is ready.
+- **Timers.** `sleep(milliseconds)` from `std/time` returns a promise that
+  completes after the delay. `await sleep(0)` yields to other ready tasks.
+- **Multi-core scheduling.** The runtime schedules ready tasks across all CPU
+  cores. Worker threads start lazily on the first suspension in `main`.
 
 ```ts
 import { sleep } from "std/time";
@@ -94,17 +90,15 @@ async function main() {
 }
 ```
 
-What a task gives is delivered after its call has ended, so it is never a
-borrow. A parameter that an `async` function returns moves into the
-function: the caller gives the object up, also where it awaits the call,
-and gets it back as the result.
+A task returns an owned value, never a borrow. A parameter returned by an
+`async` function moves into the task and is returned to the caller when
+awaited. `Promise<T>` and `Promise<T>?` cannot be printed, concatenated into
+strings, or compared with `===`.
 
-A `Promise<T>`, or a `Promise<T>?`, is the type of a parameter, a result or a
-variable. A promise has no text and nothing to compare, so printing one,
-joining it into a string and `===` are compile errors.
+### `spawn`
 
-`spawn` starts a task from any function or block of code, async or not. It is
-Jolt's version of Go's `go` statement, and it returns a `Promise`.
+`spawn` schedules any synchronous or `async` zero-argument closure as an
+independent task and returns a `Promise<T>`:
 
 ```ts
 const total = await spawn(() => countWords(hugeText));
@@ -114,15 +108,12 @@ const worker = spawn(async () => {
 });
 ```
 
-- **A task that `spawn` starts is a task of its own from its first
-  line.** The function does not run on the task that called `spawn`, as
-  an `async` function does up to its first wait: it waits in the line
-  for a core, and runs beside the task that started it.
-- **A function that is not `async` is run by a task made for it.** That
-  task is one block, as every task is: it holds the variables the
-  function uses from around it, or the function where a variable held
-  it. `spawn` allocates that block and nothing else.
-- **A task that is let go of before its turn never starts.**
+Unlike calling an `async` function directly, `spawn` immediately queues the
+closure for a worker core so it runs concurrently with the caller from its
+first statement. A spawned synchronous closure allocates a single task block
+holding its captured values, and a spawned task dropped before a worker picks
+it up never runs. If the closure returns a `Promise<T>`, `spawn` returns
+`Promise<T>` directly rather than a nested promise.
 
 ```ts
 const worker = spawn(() => {
@@ -133,35 +124,39 @@ console.log("after spawn");
 console.log(await worker);
 ```
 
-`spawn` takes one function, and that function takes nothing: the task works
-with what the function uses of the code around it. The result is a
-`Promise<T>`, where `T` is what the function returns. A function that gives
-a promise itself, an `async` one included, has that promise's `T`: there is
-no promise of a promise.
+### `blocking`
 
-Waiting for several tasks uses the two names TypeScript already has, with
-the meanings they already have:
+`blocking` runs a synchronous function on a separate bounded pool of OS
+threads so a blocking system call or C FFI call never stalls the scheduler
+workers that run other tasks:
 
-- **`Promise.all`** stops at the first failure. If a task returns `Err`, the
-  rest are cancelled and that error is the result, so `try` and `catch` work
-  on it directly. See [errors](errors.md).
-- **`Promise.allSettled`** waits for every task and gives back every result,
+```ts
+const digest = await blocking(() => computeDigest(path));
+```
+
+- **Synchronous functions only.** Passing an `async` function or one that
+  returns a `Promise` is a compile error; use `spawn` for async work.
+- **Same ownership and cancellation rules as `spawn`.** `await blocking(...)`
+  may borrow from the caller; storing the promise moves its captures. A
+  queued blocking task that is dropped before starting never runs, and one
+  already running finishes before the caller moves on.
+- **Bounded thread pool.** The runtime grows the blocking pool on demand up
+  to its limit (at most 64 threads) and retires idle workers automatically.
+
+### Waiting on multiple tasks (`Promise.all`, `Promise.race`, `timeout`)
+
+Combinators coordinate multiple tasks together:
+
+- **`Promise.all`** waits for all tasks and stops at the first `Err` (cancelling
+  the remaining tasks and returning that error, so `try` and `catch` work
+  directly on it).
+- **`Promise.allSettled`** waits for every task and returns every result,
   failed or not.
-- **`Promise.race`** waits for the first task that is done and gives what
-  it gave. The others are ended. Where two are done at the same moment,
-  the one written first wins.
-- **`timeout(milliseconds, task)`** from `std/time` waits for one task,
-  and no longer than the time it is given. It gives a
-  `Result<T, TimeoutError>`: `Ok` with what the task gave, or `Err` where
-  the time ran out, and then the task is ended. A task that gives a
-  `Result` itself keeps it inside: the two failures stay apart.
-
-The tasks are written in the call, as the elements of an array, and are
-promises of one type: `Promise.all([load(a), load(b)])`. A promise that a
-variable holds is an element like any other. `Promise.all` and
-`Promise.allSettled` give an array of what each task gave, in the order
-the tasks are written, or nothing where the tasks give nothing. Where the
-tasks give a `Result<T, E>`, `Promise.all` gives a `Result<T[], E>`.
+- **`Promise.race`** waits for the first task to complete, returns its value,
+  and cancels the remaining tasks. If two finish together, the first listed wins.
+- **`timeout(milliseconds, task)`** (from `std/time`) waits at most
+  `milliseconds` for `task`, returning `Result<T, TimeoutError>` and cancelling
+  the task if the deadline expires.
 
 ```ts
 import { sleep, timeout } from "std/time";
@@ -180,20 +175,14 @@ async function main() {
 }
 ```
 
-- **Waiting for several tasks makes one more task, in one block.** That
-  task owns the ones it waits for, so letting go of its promise ends
-  them all. The array in the call is how the tasks are written, and is
-  not made when the program runs.
+A combinator allocates one parent task block that owns its child tasks, so
+dropping the combinator's promise cancels every child task.
 
-Where the number of tasks is known only when the program runs, they are
-in an array of promises, a `Promise<T>[]`: one that the `map` of an array
-gives, or one a variable holds. Such an array is declared, grown with
-`push`, asked its `length`, and handed whole to `Promise.all`,
-`Promise.allSettled` or `Promise.race`, which takes the promises out of
-it. No promise is read out of it in any other way, since a promise has
-one owner, and like a promise it has to be waited for on every way
-through the code. `Promise.race` of an array with no promise in it is the
-bug `empty-race`.
+### Dynamic task lists (`Promise<T>[]`)
+
+When the number of tasks is determined at run time, collect them in a
+`Promise<T>[]` (either from `.map(...)` or by pushing into an array) and pass
+the whole array to `Promise.all`, `Promise.allSettled`, or `Promise.race`:
 
 ```ts
 const sizes = await Promise.all(paths.map((path) => measure(path)));
@@ -204,6 +193,10 @@ for (const path of paths) {
 }
 const all = await Promise.all(tasks);
 ```
+
+Because each promise has one owner and must be awaited on every path, individual
+elements cannot be indexed out of a `Promise<T>[]`. Passing an empty array to
+`Promise.race` stops the program with `empty-race`.
 
 ## Two ways for tasks to exchange data
 
@@ -369,7 +362,7 @@ const counts = await Promise.all(files.map((f) => spawn(() => countWords(f))));
 
 ## The safety rules
 
-These are checked at compile time. They are what Rust contributes.
+The compiler enforces two rules at compile time to prevent data races.
 
 **Rule A: a task borrows only inside the `await` that creates it.**
 
@@ -420,13 +413,13 @@ function takes its variables with it ([ownership](ownership.md), rule 6).
 What the function returns of them moves out with the result, so the
 `await` gives it back.
 An object moves into the task. A number or a string that neither side ever
-gives a new value is the same in both, so it is copied. One that either
-side gives a new value is the task's own from there: reading it afterwards
-is an error, and so is giving it a new value, which in TypeScript the task
-would see. The variable of a `for` loop is a new one each time round, so a
-task started in the loop has that round's value. A call of an `async`
-closure with no `await` before it is such a task too: it takes the
-closure's variables, so the closure starts one task that way and no more.
+gives a new value is copied. One that either side reassigns belongs to the
+task from that line on: reading or reassigning it outside the task afterward
+is a compile error. The variable of a `for` loop is a fresh binding on each
+iteration, so a task started in the loop captures that iteration's value. A
+call of an `async` closure with no `await` before it is such a task too: it
+takes the closure's variables, so the closure starts one task that way and no
+more.
 
 ```ts
 const price = await fetchPrice(client, "bolt");
@@ -515,8 +508,8 @@ const body = try await timeout(5000, download(url));
 try await Promise.all(files.map((f) => upload(f)));
 ```
 
-In JavaScript and Go the losing work carries on in the background. In Jolt it
-stops.
+In both cases, losing or cancelled tasks stop instead of continuing in the
+background.
 
 ### When a cancelled task actually stops
 
@@ -541,9 +534,8 @@ const page = await timeout(1000, download(url));
 const small = await timeout(1000, spawn(() => resize(image)));
 ```
 
-Go and Rust have the same limit: neither can stop a running function from
-outside. They let the caller walk away and leave it running; Jolt waits, so
-that nothing a task uses is ever freed under it.
+Waiting for cancellation ensures that nothing a task borrows is ever freed
+while that task is still running.
 
 ### Keeping a changing set of tasks
 
@@ -565,16 +557,15 @@ async function serve(listener: Listener): Promise<void> {
 - `await tasks.join()` waits for every task still in the group.
 - **A group has one owner**, the `const` it is declared with, and is used
   through that name only: `add` and `join`. Passing it, returning it,
-  storing it or giving it a second name is not built.
+  storing it or giving it a second name is not allowed.
 - **A group is one block.** It owns the tasks added to it, and frees each
   one as soon as it is done, so a server that runs for days holds only the
   tasks that are still going.
 
 ## Waiting on several things
 
-Go has a `select` statement. Jolt uses `Promise.race`, which TypeScript
-developers already know. The losers are cancelled, and a cancelled `receive`
-takes no message.
+Use `Promise.race` to wait on whichever task or channel operation completes
+first. Losing tasks are cancelled, and a cancelled `receive` takes no message:
 
 ```ts
 const next = await Promise.race([urgent.receive(), normal.receive()]);
@@ -617,7 +608,7 @@ What the compiler and runtime guarantee here:
 
 ## What is not prevented
 
-Neither of these is a memory bug, and Go and Rust do not prevent them either.
+Two concurrency bugs are logic errors rather than memory errors:
 
 - **Deadlock.** Two tasks each waiting on the other never go on. When
   every task of the program waits and no timer is left to wake one, the
@@ -631,54 +622,3 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
   holds, or a promise sent into a channel that its own task holds. Neither
   is ever dropped, so the task never stops. Break the loop with `Weak<T>`,
   from `handle.weak()`.
-
-## Differences from TypeScript
-
-- Tasks run on several cores.
-- A promise that is dropped cancels its task; a promise must be awaited,
-  returned or stored.
-- The losers of `Promise.race`, and the rest of a failed `Promise.all`, are
-  cancelled. In TypeScript they keep running.
-- A cancelled task is waited for before the caller continues.
-- A promise can be awaited once.
-- `await` takes a promise only: `await 5` is a compile error.
-- An `async` function does not unwrap a promise that it returns:
-  `return load()` is a compile error, and `return await load()` is how it
-  is written.
-- `await` stands inside an `async` function only, not at the top of a module.
-- A promise cannot be printed or compared.
-- There are no `.then()` chains. Use `await`.
-- A task that is not awaited where it starts takes the variables its
-  function uses. In TypeScript the task and the code around it share them;
-  in Jolt the code around it cannot read them or give them a new value
-  afterwards, unless neither side ever changes them.
-- Tasks running at the same time cannot change the same captured variable.
-  Use `Shared`.
-
-## Differences from Go
-
-- `spawn` returns a promise that must be awaited or kept; there is no
-  fire-and-forget.
-- Channels are always bounded, and sending moves the value.
-- Data races are compile errors, not something a race detector finds later.
-
-## Open questions
-
-- **Detached tasks.** Whether to allow `task.detach()` for work that should
-  run until the program exits. It is convenient and it is how tasks leak.
-- **Borrowing promises through helpers.** In
-  `await Promise.all(files.map((f) => upload(client, f)))` the promises
-  borrow `client` and pass through `map` before being awaited. Rule A allows
-  exactly this shape and no other helper. Whether that is enough for real
-  programs is not known.
-- **Cancellation points.** A task stops only at an `await`. Whether code can
-  mark a section as "finish this before stopping", and whether a long plain
-  function can ask "have I been cancelled?" so that it can stop early.
-- **Blocking calls.** Go parks a goroutine that blocks. Jolt needs a rule for
-  a task that blocks in a system call without yielding.
-- **Closing channels automatically** when the last sending handle is gone.
-- **Cost of `Shared`.** Every handle copy is an atomic counter update, and
-  every access takes a lock.
-- **Cleanup that needs to wait.** `[Symbol.dispose]` cannot `await`, so a
-  connection cannot flush its last bytes when it is dropped. Whether to add
-  an asynchronous form.

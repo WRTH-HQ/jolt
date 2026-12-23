@@ -1,0 +1,111 @@
+// types #numbers: 128-bit signed and unsigned integer types
+import { parse, stringify } from "std/json";
+import { clamp, safe, wrap } from "std/math";
+import { alignOf, sizeOf } from "std/mem";
+
+const UMAX: u128 = 340282366920938463463374607431768211455;
+const IMAX: i128 = 170141183460469231731687303715884105727;
+const IMIN: i128 = -170141183460469231731687303715884105728;
+const POW100: u128 = (1 as u128) << 100;
+const CONST_SUM: i128 = IMAX + IMIN;
+const CONST_REM: u128 = UMAX % 1000000000000000000;
+
+type Pair128 = {
+  s: i128;
+  u: u128;
+};
+
+function widenUnion(v: boolean | string): boolean | string | i128 {
+  return v;
+}
+
+function main() {
+  // prints: 16 16 16 16
+  console.log(sizeOf<i128>(), sizeOf<u128>(), alignOf<i128>(), alignOf<u128>());
+
+  // prints: -1 374607431768211455 340282366920938463463
+  console.log(CONST_SUM, CONST_REM, UMAX.div(1000000000000000000));
+
+  // prints: -170141183460469231731687303715884105728 340282366920938463463374607431768211455
+  console.log(IMIN, UMAX);
+
+  // prints: -80000000000000000000000000000000 ffffffffffffffffffffffffffffffff
+  console.log(IMIN.toString(16), UMAX.toString(16));
+
+  // prints: 10000000000000000000000000 11111111
+  console.log(POW100.toString(16), (255 as u128).toString(2));
+
+  const pMax = u128.parse("340282366920938463463374607431768211455");
+  const pOver = u128.parse("340282366920938463463374607431768211456");
+  const pMin = i128.parse("-170141183460469231731687303715884105728");
+  const pUnder = i128.parse("-170141183460469231731687303715884105729");
+  const pHex = u128.parse("deadbeefcafebabe0123456789abcdef", 16);
+  // prints: true true true true true
+  console.log(
+    pMax !== null && pMax === UMAX,
+    pOver === null,
+    pMin !== null && pMin === IMIN,
+    pUnder === null,
+    pHex !== null && pHex === 0xdeadbeef_cafebabe_01234567_89abcdef,
+  );
+
+  const a: i128 = 10000000000000000000;
+  const b: i128 = -10000000000000000000;
+  const prod = a * b;
+  // prints: -100000000000000000000000000000000000000 true 0
+  console.log(prod, prod.div(a) === b, IMIN % -1);
+
+  // prints: true -243
+  console.log(((2 as u128) ** (127 as u128)) === ((1 as u128) << 127), (-3 as i128) ** (5 as i128));
+
+  // prints: 0 true true true
+  console.log(
+    wrap.add(UMAX, 1 as u128),
+    wrap.sub(0 as u128, 1 as u128) === UMAX,
+    clamp.add(IMAX, 10 as i128) === IMAX,
+    clamp.sub(IMIN, 10 as i128) === IMIN,
+  );
+
+  const sm = safe.mul(a, b);
+  // prints: true true true true
+  console.log(
+    safe.mul(IMAX, 2 as i128) === null,
+    sm !== null && sm === prod,
+    safe.mul(IMIN, 1 as i128) === IMIN,
+    safe.mul(IMIN, -1 as i128) === null,
+  );
+
+  const sneg: i128 = -1;
+  // prints: 1 -1 0
+  console.log(((1 as u128) << 127) >> 127, sneg >> 100, ~UMAX);
+
+  const f: number = POW100 as number;
+  const f32v: f32 = (1024 as i128) as f32;
+  const narrowU64: u64 = (18446744073709551615 as i128) as u64;
+  // prints: true 1024 true
+  console.log((f as u128) === POW100, f32v as i128, narrowU64 === 0xffff_ffff_ffff_ffff);
+
+  const m = new Map<i128, string>();
+  m.set(IMIN, "min");
+  m.set(IMAX, "max");
+  const s = new Set<u128>();
+  s.add(UMAX);
+  s.add(POW100);
+  // prints: min max true false
+  console.log(m.get(IMIN), m.get(IMAX), s.has(UMAX), s.has(42));
+
+  const widened = widenUnion("hi");
+  const wideBool = widenUnion(true);
+  // prints: hi true
+  console.log(widened, wideBool);
+
+  const box: Pair128 = { s: IMIN, u: UMAX };
+  const encoded = stringify(box);
+  // prints: {"s":-170141183460469231731687303715884105728,"u":340282366920938463463374607431768211455}
+  console.log(encoded);
+  const decoded = parse<Pair128>(encoded);
+  if (decoded.ok) {
+    // prints: true true
+    console.log(decoded.value.s === IMIN, decoded.value.u === UMAX);
+  }
+}

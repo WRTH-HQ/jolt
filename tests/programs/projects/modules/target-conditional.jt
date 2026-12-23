@@ -1,0 +1,104 @@
+// projects #modules: @target conditional compilation
+import { arch, os } from "std/os";
+
+@target("unix")
+import { kind } from "./parts/target_unix.jt";
+@target("windows")
+import { kind } from "./parts/target_windows.jt";
+@target("android")
+import { missing } from "./parts/does_not_exist.jt";
+
+@target("linux")
+const OS_TAG = "linux";
+@target("macos")
+const OS_TAG = "macos";
+@target("windows")
+const OS_TAG = "windows";
+@target("android")
+const OS_TAG = "android";
+@target("ios")
+const OS_TAG = "ios";
+
+@target("x86_64")
+const ARCH_TAG = "x86_64";
+@target("aarch64")
+const ARCH_TAG = "aarch64";
+
+@target("unix")
+function isUnix(): boolean {
+  return true;
+}
+@target("windows")
+function isUnix(): boolean {
+  return false;
+}
+
+@target("!windows")
+function notWin(): boolean {
+  return true;
+}
+@target("windows")
+function notWin(): boolean {
+  return false;
+}
+
+@target("linux", "macos")
+const DESKTOP_UNIX = true;
+@target("!linux", "!macos")
+const DESKTOP_UNIX = false;
+
+@target("linux", "x86_64")
+const LINUX_X64 = true;
+@target("!linux")
+const LINUX_X64 = false;
+@target("linux", "!x86_64")
+const LINUX_X64 = false;
+
+@target("linux")
+class Box {
+  value: i32;
+  constructor() {
+    this.value = 1;
+  }
+}
+@target("!linux")
+class Box {
+  value: i32;
+  constructor() {
+    this.value = 2;
+  }
+}
+
+@target("linux")
+type PlatformId = i32;
+@target("!linux")
+type PlatformId = i32;
+
+@target("linux")
+enum Mode {
+  Fast,
+}
+@target("!linux")
+enum Mode {
+  Fast,
+}
+
+function main(): void {
+  const hostOs = os();
+  const hostArch = arch();
+  const box = new Box();
+  const id: PlatformId = box.value;
+  const mode = Mode.Fast;
+  const ok =
+    OS_TAG === hostOs &&
+    ARCH_TAG === hostArch &&
+    kind() === (hostOs === "windows" ? "windows" : "unix") &&
+    isUnix() === (hostOs !== "windows") &&
+    notWin() === (hostOs !== "windows") &&
+    DESKTOP_UNIX === (hostOs === "linux" || hostOs === "macos") &&
+    LINUX_X64 === (hostOs === "linux" && hostArch === "x86_64") &&
+    id === (hostOs === "linux" ? 1 : 2) &&
+    mode === Mode.Fast;
+  // prints: true
+  console.log(ok);
+}

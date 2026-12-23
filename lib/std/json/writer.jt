@@ -369,6 +369,61 @@ export function jolt_json_write_u64(writer: usize, value: u64): void {
   rawBufPushU64(unsafe Pointer.fromAddress<RawBuf>(writer), value);
 }
 
+function rawBufPushU128(buf: Pointer<RawBuf>, lo: u64, hi: u64): void {
+  if (hi === 0) {
+    rawBufPushU64(buf, lo);
+    return;
+  }
+  let w0: u64 = hi >> 32;
+  let w1: u64 = hi & 0xffff_ffff;
+  let w2: u64 = lo >> 32;
+  let w3: u64 = lo & 0xffff_ffff;
+  let digits: Array<u8, 40> = Array.fill(0);
+  let pos: usize = 40;
+  while (w0 !== 0 || w1 !== 0 || w2 !== 0 || w3 !== 0) {
+    let rem: u64 = 0;
+    const c0 = (rem << 32) | w0;
+    w0 = c0.div(10);
+    rem = c0 % 10;
+    const c1 = (rem << 32) | w1;
+    w1 = c1.div(10);
+    rem = c1 % 10;
+    const c2 = (rem << 32) | w2;
+    w2 = c2.div(10);
+    rem = c2 % 10;
+    const c3 = (rem << 32) | w3;
+    w3 = c3.div(10);
+    rem = c3 % 10;
+    pos -= 1;
+    digits[pos] = (48 + (rem as u8)) as u8;
+  }
+  rawBufPushBytes(buf, unsafe Pointer.of(digits[0]).add(pos), 40 - pos);
+}
+
+function rawBufPushI128(buf: Pointer<RawBuf>, lo: u64, hi: u64): void {
+  if ((hi & 0x8000_0000_0000_0000) !== 0) {
+    rawBufPushByte(buf, 45);
+    const invLo = ~lo;
+    const invHi = ~hi;
+    const magLo: u64 = invLo === 0xffff_ffff_ffff_ffff ? 0 : invLo + 1;
+    const carry: u64 = magLo === 0 ? 1 : 0;
+    const magHi: u64 = invHi === 0xffff_ffff_ffff_ffff && carry === 1 ? 0 : invHi + carry;
+    rawBufPushU128(buf, magLo, magHi);
+    return;
+  }
+  rawBufPushU128(buf, lo, hi);
+}
+
+@extern("C")
+export function jolt_json_write_i128(writer: usize, lo: u64, hi: u64): void {
+  rawBufPushI128(unsafe Pointer.fromAddress<RawBuf>(writer), lo, hi);
+}
+
+@extern("C")
+export function jolt_json_write_u128(writer: usize, lo: u64, hi: u64): void {
+  rawBufPushU128(unsafe Pointer.fromAddress<RawBuf>(writer), lo, hi);
+}
+
 @extern("C")
 export function jolt_json_write_raw(writer: usize, start: Pointer<u8>, length: usize): void {
   rawBufPushBytes(unsafe Pointer.fromAddress<RawBuf>(writer), start, length);

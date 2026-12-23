@@ -360,6 +360,8 @@ export class DebugInfo {
           return llvmDiCreateBasicType(this.builder, "i32", 32, DwarfTypeEncoding.Signed, DiFlags.Zero);
         case Integer.I64:
           return llvmDiCreateBasicType(this.builder, "i64", 64, DwarfTypeEncoding.Signed, DiFlags.Zero);
+        case Integer.I128:
+          return llvmDiCreateBasicType(this.builder, "i128", 128, DwarfTypeEncoding.Signed, DiFlags.Zero);
         case Integer.Isize:
           return llvmDiCreateBasicType(this.builder, "isize", this.pointerBits, DwarfTypeEncoding.Signed, DiFlags.Zero);
         case Integer.U8:
@@ -370,6 +372,8 @@ export class DebugInfo {
           return llvmDiCreateBasicType(this.builder, "u32", 32, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
         case Integer.U64:
           return llvmDiCreateBasicType(this.builder, "u64", 64, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
+        case Integer.U128:
+          return llvmDiCreateBasicType(this.builder, "u128", 128, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
         case Integer.Usize:
           return llvmDiCreateBasicType(this.builder, "usize", this.pointerBits, DwarfTypeEncoding.Unsigned, DiFlags.Zero);
       }

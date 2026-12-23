@@ -1,5 +1,16 @@
 JOLT ?= build/jolt
-STD_ENV := JOLT_STD_DIR=$(CURDIR)/lib/std
+BOOTSTRAP_STD := $(abspath $(dir $(JOLT))../lib/std)
+ifeq ($(origin JOLT_STD_DIR), undefined)
+  ifneq ($(wildcard $(BOOTSTRAP_STD)/os.jt),)
+    STD_DIR := $(BOOTSTRAP_STD)
+  else
+    STD_DIR := $(CURDIR)/lib/std
+  endif
+else
+  STD_DIR := $(JOLT_STD_DIR)
+endif
+STD_ENV := JOLT_STD_DIR=$(STD_DIR)
+CUR_STD_ENV := JOLT_STD_DIR=$(CURDIR)/lib/std
 LLVM_LIBDIR ?= $(shell llvm-config-21 --libdir 2>/dev/null || echo /usr/lib/llvm-21/lib)
 LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-21 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
 
@@ -22,16 +33,16 @@ build: compiler
 
 bootstrap:
 	@mkdir -p build/bootstrap
-	$(STD_ENV) $(JOLT) build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s2.o
+	$(CUR_STD_ENV) $(JOLT) build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s2.o
 	rm -f build/bootstrap/libjolt_core_s2.a
 	ar rcs build/bootstrap/libjolt_core_s2.a build/bootstrap/core_s2.o
-	$(STD_ENV) $(JOLT) build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s2.bc
-	$(STD_ENV) $(JOLT) build --release --no-cache --runtime-lib build/bootstrap/libjolt_core_s2.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s2
-	$(STD_ENV) build/bootstrap/jolt_s2 build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s3.o
+	$(CUR_STD_ENV) $(JOLT) build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s2.bc
+	$(CUR_STD_ENV) $(JOLT) build --release --no-cache --runtime-lib build/bootstrap/libjolt_core_s2.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s2
+	$(CUR_STD_ENV) build/bootstrap/jolt_s2 build --release --runtime none --emit obj lib/core/mod.jt -o build/bootstrap/core_s3.o
 	rm -f build/bootstrap/libjolt_core_s3.a
 	ar rcs build/bootstrap/libjolt_core_s3.a build/bootstrap/core_s3.o
-	$(STD_ENV) build/bootstrap/jolt_s2 build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s3.bc
-	$(STD_ENV) build/bootstrap/jolt_s2 build --release --no-cache --runtime-lib build/bootstrap/libjolt_core_s3.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s3
+	$(CUR_STD_ENV) build/bootstrap/jolt_s2 build --release --runtime none --emit bc lib/core/mod.jt -o build/bootstrap/libjolt_core_s3.bc
+	$(CUR_STD_ENV) build/bootstrap/jolt_s2 build --release --no-cache --runtime-lib build/bootstrap/libjolt_core_s3.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/bootstrap/jolt_s3
 	cmp build/bootstrap/core_s2.o build/bootstrap/core_s3.o
 	cmp build/bootstrap/libjolt_core_s2.bc build/bootstrap/libjolt_core_s3.bc
 	cmp build/bootstrap/jolt_s2 build/bootstrap/jolt_s3

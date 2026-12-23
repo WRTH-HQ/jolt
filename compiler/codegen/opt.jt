@@ -780,7 +780,8 @@ export function matchCanonicalForLoop(
   }
   const idxTy = prog.types.variable(idxVar);
   if (idxTy.kind === TypeKind.Integer) {
-    if (integerBits(integerFromId(idxTy.id)) < 32) {
+    const idxBits = integerBits(integerFromId(idxTy.id));
+    if (idxBits < 32 || idxBits > 64) {
       return null;
     }
   } else if (idxTy.kind !== TypeKind.Number) {

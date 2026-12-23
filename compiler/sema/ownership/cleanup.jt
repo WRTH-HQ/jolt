@@ -5,7 +5,7 @@ import { Path } from "../path.jt";
 import { Flow, StepKind, TakerKind, ToKind } from "../flowGraph.jt";
 import { Flows, doneLabel } from "../flow.jt";
 import { Types } from "../types/tables.jt";
-import { Modes } from "./modes.jt";
+import { Modes, isOptionalTryTake } from "./modes.jt";
 
 // objects #classes
 export function givenAwayByCleanup(
@@ -111,6 +111,9 @@ export function movedWithCleanup(
       }
 
       if (s.kind === StepKind.Take) {
+        if (isOptionalTryTake(types, s.taker.kind, s.at)) {
+          continue;
+        }
         const namesVar = definesVariable(names, s.at, s.path.root);
         if (
           s.taker.kind === TakerKind.Closure &&
@@ -150,6 +153,7 @@ export function movedWithCleanup(
           types.canBeObject(exprTy) &&
           (s.taker.kind === TakerKind.Place ||
             s.taker.kind === TakerKind.Object ||
+            s.taker.kind === TakerKind.Try ||
             s.taker.kind === TakerKind.Array ||
             s.taker.kind === TakerKind.Task) &&
           namesVar

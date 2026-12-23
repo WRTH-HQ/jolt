@@ -62,3 +62,4 @@ export {
   tanValue as tan,
   tanhValue as tanh,
 } from "std/math/trig";
+export { BigInt, BigIntDivRem, BigIntError } from "std/math/bigint";

@@ -1,0 +1,215 @@
+import { arch, os } from "std/os";
+import { Diagnostic, ErrorName } from "./diagnostic.jt";
+import { decodeStringLiteral } from "./literal.jt";
+import { Attribute, ExprKind, Range, StmtId, StmtKind, Tree, emptyRange } from "./tree.jt";
+
+export type TargetFilter = {
+  os: string;
+  arch: string;
+};
+
+export function hostTargetFilter(): TargetFilter {
+  return { os: os(), arch: arch() };
+}
+
+export function isTargetAttr(tree: Tree, attr: Attribute): boolean {
+  return tree.text(attr.name.symbol) === "target";
+}
+
+export function hasNonTargetAttr(tree: Tree, attrs: Range): boolean {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (!isTargetAttr(tree, attr)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function stmtAttributes(tree: Tree, stmtId: StmtId): Range {
+  const st = tree.stmt(stmtId);
+  if (st.kind === StmtKind.Item) {
+    return tree.itemNode(st.a).attributes.clone();
+  }
+  if (st.kind === StmtKind.Import) {
+    return tree.importNode(st.a).attributes.clone();
+  }
+  if (st.kind === StmtKind.ExportList) {
+    return { start: st.d, len: st.flags as u32 };
+  }
+  return emptyRange();
+}
+
+enum TargetDim {
+  Invalid,
+  Os,
+  Arch,
+}
+
+function classifyTargetName(name: string): TargetDim {
+  if (
+    name === "linux" ||
+    name === "macos" ||
+    name === "windows" ||
+    name === "android" ||
+    name === "ios" ||
+    name === "unix"
+  ) {
+    return TargetDim.Os;
+  }
+  if (name === "x86_64" || name === "aarch64") {
+    return TargetDim.Arch;
+  }
+  return TargetDim.Invalid;
+}
+
+function matchesSingleTarget(name: string, target: TargetFilter): boolean {
+  if (name === "unix") {
+    return target.os !== "windows";
+  }
+  if (
+    name === "linux" ||
+    name === "macos" ||
+    name === "windows" ||
+    name === "android" ||
+    name === "ios"
+  ) {
+    return target.os === name;
+  }
+  return target.arch === name;
+}
+
+function evalTargetAttr(
+  tree: Tree,
+  attr: Attribute,
+  target: TargetFilter,
+  mut diagnostics: Diagnostic[],
+): boolean {
+  if (attr.args.len === 0) {
+    diagnostics.push(new Diagnostic(
+      ErrorName.InvalidAttribute,
+      "`@target` requires at least one target name",
+      attr.name.span.clone(),
+      "expected a target such as `\"linux\"`, `\"macos\"`, `\"windows\"`, `\"x86_64\"`, or `\"aarch64\"`",
+    ));
+    return true;
+  }
+  let hasOsPos = false;
+  let osPosMatched = false;
+  let hasArchPos = false;
+  let archPosMatched = false;
+  let negMatched = true;
+  let hasError = false;
+  for (let i: u32 = 0; i < attr.args.len; i += 1) {
+    const arg = tree.extraArgs[(attr.args.start + i) as usize].clone();
+    const argSpan = tree.exprSpan(arg.value);
+    const expr = tree.expr(arg.value);
+    if (arg.spread || expr.kind !== ExprKind.String) {
+      diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        "`@target` arguments must be string literals",
+        argSpan,
+        "expected a target string such as `\"linux\"` or `\"aarch64\"`",
+      ));
+      hasError = true;
+      continue;
+    }
+    const decoded = decodeStringLiteral(tree.text(expr.a));
+    if (!decoded.ok) {
+      diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        "`@target` argument is not a valid string literal",
+        argSpan,
+        "expected a target string such as `\"linux\"` or `\"aarch64\"`",
+      ));
+      hasError = true;
+      continue;
+    }
+    const raw = decoded.value;
+    const negated = raw.startsWith("!");
+    const name = negated ? raw.slice(raw.next(raw.start), raw.end) : raw;
+    const dim = classifyTargetName(name);
+    if (dim === TargetDim.Invalid) {
+      diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        `unknown \`@target\` condition \`"${raw}"\``,
+        argSpan,
+        "expected `\"linux\"`, `\"macos\"`, `\"windows\"`, `\"android\"`, `\"ios\"`, `\"unix\"`, `\"x86_64\"`, or `\"aarch64\"` (optionally prefixed with `!`)",
+      ));
+      hasError = true;
+      continue;
+    }
+    const hit = matchesSingleTarget(name, target);
+    if (negated) {
+      if (hit) {
+        negMatched = false;
+      }
+    } else if (dim === TargetDim.Os) {
+      hasOsPos = true;
+      if (hit) {
+        osPosMatched = true;
+      }
+    } else {
+      hasArchPos = true;
+      if (hit) {
+        archPosMatched = true;
+      }
+    }
+  }
+  if (hasError) {
+    return true;
+  }
+  if (hasOsPos && !osPosMatched) {
+    return false;
+  }
+  if (hasArchPos && !archPosMatched) {
+    return false;
+  }
+  return negMatched;
+}
+
+export function stmtMatchesTarget(
+  tree: Tree,
+  stmtId: StmtId,
+  target: TargetFilter,
+  mut diagnostics: Diagnostic[],
+): boolean {
+  const st = tree.stmt(stmtId);
+  const attrs = stmtAttributes(tree, stmtId);
+  if (attrs.len === 0) {
+    return true;
+  }
+  const onlyTarget = st.kind === StmtKind.Import || st.kind === StmtKind.ExportList;
+  let active = true;
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize].clone();
+    if (isTargetAttr(tree, attr)) {
+      if (!evalTargetAttr(tree, attr, target, diagnostics)) {
+        active = false;
+      }
+    } else if (onlyTarget) {
+      const name = tree.text(attr.name.symbol);
+      const kindText = st.kind === StmtKind.Import ? "`import`" : "`export`";
+      diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        `\`@${name}\` cannot be used on ${kindText}`,
+        attr.name.span.clone(),
+        "only `@target(...)` is allowed here",
+      ));
+    }
+  }
+  return active;
+}
+
+export function filterTreeForTarget(mut tree: Tree, target: TargetFilter): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  const kept: StmtId[] = [];
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const sid = tree.root[i];
+    if (stmtMatchesTarget(tree, sid, target, diagnostics)) {
+      kept.push(sid);
+    }
+  }
+  tree.root = kept;
+  return diagnostics;
+}

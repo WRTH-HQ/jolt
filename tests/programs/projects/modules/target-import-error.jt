@@ -1,0 +1,9 @@
+// projects #modules: non-@target attribute rejected on import
+
+// error: invalid-attribute
+@extern("C")
+import { kind } from "./parts/target_unix.jt";
+
+function main(): void {
+  console.log(kind());
+}

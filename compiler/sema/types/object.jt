@@ -145,7 +145,10 @@ function containsSymbol(list: SymbolId[], sym: SymbolId): boolean {
 function itemAttributes(tree: Tree, item: ItemNode): Attribute[] {
   const out: Attribute[] = [];
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
-    out.push(tree.extraAttrs[(item.attributes.start + i) as usize].clone());
+    const attr = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
+    if (tree.text(attr.name.symbol) !== "target") {
+      out.push(attr);
+    }
   }
   return out;
 }
@@ -1826,7 +1829,14 @@ export function isNewObject(c: TypeState, tree: Tree, names: Names, id: ExprId):
       return true;
     case ExprKind.Unary: {
       const op = unaryOpFromU8(e.op);
-      if (op === UnaryOp.Await || op === UnaryOp.Try) {
+      if (op === UnaryOp.Await) {
+        return true;
+      }
+      if (op === UnaryOp.Try) {
+        const innerTy = c.exprs.get(e.a);
+        if (innerTy !== null && c.resolve(innerTy.clone()).kind === TypeKind.Optional) {
+          return isNewObject(c, tree, names, e.a);
+        }
         return true;
       }
       if (op === UnaryOp.Unsafe) {
@@ -1867,7 +1877,10 @@ function isOfNewObject(c: TypeState, tree: Tree, names: Names, id: ExprId): bool
   if (e.kind === ExprKind.Member) {
     return isOfNewObject(c, tree, names, e.a);
   }
-  if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) {
+  if (
+    (e.kind === ExprKind.Postfix && e.op === (PostfixOp.NonNull as u8)) ||
+    (e.kind === ExprKind.Unary && e.op === (UnaryOp.Try as u8))
+  ) {
     return isOfNewObject(c, tree, names, e.a);
   }
   return false;

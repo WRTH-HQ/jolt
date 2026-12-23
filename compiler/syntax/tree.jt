@@ -493,6 +493,7 @@ export type ImportNode = {
   singleName: Name;
   source: SymbolId;
   attrs: Range;
+  attributes: Range;
 };
 
 export type TreeLength = {
@@ -1819,6 +1820,7 @@ export class Tree {
         singleName: im.singleName.clone(),
         source: im.source,
         attrs: moveRange(im.attrs, start.extraImportAttrs, end.extraImportAttrs, to.extraImportAttrs),
+        attributes: moveRange(im.attributes, start.extraAttrs, end.extraAttrs, to.extraAttrs),
       });
     }
 
@@ -1884,8 +1886,10 @@ export class Tree {
           break;
         case StmtKind.ExportList: {
           const nr = moveRange({ start: a, len: b }, start.extraImportNames, end.extraImportNames, to.extraImportNames);
+          const ar = moveRange({ start: d, len: s.flags as u32 }, start.extraAttrs, end.extraAttrs, to.extraAttrs);
           a = nr.start;
           b = nr.len;
+          d = ar.start;
           break;
         }
         default:
@@ -2142,7 +2146,9 @@ export class Tree {
         a.singleName.symbol !== b.singleName.symbol ||
         a.source !== b.source ||
         a.attrs.start !== b.attrs.start ||
-        a.attrs.len !== b.attrs.len
+        a.attrs.len !== b.attrs.len ||
+        a.attributes.start !== b.attributes.start ||
+        a.attributes.len !== b.attributes.len
       ) {
         return false;
       }

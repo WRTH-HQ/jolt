@@ -325,6 +325,17 @@ export function taskWaitsToStart(
   hasLater: boolean,
   later: LlvmValue,
 ): void {
+  taskWaitsToStartOn(g, prog, eng, hasLater, later, false);
+}
+
+function taskWaitsToStartOn(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  hasLater: boolean,
+  later: LlvmValue,
+  blocking: boolean,
+): void {
   const handle = g.task.handle;
   const freed = g.task.freed;
   const left = g.task.left;
@@ -341,7 +352,7 @@ export function taskWaitsToStart(
 
   llvmPositionAtEnd(g.builder, wait);
   const save = coroutineSave(g, handle);
-  g.call(g.runtime.taskLater, [handle], "");
+  g.call(blocking ? g.runtime.taskLaterBlocking : g.runtime.taskLater, [handle], "");
   const how = coroutineSuspend(g, save, false);
   const sw = llvmBuildSwitch(g.builder, how, left, 2);
   llvmAddCase(sw, llvmConstNull(byteTy), start);
@@ -828,6 +839,7 @@ export function spawned(
   eng: CodegenEngine,
   id: ExprId,
   args: Argument[],
+  isBlocking: boolean,
 ): LlvmValue {
   // concurrency #A
   const value = args[0].value;
@@ -841,7 +853,7 @@ export function spawned(
   const goesOn = llvmConstInt(flagTy, lends ? 0 : 1, false);
   if (passedFn === null) {
     const callable = prog.types.of(value).id;
-    const code = spawnedCode(g, prog, { kind: SpawnedKind.Held, id: callable });
+    const code = spawnedCode(g, prog, { kind: SpawnedKind.Held, id: callable, blocking: isBlocking });
     const lp = eng.lend(g, prog, value);
     const task = g.call(code, [lp.place, goesOn], "task");
     if (lends) {
@@ -861,7 +873,7 @@ export function spawned(
   const isAsync = prog.tree.fnNode(passedFn).isAsync;
   const code = isAsync
     ? lookupFunction(g, passedFn)
-    : spawnedCode(g, prog, { kind: SpawnedKind.Function, id: passedFn });
+    : spawnedCode(g, prog, { kind: SpawnedKind.Function, id: passedFn, blocking: isBlocking });
   const used = prog.names.captures(passedFn);
   const values: LlvmValue[] = [];
   for (let i: usize = 0; i < (used.length as usize); i += 1) {
@@ -910,7 +922,7 @@ function spawnedCode(mut g: CodegenState, prog: Program, s: Spawned): LlvmValue 
   }
   params.push(llvmInt1Type(g.context));
   const fnTy = llvmFunctionType(ptrTy, params, false);
-  const code = llvmAddFunction(g.module, "jolt.spawned", fnTy);
+  const code = llvmAddFunction(g.module, s.blocking ? "jolt.blocking" : "jolt.spawned", fnTy);
   llvmSetLinkage(code, Linkage.Internal);
   g.spawned.set(key, code);
   g.spawnedUnwritten.push(s);
@@ -966,7 +978,7 @@ function defineSpawned(
     const owns = keptByFn ? llvmConstAllOnes(llvmInt1Type(g.context)) : goesOn;
     places.push(taskParameter(g, prog, eng, caller, worked[i].clone(), owns, keptByFn));
   }
-  taskWaitsToStart(g, prog, eng, false, Pointer.null<u8>());
+  taskWaitsToStartOn(g, prog, eng, false, Pointer.null<u8>(), s.blocking);
 
   let given = noValue();
   if (s.kind === SpawnedKind.Function) {
