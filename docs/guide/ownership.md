@@ -141,8 +141,10 @@ moves out of an owned source), has a wider type (`const maybe: User? =
 order.customer`), or is declared with a choice between objects
 (`const chosen = first ? a : b`). A `let` always owns its value.
 
-**Moving out of what you own.** One principle covers every way of taking a
-value out of another: you may move out of what you own, and that uses it up.
+### Moving out of owned values
+
+One principle covers every way of taking a value out of another: you may move
+out of what you own, and that consumes it.
 
 | Code | Allowed when | Afterwards |
 | ---- | ------------ | ---------- |

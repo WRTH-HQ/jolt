@@ -1,13 +1,15 @@
 # Low-level programming in Jolt
 
-System software needs control over memory layout, exact integer behavior,
-and a way to talk to C and the operating system. This chapter covers those
-features. Everything in the first half is safe; the second half is `unsafe`.
+Systems code often needs exact memory layouts, predictable integer behavior, zero-allocation buffers, and direct interoperability with C and hardware. Jolt splits these capabilities into two clear layers:
+
+- **Safe low-level features** (fixed-size inline arrays, views, overflow-controlled integer math, struct layout attributes, and atomics) are verified by the compiler and work in any package.
+- **Unchecked operations** (raw pointers, manual heap allocation, calling external C functions, volatile memory accesses, and inline assembly) require an explicit `unsafe` block or expression and `"unsafe": true` in `jolt.json`.
 
 ## Fixed-size arrays
 
-`Array<T, N>` is an array of exactly `N` elements of type `T`. It is stored
-inline, on the stack or inside its parent object, with no heap allocation.
+`Array<T, N>` is a fixed-length array of exactly `N` elements of type `T`, stored inline on the stack or directly inside an enclosing object or class with zero heap allocation.
+
+Use `T[]` for a growable heap-allocated array, `[A, B]` for a fixed tuple of mixed types, and `Array<T, N>` when all `N` elements share one type and the length is known at compile time:
 
 ```ts
 const key: Array<u8, 32> = loadKey();
@@ -20,61 +22,43 @@ type Packet = {
 };
 ```
 
-`T[]` is a growable heap-allocated array, and `[A, B]` is a tuple whose
-positions can have different types. `Array<T, N>` is for when all `N` elements
-share one type, the size is known at compile time, and avoiding heap allocation
-matters.
-
-`Array.fill(value)` fills every slot with `value`, inferring the element type
-and length from context (or written explicitly as `Array.fill<u8, 16>(0)`).
-Fixed-size arrays support indexing, `.length`, `for...of`, `.view()`,
-`.slice()`, `.pointer()`, `.clone()`, and passing directly to functions taking
-`View<T>`.
+`Array.fill(value)` initializes every element to `value`, inferring `T` and `N` from context (or specified explicitly as `Array.fill<u8, 16>(0)`). Fixed-size arrays support indexing (`a[i]`), `.length`, `for...of`, `.view()`, `.slice()`, `.pointer()`, `.clone()`, and passing directly where `View<T>` is expected.
 
 ## Bytes and views
 
-`Bytes` is an alias for `u8[]`.
+`Bytes` is a built-in alias for `u8[]`.
 
-For bytes, as for every array, `slice` returns a view of a part of the
-array without copying. `clone()` allocates a separate array copy. See
-[a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
+Calling `.slice(from, to)` or `.view(from, to)` on a byte array returns a `View<u8>`: a non-owning pointer and length pointing directly into the existing buffer with no copy and no allocation. Call `.clone()` when you need an owned copy. See [a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
 
 ```ts
 const sum = checksum(packet.slice(4, 20));
 ```
 
-`view` returns a window of type `View<T>`. Prefixing with `mut` creates a
-mutable view that writes to the underlying buffer:
+Prefixing `.view(...)` or `.slice(...)` with `mut` produces a mutable view (`mut View<u8>`) that writes directly into the underlying buffer:
 
 ```ts
 const header = mut buffer.view(0, 4);
 header[0] = 0x7f;
 ```
 
-- A view supports `length`, indexing, `for...of`, and `view` (a smaller window).
-  It has no `push`, `pop`, or other length-changing methods because it does not
-  own the memory.
-- A view is a borrow, so while it is in use, `buffer` cannot be resized,
-  replaced, or moved. A `mut` view is exclusive: while it is in use, `buffer`
-  cannot be read or written through another name.
-- A view can be a local or an argument, and can be returned when it borrows
-  from a parameter. It cannot be stored in a field or collection (`View<u8>[]`,
-  `Stack<View<u8>>`).
+Views follow Jolt's borrow rules:
+
+- A view supports `length`, indexing, `for...of`, and sub-views, but has no length-changing methods (`push`, `pop`) because it does not own the backing storage.
+- While a read-only view is active, `buffer` cannot be resized, replaced, or moved. While a `mut` view is active, `buffer` cannot be read or written through any other binding.
+- Views can live in local variables, parameters, and return values (when borrowing from a parameter), but cannot be stored inside fields or collections (`View<u8>[]`, `Stack<View<u8>>`).
 
 ## Integer arithmetic
 
-Standard integer operators are checked in debug and test builds: overflow stops
-the program, as do `.div` and `%` with a zero divisor. `/` produces a `number`
-and never stops; see [types](types.md#numbers).
+### Overflow behavior
+
+Standard integer operators (`+`, `-`, `*`, `++`, `--`, `**`, `.div`) check for overflow in debug and test builds and stop the program if the result does not fit the type. Release builds (`--release`) omit overflow traps on `+`, `-`, `*`, `++`, and `--` for full native speed. `.div` and `%` always stop on a zero divisor, while `/` produces a floating-point `number` and never stops; see [Numbers](types.md#numbers).
 
 ```ts
 const a: u8 = 250;
-const b = a + 10;                 // stops: 260 does not fit in u8
+const b = a + 10;                 // stops in debug/test: 260 does not fit in u8
 ```
 
-When wrapping, saturating, or checked overflow is required in all build modes
-(for example in hashes and checksums), import `wrap`, `clamp`, or `safe` from
-`"std/math"`:
+When wrapping, saturating, or checked arithmetic is part of the algorithm (such as hashes, checksums, or protocol counters), import `wrap`, `clamp`, or `safe` from `"std/math"`:
 
 ```ts
 import { wrap, clamp, safe } from "std/math";
@@ -85,35 +69,41 @@ for (const byte of data) {
 }
 ```
 
-| Operation                                  | On overflow                              |
-| ------------------------------------------ | ---------------------------------------- |
-| `+` `-` `*`                                | Stops in debug/test; wraps in `--release`|
-| `wrap.add` `wrap.sub` `wrap.mul`           | Wraps around                             |
-| `clamp.add` `clamp.sub`                    | Stays at the limit                       |
-| `safe.add` `safe.sub` `safe.mul`           | Returns `null`                           |
+| Operation | Behavior on overflow |
+| --- | --- |
+| `+` `-` `*` | Stops in debug/test; wraps in `--release` |
+| `wrap.add` `wrap.sub` `wrap.mul` | Wraps around modulo 2^bits in all build modes |
+| `clamp.add` `clamp.sub` | Saturates at the type's minimum or maximum value |
+| `safe.add` `safe.sub` `safe.mul` | Returns `T?` (`null` on overflow) |
 
-The bitwise operators `&`, `|`, `^`, `~`, `<<`, and `>>` operate at the exact
-bit width of the operand type (`u8` to `u64`, `i8` to `i64`, `isize`, `usize`).
-Using them on `number` or on an unannotated inferred integer is a compile error
-so the intended width is always explicit.
+### Bitwise operations
 
-`&`, `|`, and `^` take two integers of one type (after automatic widening of a
-smaller integer of the same signedness). A shift produces the type of its left
-operand and shifts by any integer. Bits shifted past either end are dropped,
-and `>>` preserves the sign bit on signed integers.
+Bitwise operators (`&`, `|`, `^`, `~`, `<<`, `>>`, `>>>`) operate at the exact width of their integer type (`i8` to `i128`, `u8` to `u128`, `isize`, `usize`). Applying them to `number` (`f64`) or an unannotated inferred integer is a compile error so bit width and signedness are always explicit.
+
+- `&`, `|`, and `^` require matching integer types (after automatic widening of a smaller integer of the same signedness).
+- `<<` and `>>` keep the type of the left operand; `>>` sign-extends signed integers and zero-fills unsigned integers. `>>>` is for unsigned integers only.
+- Shifting by a count greater than or equal to the type's bit width stops the program.
 
 ```ts
 let bits: u32 = 0;
 for (let i = 0; i < flags.length; i++) if (flags[i]) bits |= 1 << i;
 ```
 
-Shifting by the width of the type or more stops the program. `>>>` is for
-unsigned types only.
-
 ## Controlling layout
 
-By default the compiler is free to reorder fields to reduce padding. Layout
-attributes fix the layout when it must match hardware, a binary format, or C:
+By default, the compiler may reorder fields inside an object or class to minimize padding. When a type must match a C struct, a network packet header, a binary file format, or a CPU cache line, apply layout attributes to a `type` or `class` declaration.
+
+Jolt does not have a separate `struct` keyword: both `type` object definitions and `class` declarations are inline value types with zero heap header.
+
+### Layout attributes
+
+| Attribute | Effect |
+| --- | --- |
+| `@layout("C")` | Preserves declared field order and standard C ABI alignment and padding |
+| `@packed` | Removes all padding between fields (alignment 1) |
+| `@align(N)` | Raises the type's minimum alignment to `N` bytes (must be a power of two) |
+
+Attributes can be used individually or combined on both `type` aliases and `class` declarations:
 
 ```ts
 @layout("C")
@@ -122,28 +112,49 @@ type Timespec = { seconds: i64; nanos: i64 };
 @packed
 type Header = { kind: u8; length: u32 };
 
+@layout("C")
 @align(64)
-type Counter = { value: u64 };
+type CacheAlignedCounter = { value: u64 };
 ```
 
-`sizeOf<T>()` and `alignOf<T>()` (imported from `"std/mem"`) return a type's
-size and alignment in bytes as compile-time `usize` constants.
+### C-layout classes with methods and constructors
 
-Two rules keep layout attributes safe:
+Applying `@layout("C")` to a `class` gives you exact C struct field layout together with constructors and methods, while keeping the instance inline with zero overhead:
 
-- **A type with a layout attribute is nominal.** Ordinary object types with the
-  same fields are structurally interchangeable, but a layout-attributed type is
-  not: `{ seconds: i64; nanos: i64 }` cannot be passed where `Timespec` is
-  expected. Construct one directly with its type:
-  `const t: Timespec = { seconds: 1, nanos: 0 }`.
-- **Fields of a `@packed` type are copied, never borrowed.** A packed field may
-  be unaligned, so reading or writing `header.length` copies the value in or
-  out, and passing `header.length` by mutable borrow is a compile error.
+```ts
+import { alignOf, sizeOf } from "std/mem";
+
+const MAGIC: Array<u8, 4> = [0x4a, 0x4f, 0x4c, 0x54];
+
+@layout("C")
+class PacketHeader {
+  magic: Array<u8, 4>;
+  version: u16;
+  flags: u16;
+  length: u32;
+
+  constructor(version: u16, flags: u16, length: u32) {
+    this.magic = MAGIC;
+    this.version = version;
+    this.flags = flags;
+    this.length = length;
+  }
+}
+
+const headerBytes = sizeOf<PacketHeader>();
+const headerAlign = alignOf<PacketHeader>();
+```
+
+`sizeOf<T>()` and `alignOf<T>()` (from `"std/mem"`) evaluate at compile time to `usize` byte counts. Here `PacketHeader` is 12 bytes with 4-byte alignment, matching an equivalent C struct field for field.
+
+### Safety rules for layout types
+
+- **Nominal identity.** Ordinary plain object types with identical fields are structurally interchangeable, but a type with `@layout("C")`, `@packed`, or `@align(N)` is a distinct nominal type. A plain `{ seconds: i64; nanos: i64 }` cannot be passed where `Timespec` is expected; construct it as `const t: Timespec = { seconds: 1, nanos: 0 }`. This guarantees bytes laid out under one rule are never silently read under another.
+- **Copy-only access on `@packed` fields.** Because a field in a `@packed` type may sit at an unaligned address, reading or writing `header.length` copies the value in or out. Taking a mutable borrow or reference to a `@packed` field is a compile error.
 
 ## Heap boxing
 
-Values are stored inline on the stack by default. Two cases use automatic heap
-boxing because their size is not fixed statically:
+Values live inline on the stack or inside their parent object by default. Two cases have sizes that cannot be fixed statically, and the compiler boxes them on the heap automatically with deterministic cleanup:
 
 ```ts
 type Tree = { value: number; left: Tree?; right: Tree? };
@@ -151,33 +162,24 @@ type Tree = { value: number; left: Tree?; right: Tree? };
 const shapes: Shape[] = [new Circle(1), new Square(2)];
 ```
 
-Recursive optional fields (`Tree?`) are represented as nullable heap pointers
-and freed deterministically when the owner goes out of scope. Direct unguarded
-self-containment (`type Bad = { next: Bad }`) is rejected as an infinite type.
+- **Recursive optional fields (`Tree?`).** Represented as a nullable heap pointer and freed when the owner leaves scope. Direct non-optional self-containment (`type Bad = { next: Bad }`) is rejected as an infinite type.
+- **Stored interface values (`Shape`).** Represented as a two-word `{ data, vtable }` fat pointer when stored in variables, fields, arrays, optionals, or return values. Functions called directly with a concrete class still specialize statically with no boxing.
 
 ```ts
 const t: Tree = { value: 1, left: { value: 2 } };
 console.log(t.left?.value);
 ```
 
-Stored interface values (`Shape`) are represented as a two-word
-`{ data, vtable }` fat pointer in variables, fields, arrays, optionals, and
-return values, while functions called with a concrete class specialize
-statically.
-
 ## `unsafe`
 
-Writing an allocator, a driver, or a C binding requires operations the compiler
-cannot verify statically. These operations are allowed only:
+Operations the compiler cannot verify statically (raw pointers, manual memory allocation, C calls, volatile hardware I/O, and inline assembly) are allowed only when two conditions hold:
 
-- inside an `unsafe` expression or block, and
-- in a package granted the `unsafe` permission (or `"unsafe": true` in the
-  application's `jolt.json`); see [projects](projects.md#what-a-dependency-is-allowed-to-do).
+1. The operation is inside an `unsafe` expression or `unsafe { ... }` block.
+2. The package opts in via `"unsafe": true` (for an application) or `"allow": ["unsafe"]` (for a dependency) in `jolt.json`. See [package permissions](projects.md#what-a-dependency-is-allowed-to-do).
 
 ### Calling C
 
-`declare function` declares a function defined externally, and `@extern("C")`
-specifies the C ABI calling convention:
+Declare external C functions with `@extern("C")` and `declare function`:
 
 ```ts
 import { Pointer } from "std/mem";
@@ -186,38 +188,32 @@ import { Pointer } from "std/mem";
 declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
 ```
 
-Calling an `@extern("C")` function requires `unsafe`:
+Calling an external C function requires `unsafe`:
 
 ```ts
 const n = unsafe write(fd, data.pointer(), data.length as usize);
 ```
 
-`unsafe` covers the expression or call to its right, including chained calls
-and arguments (`unsafe p.add(1).read()` and the arguments of
-`unsafe write(...)`), and stops at the next binary operator (`unsafe f(x) + g(y)`
-covers only `f(x)`). For multiple statements, write `unsafe { ... }`.
+`unsafe` covers the expression to its right, including chained calls and arguments (`unsafe p.add(1).read()`, `unsafe write(...)`), and stops at the next binary operator (`unsafe f(x) + g(y)` covers only `f(x)`). Use `unsafe { ... }` for multiple statements.
+
+`@extern("C")` functions accept and return primitive numbers, `boolean`, `Pointer<T>`, `Pointer<T>?`, and plain C-compatible structs by value. To export Jolt functions to C, put `@extern("C")` on an `export function`; see [Cross-Compilation and C FFI](../tooling/cross-compilation.md).
 
 ### Raw pointers
 
-`Pointer<T>` (imported from `"std/mem"`) is a raw address with no ownership and
-no borrow tracking.
+`Pointer<T>` (from `"std/mem"`) represents a raw memory address with no ownership or borrow tracking. Obtaining a pointer is safe; dereferencing or freeing it requires `unsafe`.
 
-| Operation                        | Meaning                               |
-| -------------------------------- | ------------------------------------- |
-| `array.pointer()`, `Pointer.of(x)` | Get a pointer (safe; dereferencing is `unsafe`) |
-| `p[i]`, `p[i] = v`               | Load or store at element offset `i`   |
-| `p.read()`, `p.write(v)`         | Load or store at offset 0             |
-| `p.add(n)` / `p.offset(n)`       | Advance by `n` elements               |
-| `p.cast<U>()`                    | Reinterpret as a pointer to another type |
-| `Pointer<T>?`                    | Nullable raw pointer                  |
-
-`@extern("C")` functions accept and return primitive numbers, `boolean`,
-`Pointer<T>`, `Pointer<T>?`, and plain C-compatible structs by value.
+| Operation | Meaning |
+| --- | --- |
+| `array.pointer()`, `Pointer.of(x)` | Obtain a `Pointer<T>` (safe) |
+| `p[i]`, `p[i] = v` | Load or store at element offset `i` (`unsafe`) |
+| `p.read()`, `p.write(v)` | Load or store at offset 0 (`unsafe`) |
+| `p.add(n)` / `p.offset(n)` | Advance pointer by `n` elements |
+| `p.cast<U>()` | Reinterpret as `Pointer<U>` |
+| `Pointer<T>?` | Nullable raw pointer |
 
 ### Allocators
 
-`std/mem` provides a bump allocator (`Arena`) and raw heap helpers inside
-`unsafe`:
+`std/mem` provides a bump allocator (`Arena`) for fast scoped allocations alongside raw `alloc`, `realloc`, and `free`:
 
 ```ts
 import { Arena, Pointer, alloc, realloc, free } from "std/mem";
@@ -235,14 +231,11 @@ const bigger = unsafe realloc(raw, 512);
 unsafe free(bigger);
 ```
 
-`new Arena(bytes)` frees its backing block automatically when it leaves scope.
-`Arena.fromBuffer(ptr, bytes)` works in freestanding `"runtime": "none"` builds
-with zero heap allocation. `arena.alloc<T>(count)` returns `Pointer<T>?`
-(`null` when out of space).
+`new Arena(bytes)` releases its backing memory automatically when it leaves scope. `Arena.fromBuffer(ptr, bytes)` operates over caller-supplied memory and works in freestanding builds with zero heap allocation. `arena.alloc<T>(count)` returns `Pointer<T>?` (`null` if out of capacity).
 
 ### Inline assembly
 
-`asm` from `"std/mem"` emits inline assembly inside `unsafe`:
+`asm` from `"std/mem"` emits target assembly inside `unsafe`:
 
 ```ts
 import { asm } from "std/mem";
@@ -255,13 +248,11 @@ const sum = unsafe asm<u64>("add {b}, {a}", {
 });
 ```
 
-Named placeholders (`{a}`, `{b}`) bind to `in` and `out` registers, and
-optional `clobbers` lists clobbered registers or `"memory"` / `"cc"`.
+Named placeholders (`{a}`, `{b}`) bind to `in` and `out` operands, and an optional `clobbers` array lists clobbered registers or `"memory"` / `"cc"`.
 
-### Wrapping unsafe code in a safe function
+### Wrapping unsafe code in a safe API
 
-Keep `unsafe` blocks small and wrap them behind safe function signatures so
-callers stay fully checked:
+Keep `unsafe` regions small and hide them behind safe functions whose signatures enforce all invariants through Jolt's type and ownership rules:
 
 ```ts
 export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
@@ -275,30 +266,18 @@ export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
 }
 ```
 
-Callers of `writeAll` need no `unsafe`: the borrow of `data` guarantees the
-buffer stays alive and unchanged for the duration of the call.
+Callers of `writeAll` need no `unsafe`: the borrow of `data` guarantees the buffer stays alive and unchanged for the entire call.
 
 ## Without an operating system
 
-Kernels, bootloaders, and embedded targets run without a heap or OS thread
-pool. Setting `"runtime": "none"` in `jolt.json` (or passing `--runtime none`
-to `jolt build`, `jolt run`, or `jolt check`) enables freestanding mode:
+Kernels, bootloaders, firmware, and minimal C libraries can run with no heap allocator and no OS runtime. Enable freestanding mode with `"runtime": "none"` in `jolt.json` or `--runtime none` on the CLI:
 
-- Heap types (`T[]`, `Bytes`, `Map`, `Set`, recursive and interface heap boxes,
-  `Shared`, and dynamic string allocation) are rejected at compile time with
-  `runtime-required`.
-- Fixed-size arrays (`Array<T, N>`), views, objects, classes, layout attributes,
-  numbers, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, borrows, `Result`,
-  and generics all work without linking `libjolt_core.a`.
-- `async`, `await`, `spawn`, `blocking`, `Channel`, `TaskGroup`, `console`,
-  `panic`, and OS standard library modules (`std/fs`, `std/os`, `std/random`,
-  `std/test`, `std/time`) are unavailable in this mode.
+- **Available without `libjolt_core.a`:** fixed-size arrays (`Array<T, N>`), views, objects, classes, layout attributes, sized integers, floats, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, borrows, `Result`, and generics.
+- **Rejected at compile time (`runtime-required`):** heap-allocated types (`T[]`, `Bytes`, `Map`, `Set`, recursive and interface heap boxes, `Shared`, dynamic string construction), `async`/`await`, `spawn`, `blocking`, `Channel`, `TaskGroup`, `console`, `panic`, and OS modules (`std/fs`, `std/os`, `std/random`, `std/test`, `std/time`).
 
 ## Volatile
 
-Memory-mapped hardware registers must be read and written without the compiler
-eliding or reordering accesses. Import `volatile` from `"std/mem"` and use it
-inside `unsafe`:
+Memory-mapped hardware registers must be read and written without the compiler eliminating or reordering accesses. Import `volatile` from `"std/mem"` and use it inside `unsafe`:
 
 ```ts
 import { Pointer, volatile } from "std/mem";
@@ -309,10 +288,7 @@ unsafe volatile.write(reg, status | 1);
 
 ## Atomics
 
-`Atomic<T>` (imported from `"std/mem"`) stores an integer (`i8` to `i64`,
-`u8` to `u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation
-and provides lock-free sequentially consistent operations. It works in both the
-default runtime and `"runtime": "none"`.
+`Atomic<T>` (from `"std/mem"`) stores an integer (`i8` to `i64`, `u8` to `u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation and provides lock-free sequentially consistent operations. It works in both the default runtime and freestanding mode.
 
 ```ts
 import { Atomic } from "std/mem";

@@ -1,6 +1,6 @@
 # Names, variables, functions and operators
 
-This chapter covers lexical scope, variable declarations, functions, operators, loops, and `switch` statements in Jolt.
+Every Jolt program is made of modules containing top-level declarations, with execution starting in `main`. This chapter explains how names are scoped, how variables and functions are declared, how operators behave, and how control flow statements work.
 
 ```ts
 function average(total: number, count: number): number {
@@ -19,25 +19,19 @@ function main() {
 
 ## Names
 
-Jolt uses lexical block scoping. Every name belongs to the block (`{ ... }`) or module in which it is declared.
+Jolt uses lexical block scoping. Every name belongs to the block (`{ ... }`) or module where it is declared and stays in scope until that block ends.
 
-- **Variables are declared before use.** A `const` or `let` is visible from its declaration to the end of its block. Reading it on an earlier line is a compile error.
-- **Functions and types are visible throughout their block.** A function or type may be referenced above its declaration in the same scope, and a function body may reference a variable declared later in an enclosing scope because the body runs when called.
-- **No duplicate declarations in one block.** Declaring the same name twice in the same block is a compile error. Function parameters belong to the function body block.
-- **Inner blocks may shadow outer names.** A declaration inside an inner block hides a declaration with the same name in an outer block until the inner block ends.
-- **Types and values occupy separate namespaces.** A type and a function or variable may share the same name.
-- **Built-in type names are reserved.** Declaring a `type`, `interface`, `class`, or `enum` named `number`, `string`, `boolean`, `void`, `never`, `f32`, `f64`, or an integer type name is a compile error.
+### Declaration order
+
+Variables declared with `const` or `let` must appear above the line that first reads them. Using a variable before its declaration is a compile error.
+
+Functions and types follow a different rule: they are visible anywhere in the block or module that declares them. This lets helper functions sit below `main`, and lets mutually recursive functions call each other. A function body may also reference a variable declared below the function in the same scope, because the body runs only when the function is called.
 
 ```ts
 function main() {
   console.log(total);         // error: `total` is used before it is declared
   const total = add(1, 2);
-  {
-    const total = "inner";
-    console.log(total);
-  }
-  const total = 3;            // error: `total` is declared twice
-  console.log(totl);          // error: `totl` is not declared
+  console.log(total);
 }
 
 function add(a: number, b: number): number {
@@ -45,17 +39,34 @@ function add(a: number, b: number): number {
 }
 ```
 
-Built-in names such as `console` and `Math` are [available without an import](projects.md#the-program-entry). A local or module declaration with the same name shadows them in that scope.
+### Shadowing and namespaces
+
+Declaring the same name twice in the same block is a compile error (function parameters belong to the function body's block). An inner block may declare a name that already exists in an outer block; inside the inner block, the name refers to the inner declaration.
+
+```ts
+function main() {
+  const total = 10;
+  {
+    const total = "inner";
+    console.log(total);
+  }
+  console.log(total);
+}
+```
+
+Types and values live in separate namespaces, so a type and a function or variable may share the same name. Built-in type names (`number`, `string`, `boolean`, `void`, `never`, `f32`, `f64`, and all sized integer names) are reserved and cannot be used as the name of a `type`, `interface`, `class`, or `enum`.
+
+Built-in globals such as `console` and `Math` are [available without an import](projects.md#the-program-entry). A declaration with the same name shadows them in its scope.
 
 ## Variables
 
-Variables are declared with `const` or `let`.
+Variables are declared with `const` or `let`. Every variable has a single static type for its entire lifetime, either written explicitly (`const limit: i32 = 10;`) or inferred from its initial value.
 
-- **`const` binds a value that cannot be reassigned.** A `const` declaration must include an initial value. For objects and arrays, `const` prevents reassigning the variable itself; fields and elements remain mutable unless the binding is a module-level constant or a `readonly` field.
-- **`let` binds a variable that can be reassigned.**
-- **Every variable has one static type.** The type is either written after the name (`const limit: i32 = 10;`) or inferred from the initial value. Assigning a value of a different type is a compile error.
-- **Definite initialization.** A `let` with an explicit type may be declared without an initial value, as long as every control-flow path assigns a value before the variable is read. Because a `while` or `for` loop body may run zero times, an assignment inside such a loop does not guarantee initialization after the loop. A `do...while` body runs at least once, and an infinite loop left only via `break` is checked at every `break`.
-- **Assignable targets.** Only a variable, a field, or an array element may be assigned. A function parameter holding an owned or borrowed object cannot be reassigned; see [ownership](ownership.md).
+### `const` and `let`
+
+Use `const` for bindings that are never reassigned. A `const` declaration always requires an initial value. For objects and arrays, `const` prevents reassigning the variable itself; fields and elements can still be modified unless the binding is a module-level constant or a `readonly` field.
+
+Use `let` when a variable needs to be reassigned:
 
 ```ts
 const limit = 10;
@@ -66,10 +77,13 @@ count = count + 1;
 count += 1;
 count++;
 count = "many";               // error: expected a `number`, found a `string`
+```
 
-const size: number = "big";   // error: expected a `number`, found a `string`
-const empty;                  // error: the constant `empty` has no value
+### Definite initialization
 
+A `let` with an explicit type annotation may be declared without an initial value, provided every control-flow path assigns a value before the variable is read:
+
+```ts
 let label: string;
 if (count > 1) {
   label = "many";
@@ -85,51 +99,61 @@ if (count > 1) {
 console.log(size);            // error: `size` may have no value here
 ```
 
+Because a `while` or `for` loop body may execute zero times, assigning inside such a loop does not guarantee initialization after the loop. A `do...while` loop always runs its body at least once, and an infinite loop exited only through `break` is verified at every `break`.
+
+### Assignment targets
+
+Only a variable, an object field, or an array element may appear on the left side of an assignment. A function parameter holding an owned or borrowed object cannot be reassigned to a different object; see [ownership](ownership.md).
+
 ## Functions
 
-Functions are declared with `function` followed by a name, parameter list, optional return type, and body.
+A function starts with `function`, followed by its name, parameter list, optional return type, and body.
 
-- **Parameter types.** Every parameter requires an explicit type annotation, or a default literal value that determines its type.
-- **Return type inference.** If the return type is omitted, the compiler infers it from the function's `return` statements (`void` if the function returns no value). All `return` statements in a function must match that type.
-- **Recursive functions require an explicit return type.** A function that calls itself (directly or through a cycle of functions) must declare its return type when the call's return value is used. A recursive call whose result is discarded, such as `walk(node.next);`, does not require one.
-- **All paths must return.** In a function that returns a non-`void` value, every reachable path must end in a `return` statement (or diverge via `panic` or `exit`).
-- **Arity and optional arguments.** A call must supply one argument of the expected type for each parameter. Only trailing parameters of type `T?` or parameters with default values may be omitted; see [optional types](types.md#optional-t).
-- **Default parameter values.** A parameter with a default value uses that default when the caller omits the argument or passes `null`. Inside the function body, the parameter is non-null. Default expressions are evaluated on each call that needs them, left to right, and may reference earlier parameters.
+### Parameters and defaults
 
-  ```ts
-  function span(from: number, to: number = from + 1, unit = "px"): string {
-    return (to - from) + unit;
-  }
+Every parameter requires either a type annotation or a literal default value (`number`, `string`, `true`, or `false`) that establishes its type. When a caller omits a defaulted argument or passes `null`, the default expression is evaluated on that call (left to right, with access to earlier parameters). Inside the function body, a defaulted parameter is non-null:
 
-  span(2);
-  span(2, 10);
-  span(2, null, "em");
-  ```
+```ts
+function span(from: number, to: number = from + 1, unit = "px"): string {
+  return (to - from) + unit;
+}
 
-- **Inferred types on defaults.** A literal default (`number`, `string`, `true`, or `false`) sets the parameter type automatically (`count = 3` is `number`, `unit = "px"` is `string`). Any other default expression requires an explicit parameter type.
-- **`void` functions produce no value.** Calling a `void` function cannot be stored in a variable, passed as an argument, or compared. It may appear directly after `return` inside another `void` function.
+span(2);
+span(2, 10);
+span(2, null, "em");
+```
+
+Calls must pass one argument of the expected type for every required parameter. Trailing parameters of type `T?` and parameters with defaults may be omitted; see [optional types](types.md#optional-t).
+
+### Return types and recursion
+
+If the return type is omitted, the compiler infers it from the function's `return` statements (`void` when there are none), and every `return` must agree with that type. In a non-`void` function, every reachable path must end with `return` (or diverge with `panic` or `exit`).
+
+A recursive function (or group of mutually recursive functions) must declare an explicit return type whenever the recursive call's return value is used. A recursive call whose result is discarded, such as `walk(node.next);`, does not require one.
 
 ```ts
 function double(n: number) {
   return n * 2;
 }
 
-function countdown(n: number) {
+function countdown(n: number): number {
   if (n === 0) return 0;
-  return countdown(n - 1);                // error: the result type of `countdown` is not known yet
+  return countdown(n - 1);
 }
 
 function sign(n: number): number {
   if (n > 0) return 1;
   if (n < 0) return -1;
 }                                         // error: the end can be reached without a `return`
+```
 
+A `void` function produces no value: its call cannot be stored in a variable, passed as an argument, or compared. It may appear directly after `return` inside another `void` function:
+
+```ts
 function log(text: string): void {
   return console.log(text);
 }
 
-const half = double(1, 2);                // error: `double` takes 1 argument
-const text: string = double(4);           // error: expected a `string`, found a `number`
 const nothing = log("x");                 // error: this call returns nothing
 ```
 
@@ -137,26 +161,26 @@ const nothing = log("x");                 // error: this call returns nothing
 
 | Operators | Operands | Result |
 | --------- | -------- | ------ |
-| `+` `-` `*` `/` `%` `**` | Two numbers | A number; see [Numbers](types.md#numbers) for exact result types |
-| `+` | A string and a string, number, or `boolean` | A new concatenated string; see [Strings](types.md#strings) |
-| `<` `>` `<=` `>=` | Two numbers or two strings | A `boolean`; see [Strings](types.md#strings) for string ordering |
-| `===` `!==` | Two values of the same type | A `boolean` comparing contents; see [Equality](objects.md#equality) |
+| `+` `-` `*` `/` `%` `**` | Two numbers | A number; see [Numbers](types.md#numbers) |
+| `+` | A string and a string, number, or `boolean` | A concatenated string; see [Strings](types.md#strings) |
+| `<` `>` `<=` `>=` | Two numbers or two strings | A `boolean`; see [Strings](types.md#strings) |
+| `===` `!==` | Two values of one type | A `boolean` comparing contents; see [Equality](objects.md#equality) |
 | `&&` `\|\|` `!` | [Conditions](types.md#conditions) | A `boolean` |
-| `? :` | A condition and two expressions of one type | That type |
+| `? :` | A condition and two values of one type | That type |
 | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `++` `--` | A variable, field, or element | The assigned or previous value |
 | `&` `\|` `^` `~` `<<` `>>` `>>>` | Sized integers | The same sized integer type |
 
-- **Short-circuit evaluation.** `&&` and `||` evaluate their right operand only when the left operand does not determine the result.
-- **Prefix vs postfix increment and decrement.** `count++` evaluates to the value before incrementing; `++count` evaluates to the value after incrementing. The same applies to `--`.
-- **No implicit type coercion.** Strings are never converted to numbers and numbers are never treated as booleans. `"5" * 2`, `1 === "1"`, and `if (count)` are compile errors. Values convert to text automatically only in string concatenation with `+` and in template string interpolation (`${...}`).
-- **Bitwise operators require a sized integer.** `flags | 1` is a compile error on `number` (`f64`). Use a sized integer type such as `u32` or cast explicitly with `(flags as u32) | 1`.
-- **Strict equality only.** Jolt provides `===` and `!==` for value equality; `==` and `!=` do not exist. See [Equality](objects.md#equality).
+### Evaluation and strictness
 
-## Control flow
+- **Short-circuiting.** `&&` and `||` evaluate their right operand only when the left operand does not decide the result.
+- **Increment and decrement.** `count++` evaluates to the value before incrementing; `++count` evaluates to the value after incrementing. The same rule applies to `--`.
+- **No implicit conversions.** Strings are never converted to numbers, and numbers or strings are never treated as booleans. `"5" * 2`, `1 === "1"`, and `if (count)` are compile errors. Values convert to text automatically only in string concatenation (`+`) and template interpolation (`${...}`).
+- **Bitwise operators require a sized integer.** Because `number` is a 64-bit float (`f64`), bitwise operators work only on sized integer types (`u8` to `u128`, `i8` to `i128`, `isize`, `usize`). Write `(flags as u32) | 1` when converting from `number`.
+- **Value equality only.** Jolt provides `===` and `!==`; `==` and `!=` do not exist. See [Equality](objects.md#equality).
 
-### Conditionals (`if` / `else`)
+## Conditionals
 
-`if` executes a branch when its condition is true. Conditions must have type `boolean`, or be an optional object, array, or class value (where the check tests for `!== null`). See [Conditions](types.md#conditions).
+`if` and `else if` branch on a condition. A condition must have type `boolean`, or be an optional object, array, or class value (where the check tests for `!== null`). See [Conditions](types.md#conditions).
 
 ```ts
 function classify(temp: number): string {
@@ -172,7 +196,11 @@ function classify(temp: number): string {
 
 ## Loops
 
-Jolt provides four loop forms: `while`, `do...while`, `for`, and `for...of`.
+Jolt provides four loop statements: `while`, `do...while`, `for`, and `for...of`.
+
+### `while` and `do...while`
+
+`while` checks its condition before each iteration. `do...while` runs its body once before checking the condition:
 
 ```ts
 let n = 3;
@@ -181,11 +209,17 @@ while (n > 0) {
   n -= 1;
 }
 
-let tries = 0;
+let attempts = 0;
 do {
-  tries += 1;
-} while (tries < 3);
+  attempts += 1;
+} while (attempts < 3);
+```
 
+### `for` and `for...of`
+
+A `for` loop runs an initializer once, checks its condition before each iteration, and runs its step expression after each iteration. A `for...of` loop iterates over elements of an array, view, `Set`, `Map` (`for (const [k, v] of map)`), or the Unicode characters of a `string`:
+
+```ts
 for (let i = 0; i < 5; i++) {
   if (i === 2) continue;
   if (i === 4) break;
@@ -198,16 +232,11 @@ for (const name of names) {
 }
 ```
 
-- **`while (cond)`** checks `cond` before each iteration.
-- **`do { ... } while (cond);`** runs the body once before checking `cond`.
-- **`for (init; cond; step)`** runs `init` once, checks `cond` before each iteration, and runs `step` after each iteration.
-- **`for (const x of source)`** iterates over an array, view, string (character by character), `Set`, or `Map` (`for (const [k, v] of map)`).
-- **`break` and `continue`.** `break` exits the innermost enclosing loop or [`switch`](#switch). `continue` advances the innermost enclosing loop to its next iteration.
-- **No loop labels.** Jolt does not have labeled `break` or `continue`.
+`break` exits the innermost enclosing loop or [`switch`](#switch). `continue` advances the innermost enclosing loop to its next iteration. Jolt does not have labeled loops.
 
 ## Switch
 
-`switch` compares an expression against a list of `case` values using `===` semantics.
+`switch` compares an expression against a list of `case` values using `===` equality and jumps to the first matching `case`, or to `default` if none match:
 
 ```ts
 switch (status) {
@@ -223,8 +252,14 @@ switch (status) {
 }
 ```
 
-- **Matching and fallthrough.** Execution jumps to the first matching `case`, or to `default` if none match. Without a `default`, an unmatched `switch` does nothing. Execution continues into following cases until `break`, `return`, or the end of the `switch`. `continue` inside a `switch` applies to an enclosing loop.
-- **Type checking on cases.** Every `case` expression must match the type of the switched value, so literals infer that type.
-- **No duplicate cases.** Two `case` clauses with the same literal, or more than one `default`, are compile errors.
-- **Exhaustiveness.** A `switch` is exhaustive when it has a `default`, covers both `true` and `false` on a `boolean`, covers every string in a [string literal union](types.md#a-fixed-set-of-strings), covers every variant of a tagged union, or covers every member of an `enum`. A function may end with an exhaustive `switch` if every branch returns.
-- **Per-case block scope.** Each `case` clause has its own lexical scope. A `let` or `const` declared in one `case` is not visible in the next `case`.
+### Fallthrough and scope
+
+Execution continues from a matching `case` into subsequent cases until `break`, `return`, or the end of the `switch`. `continue` inside a `switch` applies to an enclosing loop.
+
+Each `case` clause has its own lexical block scope: a `const` or `let` declared inside one `case` is not visible in the next `case`.
+
+### Exhaustiveness and case checking
+
+Every `case` expression must match the type of the switched value, and duplicate `case` literals or multiple `default` clauses are compile errors.
+
+The compiler checks exhaustiveness for closed types. A `switch` is exhaustive when it has a `default`, handles both `true` and `false` on a `boolean`, covers every string in a [fixed string union](types.md#a-fixed-set-of-strings), covers every variant of a tagged union, or covers every member of an `enum`. When every branch of an exhaustive `switch` returns, no trailing `return` is needed after the `switch`.

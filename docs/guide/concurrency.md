@@ -15,6 +15,8 @@ ownership checks preventing data races:
 
 ## Starting tasks
 
+### `async` and `await`
+
 Calling an `async` function starts a task and returns a `Promise<T>`. `await`
 suspends the current task until the promise completes. An `async` function
 runs on the caller's task up to its first `await`; after that it may resume on
@@ -90,13 +92,13 @@ async function main() {
 
 A task returns an owned value, never a borrow. A parameter returned by an
 `async` function moves into the task and is returned to the caller when
-awaited.
+awaited. `Promise<T>` and `Promise<T>?` cannot be printed, concatenated into
+strings, or compared with `===`.
 
-`Promise<T>` and `Promise<T>?` cannot be printed, concatenated into strings,
-or compared with `===`.
+### `spawn`
 
-`spawn` schedules any synchronous or `async` closure as an independent task
-and returns a `Promise<T>`:
+`spawn` schedules any synchronous or `async` zero-argument closure as an
+independent task and returns a `Promise<T>`:
 
 ```ts
 const total = await spawn(() => countWords(hugeText));
@@ -106,13 +108,12 @@ const worker = spawn(async () => {
 });
 ```
 
-- **Queued from the first line.** Unlike calling an `async` function directly,
-  `spawn` immediately queues the closure for a worker core so it runs
-  concurrently with the caller from its first statement.
-- **Single allocation.** A spawned synchronous closure allocates one task
-  block holding its captured values and nothing else.
-- **Lazy cancellation.** A spawned task dropped before a worker picks it up
-  never runs.
+Unlike calling an `async` function directly, `spawn` immediately queues the
+closure for a worker core so it runs concurrently with the caller from its
+first statement. A spawned synchronous closure allocates a single task block
+holding its captured values, and a spawned task dropped before a worker picks
+it up never runs. If the closure returns a `Promise<T>`, `spawn` returns
+`Promise<T>` directly rather than a nested promise.
 
 ```ts
 const worker = spawn(() => {
@@ -123,8 +124,7 @@ console.log("after spawn");
 console.log(await worker);
 ```
 
-`spawn` takes a zero-argument closure. If the closure returns a `Promise<T>`,
-`spawn` returns `Promise<T>` directly rather than a nested promise.
+### `blocking`
 
 `blocking` runs a synchronous function on a separate bounded pool of OS
 threads so a blocking system call or C FFI call never stalls the scheduler
@@ -143,28 +143,20 @@ const digest = await blocking(() => computeDigest(path));
 - **Bounded thread pool.** The runtime grows the blocking pool on demand up
   to its limit (at most 64 threads) and retires idle workers automatically.
 
-Combinators wait on multiple tasks together:
+### Waiting on multiple tasks (`Promise.all`, `Promise.race`, `timeout`)
 
-- **`Promise.all`** stops at the first failure. If a task returns `Err`, the
-  remaining tasks are cancelled and that error is returned, so `try` and `catch`
-  work on it directly. See [errors](errors.md).
+Combinators coordinate multiple tasks together:
+
+- **`Promise.all`** waits for all tasks and stops at the first `Err` (cancelling
+  the remaining tasks and returning that error, so `try` and `catch` work
+  directly on it).
 - **`Promise.allSettled`** waits for every task and returns every result,
   failed or not.
-- **`Promise.race`** waits for the first task that is done and gives what
-  it gave. The others are ended. Where two are done at the same moment,
-  the one written first wins.
-- **`timeout(milliseconds, task)`** from `std/time` waits for one task,
-  and no longer than the time it is given. It gives a
-  `Result<T, TimeoutError>`: `Ok` with what the task gave, or `Err` where
-  the time ran out, and then the task is ended. A task that gives a
-  `Result` itself keeps it inside: the two failures stay apart.
-
-The tasks are written in the call, as the elements of an array, and are
-promises of one type: `Promise.all([load(a), load(b)])`. A promise that a
-variable holds is an element like any other. `Promise.all` and
-`Promise.allSettled` give an array of what each task gave, in the order
-the tasks are written, or nothing where the tasks give nothing. Where the
-tasks give a `Result<T, E>`, `Promise.all` gives a `Result<T[], E>`.
+- **`Promise.race`** waits for the first task to complete, returns its value,
+  and cancels the remaining tasks. If two finish together, the first listed wins.
+- **`timeout(milliseconds, task)`** (from `std/time`) waits at most
+  `milliseconds` for `task`, returning `Result<T, TimeoutError>` and cancelling
+  the task if the deadline expires.
 
 ```ts
 import { sleep, timeout } from "std/time";
@@ -183,20 +175,14 @@ async function main() {
 }
 ```
 
-- **Waiting for several tasks makes one more task, in one block.** That
-  task owns the ones it waits for, so letting go of its promise ends
-  them all. The array in the call is how the tasks are written, and is
-  not made when the program runs.
+A combinator allocates one parent task block that owns its child tasks, so
+dropping the combinator's promise cancels every child task.
 
-Where the number of tasks is known only when the program runs, they are
-in an array of promises, a `Promise<T>[]`: one that the `map` of an array
-gives, or one a variable holds. Such an array is declared, grown with
-`push`, asked its `length`, and handed whole to `Promise.all`,
-`Promise.allSettled` or `Promise.race`, which takes the promises out of
-it. No promise is read out of it in any other way, since a promise has
-one owner, and like a promise it has to be waited for on every way
-through the code. `Promise.race` of an array with no promise in it is the
-bug `empty-race`.
+### Dynamic task lists (`Promise<T>[]`)
+
+When the number of tasks is determined at run time, collect them in a
+`Promise<T>[]` (either from `.map(...)` or by pushing into an array) and pass
+the whole array to `Promise.all`, `Promise.allSettled`, or `Promise.race`:
 
 ```ts
 const sizes = await Promise.all(paths.map((path) => measure(path)));
@@ -207,6 +193,10 @@ for (const path of paths) {
 }
 const all = await Promise.all(tasks);
 ```
+
+Because each promise has one owner and must be awaited on every path, individual
+elements cannot be indexed out of a `Promise<T>[]`. Passing an empty array to
+`Promise.race` stops the program with `empty-race`.
 
 ## Two ways for tasks to exchange data
 

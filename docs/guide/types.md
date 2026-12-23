@@ -1,22 +1,22 @@
 # Types in Jolt
 
-Jolt is statically typed. Every expression has a known type at compile time so the compiler can compute exact memory layouts and verify memory safety before generating native code.
+Jolt is statically typed. The compiler knows the exact type of every expression at compile time, which lets it compute inline memory layouts, check exhaustiveness, and verify memory safety before generating native machine code.
 
 ## Primitive types
 
-| Type                          | Description |
-| ----------------------------- | ----------- |
-| `string`                      | Immutable UTF-8 text |
-| `number`                      | 64-bit IEEE-754 float (alias for `f64`) |
-| `boolean`                     | `true` or `false` |
+| Type | Description |
+| --- | --- |
+| `string` | Immutable valid UTF-8 text |
+| `number` | 64-bit IEEE-754 float (alias for `f64`) |
+| `boolean` | `true` or `false` |
 | `i8` `i16` `i32` `i64` `i128` | Signed two's-complement integers |
 | `u8` `u16` `u32` `u64` `u128` | Unsigned integers |
-| `f32` `f64`                   | 32-bit and 64-bit IEEE-754 floats |
-| `isize`                       | Pointer-sized signed integer (64-bit), used for lengths and indices |
-| `usize`                       | Pointer-sized unsigned integer (64-bit), used for sizes and addresses |
-| `null`                        | The single absent value, used with optional types (`T?`) |
-| `void`                        | Return type of a function that returns no value |
-| `never`                       | Type of an expression that never completes (such as `panic` or `exit`) |
+| `f32` `f64` | 32-bit and 64-bit IEEE-754 floats |
+| `isize` | 64-bit signed pointer-sized integer, used for lengths and indices |
+| `usize` | 64-bit unsigned pointer-sized integer, used for byte sizes and addresses |
+| `null` | The single absent value, used with optional types (`T?`) |
+| `void` | Return type of a function that produces no value |
+| `never` | Type of an expression that never finishes (such as `panic` or `exit`) |
 
 ```ts
 const name: string = "ada";
@@ -30,11 +30,13 @@ For arbitrary-precision integers beyond 128 bits, use `BigInt` from [`std/math`]
 
 ## Numbers
 
-### Floats and integers
+Jolt separates floating-point numbers from fixed-width integers so everyday math stays convenient while systems code can control exact widths and memory sizes.
 
-- **`number` is an alias for `f64`.** The two names are interchangeable.
-- **Floating-point division (`/`).** `/` produces a `number` for all operands except `f32 / f32`, which produces an `f32`. Floating-point division by zero never stops the program and produces `Infinity`, `-Infinity`, or `NaN`.
-- **Integer division (`.div`) and remainder (`%`).** Whole-number division uses `.div`:
+### Floating-point vs integer arithmetic
+
+`number` and `f64` are the same type. Floating-point division (`/`) always produces a `number` (or `f32` when both operands are `f32`) and never traps: dividing by zero evaluates to `Infinity`, `-Infinity`, or `NaN`.
+
+Whole-number division uses the `.div` method on integers. Both `.div` (which truncates toward zero) and `%` (which keeps the sign of the left operand) stop the program if the divisor is zero:
 
 ```ts
 const ratio = done.length / all.length;
@@ -42,25 +44,28 @@ const mid = (lo + hi).div(2);
 const rest = count % 10;
 ```
 
-`.div` rounds toward zero and `%` keeps the sign of the left operand. Both stop the program if the divisor is zero. `.div` is defined on integers only (calling it on a `number` is a compile error). Compound division (`count /= 2`) on an integer is a compile error because `/` produces a `number`; write `count = count.div(2)`.
+Calling `.div` on a `number` is a compile error, and `count /= 2` on an integer is a compile error because `/` returns a `number`; write `count = count.div(2)`.
 
-- **Signed lengths and indices.** `items.length` has type `isize`. This means `items.length - 1` on an empty array is `-1`, countdown loops can check `i >= 0`, and `a.length - b.length` can be negative. Indexing with a negative value stops the program as out of range.
-- **Floating-point `%` and `**`.** On `number`, `-7 % 3` is `-1` and `1 ** Number.NaN` is `NaN`. On two integers, `**` produces an integer and stops the program on a negative exponent.
-- **Integer overflow.** In debug and test builds, `+`, `-`, `*`, `++`, `--`, `**`, and `.div` stop the program on overflow. Release builds (`--release`) omit `+`, `-`, `*`, `++`, and `--` overflow traps. Unary `-` on an unsigned integer is a compile error. For explicit wrapping, saturating, or checked overflow in all build modes, use `wrap`, `clamp`, and `safe` from `std/math`; see [low-level programming](low-level.md#integer-arithmetic).
-- **32-bit floats (`f32`).** `+`, `-`, `*`, `/`, `%`, and `**` on two `f32` values produce an `f32`. Mixing `f32` with `number` widens `f32` to `number` automatically. Converting `number` to `f32` with `as f32` rounds to the nearest `f32`.
+On `f32`, all arithmetic operators (`+`, `-`, `*`, `/`, `%`, `**`) produce an `f32`. Mixing `f32` with `number` widens `f32` to `number` losslessly, while narrowing `number` to `f32` requires `as f32`:
 
 ```ts
 const gain: f32 = 0.1;
 const louder = gain * 2;
 const exact: number = gain;
 const back = (exact * 3) as f32;
-console.log(gain);
 ```
 
-### Conversions and literals
+### Signed lengths and overflow
 
-- **Automatic widening.** An integer widens to `number` automatically when mixed with one (exact up to 2^53), and a smaller integer widens to a larger integer of the same signedness (`u8` to `u32`, `i16` to `i64`). `isize` and `i64` are distinct types, as are `usize` and `u64`; convert between them with `as`.
-- **Explicit casts (`as`).** Converting between signed and unsigned integers, narrowing to a smaller type, or converting a float to an integer requires `as`. `as` converts between numeric types only. Converting to an integer with `as` checks at run time that the value is a whole number within the target range; round floats first when needed (`Math.floor(x) as i32`).
+Collection lengths (`items.length`) have type `isize` rather than `usize`. This avoids unsigned underflow in expressions like `items.length - 1` or `a.length - b.length`, while negative indices still trap as out of range.
+
+In debug and test builds, integer `+`, `-`, `*`, `++`, `--`, `**`, and `.div` stop the program on overflow. Release builds (`--release`) omit `+`, `-`, `*`, `++`, and `--` overflow traps. Unary `-` on an unsigned integer is a compile error, and a negative exponent in integer `**` stops the program. For explicit wrapping, saturating, or checked overflow in all build modes, import `wrap`, `clamp`, or `safe` from `std/math`; see [Integer arithmetic](low-level.md#integer-arithmetic).
+
+### Widening, casts (`as`), and literals
+
+An integer widens to `number` automatically (exact up to 2^53), and a smaller integer widens automatically to a larger integer of the same signedness (`u8` to `u32`, `i16` to `i64`). `isize` and `i64` are distinct types (as are `usize` and `u64`) and convert with `as`.
+
+Converting between signed and unsigned types, narrowing to a smaller width, or converting a float to an integer requires an explicit `as` cast. `as` converts between numeric types only and checks at run time that a float-to-integer or narrowing integer conversion is a whole number within the target range; round floats first when needed (`Math.floor(x) as i32`).
 
 ```ts
 const small: u8 = 200;
@@ -70,30 +75,23 @@ const ratio = count * 0.5;
 const sum = small + count;        // error: a u8 and an i32. Write `small as i32 + count`
 ```
 
-- **Precedence of `as`.** `x as T ? a : b` parses as `(x as T) ? a : b`; wrap optional target types in parentheses (`x as (T?)`). `x as T < y` parses as a comparison unless a type argument list with a matching `>` follows.
-- **Indexing with `number`.** `items[n]`, `items.at(n)`, and `items.slice(0, n)` accept `number` in addition to integers. A non-whole `number` stops the program at run time.
-- **Literal typing.** Whole-number literals (`5`, `1_000`, `0xff`, `-128`) adopt the expected numeric type and fail to compile if out of range (`const high: i8 = 128` is a compile error). Literals with a decimal point or exponent (`5.0`, `1e3`) are `number`, or `f32` when expected.
-- **Inferred numeric variables.** A local variable initialized with a whole-number literal and no type annotation adopts the integer type required by its first typed use (or `isize` if an integer method like `.div` is called without a specific width, or `number` if nothing constrains it):
+In expressions, `x as T ? a : b` parses as `(x as T) ? a : b`, so wrap optional target types in parentheses (`x as (T?)`).
+
+Whole-number literals (`5`, `1_000`, `0xff`, `-128`) adopt the expected numeric type and fail to compile if out of range (`const high: i8 = 128` is a compile error). Literals with a decimal point or exponent (`5.0`, `1e3`) are `number`, or `f32` when expected.
+
+A local variable initialized with a whole-number literal and no type annotation takes the integer type of its first typed use (or `isize` if `.div` is called without a specific width, or `number` if unconstrained). A module-level constant never infers its type from uses: `const LIMIT = 10` is always `number`, so write `const LIMIT: u8 = 10` when you want a sized integer.
 
 ```ts
 for (let i = 0; i < items.length; i++) {
   sum += items[i];
 }
-
-let total = 0;
 ```
 
-- **Module-level constants.** A module-level constant never infers its type from call sites. `const LIMIT = 10` at module level has type `number`; write `const LIMIT: u8 = 10` for a sized integer.
+Array indexing (`items[n]`, `items.at(n)`, `items.slice(0, n)`) accepts `number` as well as integers, stopping at run time if a `number` index is not a whole number.
 
 ### Parsing, formatting, and `Math`
 
-- **Parsing from text.** `number.parse(text)` returns `number?` (`null` if `text` is not a valid number). Every sized numeric type has the same method (`i32.parse`, `u8.parse`, `f32.parse`).
-- **Strict parsing rules.** The entire string must be a valid number with no surrounding whitespace or trailing characters. Float types accept an optional sign, digits, an optional decimal fraction with digits on both sides (`".5"` and `"5."` return `null`), and an optional exponent (`e`/`E`). Integer types accept an optional sign and digits in base 10, or in an explicit radix from 2 to 36 (`u8.parse("ff", 16)` returns `255`). Out-of-range values return `null`. An invalid radix outside 2 to 36 stops the program with `invalid-base`.
-- **Special float values.** `Number.NaN`, `Number.POSITIVE_INFINITY`, and `Number.NEGATIVE_INFINITY` represent non-finite floats, printed as `NaN`, `Infinity`, and `-Infinity`. `Number.isNaN(n)`, `Number.isFinite(n)`, and `Number.isInteger(n)` test a float value. `Number` also defines `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `EPSILON`, `MAX_VALUE`, and `MIN_VALUE`.
-- **Formatting numbers.** `console.log(n)`, `String(n)`, `n.toString()`, template interpolation (`${n}`), and string `+` all print the shortest decimal representation that rounds back to the same float (using scientific notation at `1e+21` and above or below `1e-6`), with `-0` printed as `-0`. `n.toString(radix)` formats in bases 2 through 36.
-- **Fixed-point formatting.** `n.toFixed(digits)` formats `n` with `digits` places after the decimal point (0 to 100, rounding halfway values away from zero, never using scientific notation). A `digits` argument outside 0 to 100 or not a whole number stops with `invalid-count`.
-- **`Math`.** `Math` provides `floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, and `max`, plus constants such as `Math.PI` and `Math.E`. `Math.round` rounds halfway values toward positive infinity (`Math.round(2.5)` is `3`, `Math.round(-2.5)` is `-2`).
-- **Random numbers.** `Math` is deterministic and has no `random`. Import `random` from `"std/random"` (or `randomBytes` from `"std/crypto"` for cryptographic randomness).
+Every numeric type provides a strict `.parse(text)` method returning `T?` (`null` if parsing fails). The entire string must be a valid number with no surrounding spaces or trailing text (`text.trim()` first if whitespace is allowed). Integer types also accept an optional base from 2 to 36 (`u8.parse("ff", 16)` returns `255`); a base outside 2 to 36 stops with `invalid-base`.
 
 ```ts
 const price = number.parse("19.9");
@@ -107,12 +105,15 @@ const port = u16.parse("8080") ?? 80;
 const junk = i32.parse("42px");
 ```
 
-- **Search results return `null`.** `indexOf`, `lastIndexOf`, and `findIndex` return `isize?` (`null` when not found).
-- **Negative indices in `at` and `slice`.** `at(-1)` and `slice(-2)` count backward from the end.
+`Number` provides `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `EPSILON`, `MAX_VALUE`, `MIN_VALUE`, `isNaN(n)`, `isFinite(n)`, and `isInteger(n)`.
+
+Numbers format to the shortest decimal string that reads back as the exact same float (using scientific notation at `1e+21` and above or below `1e-6`, with `-0` printed as `-0`). Use `n.toString(radix)` for bases 2 through 36, and `n.toFixed(digits)` (0 to 100 digits, rounding halves away from zero, never using scientific notation).
+
+`Math` provides pure mathematical functions (`floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, `max`) and constants (`PI`, `E`, and others). `Math.round` rounds halves toward positive infinity (`Math.round(-2.5)` is `-2`). Because `Math` is strictly deterministic, random numbers live in `std/random` (`random`) and `std/crypto` (`randomBytes`).
 
 ## Strings
 
-`string` is immutable, valid UTF-8 text. Assigning or passing a string copies its handle without invalidating the original variable:
+A `string` is immutable, valid UTF-8 text. Assigning or passing a string copies its handle cheaply so the original variable remains usable:
 
 ```ts
 const a = "hello";
@@ -120,13 +121,11 @@ const b = a;
 console.log(a, b);
 ```
 
-Internally, a string is three words: a pointer to the start of its text, its byte length, and a reference to its shared buffer. Copying a string increments an atomic reference count (string literals have no reference count and cost nothing to copy). The buffer is freed when the last reference ends.
+Internally, a string is three words: a start pointer, a byte length, and a reference to its backing buffer. Copying a string increments an atomic reference count (literals have no reference count and cost nothing to copy), and the buffer is freed when the last reference ends.
 
 ### Zero-copy slicing
 
-`slice`, `trim`, `trimStart`, `trimEnd`, `first`, `last`, `charAt`, `split`, and character iteration (`for...of`) return views into the existing UTF-8 buffer without copying or allocating bytes.
-
-Because a slice keeps its backing buffer alive until all references to that buffer end, call `.clone()` when retaining a small slice of a large string:
+`slice`, `trim`, `trimStart`, `trimEnd`, `first`, `last`, `charAt`, `split`, and `for...of` all return views into the existing buffer without copying bytes. Because a slice retains its parent buffer, call `.clone()` when keeping a small substring from a large document:
 
 ```ts
 const text = try readText(path);
@@ -134,11 +133,11 @@ const title = text.slice(text.start, end);
 const kept = title.clone();
 ```
 
-Calling `.clone()` on a string that already spans its full buffer copies nothing.
+Calling `.clone()` on a string that already owns its exact buffer copies nothing.
 
 ### UTF-8 characters and `StringPos`
 
-A character in Jolt is one Unicode scalar value (code point). Indexing a string by an integer is not allowed because UTF-8 characters vary in byte width. Positions inside a string have type `StringPos`, produced by `start`, `end`, `next`, `prev`, `indexOf`, and `lastIndexOf`:
+A character in Jolt is one Unicode scalar value. Because UTF-8 characters occupy 1 to 4 bytes, Jolt does not allow integer indexing on strings (`s[1]` and `s.slice(0, 3)` are compile errors). Instead, string positions have a dedicated type, `StringPos`, returned by `start`, `end`, `next`, `prev`, `indexOf`, and `lastIndexOf`:
 
 ```ts
 const s = "héllo";
@@ -162,17 +161,16 @@ s.first(3);
 s.last(2);
 ```
 
-- **`start`, `end`, `next`, `prev`.** `s.start` and `s.end` are the boundary positions. `s.next(pos)` and `s.prev(pos)` advance or retreat by one character, clamping at `end` and `start`. Positions compare with `<` and `===`.
-- **Searching.** `indexOf(text)` and `lastIndexOf(text)` return `StringPos?` (`null` when not found). `indexOf(text, from)` searches starting at `from`.
-- **Extracting text.** `slice(from, to)` returns characters from `from` up to `to`; `slice(from)` returns from `from` to the end. `charAt(pos)` returns the single character at `pos`. Empty ranges and `end` return `""`.
-- **Position safety.** Using a `StringPos` on a different string where it does not fall on a character boundary stops the program. Arithmetic on a `StringPos` or printing one directly is a compile error.
+- `s.start` and `s.end` mark the bounds of `s`. `s.next(pos)` and `s.prev(pos)` step by one Unicode character, clamping at the bounds. Positions compare with `<` and `===`.
+- `indexOf(text)` and `lastIndexOf(text)` return `StringPos?` (`null` when not found). `indexOf(text, from)` starts searching at `from`.
+- `slice(from, to)` returns characters in `[from, to)`, `slice(from)` runs to `end`, and `charAt(pos)` returns the single character at `pos`.
+- Using a `StringPos` on a different string where it does not align with a UTF-8 character boundary stops the program.
 
 ### Literals, templates, and methods
 
-- **String literals.** Enclosed in `"` or `'`. Supported escapes: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\xHH`, `\uHHHH`, `\u{H...}`, surrogate pairs `\uD83D\uDE00`, and `\` before a newline for line continuation. Invalid escapes and unpaired surrogates are compile errors.
-- **Concatenation (`+`).** `+` with a string on either side converts a `number` or `boolean` operand to text and returns a new string. `+` associates left to right: `"n: " + 1 + 2` is `"n: 12"` and `1 + 2 + " is n"` is `"3 is n"`. `text += more` appends and reassigns.
-- **Ordering (`<`, `>`, `<=`, `>=`).** Strings compare lexicographically by Unicode code point (`"Zoo" < "apple"`, `"app" < "apple"`).
-- **Template strings.** Enclosed in backticks (`` `...` ``). `${expr}` interpolates strings, numbers, and booleans. Multi-line templates normalize line endings to `\n`. Escape backticks and dollar signs with `` \` `` and `\$`.
+String literals use `"` or `'` and support `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\xHH`, `\uHHHH`, `\u{H...}`, surrogate pairs (`\uD83D\uDE00`), and `\` before a newline. Template strings use backticks (`` `...` ``), interpolate strings, numbers, and booleans inside `${...}`, and normalize line breaks to `\n`.
+
+`+` concatenates when either operand is a string, converting a `number` or `boolean` operand to text left to right (`"n: " + 1 + 2` is `"n: 12"`). `<`, `>`, `<=`, and `>=` compare strings by Unicode code point.
 
 ```ts
 const count = 3;
@@ -180,10 +178,9 @@ console.log("count: " + count);
 console.log(`twice: ${count * 2}`);
 ```
 
-- **String methods.** `includes`, `startsWith`, `endsWith`, `trim`, `trimStart`, `trimEnd`, `toUpperCase`, `toLowerCase`, `repeat`, `padStart`, `padEnd`, `replace`, `replaceAll`, `split`, `first(n)`, and `last(n)`. Methods that count characters (`padStart`, `padEnd`, `first`, `last`, `split("")`) count Unicode characters, not bytes.
-- **Counts.** The numeric argument to `repeat`, `first`, `last`, `padStart`, `padEnd`, and `toFixed` must be a non-negative whole number; negative, fractional, `NaN`, or `Infinity` values stop the program with `invalid-count`.
-- **Literal replacement.** `replace` and `replaceAll` insert the replacement string literally; `$&`, `$$`, `` $` ``, and `$'` are rejected at compile time to prevent accidental pattern expansion.
-- **Iteration.** `for (const ch of s)` iterates over each Unicode character in the string value that `s` held when the loop began.
+Built-in string methods include `includes`, `startsWith`, `endsWith`, `trim`, `trimStart`, `trimEnd`, `toUpperCase`, `toLowerCase`, `repeat`, `padStart`, `padEnd`, `replace`, `replaceAll`, `split`, `first(n)`, and `last(n)`. Methods that count (`padStart`, `padEnd`, `first`, `last`, `split("")`) count Unicode characters, and count arguments must be non-negative whole numbers (invalid values stop with `invalid-count`).
+
+`replace` and `replaceAll` treat the replacement argument as literal text; passing `$&`, `$$`, `` $` ``, or `$'` is rejected at compile time to prevent accidental template expansion:
 
 ```ts
 const line = "  name: Ada Lovelace  ";
@@ -196,7 +193,7 @@ console.log("a-b".replace("-", "$&"));                 // error: `$&` is put in 
 
 ## Optional: `T?`
 
-`T?` is shorthand for `T | null`. `null` is the only absent value in Jolt, and every variable must be initialized before it is read.
+`T?` is shorthand for `T | null`. `null` is Jolt's single absent value, and every variable must be initialized before it is read.
 
 ```ts
 type User = {
@@ -211,12 +208,17 @@ const ids: u64?[] = [1, null, 3];
 const maybe: u64[]? = null;
 ```
 
-`?` and `[]` bind left to right. `?` binds tighter than `|` and `=>`, so `A | B?` is `A | (B?)`, and an optional function type is `(() => void)?`. A tuple `[string, number?]` always has two elements, with the second optional.
+### Syntax and defaults
 
-- **Omitting optional fields and arguments.** An optional field (`T?`) may be omitted from an object literal, and a trailing optional parameter may be omitted from a call. Both default to `null`.
-- **Spread and defaults.** Because absent and `null` are identical, spreading `{ ...defaults, ...user }` preserves `defaults.retries` when `user.retries` is `null`. Parameter defaults (`function f(x = 3)`) trigger when the argument is omitted or `null`.
-- **No nested optionals.** `T??` is a compile error, as is passing an optional type to a generic that wraps its value in `?` (such as `Map<string, User?>` or `Channel<Job?>`), so a stored value is never ambiguous with an absent entry or a closed channel.
-- **Narrowing before use.** A `T?` value cannot be used as `T` until narrowed:
+`?` and `[]` apply left to right, and `?` binds tighter than `|` and `=>` (`A | B?` is `A | (B?)`; an optional function is `(() => void)?`). A tuple `[string, number?]` always has two slots, with the second nullable.
+
+An optional field (`T?`) may be omitted from an object literal, and a trailing optional parameter may be omitted from a call; both become `null`. Because omitted and `null` are identical, spreading `{ ...defaults, ...user }` keeps `defaults.retries` when `user.retries` is `null`, and parameter defaults apply when an argument is omitted or `null`.
+
+Nested optionals (`T??`) are compile errors, as is instantiating `Map<K, V?>` or `Channel<T?>`, so a stored value is never confused with a missing key or a closed channel.
+
+### Narrowing and optional operators
+
+A `T?` value must be narrowed before its inner value is used:
 
 ```ts
 const user = find(42);
@@ -229,11 +231,9 @@ user?.nickname ?? "anonymous";
 user!.name;
 ```
 
-Narrowing persists until the binding could change; see [rule 5](ownership.md#rule-5-while-a-borrow-is-in-use-its-source-is-protected). Assigning a non-null value, comparing with a non-null value (`count === 3`), handling `case null:` in a `switch`, or testing an assignment (`while ((line = next()) !== null)`) all narrow the variable.
-
-- **Optional chaining (`?.`).** `user?.address.city` short-circuits to `null` if `user` is `null`, and evaluates `.address.city` otherwise. Chain `?.` at each optional step (`user?.work?.city`).
-- **Optional cloning (`?.clone()`).** `value?.clone()` returns `T?`, cloning the inner value if present or returning `null`. Calling `.clone()` directly on `T?` is a compile error.
-- **Nullish coalescing (`??` and `??=`).** `a ?? b` evaluates to `a` if non-null, or `b` otherwise. `x ??= value` assigns `value` only when `x` is `null` and narrows `x` afterward if `value` is non-null:
+- **Control-flow narrowing.** Checking `!== null`, `if (user)`, `case null:` in a `switch`, comparing with a non-null value (`count === 3`), or testing an assignment (`while ((line = next()) !== null)`) narrows the variable until it might be modified (see [rule 5](ownership.md#rule-5-while-a-borrow-is-in-use-its-source-is-protected)).
+- **Optional chaining (`?.`).** `user?.address.city` evaluates to `null` when `user` is `null` and reads `.address.city` otherwise. Add `?.` at each nullable step (`user?.work?.city`). Use `value?.clone()` to clone an optional owned value into `T?`.
+- **Nullish coalescing (`??` and `??=`).** `a ?? b` returns `a` if non-null or `b` otherwise. `x ??= value` assigns `value` only when `x` is `null` and narrows `x` afterward:
 
 ```ts
 let name: string? = find(42)?.name;
@@ -241,24 +241,26 @@ name ??= "guest";
 name.byteLength;
 ```
 
-- **No redundant optional operators.** Using `!`, `?.`, `??`, `??=`, or comparing with `null` on a non-optional value is a compile error.
-- **Widening and equality.** `T?` widens to `U?` whenever `T` widens to `U` (for example `i32?` to `number?`). `===` compares two `T?` values (or `T?` with `T`), returning `true` if both are `null` or both hold equal values.
-- **Initializing to `null`.** Write an explicit type when initializing a variable to `null`: `let best: Point? = null;`.
-- **Formatting.** `console.log` prints `null`. String concatenation (`+`) and template interpolation (`${...}`) reject `T?` so `null` cannot slip into text silently; write `name ?? "nobody"`.
-- **Representation.** `T?` on a string, array, recursive box, or handle adds zero extra bytes. On numbers and inline objects, it adds a one-byte tag.
+- **Non-null assertion (`!`).** `user!` unwraps a `T?` and stops the program if it is `null`.
+- **Early return (`try`).** Inside a function returning `U?`, `try expr` unwraps `T?` or returns `null` early; see [Errors](errors.md).
+- **No redundant checks.** Using `?.`, `!`, `??`, `??=`, or comparing with `null` on a non-optional value is a compile error.
 
-Standard lookups return `T?` whenever an item may be absent:
+### Representation and lookups
 
-| Expression        | Result |
-| ----------------- | ------ |
-| `items[i]`        | Element `T`; stops the program if out of range |
-| `items.at(i)`     | `T?` (`null` if out of range) |
-| `map.get(key)`    | `V?` |
-| `items.find(fn)`  | `T?` |
+`T?` adds zero extra bytes on strings, arrays, heap-boxed values, and handles, and a one-byte tag on numbers and inline objects. `console.log` prints `null`, while `+` and `${...}` reject `T?` so `null` is never silently interpolated (write `name ?? "nobody"`). Write an explicit type when initializing a variable to `null` (`let best: Point? = null;`).
+
+Standard lookups return `T?` whenever an item may be absent (searches like `indexOf` also return `isize?`, never `-1`):
+
+| Expression | Result |
+| --- | --- |
+| `items[i]` | Element `T`; stops the program if out of range |
+| `items.at(i)` | `T?` (`null` if out of range; negative indices count from the end) |
+| `map.get(key)` | `V?` |
+| `items.find(fn)` | `T?` |
 
 ## Conditions
 
-A condition in `if`, `while`, `for`, `? :`, `&&`, `||`, or `!` must be a `boolean`, or an optional object, array, or class value (testing `!== null`). Numbers and strings are never implicitly converted to booleans:
+A condition in `if`, `while`, `for`, `? :`, `&&`, `||`, or `!` must have type `boolean`, or be an optional object, array, or class value (testing `!== null`). Numbers and strings are never implicitly coerced to booleans:
 
 ```ts
 if (user) { ... }
@@ -272,7 +274,11 @@ const label = name || "none";     // error: use `??` for optionals, or compare
 
 ## Union types
 
-A union type `A | B` holds a value of one of its member types, stored with a compact tag plus space for the largest member:
+A union `A | B` holds one value from a fixed set of types, stored inline as a compact tag plus space for the largest member.
+
+### Narrowing primitive and mixed unions
+
+A value of any member type fits the union. Before narrowing, a union supports `===`, `!==`, and `console.log`. Use `typeof` to narrow between primitive types (`"number"`, `"boolean"`, `"string"`) and `"object"` (which also includes `null`). Because `typeof` returns `"number"` for every numeric type, a union may hold at most one numeric type.
 
 ```ts
 function show(x: string | number): string {
@@ -280,6 +286,23 @@ function show(x: string | number): string {
   return x.toFixed(2);
 }
 
+type Point = { x: number; y: number };
+
+function showPoint(v: Point | string): string {
+  if (typeof v === "object") {
+    return v.x + "," + v.y;
+  }
+  return v;
+}
+```
+
+The static type of `typeof x` is the exact [fixed string union](#a-fixed-set-of-strings) of results possible for `x`, so checking an impossible type string is a compile error.
+
+### Discriminated object unions
+
+When a union combines multiple plain object types, every variant must share a discriminant field whose type in each variant is a unique string literal, `true`/`false`, or whole-number literal (0 to 4294967295). Discriminant fields and fields with identical types in every variant can be read before narrowing, and discriminant fields are read-only so the tag can never get out of sync with the payload:
+
+```ts
 type Shape =
   | { kind: "circle"; radius: number }
   | { kind: "square"; side: number };
@@ -292,33 +315,26 @@ function area(s: Shape): number {
 }
 ```
 
-- **Assignment into a union.** A value of any member type (or a narrower union of the same members) fits the union. Reading a specific member requires narrowing first.
-- **Narrowing with `typeof`.** `typeof` returns `"number"`, `"boolean"`, `"string"`, or `"object"` (including for `null`). Its static type is the exact [string literal union](#a-fixed-set-of-strings) of possible results for that expression, so testing an impossible type is a compile error.
-- **Narrowing flow.** `===`, `!==`, `if`/`else`, `!`, `&&`, `||`, `? :`, `switch`, and early `return` all narrow union types. Reassigning a union variable updates its narrowed type to the assigned value's type.
-- **One numeric member per union.** Because `typeof` returns `"number"` for every numeric type, a union may hold at most one numeric type (`i32 | number` is a compile error).
-- **Operations before narrowing.** A union supports `===`, `!==`, and `console.log` without narrowing. String concatenation works when none of the union's members is an object.
-- **Discriminated object unions.** When a union contains multiple plain object types, they must share a discriminant field whose type in each variant is a distinct string literal, `true`/`false`, or whole-number literal (0 to 4294967295):
+Boolean and numeric discriminants work the same way:
 
 ```ts
 type Loaded =
   | { ok: true; text: string }
   | { ok: false; reason: string };
 
-function show(result: Loaded): string {
+function showLoaded(result: Loaded): string {
   if (result.ok) {
     return result.text;
   }
   return result.reason;
 }
-```
 
-```ts
 type Reply =
   | { code: 200; body: string }
   | { code: 404 }
   | { code: 301; to: string };
 
-function describe(reply: Reply): string {
+function describeReply(reply: Reply): string {
   switch (reply.code) {
     case 200: return reply.body;
     case 301: return "moved to " + reply.to;
@@ -327,26 +343,11 @@ function describe(reply: Reply): string {
 }
 ```
 
-- **Reading discriminant and shared fields.** Discriminant fields and fields present with the same type in every variant can be read before narrowing. On an optional union (`s: Shape?`), `s?.kind === "circle"` narrows `s` to the circle variant and non-null at once.
-- **Discriminant fields are read-only.** Assigning `s.kind = "square"` is a compile error because it would mismatch the stored payload; replace the whole value instead (`s = { kind: "square", side: 2 }`).
-- **Exhaustive `switch`.** A `switch` over a union's discriminant must handle every variant (or include `default`).
-- **Class unions (`instanceof`).** Class types in a union are narrowed with `e instanceof ParseError` and do not need a discriminant field. Checking `instanceof` against a class not in the union is a compile error.
-- **Mixing objects and primitives.** A union like `Point | string` narrows with `typeof v === "object"`. If multiple object variants are present (`Shape | string`), narrow with `typeof v === "object"` first and then check the discriminant field.
-
-```ts
-type Point = { x: number; y: number };
-
-function show(v: Point | string): string {
-  if (typeof v === "object") {
-    return v.x + "," + v.y;
-  }
-  return v;
-}
-```
+A `switch` over a discriminant must cover every variant (or include `default`). Class variants in a union do not need a discriminant field; narrow them with `e instanceof ParseError`.
 
 ### A fixed set of strings
 
-A string literal can be used as a type, and a union of string literals defines a closed set of allowed strings:
+A string literal can act as a type, and a union of string literals defines a closed set stored as a compact integer index:
 
 ```ts
 type Order = "asc" | "desc";
@@ -362,11 +363,9 @@ describe("asc");
 describe("up");                // error: expected an `Order`, found the string `"up"`
 ```
 
-- **Assignment.** Only matching literals or subsets fit the type; an arbitrary `string` does not. An unannotated `const order = "asc"` has type `string`; write `const order: Order = "asc"` to keep the literal union type.
-- **Using as a string.** A string literal union can be passed anywhere a `string` is expected, supports all string methods, and can be printed and concatenated.
-- **Exhaustiveness and narrowing.** `===` against a string outside the set is a compile error. A `switch` must cover every member (or include `default`). Checking `order === "asc"` narrows the `else` branch to `"desc"`.
-- **Representation.** Stored as a compact integer index rather than copying string bytes.
-- **Combining with other types.** String literals combine freely in unions like `type Size = "auto" | number;`:
+Only matching literals or subsets fit the type (`const order = "asc"` infers `string`; annotate `const order: Order = "asc"` to keep the literal union). Values of a string union can be passed anywhere a `string` is expected, support all string methods, and require exhaustive `switch` handling. Comparing against a string outside the set is a compile error.
+
+String literals also combine with other types in unions:
 
 ```ts
 type Size = "auto" | number;
@@ -381,7 +380,7 @@ function pixels(size: Size, whole: number): number {
 
 ### Enums
 
-An `enum` defines a named set of numeric or string constants:
+An `enum` defines a nominal set of named numeric or string values:
 
 ```ts
 enum Level {
@@ -396,7 +395,7 @@ enum Side {
   Right = "right",
 }
 
-function show(level: Level): string {
+function showLevel(level: Level): string {
   switch (level) {
     case Level.Low:
       return "low";
@@ -409,11 +408,11 @@ function show(level: Level): string {
 }
 ```
 
-- **Member values.** Numeric enum members start at `0` and increment by `1` unless assigned an explicit number (`Level.Middle` is `1`, `Level.Top` is `11`). String enum members must each specify a string value. An enum cannot mix numbers and strings.
-- **Nominal type safety.** A parameter or variable of type `Level` accepts only `Level` members, never a raw number or string. `level === 1` is a compile error; write `level === Level.Middle`.
-- **Using the underlying value.** A numeric enum value converts to `number` (or its backing integer type) when passed to numeric operations or printed; a string enum converts to `string`. `typeof` returns `"number"` or `"string"`.
-- **Exhaustive `switch`.** A `switch` over an enum must handle every member or provide a `default`.
-- **Sized integer enums.** An integer enum may specify its backing integer type (`i8` to `i64`, `u8` to `u64`, `isize`, `usize`) after `:`:
+Numeric enum members start at `0` and increment by `1` unless assigned a value (`Level.Middle` is `1`, `Level.Top` is `11`). String enum members must each specify a string value. An enum cannot mix numbers and strings.
+
+An enum type accepts only its own members (`level === 1` is a compile error; write `level === Level.Middle`), and `switch` checks exhaustiveness. When passed to numeric operations, string concatenation, or `console.log`, an enum converts to its underlying number or string value.
+
+An integer enum may specify its exact storage width (`i8` to `i64`, `u8` to `u64`, `isize`, `usize`) after `:`:
 
 ```ts
 enum Heat: i8 {
@@ -428,20 +427,39 @@ interface Reading {
 }
 ```
 
-Every member must fit the backing integer type, values are stored at that exact width, and arithmetic uses that integer type.
+Every member must fit the backing integer type, values are stored at that width, and arithmetic uses that integer type.
 
 ## Arrays, `Map` and `Set`
 
 ### Growable arrays (`T[]`)
 
-`T[]` is a heap-allocated growable array.
+`T[]` is a heap-allocated, dynamically resizable array.
 
-- **Literals and pre-sizing.** `[1, 2, 3]` infers its element type from its first element; an empty array `[]` requires a type from context (`const names: string[] = []`). Pre-allocate a filled array in one allocation with `new Array(n).fill(value)` (or `new Array<T>(n).fill(value)`), or compute elements with `Array.from({ length: n }, (_, i) => expr)` or `Array.from(source, (x, i) => expr)`. Bare `new Array(n)` without `.fill(...)` is a compile error because uninitialized slots are not allowed. Negative or fractional counts stop with `invalid-count`.
-- **Indexing and bounds checking.** `a[i]` reads or writes element `i` and stops the program if `i` is out of range. Arrays grow with `push` and `unshift`, never by writing past `length`. `at(i)` returns `T?` (`null` if out of range, negative indices count from the end). `pop()` and `shift()` remove and return the last or first element as `T?`.
-- **Ownership.** An array owns its elements. Placing an owned variable into an array literal (`[user]`) moves it; write `[user.clone()]` to copy it. Calling `.clone()` on an array deep-clones its elements. Borrowing an element (`const first = a[0]`) borrows the array until that binding's last use.
-- **In-place mutation (`sort` and `reverse`).** `sort` and `reverse` modify the array in place. Called on a named variable, they return `void` (so `const sorted = names.sort()` is a compile error). Called on a temporary expression such as `names.clone().sort()`, they return that array for chaining. `sort()` without a comparator works on `string[]`; for other types, pass a comparator (`sort((a, b) => a - b)`, or `(a, b) => a < b ? -1 : a > b ? 1 : 0` for unsigned integers). `sort` is stable and allocates at most one temporary working buffer for the call.
-- **Spread and `concat`.** `[0, ...nums, 9]` and `a.concat(b)` copy elements of copied types (`number`, `string`, `boolean`) and move elements of owned types (`[...users.clone()]` keeps `users`). `[...text]` splits a string into its characters.
-- **Borrowed lookups.** `at`, `find`, and `Map.get` return `T?`. For object elements, the returned value borrows from the collection (see [rule 3](ownership.md#rule-3-functions-can-return-a-borrow)):
+#### Creating and sizing arrays
+
+Array literals (`[1, 2, 3]`) infer their element type from the first element; empty arrays (`[]`) require a type from context (`const names: string[] = []`).
+
+To allocate a pre-sized array in one allocation, use `new Array(n).fill(value)` or `Array.from`:
+
+```ts
+const zeros = new Array<i32>(1024).fill(0);
+const squares = Array.from({ length: 5 }, (_, i) => i * i);
+const doubled = Array.from(squares, (x) => x * 2);
+```
+
+A bare `new Array(n)` without `.fill(...)` is a compile error because uninitialized slots are not allowed. Negative or non-whole counts stop with `invalid-count`. For stack-allocated fixed-length arrays without heap allocation, use `Array<T, N>`; see [Fixed-size arrays](low-level.md#fixed-size-arrays).
+
+#### Indexing, mutation, and ownership
+
+`a[i]` reads or writes element `i` and stops the program if out of range. Grow arrays with `push` and `unshift`, and remove elements with `pop()` or `shift()` (both returning `T?`). `at(i)` returns `T?` with negative indices counting from the end.
+
+An array owns its elements: putting an owned variable into an array literal (`[user]`) moves it (use `[user.clone()]` to copy), and `a.clone()` deep-clones the array. `[0, ...nums, 9]` and `a.concat(b)` copy copied types and move owned types (`[...text]` splits a string into characters).
+
+`sort` and `reverse` modify an array in place. Called on a named variable, they return `void` (`const sorted = names.sort()` is a compile error); called on a temporary like `names.clone().sort()`, they return that array for chaining. `sort()` without a comparator works on `string[]`; for other types, pass a comparator (`sort((a, b) => a - b)`, or `(a, b) => a < b ? -1 : a > b ? 1 : 0` for unsigned integers). `sort` is stable and allocates at most one temporary working buffer.
+
+#### Searching and iteration
+
+`at`, `find`, and `Map.get` return `T?`. For object elements, the returned value borrows from the collection (see [rule 3](ownership.md#rule-3-functions-can-return-a-borrow)):
 
 ```ts
 const ada = users.find((u) => u.name === "ada");
@@ -450,37 +468,29 @@ users.at(-1)!.seen = true;
 const kept = users.find((u) => u.age > 40)?.clone();
 ```
 
-While that borrow is active, resizing or modifying the collection structure (`push`, `set`, `delete`) is a compile error, and moving the borrowed element out requires `.clone()`.
+While such a borrow is in use, the collection cannot be structurally modified (`push`, `pop`, `set`, `delete`). `includes`, `indexOf`, and `lastIndexOf` compare by contents (`===`), with `includes` matching `NaN`.
 
-- **Searching.** `includes`, `indexOf`, and `lastIndexOf` compare by value (`===`), and `includes` matches `NaN`.
-- **Higher-order methods.** `forEach`, `map`, `some`, `every`, `findIndex`, and `reduce` pass each element by borrow (and optionally its index). `filter` returns a [lazy view](#filter-gives-a-lazy-view). `join(sep)` joins `string[]`, `number[]`, or `boolean[]` into one string (default separator `","`).
-- **Iteration.** `for (const u of users)` borrows each element in place (`u.age += 1` modifies the element in the array).
-- **Fixed-size inline arrays.** For stack-allocated, fixed-length arrays without heap allocation, use `Array<T, N>`; see [low-level programming](low-level.md#fixed-size-arrays).
+`forEach`, `map`, `some`, `every`, `findIndex`, and `reduce` borrow each element in place, as does `for (const u of users)`. `join(sep)` joins `string[]`, `number[]`, or `boolean[]` with `sep` (default `","`).
 
 ### `Map<K, V>` and `Set<T>`
 
-`Map` and `Set` are built in and preserve insertion order:
+`Map` and `Set` are built in, hash-indexed, and preserve insertion order:
 
 ```ts
 const counts = new Map<string, number>();
 counts.set("ada", 1);
 const seen: Set<string> = new Set();
 seen.add("ada");
-```
 
-- **`Map` methods:** `size`, `has`, `get`, `set`, `delete`, `clear`, `forEach`, `keys`, `values`, `getOrInsert`.
-- **`Set` methods:** `size`, `has`, `add`, `delete`, `clear`, `forEach`, `values`.
-- **Grouping with `getOrInsert`.** `map.getOrInsert(key, initialValue)` inserts `initialValue` if `key` is absent and returns a borrow of the stored value (`groups.getOrInsert(k, []).push(x)`).
-- **Zero-copy `keys()` and `values()`.** Both return [views](#a-part-of-an-array-is-a-view) into the collection in insertion order without copying. Call `.clone()` to copy into an owned array.
-- **Iteration.** Iterate a `Set` with one variable and a `Map` with `[key, value]`:
-
-```ts
 for (const word of seen) console.log(word);
 for (const [word, count] of counts) console.log(word, count);
 ```
 
-- **Immutable keys.** Keys in a `Map` and elements in a `Set` cannot be mutated in place while stored in the collection (`key-changed` compile error). Values in a `Map` can be mutated freely.
-- **Value-based hashing.** Keys are hashed and compared by contents (`===`), with `NaN` matching itself. Two distinct `{ x: 1, y: 2 }` objects map to the same key.
+- **`Map` methods:** `size`, `has`, `get`, `set`, `delete`, `clear`, `forEach`, `keys`, `values`, `getOrInsert`.
+- **`Set` methods:** `size`, `has`, `add`, `delete`, `clear`, `forEach`, `values`.
+- **Grouping.** `map.getOrInsert(key, initialValue)` inserts `initialValue` if `key` is absent and returns a borrow of the stored value (`groups.getOrInsert(k, []).push(x)`).
+- **Value-based keys.** Keys are hashed and compared by contents (`===`), with `NaN` matching itself, so two separate `{ x: 1, y: 2 }` objects map to the same entry.
+- **Zero-copy views and immutable keys.** `keys()` and `values()` return views into the collection without copying (`.clone()` copies them to an array). Keys stored in a `Map` or `Set` cannot be mutated in place (`key-changed` compile error), while `Map` values can be mutated freely.
 
 ### A part of an array is a view
 
@@ -502,10 +512,9 @@ total(middle);
 total(numbers);
 ```
 
-- **Slicing.** `slice(from, to)` covers `[from, to)`; `slice(from)` runs to the end. Negative indices count from the end; out-of-bounds endpoints clamp to the array boundaries.
-- **Read-only operations.** A `View<T>` supports `length`, `[i]`, `for...of`, `slice`, `clone()` (producing an owned `T[]`), `at`, `includes`, `indexOf`, `lastIndexOf`, `join`, `forEach`, `map`, `some`, `every`, `findIndex`, `reduce`, `filter`, and `find`. Methods that change length (`push`, `pop`, `shift`, `unshift`) do not exist on `View<T>`.
-- **Borrowing rules.** While a view is in use, the underlying array cannot be resized, replaced, or moved (`borrowed-while-changed`). A `View<T>` may live in a `const`, a parameter, or a return value, but cannot be stored in a field, a collection, a `let`, or an unawaited task (use `.clone()` to own a copy).
-- **Returning a view.** A function returning `View<T>` borrows from its input parameter(s):
+`slice(from, to)` covers `[from, to)`, clamping out-of-range bounds and counting negative indices from the end. A `View<T>` supports all read-only array operations (`length`, `[i]`, `for...of`, `slice`, `clone`, `at`, `includes`, `indexOf`, `lastIndexOf`, `join`, `forEach`, `map`, `some`, `every`, `findIndex`, `reduce`, `filter`, `find`), and a `T[]` or `Array<T, N>` converts to `View<T>` automatically at call sites.
+
+Because a view borrows its array, the underlying array cannot be resized, replaced, or moved while the view is active. A `View<T>` can live in a `const`, a parameter, or a return value borrowing from a parameter, but cannot be stored in a field, collection, `let`, or unawaited task:
 
 ```ts
 function tail(numbers: number[]): View<number> {
@@ -514,14 +523,11 @@ function tail(numbers: number[]): View<number> {
 const rest = tail(numbers);
 ```
 
-Returning a view of a local array created inside the function is a compile error (`view-outlives-array`). Keeping a view of a temporary unnamed array past its statement (`const top = load().slice(0, 3)`) is also a compile error (`view-of-unnamed-array`); bind the array to a variable first or call `.clone()`.
-
-- **Implicit conversion from `T[]`.** Passing `T[]` (or `Array<T, N>`) where `View<T>` is expected passes a view of the whole array.
-- **Generics.** A generic type parameter `T` cannot be instantiated as `View<U>` because generic code may store `T`; pass `.clone()` or declare the parameter as `View<T>`.
+Returning a view of a local array (`view-outlives-array`), keeping a view of a temporary unnamed array past its statement (`view-of-unnamed-array`), or instantiating a generic `T` as `View<U>` are compile errors; bind the source array first or call `.clone()`.
 
 #### A `mut` view writes to the array
 
-Prefixing an array or `slice(...)` with `mut` creates a mutable view (`mut View<T>`) that can overwrite elements in place:
+Prefixing an array or `slice(...)` with `mut` produces a mutable view (`mut View<T>`) that can overwrite elements, `reverse()`, and `sort(...)` in place while still prohibiting length changes:
 
 ```ts
 const numbers = [1, 2, 3, 4, 5];
@@ -538,9 +544,7 @@ clear(mut numbers.slice(0, 2));
 clear(mut numbers);
 ```
 
-- **Capabilities.** A `mut` view supports everything a `View<T>` does plus element assignment (`part[i] = v`), `reverse()`, and `sort(...)`, while still prohibiting length changes.
-- **Exclusivity.** Only one `mut` view of an array can be active at a time, and the underlying array cannot be read or written through another name while it is active.
-- **Parameters.** A function that writes through a view declares `mut part: View<T>`. A `mut` view can also be passed where a read-only `View<T>` is expected.
+A `mut` view is exclusive: while it is active, the underlying array cannot be read or written through any other name. A `mut` view can also be passed where a read-only `View<T>` is expected.
 
 #### `filter` gives a lazy view
 
@@ -554,6 +558,4 @@ const names = users.filter((u) => u.age >= 18).map((u) => u.name);
 const kept = adults.clone();
 ```
 
-- **Consuming a lazy view.** Iterate with `for...of`, or call `forEach`, `map`, `find`, `some`, `every`, `reduce`, `count()`, or `clone()` (which materializes a `T[]`).
-- **No `length` or `[i]`.** Because matching elements are not computed in advance, use `count()` or `clone()`.
-- **Borrowing.** A lazy view borrows its source array and cannot be stored, returned, passed to a function, or chained with a second `.filter(...)` (combine predicates with `&&` instead).
+Consume a lazy view with `for...of`, `forEach`, `map`, `find`, `some`, `every`, `reduce`, `count()`, or `clone()` (which allocates a `T[]`). Because matching elements are evaluated on demand, a lazy view has no `length` or `[i]`, borrows its source array, cannot be stored or passed to a function, and cannot be chained with a second `.filter(...)` (combine predicates with `&&` instead).
