@@ -765,6 +765,182 @@ export function jolt_json_read_u64(reader: usize, out: Pointer<u64>): u8 {
   return 1;
 }
 
+function readJsonU128Digits(
+  r: Pointer<JsonReader>,
+  data: Pointer<u8>,
+  len: usize,
+  startPos: usize,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+  outPos: Pointer<usize>,
+  rangeMsg: string,
+  intMsg: string,
+): boolean {
+  let pos = startPos;
+  if (pos >= len) {
+    readerFailAt(r, startPos, "expected JSON number");
+    return false;
+  }
+  const first = unsafe data[pos];
+  let lo: u64 = 0;
+  let hi: u64 = 0;
+  const maxU64: u64 = 0xffff_ffff_ffff_ffff;
+  if (first === 48) {
+    pos += 1;
+  } else if (first >= 49 && first <= 57) {
+    lo = (first - 48) as u64;
+    pos += 1;
+    while (pos < len) {
+      const b = unsafe data[pos];
+      if (b < 48 || b > 57) {
+        break;
+      }
+      const d = (b - 48) as u64;
+      const lo0: u64 = (lo & 0xffff_ffff) * 10 + d;
+      const lo1: u64 = (lo >> 32) * 10 + (lo0 >> 32);
+      const newLo: u64 = (lo0 & 0xffff_ffff) | ((lo1 & 0xffff_ffff) << 32);
+      const carry: u64 = lo1 >> 32;
+      const hiLimit = (maxU64 - carry).div(10);
+      if (hi > hiLimit) {
+        readerFailAt(r, pos, rangeMsg);
+        return false;
+      }
+      hi = hi * 10 + carry;
+      lo = newLo;
+      pos += 1;
+    }
+  } else {
+    readerFailAt(r, startPos, "expected JSON number");
+    return false;
+  }
+  if (pos < len) {
+    const nxt = unsafe data[pos];
+    if (nxt === 46 || nxt === 101 || nxt === 69) {
+      readerFailAt(r, pos, intMsg);
+      return false;
+    }
+  }
+  unsafe {
+    outLo.write(lo);
+    outHi.write(hi);
+    outPos.write(pos);
+  }
+  return true;
+}
+
+@extern("C")
+export function jolt_json_read_i128(
+  reader: usize,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+): u8 {
+  const r = unsafe Pointer.fromAddress<JsonReader>(reader);
+  let st = unsafe r.read();
+  const data = st.data;
+  const len = st.len;
+  const start = skipWsPos(data, len, st.pos);
+  let pos = start;
+  let neg = false;
+  if (pos < len && (unsafe data[pos]) === 45) {
+    neg = true;
+    pos += 1;
+  }
+  let lo: u64 = 0;
+  let hi: u64 = 0;
+  let endPos: usize = pos;
+  if (
+    !readJsonU128Digits(
+      r,
+      data,
+      len,
+      pos,
+      Pointer.of(lo),
+      Pointer.of(hi),
+      Pointer.of(endPos),
+      "integer out of range",
+      "expected integer",
+    )
+  ) {
+    return 0;
+  }
+  st.pos = endPos;
+  unsafe r.write(st);
+  if (neg) {
+    if (hi > 0x8000_0000_0000_0000 || (hi === 0x8000_0000_0000_0000 && lo !== 0)) {
+      readerFailAt(r, endPos, "integer out of range");
+      return 0;
+    }
+    if (lo === 0 && hi === 0) {
+      unsafe {
+        outLo.write(0);
+        outHi.write(0);
+      }
+      return 1;
+    }
+    const invLo = ~lo;
+    const invHi = ~hi;
+    const negLo: u64 = invLo === 0xffff_ffff_ffff_ffff ? 0 : invLo + 1;
+    const carry: u64 = negLo === 0 ? 1 : 0;
+    const negHi: u64 = invHi === 0xffff_ffff_ffff_ffff && carry === 1 ? 0 : invHi + carry;
+    unsafe {
+      outLo.write(negLo);
+      outHi.write(negHi);
+    }
+    return 1;
+  }
+  if (hi > 0x7fff_ffff_ffff_ffff) {
+    readerFailAt(r, endPos, "integer out of range");
+    return 0;
+  }
+  unsafe {
+    outLo.write(lo);
+    outHi.write(hi);
+  }
+  return 1;
+}
+
+@extern("C")
+export function jolt_json_read_u128(
+  reader: usize,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+): u8 {
+  const r = unsafe Pointer.fromAddress<JsonReader>(reader);
+  let st = unsafe r.read();
+  const data = st.data;
+  const len = st.len;
+  const start = skipWsPos(data, len, st.pos);
+  if (start < len && (unsafe data[start]) === 45) {
+    readerFailAt(r, start, "expected unsigned integer");
+    return 0;
+  }
+  let lo: u64 = 0;
+  let hi: u64 = 0;
+  let endPos: usize = start;
+  if (
+    !readJsonU128Digits(
+      r,
+      data,
+      len,
+      start,
+      Pointer.of(lo),
+      Pointer.of(hi),
+      Pointer.of(endPos),
+      "unsigned integer out of range",
+      "expected unsigned integer",
+    )
+  ) {
+    return 0;
+  }
+  st.pos = endPos;
+  unsafe r.write(st);
+  unsafe {
+    outLo.write(lo);
+    outHi.write(hi);
+  }
+  return 1;
+}
+
 @extern("C")
 export function jolt_json_read_string(reader: usize, out: Pointer<u8>): u8 {
   const raw = unsafe Pointer.fromAddress<u8>(reader);

@@ -7,8 +7,8 @@
 | `string`                      | Immutable UTF-8 text. Behaves as a value, as in TS |
 | `number`                      | An alias for `f64`                                 |
 | `boolean`                     |                                                    |
-| `i8` `i16` `i32` `i64`        | Signed integers                                    |
-| `u8` `u16` `u32` `u64`        | Unsigned integers                                  |
+| `i8` `i16` `i32` `i64` `i128` | Signed integers                                    |
+| `u8` `u16` `u32` `u64` `u128` | Unsigned integers                                  |
 | `f32` `f64`                   | Floats                                             |
 | `isize`                       | Lengths and indices. Signed, as wide as a pointer  |
 | `usize`                       | Sizes and addresses in low-level code              |
@@ -20,7 +20,10 @@ const name: string = "ada";
 const price: number = 9.99;
 const count: i32 = 42;
 const big: u64 = 18_000_000_000;
+const huge: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
 ```
+
+For arbitrary-precision integers beyond 128 bits, use `BigInt` from [`std/math`](../std/math.md#arbitrary-precision-integers-bigint).
 
 ## Numbers
 
@@ -1199,5 +1202,4 @@ These TypeScript features depend on a dynamic runtime:
 
 ## Open questions
 
-- **Large integers.** Whether to have `i128` / `u128` and a `bigint`.
 - **Decimal numbers** for money.

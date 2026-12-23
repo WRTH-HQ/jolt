@@ -45,6 +45,8 @@ export enum Integer {
   U32,
   U64,
   Usize,
+  I128,
+  U128,
 }
 
 export type Ty = {
@@ -94,11 +96,13 @@ export function integerFromId(id: u32): Integer {
   if (id === (Integer.I16 as u32)) { return Integer.I16; }
   if (id === (Integer.I32 as u32)) { return Integer.I32; }
   if (id === (Integer.I64 as u32)) { return Integer.I64; }
+  if (id === (Integer.I128 as u32)) { return Integer.I128; }
   if (id === (Integer.Isize as u32)) { return Integer.Isize; }
   if (id === (Integer.U8 as u32)) { return Integer.U8; }
   if (id === (Integer.U16 as u32)) { return Integer.U16; }
   if (id === (Integer.U32 as u32)) { return Integer.U32; }
   if (id === (Integer.U64 as u32)) { return Integer.U64; }
+  if (id === (Integer.U128 as u32)) { return Integer.U128; }
   return Integer.Usize;
 }
 
@@ -113,11 +117,13 @@ export function integerNamed(name: string): Integer? {
   if (name === "i16") { return Integer.I16; }
   if (name === "i32") { return Integer.I32; }
   if (name === "i64") { return Integer.I64; }
+  if (name === "i128") { return Integer.I128; }
   if (name === "isize") { return Integer.Isize; }
   if (name === "u8") { return Integer.U8; }
   if (name === "u16") { return Integer.U16; }
   if (name === "u32") { return Integer.U32; }
   if (name === "u64") { return Integer.U64; }
+  if (name === "u128") { return Integer.U128; }
   if (name === "usize") { return Integer.Usize; }
   return null;
 }
@@ -136,11 +142,13 @@ export function integerName(i: Integer): string {
     case Integer.I16: return "i16";
     case Integer.I32: return "i32";
     case Integer.I64: return "i64";
+    case Integer.I128: return "i128";
     case Integer.Isize: return "isize";
     case Integer.U8: return "u8";
     case Integer.U16: return "u16";
     case Integer.U32: return "u32";
     case Integer.U64: return "u64";
+    case Integer.U128: return "u128";
     case Integer.Usize: return "usize";
   }
 }
@@ -151,11 +159,13 @@ export function integerDescribed(i: Integer): string {
     case Integer.I16: return "an `i16`";
     case Integer.I32: return "an `i32`";
     case Integer.I64: return "an `i64`";
+    case Integer.I128: return "an `i128`";
     case Integer.Isize: return "an `isize`";
     case Integer.U8: return "a `u8`";
     case Integer.U16: return "a `u16`";
     case Integer.U32: return "a `u32`";
     case Integer.U64: return "a `u64`";
+    case Integer.U128: return "a `u128`";
     case Integer.Usize: return "a `usize`";
   }
 }
@@ -172,6 +182,8 @@ export function integerBits(i: Integer): u32 {
     case Integer.U64:
     case Integer.Isize:
     case Integer.Usize: return 64;
+    case Integer.I128:
+    case Integer.U128: return 128;
   }
 }
 
@@ -181,6 +193,7 @@ export function integerIsSigned(i: Integer): boolean {
     i === Integer.I16 ||
     i === Integer.I32 ||
     i === Integer.I64 ||
+    i === Integer.I128 ||
     i === Integer.Isize
   );
 }
@@ -191,50 +204,101 @@ export function integerWidensTo(from: Integer, wider: Integer): boolean {
 
 export type IntLiteral = {
   neg: boolean;
-  mag: u64;
+  lo: u64;
+  hi: u64;
 };
 
 export function intLitZero(): IntLiteral {
-  return { neg: false, mag: 0 };
+  return { neg: false, lo: 0, hi: 0 };
 }
 
 export function intLitFromU64(mag: u64): IntLiteral {
-  return { neg: false, mag };
+  return { neg: false, lo: mag, hi: 0 };
+}
+
+export function intLitFromU128(lo: u64, hi: u64): IntLiteral {
+  return { neg: false, lo, hi };
+}
+
+export function intLitIsZero(v: IntLiteral): boolean {
+  return v.lo === 0 && v.hi === 0;
 }
 
 export function intLitNegate(v: IntLiteral): IntLiteral {
-  if (v.mag === 0) {
-    return { neg: false, mag: 0 };
+  if (v.lo === 0 && v.hi === 0) {
+    return { neg: false, lo: 0, hi: 0 };
   }
-  return { neg: !v.neg, mag: v.mag };
+  return { neg: !v.neg, lo: v.lo, hi: v.hi };
 }
 
 export function intLitEquals(a: IntLiteral, b: IntLiteral): boolean {
-  return a.neg === b.neg && a.mag === b.mag;
+  return a.neg === b.neg && a.lo === b.lo && a.hi === b.hi;
 }
 
 export function intLitFitsInteger(v: IntLiteral, intTy: Integer): boolean {
   const bits = integerBits(intTy);
+  if (bits === 128) {
+    if (integerIsSigned(intTy)) {
+      if (!v.neg) {
+        return v.hi <= 0x7fff_ffff_ffff_ffff;
+      }
+      return v.hi < 0x8000_0000_0000_0000 || (v.hi === 0x8000_0000_0000_0000 && v.lo === 0);
+    }
+    return !(v.neg && (v.lo !== 0 || v.hi !== 0));
+  }
+  if (v.hi !== 0) {
+    return false;
+  }
   if (integerIsSigned(intTy)) {
     const maxMag: u64 = bits === 64 ? 0x7fff_ffff_ffff_ffff : ((1 as u64) << (bits - 1)) - 1;
     if (!v.neg) {
-      return v.mag <= maxMag;
+      return v.lo <= maxMag;
     }
     const minMag: u64 = bits === 64 ? 0x8000_0000_0000_0000 : ((1 as u64) << (bits - 1));
-    return v.mag <= minMag;
+    return v.lo <= minMag;
   }
-  if (v.neg && v.mag > 0) {
+  if (v.neg && v.lo > 0) {
     return false;
   }
   const maxU: u64 = bits === 64 ? 0xffff_ffff_ffff_ffff : ((1 as u64) << bits) - 1;
-  return v.mag <= maxU;
+  return v.lo <= maxU;
 }
 
 export function intLitToText(v: IntLiteral): string {
-  if (v.neg && v.mag > 0) {
-    return `-${v.mag}`;
+  if (v.hi === 0) {
+    if (v.neg && v.lo > 0) {
+      return `-${v.lo}`;
+    }
+    return `${v.lo}`;
   }
-  return `${v.mag}`;
+  let w0: u64 = v.hi >> 32;
+  let w1: u64 = v.hi & 0xffff_ffff;
+  let w2: u64 = v.lo >> 32;
+  let w3: u64 = v.lo & 0xffff_ffff;
+  const digits: string[] = [];
+  while (w0 !== 0 || w1 !== 0 || w2 !== 0 || w3 !== 0) {
+    let rem: u64 = 0;
+    const c0 = (rem << 32) | w0;
+    w0 = c0.div(10);
+    rem = c0 % 10;
+    const c1 = (rem << 32) | w1;
+    w1 = c1.div(10);
+    rem = c1 % 10;
+    const c2 = (rem << 32) | w2;
+    w2 = c2.div(10);
+    rem = c2 % 10;
+    const c3 = (rem << 32) | w3;
+    w3 = c3.div(10);
+    rem = c3 % 10;
+    digits.push(`${rem}`);
+  }
+  let out = v.neg ? "-" : "";
+  let i = digits.length as usize;
+  while (i > 0) {
+    i -= 1;
+    out += digits[i];
+  }
+  return out;
 }
 
 export function integerMinText(intTy: Integer): string {
@@ -244,6 +308,7 @@ export function integerMinText(intTy: Integer): string {
     case Integer.I32: return "-2147483648";
     case Integer.I64:
     case Integer.Isize: return "-9223372036854775808";
+    case Integer.I128: return "-170141183460469231731687303715884105728";
     default: return "0";
   }
 }
@@ -255,11 +320,13 @@ export function integerMaxText(intTy: Integer): string {
     case Integer.I32: return "2147483647";
     case Integer.I64:
     case Integer.Isize: return "9223372036854775807";
+    case Integer.I128: return "170141183460469231731687303715884105727";
     case Integer.U8: return "255";
     case Integer.U16: return "65535";
     case Integer.U32: return "4294967295";
     case Integer.U64:
     case Integer.Usize: return "18446744073709551615";
+    case Integer.U128: return "340282366920938463463374607431768211455";
   }
 }
 

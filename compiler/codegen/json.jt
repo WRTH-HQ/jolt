@@ -66,7 +66,7 @@ import {
   llvmIsInstruction,
 } from "./llvm.jt";
 import { CodegenEngine, CodegenState, Program } from "./state.jt";
-import { expectBool, stringConstant } from "./values.jt";
+import { expectBool, joinI128, splitI128, stringConstant } from "./values.jt";
 import { outcomeObject } from "./objects.jt";
 
 function signedMinBits(intTy: Integer): u64 {
@@ -311,6 +311,17 @@ function writeJsonBody(
     case TypeKind.Integer: {
       const intTy = integerFromId(ty.id);
       const i64Ty = llvmInt64Type(g.context);
+      if (integerBits(intTy) === 128) {
+        const parts = splitI128(g, val);
+        const fnName = integerIsSigned(intTy) ? "jolt_json_write_i128" : "jolt_json_write_u128";
+        const func = jsonFn(
+          g,
+          fnName,
+          llvmFunctionType(voidTy, [sizeTy, i64Ty, i64Ty], false),
+        );
+        g.call(func, [writer, parts.lo, parts.hi], "");
+        return;
+      }
       if (integerIsSigned(intTy)) {
         const wide = llvmBuildSExt(g.builder, val, i64Ty, "wide");
         const func = jsonFn(
@@ -753,6 +764,27 @@ function readJsonBody(
     case TypeKind.Integer: {
       const intTy = integerFromId(ty.id);
       const i64Ty = llvmInt64Type(g.context);
+      if (integerBits(intTy) === 128) {
+        const tmpLo = g.roomOf(i64Ty);
+        const tmpHi = g.roomOf(i64Ty);
+        const fnName = integerIsSigned(intTy) ? "jolt_json_read_i128" : "jolt_json_read_u128";
+        const func = jsonFn(g, fnName, llvmFunctionType(byteTy, [sizeTy, ptrTy, ptrTy], false));
+        const okByte = g.call(func, [reader, tmpLo, tmpHi], "ok");
+        const ok = llvmBuildICmp(g.builder, IntPredicate.Ne, okByte, llvmConstNull(byteTy), "ok");
+        const okBb = llvmAppendBasicBlock(g.context, current, "int128.ok");
+        const failBb = llvmAppendBasicBlock(g.context, current, "int128.fail");
+        llvmBuildCondBr(g.builder, ok, okBb, failBb);
+
+        llvmPositionAtEnd(g.builder, okBb);
+        const loVal = llvmBuildLoad2(g.builder, i64Ty, tmpLo, "lo");
+        const hiVal = llvmBuildLoad2(g.builder, i64Ty, tmpHi, "hi");
+        llvmBuildStore(g.builder, joinI128(g, loVal, hiVal), out);
+        llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
+
+        llvmPositionAtEnd(g.builder, failBb);
+        llvmBuildRet(g.builder, llvmConstNull(boolTy));
+        return;
+      }
       const tmp = g.roomOf(i64Ty);
       const fnName = integerIsSigned(intTy) ? "jolt_json_read_i64" : "jolt_json_read_u64";
       const func = jsonFn(g, fnName, llvmFunctionType(byteTy, [sizeTy, ptrTy], false));

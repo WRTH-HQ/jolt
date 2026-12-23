@@ -18,6 +18,12 @@ export type WholeValue = {
   overflow: boolean;
 };
 
+export type WholeValue128 = {
+  lo: u64;
+  hi: u64;
+  overflow: boolean;
+};
+
 function hexVal(b: u8): i32 {
   if (b >= 48 && b <= 57) {
     return (b - 48) as i32;
@@ -63,7 +69,7 @@ export function parseNumberLiteral(text: string): number {
   return value;
 }
 
-export function parseWholeLiteral(text: string): WholeValue? {
+export function parseWholeLiteral128(text: string): WholeValue128? {
   const clean = text.replaceAll("_", "");
   const bytes = Utf8.encode(clean);
   let radix: u64 = 10;
@@ -84,7 +90,8 @@ export function parseWholeLiteral(text: string): WholeValue? {
   if (start >= bytes.length) {
     return null;
   }
-  let acc: u64 = 0;
+  let lo: u64 = 0;
+  let hi: u64 = 0;
   let overflow = false;
   const maxU64: u64 = 0xffff_ffff_ffff_ffff;
   for (let i = start; i < bytes.length; i += 1) {
@@ -93,15 +100,28 @@ export function parseWholeLiteral(text: string): WholeValue? {
       return null;
     }
     if (!overflow) {
-      const limit = (maxU64 - (d as u64)).div(radix);
-      if (acc > limit) {
+      const lo0: u64 = (lo & 0xffff_ffff) * radix + (d as u64);
+      const lo1: u64 = (lo >> 32) * radix + (lo0 >> 32);
+      const newLo: u64 = (lo0 & 0xffff_ffff) | ((lo1 & 0xffff_ffff) << 32);
+      const carry: u64 = lo1 >> 32;
+      const hiLimit = (maxU64 - carry).div(radix);
+      if (hi > hiLimit) {
         overflow = true;
       } else {
-        acc = acc * radix + (d as u64);
+        hi = hi * radix + carry;
+        lo = newLo;
       }
     }
   }
-  return { value: acc, overflow };
+  return { lo, hi, overflow };
+}
+
+export function parseWholeLiteral(text: string): WholeValue? {
+  const full = parseWholeLiteral128(text);
+  if (full === null) {
+    return null;
+  }
+  return { value: full.lo, overflow: full.overflow || full.hi !== 0 };
 }
 
 function parseHexSlice(bytes: u8[], from: usize, to: usize): u32? {

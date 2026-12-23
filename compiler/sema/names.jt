@@ -283,8 +283,9 @@ function globalTypeFromText(text: string): GlobalType? {
   if (text === "never") { return GlobalType.Never; }
   if (
     text === "f32" || text === "i8" || text === "i16" || text === "i32" ||
-    text === "i64" || text === "isize" || text === "u8" || text === "u16" ||
-    text === "u32" || text === "u64" || text === "usize"
+    text === "i64" || text === "i128" || text === "isize" || text === "u8" ||
+    text === "u16" || text === "u32" || text === "u64" || text === "u128" ||
+    text === "usize"
   ) {
     return GlobalType.SizedNumber;
   }
@@ -303,8 +304,8 @@ function globalTypeFromText(text: string): GlobalType? {
 
 function allGlobalTypeNames(): string[] {
   return [
-    "boolean", "f32", "f64", "i16", "i32", "i64", "i8", "isize", "never",
-    "number", "string", "u16", "u32", "u64", "u8", "usize", "void",
+    "boolean", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
+    "number", "string", "u128", "u16", "u32", "u64", "u8", "usize", "void",
     "Array", "Box", "Bytes", "Channel", "Clone", "Comparable", "Copy",
     "Equatable", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
     "Result", "Set", "Shared", "StringPos", "TaskGroup", "CrashError", "View", "Weak",

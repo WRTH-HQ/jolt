@@ -17,6 +17,7 @@ import {
   pow,
   tan,
 } from "./libc.jt";
+import { jolt_int128_mul_checked } from "./number.jt";
 
 @extern("C")
 export function jolt_math_round(value: f64): f64 {
@@ -159,5 +160,107 @@ export function jolt_integer_power(
     uStep += 1;
   }
   unsafe result.cast<u64>().write(uPower);
+  return 1;
+}
+
+@extern("C")
+export function jolt_integer128_power(
+  baseLoIn: u64,
+  baseHiIn: u64,
+  expLoIn: u64,
+  expHiIn: u64,
+  signed: u8,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+): u8 {
+  if (signed !== 0 && (expHiIn & 0x8000_0000_0000_0000) !== 0) {
+    return 0;
+  }
+  if (expLoIn === 0 && expHiIn === 0) {
+    unsafe {
+      outLo.write(1);
+      outHi.write(0);
+    }
+    return 1;
+  }
+  if (baseLoIn === 0 && baseHiIn === 0) {
+    unsafe {
+      outLo.write(0);
+      outHi.write(0);
+    }
+    return 1;
+  }
+  if (baseLoIn === 1 && baseHiIn === 0) {
+    unsafe {
+      outLo.write(1);
+      outHi.write(0);
+    }
+    return 1;
+  }
+  if (signed !== 0 && baseLoIn === 0xffff_ffff_ffff_ffff && baseHiIn === 0xffff_ffff_ffff_ffff) {
+    if ((expLoIn & 1) === 0) {
+      unsafe {
+        outLo.write(1);
+        outHi.write(0);
+      }
+    } else {
+      unsafe {
+        outLo.write(0xffff_ffff_ffff_ffff);
+        outHi.write(0xffff_ffff_ffff_ffff);
+      }
+    }
+    return 1;
+  }
+  if (expHiIn !== 0 || expLoIn > 127) {
+    return 0;
+  }
+  let resLo: u64 = 1;
+  let resHi: u64 = 0;
+  let curLo: u64 = baseLoIn;
+  let curHi: u64 = baseHiIn;
+  let exp: u64 = expLoIn;
+  while (exp > 0) {
+    if ((exp & 1) !== 0) {
+      let nextLo: u64 = 0;
+      let nextHi: u64 = 0;
+      const ov = jolt_int128_mul_checked(
+        resLo,
+        resHi,
+        curLo,
+        curHi,
+        signed,
+        Pointer.of(nextLo),
+        Pointer.of(nextHi),
+      );
+      if (ov !== 0) {
+        return 0;
+      }
+      resLo = nextLo;
+      resHi = nextHi;
+    }
+    exp = exp >> 1;
+    if (exp > 0) {
+      let sqLo: u64 = 0;
+      let sqHi: u64 = 0;
+      const ov = jolt_int128_mul_checked(
+        curLo,
+        curHi,
+        curLo,
+        curHi,
+        signed,
+        Pointer.of(sqLo),
+        Pointer.of(sqHi),
+      );
+      if (ov !== 0) {
+        return 0;
+      }
+      curLo = sqLo;
+      curHi = sqHi;
+    }
+  }
+  unsafe {
+    outLo.write(resLo);
+    outHi.write(resHi);
+  }
   return 1;
 }

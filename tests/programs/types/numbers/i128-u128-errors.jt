@@ -1,0 +1,21 @@
+// types #numbers: compile-time range and atomic checks for i128 and u128
+import { Atomic } from "std/mem";
+
+function caseLiteralRange() {
+  // error: literal-out-of-range
+  const a: i128 = 170141183460469231731687303715884105728;
+  // error: literal-out-of-range
+  const b: i128 = -170141183460469231731687303715884105729;
+  // error: literal-out-of-range
+  const c: u128 = 340282366920938463463374607431768211456;
+  // error: literal-out-of-range
+  const d: u128 = -1;
+}
+
+function caseAtomic128() {
+  // error: invalid-operand
+  const x = new Atomic<i128>(0);
+}
+
+function main() {
+}

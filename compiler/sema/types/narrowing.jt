@@ -1630,7 +1630,9 @@ function onlyReads(c: TypeState, tree: Tree, names: Names, callee: ExprId): bool
   const def = names.definition(ce.a);
   const isConsole = def !== null && def.kind === DefKind.Global && def.id === (Global.Console as u32);
   const text = tree.text(tree.extraNames[ce.b as usize].symbol);
-  return isConsole || text === "clone" || text === "div" || views;
+  const rec = c.exprs.get(ce.a);
+  const isNumDiv = text === "div" && (rec === null || c.resolve(rec).kind !== TypeKind.Object);
+  return isConsole || text === "clone" || isNumDiv || views;
 }
 
 function changesInTarget(

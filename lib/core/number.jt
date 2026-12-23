@@ -1,4 +1,4 @@
-import { safe } from "std/math";
+import { safe, wrap } from "std/math";
 import { Pointer } from "std/mem";
 import {
   ByteBuf,
@@ -974,4 +974,270 @@ export function pushRadixF64(buf: Pointer<ByteBuf>, value: f64, radix: u32): voi
       steps += 1;
     }
   }
+}
+
+export function pushRadixU128(buf: Pointer<ByteBuf>, lo: u64, hi: u64, radix: u32): void {
+  if (hi === 0) {
+    pushRadixU64(buf, lo, radix);
+    return;
+  }
+  const r = radix as u64;
+  let w0: u64 = hi >> 32;
+  let w1: u64 = hi & 0xffff_ffff;
+  let w2: u64 = lo >> 32;
+  let w3: u64 = lo & 0xffff_ffff;
+  let tmp: Array<u8, 128> = Array.fill(0);
+  let n: usize = 0;
+  while (w0 !== 0 || w1 !== 0 || w2 !== 0 || w3 !== 0) {
+    let rem: u64 = 0;
+    const c0 = (rem << 32) | w0;
+    w0 = c0.div(r);
+    rem = c0 % r;
+    const c1 = (rem << 32) | w1;
+    w1 = c1.div(r);
+    rem = c1 % r;
+    const c2 = (rem << 32) | w2;
+    w2 = c2.div(r);
+    rem = c2 % r;
+    const c3 = (rem << 32) | w3;
+    w3 = c3.div(r);
+    rem = c3 % r;
+    tmp[n] = radixDigitByte(rem as u32);
+    n += 1;
+  }
+  while (n > 0) {
+    n -= 1;
+    bufPushByte(buf, tmp[n]);
+  }
+}
+
+export function pushRadixI128(buf: Pointer<ByteBuf>, lo: u64, hi: u64, radix: u32): void {
+  if ((hi & 0x8000_0000_0000_0000) !== 0) {
+    bufPushByte(buf, 45);
+    const invLo = ~lo;
+    const invHi = ~hi;
+    const magLo = wrap.add(invLo, 1 as u64);
+    const carry: u64 = magLo === 0 ? 1 : 0;
+    const magHi = wrap.add(invHi, carry);
+    pushRadixU128(buf, magLo, magHi, radix);
+    return;
+  }
+  pushRadixU128(buf, lo, hi, radix);
+}
+
+export function pushDecU128(buf: Pointer<ByteBuf>, lo: u64, hi: u64): void {
+  if (hi === 0) {
+    bufPushU64(buf, lo);
+    return;
+  }
+  pushRadixU128(buf, lo, hi, 10);
+}
+
+export function pushDecI128(buf: Pointer<ByteBuf>, lo: u64, hi: u64): void {
+  if ((hi & 0x8000_0000_0000_0000) !== 0) {
+    bufPushByte(buf, 45);
+    const invLo = ~lo;
+    const invHi = ~hi;
+    const magLo = wrap.add(invLo, 1 as u64);
+    const carry: u64 = magLo === 0 ? 1 : 0;
+    const magHi = wrap.add(invHi, carry);
+    pushDecU128(buf, magLo, magHi);
+    return;
+  }
+  pushDecU128(buf, lo, hi);
+}
+
+@extern("C")
+export function jolt_integer128_parse(
+  start: Pointer<u8>,
+  length: usize,
+  base: f64,
+  isSigned: u8,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+): u8 {
+  if (!isFiniteF64(base) || base < 2.0 || base > 36.0 || unsafe floor(base) !== base) {
+    return 2;
+  }
+  if (length === 0) {
+    return 0;
+  }
+  let pos: usize = 0;
+  let isNegative = false;
+  const first = unsafe start[0];
+  if (first === 45) {
+    isNegative = true;
+    pos += 1;
+  } else if (first === 43) {
+    pos += 1;
+  }
+  if (pos >= length) {
+    return 0;
+  }
+  const radix: u64 = base as u64;
+  const maxU64: u64 = 0xffff_ffff_ffff_ffff;
+  let lo: u64 = 0;
+  let hi: u64 = 0;
+  while (pos < length) {
+    const d = digitValue(unsafe start[pos]);
+    if ((d as u64) >= radix) {
+      return 0;
+    }
+    const lo0: u64 = (lo & 0xffff_ffff) * radix + (d as u64);
+    const lo1: u64 = (lo >> 32) * radix + (lo0 >> 32);
+    const newLo: u64 = (lo0 & 0xffff_ffff) | ((lo1 & 0xffff_ffff) << 32);
+    const carry: u64 = lo1 >> 32;
+    const hiLimit = (maxU64 - carry).div(radix);
+    if (hi > hiLimit) {
+      return 0;
+    }
+    hi = hi * radix + carry;
+    lo = newLo;
+    pos += 1;
+  }
+  if (isSigned === 0) {
+    if (isNegative && (lo !== 0 || hi !== 0)) {
+      return 0;
+    }
+    unsafe {
+      outLo.write(lo);
+      outHi.write(hi);
+    }
+    return 1;
+  }
+  if (isNegative) {
+    if (hi > 0x8000_0000_0000_0000 || (hi === 0x8000_0000_0000_0000 && lo !== 0)) {
+      return 0;
+    }
+    if (lo === 0 && hi === 0) {
+      unsafe {
+        outLo.write(0);
+        outHi.write(0);
+      }
+      return 1;
+    }
+    const negLo = wrap.sub(0 as u64, lo);
+    const borrow: u64 = lo !== 0 ? 1 : 0;
+    const negHi = wrap.sub(wrap.sub(0 as u64, hi), borrow);
+    unsafe {
+      outLo.write(negLo);
+      outHi.write(negHi);
+    }
+    return 1;
+  }
+  if (hi > 0x7fff_ffff_ffff_ffff) {
+    return 0;
+  }
+  unsafe {
+    outLo.write(lo);
+    outHi.write(hi);
+  }
+  return 1;
+}
+
+@extern("C")
+export function jolt_int128_mul_checked(
+  aLoIn: u64,
+  aHiIn: u64,
+  bLoIn: u64,
+  bHiIn: u64,
+  isSigned: u8,
+  outLo: Pointer<u64>,
+  outHi: Pointer<u64>,
+): u8 {
+  let aLo = aLoIn;
+  let aHi = aHiIn;
+  let bLo = bLoIn;
+  let bHi = bHiIn;
+  let resNeg = false;
+  if (isSigned !== 0) {
+    const aNeg = (aHi & 0x8000_0000_0000_0000) !== 0;
+    const bNeg = (bHi & 0x8000_0000_0000_0000) !== 0;
+    resNeg = aNeg !== bNeg;
+    if (aNeg) {
+      const nLo = wrap.sub(0 as u64, aLo);
+      const borrow: u64 = aLo !== 0 ? 1 : 0;
+      aHi = wrap.sub(wrap.sub(0 as u64, aHi), borrow);
+      aLo = nLo;
+    }
+    if (bNeg) {
+      const nLo = wrap.sub(0 as u64, bLo);
+      const borrow: u64 = bLo !== 0 ? 1 : 0;
+      bHi = wrap.sub(wrap.sub(0 as u64, bHi), borrow);
+      bLo = nLo;
+    }
+  }
+  if ((aLo === 0 && aHi === 0) || (bLo === 0 && bHi === 0)) {
+    unsafe {
+      outLo.write(0);
+      outHi.write(0);
+    }
+    return 0;
+  }
+  const a0: u64 = aLo & 0xffff_ffff;
+  const a1: u64 = aLo >> 32;
+  const b0: u64 = bLo & 0xffff_ffff;
+  const b1: u64 = bLo >> 32;
+  const p00 = a0 * b0;
+  const p01 = a0 * b1;
+  const p10 = a1 * b0;
+  const p11 = a1 * b1;
+  const mid = (p00 >> 32) + (p01 & 0xffff_ffff) + (p10 & 0xffff_ffff);
+  const pLo = (p00 & 0xffff_ffff) | ((mid & 0xffff_ffff) << 32);
+  let pHi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+  let overflow = aHi !== 0 && bHi !== 0;
+  if (aHi !== 0) {
+    const lh0: u64 = (aHi & 0xffff_ffff) * b0;
+    const lh1: u64 = (aHi & 0xffff_ffff) * b1;
+    const lh2: u64 = (aHi >> 32) * b0;
+    const lh3: u64 = (aHi >> 32) * b1;
+    const lhMid = (lh0 >> 32) + (lh1 & 0xffff_ffff) + (lh2 & 0xffff_ffff);
+    const lhLo = (lh0 & 0xffff_ffff) | ((lhMid & 0xffff_ffff) << 32);
+    const lhHi = lh3 + (lh1 >> 32) + (lh2 >> 32) + (lhMid >> 32);
+    if (lhHi !== 0) { overflow = true; }
+    const nextHi = wrap.add(pHi, lhLo);
+    if (nextHi < pHi) { overflow = true; }
+    pHi = nextHi;
+  }
+  if (bHi !== 0) {
+    const hl0: u64 = (bHi & 0xffff_ffff) * a0;
+    const hl1: u64 = (bHi & 0xffff_ffff) * a1;
+    const hl2: u64 = (bHi >> 32) * a0;
+    const hl3: u64 = (bHi >> 32) * a1;
+    const hlMid = (hl0 >> 32) + (hl1 & 0xffff_ffff) + (hl2 & 0xffff_ffff);
+    const hlLo = (hl0 & 0xffff_ffff) | ((hlMid & 0xffff_ffff) << 32);
+    const hlHi = hl3 + (hl1 >> 32) + (hl2 >> 32) + (hlMid >> 32);
+    if (hlHi !== 0) { overflow = true; }
+    const nextHi = wrap.add(pHi, hlLo);
+    if (nextHi < pHi) { overflow = true; }
+    pHi = nextHi;
+  }
+  if (isSigned === 0) {
+    unsafe {
+      outLo.write(pLo);
+      outHi.write(pHi);
+    }
+    return overflow ? 1 : 0;
+  }
+  if (!overflow) {
+    if (resNeg) {
+      if (pHi > 0x8000_0000_0000_0000 || (pHi === 0x8000_0000_0000_0000 && pLo !== 0)) {
+        overflow = true;
+      }
+    } else if (pHi > 0x7fff_ffff_ffff_ffff) {
+      overflow = true;
+    }
+  }
+  let finalLo = pLo;
+  let finalHi = pHi;
+  if (resNeg) {
+    finalLo = wrap.sub(0 as u64, pLo);
+    const borrow: u64 = pLo !== 0 ? 1 : 0;
+    finalHi = wrap.sub(wrap.sub(0 as u64, pHi), borrow);
+  }
+  unsafe {
+    outLo.write(finalLo);
+    outHi.write(finalHi);
+  }
+  return overflow ? 1 : 0;
 }

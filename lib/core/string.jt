@@ -13,7 +13,18 @@ import {
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
-import { pushF32, pushF64, pushFixed, pushRadixF64, pushRadixI64, pushRadixU64 } from "./number.jt";
+import {
+  pushDecI128,
+  pushDecU128,
+  pushF32,
+  pushF64,
+  pushFixed,
+  pushRadixF64,
+  pushRadixI128,
+  pushRadixI64,
+  pushRadixU128,
+  pushRadixU64,
+} from "./number.jt";
 
 @layout("C")
 export type JoltString = {
@@ -389,6 +400,16 @@ export function jolt_text_add_unsigned(text: Pointer<ByteBuf>, value: u64): void
 }
 
 @extern("C")
+export function jolt_text_add_i128(text: Pointer<ByteBuf>, lo: u64, hi: u64): void {
+  pushDecI128(text, lo, hi);
+}
+
+@extern("C")
+export function jolt_text_add_u128(text: Pointer<ByteBuf>, lo: u64, hi: u64): void {
+  pushDecU128(text, lo, hi);
+}
+
+@extern("C")
 export function jolt_text_add_boolean(text: Pointer<ByteBuf>, value: u8): void {
   if (value === 0) {
     bufPushLit(text, "false");
@@ -493,6 +514,30 @@ export function jolt_int_radix(
     pushRadixU64(Pointer.of(buf), uval, radix);
   } else {
     pushRadixI64(Pointer.of(buf), value, radix);
+  }
+  const made = joltStringNew(buf.data, buf.len);
+  bufFree(Pointer.of(buf));
+  unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_int128_radix(
+  lo: u64,
+  hi: u64,
+  isUnsigned: u8,
+  radix: u32,
+  result: Pointer<JoltString>,
+): void {
+  let storage: Array<u8, 144> = Array.fill(0);
+  let buf: ByteBuf = {
+    data: Pointer.of(storage[0]),
+    len: 0,
+    cap: INLINE_CAP_BIT | 144,
+  };
+  if (isUnsigned !== 0) {
+    pushRadixU128(Pointer.of(buf), lo, hi, radix);
+  } else {
+    pushRadixI128(Pointer.of(buf), lo, hi, radix);
   }
   const made = joltStringNew(buf.data, buf.len);
   bufFree(Pointer.of(buf));

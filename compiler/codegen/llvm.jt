@@ -397,6 +397,13 @@ declare function LLVMConstInt(
 ): LlvmValue;
 
 @extern("C")
+declare function LLVMConstIntOfArbitraryPrecision(
+  intTy: LlvmType,
+  numWords: u32,
+  words: Pointer<u64>,
+): LlvmValue;
+
+@extern("C")
 declare function LLVMConstReal(realTy: LlvmType, n: f64): LlvmValue;
 
 @extern("C")
@@ -1795,6 +1802,15 @@ export function llvmConstInt(
   signExtend: boolean,
 ): LlvmValue {
   return unsafe LLVMConstInt(intTy, value, toBool(signExtend));
+}
+
+export function llvmConstInt128(
+  intTy: LlvmType,
+  lo: u64,
+  hi: u64,
+): LlvmValue {
+  let words: Array<u64, 2> = [lo, hi];
+  return unsafe LLVMConstIntOfArbitraryPrecision(intTy, 2, Pointer.of(words[0]));
 }
 
 export function llvmConstReal(realTy: LlvmType, value: f64): LlvmValue {

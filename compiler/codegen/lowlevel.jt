@@ -57,6 +57,7 @@ import {
   llvmBuildSExtOrBitCast,
   llvmBuildStore,
   llvmBuildStructGEP2,
+  llvmBuildTrunc,
   llvmBuildZExt,
   llvmBuildZExtOrBitCast,
   llvmConstAllOnes,
@@ -626,11 +627,15 @@ function pointerIndexValue(
   const idxTy = prog.types.usedAs(index);
   if (idxTy.kind === TypeKind.Integer) {
     const intTy = integerFromId(idxTy.id);
-    if (integerBits(intTy) < 64) {
+    const bits = integerBits(intTy);
+    if (bits < 64) {
       if (integerIsSigned(intTy)) {
         return llvmBuildSExt(g.builder, val, g.sizeType, "offset");
       }
       return llvmBuildZExt(g.builder, val, g.sizeType, "offset");
+    }
+    if (bits > 64) {
+      return llvmBuildTrunc(g.builder, val, g.sizeType, "offset");
     }
     return val;
   }
@@ -796,11 +801,14 @@ function walkCStructFields(
         return false;
       }
       const eb = baseOffset.div(8) as usize;
-      if (eb >= 2) {
+      const span = bytes > 8 ? bytes.div(8) as usize : 1;
+      if (eb + span > 2) {
         return false;
       }
-      classes[eb] = mergeEightbyteClass(classes[eb], EightbyteClass.Integer);
-      f32Only[eb] = false;
+      for (let i: usize = 0; i < span; i += 1) {
+        classes[eb + i] = mergeEightbyteClass(classes[eb + i], EightbyteClass.Integer);
+        f32Only[eb + i] = false;
+      }
       return true;
     }
     case TypeKind.Pointer:

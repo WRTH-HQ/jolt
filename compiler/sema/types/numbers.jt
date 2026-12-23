@@ -1,5 +1,5 @@
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
-import { parseWholeLiteral } from "../../syntax/literal.jt";
+import { parseWholeLiteral128 } from "../../syntax/literal.jt";
 import { stripQuotes } from "../../syntax/modules.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
 import {
@@ -32,7 +32,7 @@ import {
   TypeKind,
   ViewKind,
   intLitFitsInteger,
-  intLitFromU64,
+  intLitFromU128,
   intLitNegate,
   integerDescribed,
   integerFromId,
@@ -65,7 +65,7 @@ import {
 } from "./state.jt";
 
 export function numberLiteral(mut c: TypeState, id: ExprId, text: string): Ty {
-  const whole = parseWholeLiteral(text);
+  const whole = parseWholeLiteral128(text);
   if (whole === null) {
     return tyNumber();
   }
@@ -74,7 +74,7 @@ export function numberLiteral(mut c: TypeState, id: ExprId, text: string): Ty {
     c.uncheckedLiterals.push(id);
     return tyUndecided(c.decisions.open());
   }
-  c.literals.set(id, intLitFromU64(whole.value));
+  c.literals.set(id, intLitFromU128(whole.lo, whole.hi));
   c.uncheckedLiterals.push(id);
   return tyUndecided(c.decisions.open());
 }
@@ -401,7 +401,10 @@ export function divCall(
   name: Name,
   args: Argument[],
 ): Ty {
-  const leftRaw = eng.value(c, tree, names, flows, body, object);
+  const cachedLeft = c.exprs.get(object);
+  const leftRaw = cachedLeft !== null
+    ? cachedLeft.clone()
+    : eng.value(c, tree, names, flows, body, object);
   const left = c.resolve(eng.enumAsValue(c, { expr: object, ty: leftRaw }).ty);
   if (!tyIsNumber(left)) {
     return c.unbuilt(name.span, "fields and methods");

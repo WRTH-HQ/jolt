@@ -2093,9 +2093,6 @@ function callExpr(
         }
         return cloneOf(c, tree, names, flows, eng, body, span, obj, name, args);
       }
-      if (memberText === "div") {
-        return divCall(c, tree, names, flows, eng, body, span, obj, name, args);
-      }
       if (memberText === "hash" && args.length === 0 && tree.libraryAt(name.span.start) !== null) {
         value(c, tree, names, flows, eng, body, obj);
         c.hashes.add(id);
@@ -2124,6 +2121,9 @@ function callExpr(
       const mRes = methodCall(c, tree, names, flows, eng, body, id, obj, name.clone(), args.clone(), used);
       if (mRes !== null) {
         return mRes;
+      }
+      if (memberText === "div") {
+        return divCall(c, tree, names, flows, eng, body, span, obj, name, args);
       }
       const chainVal = c.chains.get(obj);
       if (chainVal !== null && c.resolve(chainVal).kind !== TypeKind.Optional) {

@@ -1046,7 +1046,7 @@ export function atomicInner(c: TypeState, atomic: u32): Ty {
 
 function isAtomicElement(c: TypeState, ty: Ty): boolean {
   const resolved = c.resolve(ty.clone());
-  return resolved.kind === TypeKind.Integer
+  return (resolved.kind === TypeKind.Integer && integerBits(integerFromId(resolved.id)) <= 64)
     || resolved.kind === TypeKind.Boolean
     || resolved.kind === TypeKind.Error;
 }

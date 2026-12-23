@@ -29,6 +29,8 @@ import {
   LlvmType,
   LlvmValue,
   RealPredicate,
+  llvmAbiAlignmentOfType,
+  llvmAbiSizeOfType,
   llvmAddCase,
   llvmAddGlobal,
   llvmAddIncoming,
@@ -79,9 +81,6 @@ import {
   Program,
   Writers,
 } from "./state.jt";
-
-@extern("C")
-declare function LLVMGetArrayLength2(arrayTy: LlvmType): u64;
 
 export type Temporary = {
   present: boolean;
@@ -1273,26 +1272,30 @@ function resized(
   const toTy = g.llvmType(prog.types, to);
   const fromRoom = llvmStructGetTypeAtIndex(fromTy, 1);
   const toRoom = llvmStructGetTypeAtIndex(toTy, 1);
-  const fromLen = unsafe LLVMGetArrayLength2(fromRoom);
-  const toLen = unsafe LLVMGetArrayLength2(toRoom);
-  if (fromLen === toLen) {
+  const fromBytes = llvmAbiSizeOfType(g.target, fromRoom);
+  const toBytes = llvmAbiSizeOfType(g.target, toRoom);
+  const fromAlign = llvmAbiAlignmentOfType(g.target, fromRoom);
+  const toAlign = llvmAbiAlignmentOfType(g.target, toRoom);
+  if (fromBytes === toBytes && fromAlign === toAlign) {
     return val;
   }
-  const words = llvmBuildExtractValue(g.builder, val, 1, "words");
-  let kept = llvmGetUndef(toRoom);
-  const count = fromLen < toLen ? fromLen : toLen;
-  for (let index: u64 = 0; index < count; index += 1) {
-    const word = llvmBuildExtractValue(g.builder, words, index as u32, "word");
-    kept = llvmBuildInsertValue(g.builder, kept, word, index as u32, "kept");
+  const fromPlace = g.roomOf(fromTy);
+  llvmBuildStore(g.builder, val, fromPlace);
+  const toPlace = g.roomOf(toTy);
+  const tagPtr = llvmBuildStructGEP2(g.builder, toTy, toPlace, 0, "tag");
+  llvmBuildStore(g.builder, heldTag(g, prog, val), tagPtr);
+  const fromInside = llvmBuildStructGEP2(g.builder, fromTy, fromPlace, 1, "from_inside");
+  const toInside = llvmBuildStructGEP2(g.builder, toTy, toPlace, 1, "to_inside");
+  const i64Ty = llvmInt64Type(g.context);
+  const words = (fromBytes < toBytes ? fromBytes : toBytes).div(8);
+  for (let index: u64 = 0; index < words; index += 1) {
+    const idxVal = llvmConstInt(i64Ty, index, false);
+    const src = llvmBuildGEP2(g.builder, i64Ty, fromInside, [idxVal], "src");
+    const dst = llvmBuildGEP2(g.builder, i64Ty, toInside, [idxVal], "dst");
+    const w = llvmBuildLoad2(g.builder, i64Ty, src, "word");
+    llvmBuildStore(g.builder, w, dst);
   }
-  const tagged = llvmBuildInsertValue(
-    g.builder,
-    llvmGetUndef(toTy),
-    heldTag(g, prog, val),
-    0,
-    "tagged",
-  );
-  return llvmBuildInsertValue(g.builder, tagged, kept, 1, "resized");
+  return llvmBuildLoad2(g.builder, toTy, toPlace, "resized");
 }
 
 export function countInUnion(
