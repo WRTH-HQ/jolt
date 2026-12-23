@@ -154,7 +154,3 @@ Strings are immutable UTF-8 text. String positions have type `StringPos`, return
 ### 5. Multi-core concurrency without data races
 
 Calling an `async` function or `spawn` schedules a lightweight task on Jolt's multi-core work-stealing runtime. Ownership rules prevent two tasks from modifying the same unsynchronized object at the same time. Tasks move values through `Channel<T>` or share mutable state through `Shared<T>`.
-
-## Next steps
-
-Read [Chapter 1: Names, variables, functions and operators](../guide/basics.md) for the full language guide, browse the [Standard Library Reference](../std/README.md), or read the [CLI and Package Manager Manual](../tooling/cli.md).

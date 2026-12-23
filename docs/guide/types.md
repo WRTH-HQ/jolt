@@ -557,7 +557,3 @@ const kept = adults.clone();
 - **Consuming a lazy view.** Iterate with `for...of`, or call `forEach`, `map`, `find`, `some`, `every`, `reduce`, `count()`, or `clone()` (which materializes a `T[]`).
 - **No `length` or `[i]`.** Because matching elements are not computed in advance, use `count()` or `clone()`.
 - **Borrowing.** A lazy view borrows its source array and cannot be stored, returned, passed to a function, or chained with a second `.filter(...)` (combine predicates with `&&` instead).
-
-## Objects, classes, and generics
-
-See [Objects, interfaces, classes and generics](objects.md).
