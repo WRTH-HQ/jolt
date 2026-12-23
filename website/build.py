@@ -126,7 +126,7 @@ async function main() {
   await serve("127.0.0.1:8080", handle);
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
-        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("0", "Leaks")],
+        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("41 ms", "Compile")],
     },
     {
         "id": "async",
@@ -148,8 +148,8 @@ async function main() {
   await jobs.send(12);
   console.log(await out.receive());
 }""",
-        "out": "compiled workers.jt in 34ms\n144\nexited 0 (all tasks joined)",
-        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("0", "Data races")],
+        "out": "compiled workers.jt in 34ms\n144",
+        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("34 ms", "Compile")],
     },
     {
         "id": "json",
@@ -170,8 +170,8 @@ function main(): Result<void, JsonError> {
   console.log(`${cfg.name}:${cfg.port}`);
   return Ok();
 }""",
-        "out": "compiled config.jt in 29ms\napi:8080\nexited 0 (0 allocations leaked)",
-        "metrics": [("191 MB/s", "Throughput"), ("#1", "vs C/Rust/Go"), ("0", "Leaks")],
+        "out": "compiled config.jt in 29ms\napi:8080",
+        "metrics": [("191 MB/s", "Throughput"), ("29 ms", "Compile"), ("1.05 MB", "Binary")],
     },
 ]
 
@@ -705,7 +705,7 @@ def render_shell(
             <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
           </svg>
           <span>Search docs</span>
-          <kbd>⌘K</kbd>
+          <kbd id="search-kbd">⌘K</kbd>
         </button>
         <a class="icon-btn" href="{REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="Jolt on GitHub">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -726,12 +726,6 @@ def render_shell(
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>Jolt v{html.escape(version)} · MIT License</div>
-      <div class="footer-links">
-        <a href="{base}docs/overview/getting-started/">Docs</a>
-        <a href="{base}benchmarks/">Benchmarks</a>
-        <a href="{base}changelog/">Changelog</a>
-        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
-      </div>
     </div>
   </footer>
 
@@ -742,7 +736,7 @@ def render_shell(
           <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
         </svg>
         <input id="search-input" class="search-input" type="text" placeholder="Search Jolt docs, stdlib modules, guides..." autocomplete="off">
-        <kbd>Esc</kbd>
+        <button type="button" id="search-close" class="search-esc" aria-label="Close search">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>
     </div>
@@ -928,7 +922,7 @@ def build_homepage(version: str) -> str:
         <div class="bench-stage">
           {bench_views_html}
           <div class="bench-foot-row">
-            <span>17/21 Top-3 · 15/21 lowest RAM · 22/22 zero leaks</span>
+            <span>3-run medians across 21 workloads</span>
             <a class="text-link" href="benchmarks/">Full 21-workload report →</a>
           </div>
         </div>
@@ -940,7 +934,7 @@ def build_homepage(version: str) -> str:
         <div class="sec-head">
           <div>
             <h2 class="sec-h2">Everything in one binary.</h2>
-            <p class="sec-sub">No setup, no runtime, no memory leaks.</p>
+            <p class="sec-sub">Compiler, formatter, test runner, and LSP included.</p>
           </div>
           <a class="text-link" href="docs/tooling/cli/">CLI manual →</a>
         </div>
@@ -1063,8 +1057,20 @@ def _fmt_latency_html(raw: str) -> str:
 
 def filter_changelog_from(md_text: str, min_version: tuple[int, int, int]) -> str:
     kept: list[str] = []
+    started = False
     for line in md_text.splitlines():
-        m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", line.strip())
+        stripped = line.strip()
+        if not started:
+            if stripped.startswith("# ") and not kept:
+                kept.append(line)
+                kept.append("")
+                continue
+            m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", stripped)
+            if not m:
+                continue
+            started = True
+        else:
+            m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", stripped)
         if m:
             ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
             if ver < min_version:
@@ -1084,8 +1090,6 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
 
     default_w = workloads[0]
     default_jolt = next((r for r in default_w["rows"] if _is_jolt_lang(r["lang"])), None)
-    default_errors = sum(int(r["errors"]) for r in default_w["rows"])
-    default_dropped = sum(int(r["dropped"]) for r in default_w["rows"])
 
     rail_html = "".join(
         (
@@ -1157,52 +1161,12 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         for b in bench_data["binaries"]
     )
 
-    leak_rows_html = "".join(
-        f"<tr>"
-        f'<td><code>{html.escape(item["workload"])}</code></td>'
-        f'<td><span class="badge-good">{html.escape(item["status"])}</span></td>'
-        f'<td class="num">{html.escape(str(item["ops"]))}</td>'
-        f'<td class="num">{_fmt_num(item["ram_mb"])} MB</td>'
-        f'<td class="num">{item["wall_ms"]:,.1f} ms</td>'
-        f'<td class="num">{item["dropped"]}</td>'
-        f'<td class="num">{item["errors"]}</td>'
-        f"</tr>"
-        for item in bench_data["leak_audit"]
-    )
-
-    meta = bench_data["meta"]
     body = f"""
   <main class="page-wrap">
     <div class="container">
-      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:14px;">21-Workload Benchmark Suite</h1>
-      <p class="hero-sub" style="max-width:66ch;margin-bottom:28px;">
-        {meta["runs"]}-run {html.escape(meta["aggregation"])}s comparing <strong>Jolt</strong>, <strong>C (gcc -O3)</strong>, <strong>Rust</strong>, <strong>Go 1.26</strong>, and <strong>Node.js 22</strong>. Every workload shows all five languages ranked #1 to #5.
-      </p>
+      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:24px;">Benchmarks</h1>
 
-      <div class="proof-ribbon">
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">17</span> / 21</span>
-          <span class="proof-label">Top-3 finishes</span>
-          <span class="proof-sub">5× #1, 7× #2, 5× #3</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">15</span> / 21</span>
-          <span class="proof-label">Lowest peak RSS</span>
-          <span class="proof-sub">Beats C, Rust, Go &amp; Node</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">0</span> / 21</span>
-          <span class="proof-label">Last-place finishes</span>
-          <span class="proof-sub">0 errors, 0 dropped across suite</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">22</span> / 22</span>
-          <span class="proof-label">Zero-leak audit</span>
-          <span class="proof-sub">Verified with JOLT_CHECK_MEMORY=1</span>
-        </div>
-      </div>
-
-      <section id="bench-explorer" class="explorer-frame" aria-label="Workload Explorer">
+      <section id="bench-explorer" class="explorer-frame" style="margin-top:0;" aria-label="Workload Explorer">
         <div class="explorer-bar">
           <div class="explorer-tabs" role="tablist" aria-label="Workload tier filter">
             <button type="button" class="explorer-tab" role="tab" data-exp-tier="all" aria-selected="true">All<span class="explorer-tab-count">{tier_counts["all"]}</span></button>
@@ -1228,7 +1192,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
             <div class="explorer-head">
               <div class="explorer-title-row">
                 <h2 id="exp-name" class="explorer-name">{html.escape(default_w["id"])}</h2>
-                <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])} · Jolt #{default_jolt["rank"] if default_jolt else "-"} · {default_dropped} dropped · {default_errors} errors</span>
+                <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])}</span>
               </div>
               <p id="exp-desc" class="explorer-desc">{html.escape(default_w["description"])}</p>
             </div>
@@ -1252,8 +1216,8 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
                     <th class="num">Time</th>
                     <th class="num">RAM</th>
                     <th class="num">Throughput</th>
-                    <th class="num">CPU</th>
-                    <th class="num">Latency</th>
+                    <th class="num">CPU<span class="cell-sub">user / sys</span></th>
+                    <th id="exp-lat-hdr" class="num">Latency<span class="cell-sub">p50 / p95 / p99</span></th>
                     <th class="num">Drop/Err</th>
                   </tr>
                 </thead>
@@ -1304,38 +1268,12 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
           </tbody>
         </table>
       </div>
-
-      <h2 class="bench-section-title">Memory Leak Audit (<code>JOLT_CHECK_MEMORY=1</code>)</h2>
-      <p class="bench-section-sub">All {meta["leak_audit_passed"]} benchmark workloads verified with Jolt's runtime allocation tracker enabled at exit.</p>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Workload</th>
-              <th>Status</th>
-              <th class="num">Operations</th>
-              <th class="num">Peak RAM</th>
-              <th class="num">Wall Time</th>
-              <th class="num">Dropped</th>
-              <th class="num">Errors</th>
-            </tr>
-          </thead>
-          <tbody>
-            {leak_rows_html}
-          </tbody>
-        </table>
-      </div>
-
-      <div class="bench-foot-note">
-        <span>Build: <code>{html.escape(meta["jolt_build"])}</code> · {meta["runs"]}-run {html.escape(meta["aggregation"])}</span>
-        <a class="text-link" href="data.json">Raw benchmark JSON →</a>
-      </div>
     </div>
   </main>
 """
     return render_shell(
         title="Benchmarks | Jolt",
-        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, CPU, and leak audit.",
+        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, and CPU.",
         base="../",
         version=version,
         active_nav="benchmarks",

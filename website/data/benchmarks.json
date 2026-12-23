@@ -74,7 +74,7 @@
       "lang": "Jolt",
       "simple": "1,166.2 KB",
       "advanced": "1,050.2 KB",
-      "memory_model": "Inferred ownership + RC (22/22 zero leaks)"
+      "memory_model": "Inferred ownership + RC"
     },
     {
       "lang": "Rust (Tokio/Hyper)",

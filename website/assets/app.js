@@ -1,6 +1,17 @@
 (function () {
   const root = document.documentElement;
-  const savedTheme = localStorage.getItem("jolt-theme");
+  function esc(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  let savedTheme = null;
+  try {
+    savedTheme = localStorage.getItem("jolt-theme");
+  } catch {}
   if (savedTheme === "light" || savedTheme === "dark") {
     root.setAttribute("data-theme", savedTheme);
   }
@@ -10,7 +21,9 @@
     themeBtn.addEventListener("click", () => {
       const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
       root.setAttribute("data-theme", next);
-      localStorage.setItem("jolt-theme", next);
+      try {
+        localStorage.setItem("jolt-theme", next);
+      } catch {}
     });
   }
 
@@ -235,7 +248,7 @@
   /* Interactive CLI & Stdlib chips */
   const cliMap = {
     build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (1.05 MB · stripped)",
-    test: "$ jolt test\n✓ 48 passed (0 failed, 0 leaks) in 118ms",
+    test: "$ jolt test\n✓ 48 passed in 118ms",
     fmt: "$ jolt fmt\n✓ formatted 14 files in 9ms",
     init: "$ jolt init my-api\n✓ created my-api/jolt.json\n✓ created my-api/src/main.jt",
   };
@@ -269,9 +282,16 @@
   const searchInput = document.getElementById("search-input");
   const searchResults = document.getElementById("search-results");
   const searchTrigger = document.getElementById("search-trigger");
+  const searchClose = document.getElementById("search-close");
+  const searchKbd = document.getElementById("search-kbd");
   const baseUrl = root.getAttribute("data-base") || "./";
   let searchIndex = null;
   let activeResult = 0;
+
+  if (searchKbd) {
+    const isApple = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+    searchKbd.textContent = isApple ? "⌘K" : "Ctrl K";
+  }
 
   async function ensureSearchIndex() {
     if (searchIndex !== null) return searchIndex;
@@ -281,11 +301,15 @@
     }
     try {
       const res = await fetch(baseUrl + "search-index.json");
-      searchIndex = await res.json();
-    } catch {
-      searchIndex = [];
-    }
-    return searchIndex;
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          searchIndex = data;
+          return searchIndex;
+        }
+      }
+    } catch {}
+    return [];
   }
 
   function renderSearch(query) {
@@ -295,11 +319,12 @@
       ? searchIndex.slice(0, 8)
       : searchIndex
           .map((item) => {
-            const title = item.title.toLowerCase();
-            const text = (item.section + " " + item.headings + " " + item.excerpt).toLowerCase();
+            const title = (item.title || "").toLowerCase();
+            const headings = (item.headings || "").toLowerCase();
+            const text = ((item.section || "") + " " + headings + " " + (item.excerpt || "")).toLowerCase();
             let score = 0;
             if (title.includes(q)) score += 10;
-            if (item.headings.toLowerCase().includes(q)) score += 5;
+            if (headings.includes(q)) score += 5;
             if (text.includes(q)) score += 1;
             return { item, score };
           })
@@ -316,9 +341,9 @@
     searchResults.innerHTML = matches
       .map(
         (m, idx) =>
-          '<a class="search-result' + (idx === 0 ? " selected" : "") + '" href="' + baseUrl + m.url + '">' +
-          '<span class="search-result-title">' + m.title + "</span>" +
-          '<span class="search-result-meta">' + m.section + " · " + m.excerpt + "</span>" +
+          '<a class="search-result' + (idx === 0 ? " selected" : "") + '" href="' + esc(baseUrl + m.url) + '">' +
+          '<span class="search-result-title">' + esc(m.title) + "</span>" +
+          '<span class="search-result-meta">' + esc(m.section) + " · " + esc(m.excerpt) + "</span>" +
           "</a>",
       )
       .join("");
@@ -329,8 +354,10 @@
     searchBackdrop.classList.add("open");
     searchInput.value = "";
     searchInput.focus();
-    await ensureSearchIndex();
-    renderSearch("");
+    requestAnimationFrame(() => searchInput.focus());
+    const idx = await ensureSearchIndex();
+    if (searchIndex === null) searchIndex = idx;
+    renderSearch(searchInput.value);
   }
 
   function closeSearch() {
@@ -338,6 +365,7 @@
   }
 
   if (searchTrigger) searchTrigger.addEventListener("click", openSearch);
+  if (searchClose) searchClose.addEventListener("click", closeSearch);
   if (searchBackdrop) {
     searchBackdrop.addEventListener("click", (e) => {
       if (e.target === searchBackdrop) closeSearch();
@@ -351,10 +379,12 @@
         e.preventDefault();
         activeResult = (activeResult + 1) % items.length;
         items.forEach((el, i) => el.classList.toggle("selected", i === activeResult));
+        items[activeResult].scrollIntoView({ block: "nearest" });
       } else if (e.key === "ArrowUp" && items.length) {
         e.preventDefault();
         activeResult = (activeResult - 1 + items.length) % items.length;
         items.forEach((el, i) => el.classList.toggle("selected", i === activeResult));
+        items[activeResult].scrollIntoView({ block: "nearest" });
       } else if (e.key === "Enter" && items[activeResult]) {
         e.preventDefault();
         window.location.href = items[activeResult].getAttribute("href");
@@ -362,22 +392,33 @@
     });
   }
 
-  document.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      if (searchBackdrop && searchBackdrop.classList.contains("open")) closeSearch();
-      else openSearch();
-    } else if (e.key === "Escape") {
-      closeSearch();
-    } else if (
-      e.key === "/" &&
-      document.activeElement?.tagName !== "INPUT" &&
-      document.activeElement?.tagName !== "TEXTAREA"
-    ) {
-      e.preventDefault();
-      openSearch();
-    }
-  });
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const isK = e.code === "KeyK" || (typeof e.key === "string" && e.key.toLowerCase() === "k");
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && isK) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (searchBackdrop && searchBackdrop.classList.contains("open")) closeSearch();
+        else openSearch();
+      } else if (e.key === "Escape" && searchBackdrop && searchBackdrop.classList.contains("open")) {
+        e.preventDefault();
+        closeSearch();
+      } else if (
+        e.key === "/" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        document.activeElement?.tagName !== "INPUT" &&
+        document.activeElement?.tagName !== "TEXTAREA" &&
+        !document.activeElement?.isContentEditable
+      ) {
+        e.preventDefault();
+        openSearch();
+      }
+    },
+    { capture: true },
+  );
 
   /* Docs TOC scroll-spy */
   const tocLinks = Array.from(document.querySelectorAll(".toc-list a"));
@@ -410,6 +451,7 @@
     const barLabelEl = document.getElementById("exp-bar-label");
     const barSummaryEl = document.getElementById("exp-bar-summary");
     const barsEl = document.getElementById("exp-bars");
+    const latHdrEl = document.getElementById("exp-lat-hdr");
     const tbodyEl = document.getElementById("exp-tbody");
     const tierBtns = Array.from(explorer.querySelectorAll("[data-exp-tier]"));
     const metricBtns = Array.from(explorer.querySelectorAll("[data-exp-metric]"));
@@ -417,14 +459,6 @@
     let activeTier = "all";
     let activeMetric = "time";
     let activeId = benchData.workloads[0].id;
-
-    function esc(s) {
-      return String(s)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
 
     function fmtNum(v) {
       return Number(v).toLocaleString("en-US", {
@@ -475,19 +509,9 @@
       const w = benchData.workloads.find((item) => item.id === activeId) || benchData.workloads[0];
       if (!w) return;
       const jolt = w.rows.find((r) => isJoltLang(r.lang));
-      const totalErrors = w.rows.reduce((acc, r) => acc + (Number(r.errors) || 0), 0);
-      const totalDropped = w.rows.reduce((acc, r) => acc + (Number(r.dropped) || 0), 0);
 
       nameEl.textContent = w.id;
-      metaEl.textContent =
-        w.tier +
-        " · Jolt #" +
-        (jolt ? jolt.rank : "-") +
-        " · " +
-        totalDropped +
-        " dropped · " +
-        totalErrors +
-        " errors";
+      metaEl.textContent = w.tier;
       descEl.textContent = w.description;
 
       const isRam = activeMetric === "ram";
@@ -546,6 +570,18 @@
       }
       return esc(raw);
     }
+
+      if (latHdrEl) {
+        const sample = w.rows[0] ? String(w.rows[0].latency || "") : "";
+        const latParts = sample.split(" / ").length;
+        if (latParts === 4) {
+          latHdrEl.innerHTML = 'Latency<span class="cell-sub">p50/p95 · p99/p99.9</span>';
+        } else if (latParts === 3) {
+          latHdrEl.innerHTML = 'Latency<span class="cell-sub">p50 / p95 / p99</span>';
+        } else {
+          latHdrEl.textContent = "Latency";
+        }
+      }
 
       tbodyEl.innerHTML = w.rows
         .map(
