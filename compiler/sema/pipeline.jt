@@ -4,6 +4,7 @@ import { parse } from "../syntax/parser.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile } from "../syntax/source.jt";
 import { discoverStdModuleNames, loadStdModules } from "../syntax/sysroot.jt";
+import { TargetFilter, filterTreeForTarget, hostTargetFilter } from "../syntax/target.jt";
 import { ExprId, FunctionId, ModuleOffset, NO_ID, Tree } from "../syntax/tree.jt";
 import { Constants, evaluateConstants } from "./evaluate.jt";
 import { Flows, readFlows } from "./flow.jt";
@@ -67,8 +68,11 @@ export class Analysis {
   }
 }
 
-export function wholeProgram(source: SourceFile): Result<WholeProgram, Diagnostic[]> {
-  const loaded = loadProgramModules(source);
+export function wholeProgram(
+  source: SourceFile,
+  target: TargetFilter = hostTargetFilter(),
+): Result<WholeProgram, Diagnostic[]> {
+  const loaded = loadProgramModules(source, target);
   if (!loaded.ok) {
     const unread = loaded.error;
     const diags: Diagnostic[] = [];
@@ -222,12 +226,17 @@ export function checked(
   source: SourceFile,
   parts: Parts,
   runtime: RuntimeMode,
+  target: TargetFilter = hostTargetFilter(),
 ): Result<CheckedProgram, Diagnostic[]> {
   const parsed = parse(source);
   if (parsed.diagnostics.length > 0) {
     return Err(parsed.diagnostics);
   }
   const tree = parsed.tree;
+  const targetDiags = filterTreeForTarget(tree, target);
+  if (targetDiags.length > 0) {
+    return Err(inOrder(targetDiags));
+  }
   tree.libraries = parts.modules.clone();
   tree.files = parts.names.clone();
   tree.embedded = parts.embedded.clone();
@@ -290,8 +299,12 @@ export function checked(
   });
 }
 
-export function analyze(source: SourceFile, runtime: RuntimeMode): Analysis {
-  const wpRes = wholeProgram(source);
+export function analyze(
+  source: SourceFile,
+  runtime: RuntimeMode,
+  target: TargetFilter = hostTargetFilter(),
+): Analysis {
+  const wpRes = wholeProgram(source, target.clone());
   if (!wpRes.ok) {
     const empty = new Parts(source.text.byteLength as u32, [], [], [], [], []);
     return new Analysis(
@@ -310,6 +323,11 @@ export function analyze(source: SourceFile, runtime: RuntimeMode): Analysis {
     return new Analysis(wp.whole.clone(), wp.parts.clone(), parsed.tree, null, null, diags);
   }
   const tree = parsed.tree;
+  const targetDiags = filterTreeForTarget(tree, target);
+  if (targetDiags.length > 0) {
+    const diags = ofFiles(inOrder(targetDiags), wp.parts);
+    return new Analysis(wp.whole.clone(), wp.parts.clone(), tree, null, null, diags);
+  }
   tree.libraries = wp.parts.modules.clone();
   tree.files = wp.parts.names.clone();
   tree.embedded = wp.parts.embedded.clone();

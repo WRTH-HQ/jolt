@@ -42,6 +42,7 @@ import {
   resolveWorkspaceMembers,
 } from "../syntax/project.jt";
 import { SourceFile, createSourceFile } from "../syntax/source.jt";
+import { TargetFilter, hostTargetFilter } from "../syntax/target.jt";
 import {
   addCommand,
   initCommand,
@@ -80,7 +81,7 @@ const USAGE =
   "                                              build the program or library\n" +
   "       jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
-  "       jolt check [--runtime none] [--no-cache] [-p <pkg>] [<file>...]\n" +
+  "       jolt check [--runtime none] [--target <triple>] [--no-cache] [-p <pkg>] [<file>...]\n" +
   "                                              report the errors in each file\n" +
   "       jolt watch <check|test|run> [args...]  re-run on `.jt` file changes\n" +
   "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
@@ -714,7 +715,12 @@ function buildCommand(rest: string[]): i32 {
   return buildTo(path, progPath, options);
 }
 
-function checkPaths(paths: string[], runtimeOverride: RuntimeMode?, noCache: boolean): i32 {
+function checkPaths(
+  paths: string[],
+  runtimeOverride: RuntimeMode?,
+  noCache: boolean,
+  target: TargetFilter,
+): i32 {
   let errorCount: usize = 0;
   for (let i: usize = 0; i < (paths.length as usize); i += 1) {
     const path = paths[i];
@@ -727,7 +733,7 @@ function checkPaths(paths: string[], runtimeOverride: RuntimeMode?, noCache: boo
       errorCount += 1;
       continue;
     }
-    const diags = checkSourceWith(source, ps.runtime, noCache);
+    const diags = checkSourceWith(source, ps.runtime, noCache, target.clone());
     for (let j: usize = 0; j < (diags.length as usize); j += 1) {
       console.error(diags[j].render(source));
       errorCount += 1;
@@ -738,6 +744,7 @@ function checkPaths(paths: string[], runtimeOverride: RuntimeMode?, noCache: boo
 
 function checkCommand(rest: string[]): i32 {
   let runtime: RuntimeMode? = null;
+  let targetOpt: string? = null;
   let pkgOpt: string? = null;
   let noCache = false;
   let idx: usize = 0;
@@ -749,6 +756,10 @@ function checkCommand(rest: string[]): i32 {
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
+      idx += 2;
+    } else if (first === "--target") {
+      if (idx + 1 >= len) { return usage(); }
+      targetOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first === "--no-cache") {
       noCache = true;
@@ -763,6 +774,15 @@ function checkCommand(rest: string[]): i32 {
       break;
     }
   }
+  let targetFilter = hostTargetFilter();
+  if (targetOpt !== null) {
+    const targetRes = resolveTarget(targetOpt);
+    if (!targetRes.ok) {
+      console.error(`error: ${targetRes.error}`);
+      return 1;
+    }
+    targetFilter = { os: targetRes.value.os, arch: targetRes.value.arch };
+  }
   if (pkgOpt !== null) {
     const memRes = findWorkspaceMember(pkgOpt);
     if (!memRes.ok) {
@@ -774,7 +794,7 @@ function checkCommand(rest: string[]): i32 {
       console.error(`error: workspace member \`${pkgOpt}\` has no entry file`);
       return 1;
     }
-    return checkPaths([entry], runtime, noCache);
+    return checkPaths([entry], runtime, noCache, targetFilter);
   }
   if (idx >= len) {
     const found = findProject(".");
@@ -797,14 +817,14 @@ function checkCommand(rest: string[]): i32 {
         console.error("error: no workspace member has an entry file");
         return 1;
       }
-      return checkPaths(entries, runtime, noCache);
+      return checkPaths(entries, runtime, noCache, targetFilter);
     }
     const pe = projectEntryFull();
     if (!pe.ok) { return pe.code; }
     const rt = runtime !== null ? runtime : pe.runtime;
-    return checkPaths([pe.entry], rt, noCache);
+    return checkPaths([pe.entry], rt, noCache, targetFilter);
   }
-  return checkPaths(sliceStrings(rest, idx), runtime, noCache);
+  return checkPaths(sliceStrings(rest, idx), runtime, noCache, targetFilter);
 }
 
 function collectTestFiles(folder: string, mut files: string[]): void {

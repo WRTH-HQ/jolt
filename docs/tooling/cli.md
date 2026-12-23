@@ -115,7 +115,7 @@ jolt fmt --check src/main.jt
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
 | `jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
 | `jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and benchmarks |
-| `jolt check [--runtime none] [--no-cache] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking (cached in `.jolt/cache/check/`) |
+| `jolt check [--runtime none] [--target <triple>] [--no-cache] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking (cached in `.jolt/cache/check/`) |
 | `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
 | `jolt lsp` | Start the Language Server on stdio |

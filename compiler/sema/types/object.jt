@@ -145,7 +145,10 @@ function containsSymbol(list: SymbolId[], sym: SymbolId): boolean {
 function itemAttributes(tree: Tree, item: ItemNode): Attribute[] {
   const out: Attribute[] = [];
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
-    out.push(tree.extraAttrs[(item.attributes.start + i) as usize].clone());
+    const attr = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
+    if (tree.text(attr.name.symbol) !== "target") {
+      out.push(attr);
+    }
   }
   return out;
 }

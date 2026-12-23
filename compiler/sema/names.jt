@@ -1931,6 +1931,9 @@ class Resolver {
   item(stmtId: StmtId, it: ItemNode): void {
     for (let i: u32 = 0; i < it.attributes.len; i += 1) {
       const attr = this.tree.extraAttrs[(it.attributes.start + i) as usize].clone();
+      if (this.tree.text(attr.name.symbol) === "target") {
+        continue;
+      }
       for (let j: u32 = 0; j < attr.args.len; j += 1) {
         this.expr(this.tree.extraArgs[(attr.args.start + j) as usize].value);
       }

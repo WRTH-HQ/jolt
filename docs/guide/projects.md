@@ -514,6 +514,46 @@ export function find(inv: Inventory, sku: string): ref Item? { ... }
 This is optional. It is good practice for the handful of functions that are
 a library's public face.
 
+## Conditional compilation
+
+Use `@target(...)` on top-level declarations, `import` statements, and `export { ... }` lists to include code only for matching operating systems or CPU architectures:
+
+```ts
+@target("unix")
+import { openPipe } from "./pipe_unix.jt";
+@target("windows")
+import { openPipe } from "./pipe_windows.jt";
+
+@target("linux", "macos")
+const PATH_SEP = "/";
+@target("windows")
+const PATH_SEP = "\\";
+
+@target("macos", "aarch64")
+function cacheLineBytes(): usize {
+  return 128;
+}
+
+@target("!macos")
+function cacheLineBytes(): usize {
+  return 64;
+}
+
+@target("macos", "!aarch64")
+function cacheLineBytes(): usize {
+  return 64;
+}
+```
+
+Valid target names are string literals, optionally prefixed with `!` to negate:
+
+- **Operating systems:** `"linux"`, `"macos"`, `"windows"`, `"android"`, `"ios"`, and `"unix"` (matches any non-Windows OS).
+- **CPU architectures:** `"x86_64"` and `"aarch64"`.
+
+Within a single `@target(...)` attribute, positive OS names are ORed, positive CPU names are ORed, negated names are ANDed, and the OS and CPU conditions are ANDed together. For example, `@target("macos", "ios", "aarch64")` matches macOS or iOS on 64-bit ARM, and `@target("!windows")` matches every non-Windows target. Multiple `@target(...)` attributes on the same declaration are ANDed.
+
+Inactive branches are still parsed and validated for typos on every machine, and `jolt fmt` formats all branches together. Inactive declarations and imports are dropped before module loading and type checking, so platform-specific files and `@extern("C")` declarations only need to exist on their own target. Use `jolt check --target <triple>` and `jolt build --target <triple>` to verify or compile another target from any host.
+
 ## Open questions
 
 - **A default public registry.** The CLI supports `file://` and `http(s)://`
@@ -522,4 +562,3 @@ a library's public face.
   hosted public registry is not yet operated.
 - **Lazy globals.** Whether a module may declare a value that is created on
   first use.
-- **Conditional compilation** for different operating systems and CPUs.

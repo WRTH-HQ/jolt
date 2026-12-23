@@ -908,6 +908,94 @@ def test_cross_targets():
             w_out = subprocess.run(["wine", win_exe], cwd=tmp, env=w_env, capture_output=True, text=True, timeout=60)
             assert w_out.returncode == 0, f"windows-x64 wine failed: {w_out.stdout}\n{w_out.stderr}"
             assert "target=windows/x86_64" in w_out.stdout and "ALL_PLATFORM_CHECKS_PASSED" in w_out.stdout, w_out.stdout
+
+        # Verify @target conditional compilation across targets, extern/layout combos, and check cache isolation
+        target_dir = os.path.join(tmp, "cond")
+        os.makedirs(target_dir, exist_ok=True)
+        open(os.path.join(target_dir, "jolt.json"), "w").write(
+            '{\n  "name": "cond-test",\n  "entry": "main.jt",\n  "unsafe": true\n}\n'
+        )
+        open(os.path.join(target_dir, "unix_only.jt"), "w").write('export function tag(): string { return "unix"; }\n')
+        open(os.path.join(target_dir, "win_only.jt"), "w").write('export function tag(): string { return "win"; }\n')
+        cond_main = os.path.join(target_dir, "main.jt")
+        open(cond_main, "w").write(
+            '@target("unix")\n'
+            'import { tag } from "./unix_only.jt";\n'
+            '@target("windows")\n'
+            'import { tag } from "./win_only.jt";\n'
+            '@target("ios")\n'
+            'import { nope } from "./missing_ios.jt";\n'
+            '\n'
+            '@target("linux")\n'
+            '@extern("C")\n'
+            'declare function jolt_test_linux_only(): i32;\n'
+            '@target("macos")\n'
+            '@extern("C")\n'
+            'declare function jolt_test_macos_only(): i32;\n'
+            '@target("windows")\n'
+            '@extern("C")\n'
+            'declare function jolt_test_windows_only(): i32;\n'
+            '\n'
+            '@target("linux")\n'
+            '@layout("C")\n'
+            'type NativeHandle = { fd: i32; };\n'
+            '@target("!linux")\n'
+            '@layout("C")\n'
+            'type NativeHandle = { fd: i64; };\n'
+            '\n'
+            '@target("linux")\n'
+            'function probe(): i32 { unsafe { return jolt_test_linux_only(); } }\n'
+            '@target("macos")\n'
+            'function probe(): i32 { unsafe { return jolt_test_macos_only(); } }\n'
+            '@target("windows")\n'
+            'function probe(): i32 { unsafe { return jolt_test_windows_only(); } }\n'
+            '\n'
+            '@target("macos", "aarch64")\n'
+            'const TARGET_KIND = "apple-silicon";\n'
+            '@target("macos", "!aarch64")\n'
+            'const TARGET_KIND = "apple-intel";\n'
+            '@target("!macos")\n'
+            'const TARGET_KIND = "other";\n'
+            '\n'
+            'function main(): void {\n'
+            '  const h: NativeHandle = { fd: 1 };\n'
+            '  console.log(tag(), TARGET_KIND, probe(), h.fd);\n'
+            '}\n'
+        )
+        nm_tool = shutil.which("llvm-nm-21") or shutil.which("llvm-nm-18")
+        for tgt, want_sym, bad_syms in [
+            ("linux-x64", "jolt_test_linux_only", ["jolt_test_macos_only", "jolt_test_windows_only"]),
+            ("macos-arm64", "jolt_test_macos_only", ["jolt_test_linux_only", "jolt_test_windows_only"]),
+            ("windows-x64", "jolt_test_windows_only", ["jolt_test_linux_only", "jolt_test_macos_only"]),
+        ]:
+            pc = run([JOLT, "check", "--target", tgt, cond_main])
+            assert pc.returncode == 0, f"@target check --target {tgt} failed:\n{pc.stderr.decode()}"
+            obj_p = os.path.join(target_dir, f"cond-{tgt}.o")
+            po = run([JOLT, "build", "--target", tgt, "--emit", "obj", cond_main, "-o", obj_p])
+            assert po.returncode == 0, f"@target build --target {tgt} --emit obj failed:\n{po.stderr.decode()}"
+            if nm_tool:
+                nm = subprocess.run([nm_tool, "-u", obj_p], capture_output=True, text=True)
+                assert nm.returncode == 0, f"{nm_tool} failed on {obj_p}"
+                syms = {line.strip().split()[-1] for line in nm.stdout.splitlines() if line.strip()}
+                assert want_sym in syms or f"_{want_sym}" in syms, f"{tgt} missing expected {want_sym}: {syms}"
+                for bad in bad_syms:
+                    assert bad not in syms and f"_{bad}" not in syms, f"{tgt} leaked inactive @target symbol {bad}"
+
+        # Verify check cache isolates targets (linux-x64 passes, windows-x64 fails even with cache enabled)
+        cache_dir = os.path.join(tmp, "cond-cache")
+        cache_file = os.path.join(target_dir, "cache_split.jt")
+        open(cache_file, "w").write(
+            '@target("linux")\n'
+            'const VAL: i32 = 1;\n'
+            '@target("windows")\n'
+            'const VAL: i32 = "wrong";\n'
+            'function main(): void { console.log(VAL); }\n'
+        )
+        cache_env = {"JOLT_NO_CACHE": "0", "JOLT_CACHE_DIR": cache_dir}
+        pl = run([JOLT, "check", "--target", "linux-x64", cache_file], env=cache_env)
+        assert pl.returncode == 0, f"cached linux-x64 check failed: {pl.stderr.decode()}"
+        pw = run([JOLT, "check", "--target", "windows-x64", cache_file], env=cache_env)
+        assert pw.returncode == 1, f"cached windows-x64 check should fail on type mismatch, got {pw.returncode}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1284,11 +1372,20 @@ def test_compiler_fuzz_and_soundness():
         ]
         tricky_path = os.path.join(tmp, "tricky_fmt.jt")
         open(tricky_path, "w").write(
+            '@target("unix")\n'
             'import { sleep } from "std/time";\n'
+            '@target("windows")\n'
+            'import { sleep } from "std/time";\n'
+            '@target("linux","macos")\n'
+            'const TARGET_OK=true;\n'
+            '@target("!linux","!macos")\n'
+            'const TARGET_OK=true;\n'
             'type Pair<A,B>={first:A;second:B;};\n'
             'async function run(cb:(n:number)=>Promise<number>):Promise<number>{return await cb(7);}\n'
+            '@target("unix")\n'
+            'export { TARGET_OK };\n'
             'async function main(){const p:Pair<number,string>={first:1,second:`hi ${2+3}`};'
-            'const v=await run(async(n:number)=>{await sleep(1);return n+p.first;});console.log(v);}\n'
+            'const v=await run(async(n:number)=>{await sleep(1);return n+p.first;});console.log(v,TARGET_OK);}\n'
         )
         fmt_sources.append((tricky_path, True))
 

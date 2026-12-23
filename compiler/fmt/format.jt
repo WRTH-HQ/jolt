@@ -799,13 +799,17 @@ class Formatter {
         return this.arena.text("continue;");
       case StmtKind.Import: {
         const imp = this.tree.importNode(st.a);
-        return this.formatImport(imp);
+        return this.formatImport(imp, this.tree.stmtSpan(id));
       }
       case StmtKind.ExportList: {
-        const parts: DocId[] = [
-          this.arena.text("export "),
-          this.importNames({ start: st.a, len: st.b }),
-        ];
+        const span = this.tree.stmtSpan(id);
+        const parts: DocId[] = [];
+        const attrs: Range = { start: st.d, len: st.flags as u32 };
+        if (attrs.len > 0) {
+          this.formatAttributes(attrs, false, 0, span.end, 101, parts);
+        }
+        parts.push(this.arena.text("export "));
+        parts.push(this.importNames({ start: st.a, len: st.b }));
         if (st.c !== NO_ID) {
           parts.push(this.arena.text(" from "));
           parts.push(this.symbol(st.c));
@@ -873,8 +877,50 @@ class Formatter {
     return this.arena.concat(parts);
   }
 
-  formatImport(imp: ImportNode): DocId {
-    const parts: DocId[] = [this.arena.text("import ")];
+  formatAttributes(
+    attrs: Range,
+    hasDeclStart: boolean,
+    declStart: u32,
+    spanEnd: u32,
+    fallbackChar: u32,
+    mut parts: DocId[],
+  ): void {
+    for (let i: u32 = 0; i < attrs.len; i += 1) {
+      const attr = this.tree.extraAttrs[(attrs.start + i) as usize].clone();
+      parts.push(this.arena.text("@"));
+      parts.push(this.name(attr.name.clone()));
+      let end = attr.name.span.end;
+      if (attr.args.len > 0) {
+        const last = this.tree.extraArgs[(attr.args.start + attr.args.len - 1) as usize].clone();
+        const open = this.find(end, 40);
+        const close = this.find(this.tree.exprSpan(last.value).end, 41);
+        parts.push(this.callArguments(attr.args, makeSpan(open + 1, close)));
+        end = close + 1;
+      }
+      const tr = this.trailingComment(end, spanEnd);
+      if (tr !== null) { parts.push(tr); }
+      parts.push(this.arena.hardLine());
+      let nextStart = end;
+      if (i + 1 < attrs.len) {
+        nextStart = this.tree.extraAttrs[(attrs.start + i + 1) as usize].name.span.start;
+      } else if (hasDeclStart) {
+        nextStart = declStart;
+      } else if (fallbackChar !== 0) {
+        nextStart = this.find(end, fallbackChar);
+      }
+      const cBefore = this.commentsBefore(nextStart);
+      for (let j: usize = 0; j < (cBefore.length as usize); j += 1) {
+        parts.push(cBefore[j]);
+      }
+    }
+  }
+
+  formatImport(imp: ImportNode, span: Span): DocId {
+    const parts: DocId[] = [];
+    if (imp.attributes.len > 0) {
+      this.formatAttributes(imp.attributes.clone(), false, 0, span.end, 105, parts);
+    }
+    parts.push(this.arena.text("import "));
     if (imp.namesKind === ImportNamesKind.Named) {
       parts.push(this.importNames(imp.namesRange.clone()));
     } else if (imp.namesKind === ImportNamesKind.Namespace) {
@@ -938,31 +984,8 @@ class Formatter {
       declStart = it.name.span.start;
     }
 
-    for (let i: u32 = 0; i < it.attributes.len; i += 1) {
-      const attr = this.tree.extraAttrs[(it.attributes.start + i) as usize].clone();
-      parts.push(this.arena.text("@"));
-      parts.push(this.name(attr.name.clone()));
-      let end = attr.name.span.end;
-      if (attr.args.len > 0) {
-        const last = this.tree.extraArgs[(attr.args.start + attr.args.len - 1) as usize].clone();
-        const open = this.find(end, 40);
-        const close = this.find(this.tree.exprSpan(last.value).end, 41);
-        parts.push(this.callArguments(attr.args, makeSpan(open + 1, close)));
-        end = close + 1;
-      }
-      const tr = this.trailingComment(end, span.end);
-      if (tr !== null) { parts.push(tr); }
-      parts.push(this.arena.hardLine());
-      let nextStart = end;
-      if (i + 1 < it.attributes.len) {
-        nextStart = this.tree.extraAttrs[(it.attributes.start + i + 1) as usize].name.span.start;
-      } else if (hasDeclStart) {
-        nextStart = declStart;
-      }
-      const cBefore = this.commentsBefore(nextStart);
-      for (let j: usize = 0; j < (cBefore.length as usize); j += 1) {
-        parts.push(cBefore[j]);
-      }
+    if (it.attributes.len > 0) {
+      this.formatAttributes(it.attributes.clone(), hasDeclStart, declStart, span.end, 0, parts);
     }
 
     if (it.exported) {

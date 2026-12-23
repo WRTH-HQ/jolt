@@ -42,6 +42,15 @@ jolt build --release --target ios-sim-arm64 --emit obj src/main.jt -o app_ios.o
 
 You can override the compiler/linker or archiver at any time by setting `JOLT_CC` or `JOLT_AR` in the environment. When creating static libraries for macOS or iOS on a non-Darwin host, Jolt automatically uses `llvm-ar-21 --format=darwin` so the archive symbol table matches Apple's linker expectations.
 
+To type-check platform-specific branches without linking, pass `--target` to `jolt check`:
+
+```bash
+jolt check --target windows-x64 src/main.jt
+jolt check --target macos-arm64 src/main.jt
+```
+
+Use `@target(...)` on top-level declarations, imports, and `@extern("C")` bindings to select code per OS or CPU. See [Conditional compilation](../guide/projects.md#conditional-compilation).
+
 ## Building C-compatible shared and static libraries
 
 Jolt code can be compiled into a `.so`, `.dylib`, `.dll`, or `.a` library and called directly from C, C++, Rust, Swift, Python, or Node native addons. Mark exported functions with `@extern("C")` so they use the platform C calling convention without name mangling:
