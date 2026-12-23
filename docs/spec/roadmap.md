@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: Steps 0–7 are complete and Jolt is **fully self-hosted** on **LLVM 21**
+Status: Steps 0 to 7 are complete and Jolt is **fully self-hosted** on **LLVM 21**
 with standalone prebuilt toolchains for Linux, macOS, and Windows. See
 [where the work stands](#where-the-work-stands).
 
@@ -235,7 +235,7 @@ bootstrap for both `libjolt_core.a` and the `jolt` compiler binary, with all
 conformance, documentation, freestanding, showcase, HTTPS/TLS, C ABI, DWARF,
 package manager, formatter, and LSP tests passing under `JOLT_CHECK_MEMORY=1`.
 
-Post-self-hosting (`0.8.x`) adds `number.toString(radix)` (bases 2–36 for floats
+Post-self-hosting (`0.8.x`) adds `number.toString(radix)` (bases 2 to 36 for floats
 and exact 64-bit integers), compile-time embedded files
 (`import x from "./file" with { type: "text" | "bytes" }`), module-level `const`
 dynamic arrays and objects in `.rodata`, compound assignment through getter +
@@ -544,7 +544,7 @@ place, or is a compile error that says what to write.
   a function or gone through in a closure, and the rest of `std/time` and
   `std/net` move on with [what step 5 leaves](#what-step-5-leaves).
 - **Step 6, with the heap types written in Jolt.** `Box<T>`, which
-  [low-level programming](../guide/low-level.md#boxt) describes: a type that
+  [low-level programming](../guide/low-level.md#heap-boxing) describes: a type that
   holds itself, as in `next: Box<Node>?` and, through an array, in
   `kids: Tree[]`, and an interface with methods as the type of a
   variable, a field, a result or an element, as in `Box<Shape>[]`.
@@ -641,7 +641,7 @@ owner.
   number.
 - Releases are cut for completed, tested, and documented major features or
   milestones, for a grouped batch of smaller fixes (such as before a large
-  change), or when the project owner asks — not for single small fixes.
+  change), or when the project owner asks, not for single small fixes.
   One feature may span multiple commits before being tagged. Each
   release's notes are in [`CHANGELOG.md`](../../CHANGELOG.md).
 

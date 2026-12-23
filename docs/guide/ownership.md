@@ -1,16 +1,16 @@
 # Ownership in Jolt
 
-Jolt has no garbage collector. Every object has one owner, and everything
-else that touches it holds a **borrow**: a pointer to the object where it
-already lives, which costs nothing to create. This is the model Rust uses,
-and it is where Rust's speed comes from.
+Jolt manages memory deterministically without a garbage collector. Every
+owned value has one owner, and code that reads or mutates it without taking
+ownership holds a **borrow**: a pointer to the value where it already lives,
+created at zero cost.
 
-Jolt differs from Rust in two ways:
+Two design principles keep ownership concise:
 
-- **Nothing is written down.** The compiler works out what is a borrow and
-  what is a move by reading the code, so Jolt reads as plain TypeScript.
-- **A borrow cannot be stored inside an object.** That is the one case that
-  needs Rust's lifetime annotations, so Jolt has none.
+- **Inferred modes.** The compiler determines whether each variable or
+  parameter reads, mutates, or moves a value by analyzing how it is used.
+- **Scoped borrows.** Borrows cannot be stored inside struct fields or
+  collections, so no lifetime annotations are needed.
 
 ## Where a borrow can live
 
@@ -27,15 +27,15 @@ Jolt differs from Rust in two ways:
 | Closure that is kept                    | No: it owns what it uses |
 | Task that is not awaited where it is created  | No: it owns what it uses |
 
-Two words are used throughout:
+Two terms are used throughout:
 
 - **Kept** means a value outlives the place it was made: it is returned,
   stored in a field or a collection, sent on a channel, or captured by
   something that is itself kept.
-- **A value that holds a borrow** is a view (`buffer.view(0, 4)`), an
-  iterator (`map.keys()`) or a closure that borrows. Such a value may be a
-  local or an argument, and a view or iterator may be a function's result.
-  It is never kept.
+- **A value that holds a borrow** is a view (`buffer.view(0, 4)`), a
+  collection view (`map.keys()`), or a borrowing closure. Such a value may be a
+  local or an argument, and a view may be returned from a function. It is
+  never kept in a field or collection.
 
 ## Rule 1: every object has one owner
 
@@ -60,13 +60,13 @@ const s = b.name;
 ```
 
 - **Copied**: `number`, sized numbers, `boolean`, `string`, `null`, and the
-  small handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos` and
-  `Ptr<T>`. `clone()` on one of these gives the value itself, so a function
-  written for any type can copy what it is given.
+  small handle types `Shared<T>`, `Channel<T>`, `Handle<T>`, `StringPos`, and
+  `Pointer<T>`. `clone()` on one of these returns the value itself, so generic
+  code can clone any `Clone` type uniformly.
 - **Borrowed or moved**: objects, arrays, tuples, `Map`, `Set`, class
   instances, closures. Rule 2 says which.
-- **`const` and `let`** mean what they mean in TypeScript. `const` stops the
-  name from being reassigned; it does not freeze the object's fields.
+- **`const` and `let`**: `const` prevents reassigning the variable itself; it
+  does not freeze the object's fields.
 - **A `const` at module level is the exception**: it is read-only all the
   way down. Nothing may change it or move it, so every task can read it
   safely. There is no global mutable state; see [projects](projects.md).
@@ -121,8 +121,7 @@ const kept = users[0];
 archive(store, kept);             // error: `users[0]` is inside `users` and
 ```
 
-All of this is valid TypeScript, and as in TypeScript every name for an
-object sees the same object.
+Every borrowed binding refers directly to the original object without copying.
 
 A variable declared from another whole variable (`const next = job` or
 `let current = job`) always moves the object into the new name, and the
@@ -459,8 +458,8 @@ if (s.nick !== null) {
 }
 ```
 
-TypeScript keeps the narrowing here. Jolt cannot, because a stale check
-would read memory as the wrong type.
+After a call that can mutate `s`, the earlier null check is cleared so the code
+cannot read a field that may have become `null`.
 
 The same rule covers the arguments of a call:
 
@@ -735,9 +734,9 @@ pointers into another array. One exception exists for tasks and is described
 under rule A in [concurrency](concurrency.md).
 
 **A kept closure takes its variables with it, numbers and strings
-included.** In TypeScript the closure and the code outside share the
-variable. In Jolt they cannot, so using it outside afterwards is an error
-whenever either side changes it.
+included.** A kept closure owns every variable it captures, so reading or
+reassigning a captured variable outside the closure afterward is a compile
+error whenever either side changes it.
 
 ```ts
 let clicks = 0;
@@ -747,8 +746,8 @@ console.log(clicks);                       // error: `clicks` was taken by the c
 
 - It takes whole variables, never a copy of one field. A kept closure that
   reads `this.count` needs all of `this`, which a method cannot give away.
-- The variable of a `for` loop is a new variable each time round, as in
-  JavaScript, so a closure kept inside the loop takes that round's value.
+- Each iteration of a `for` loop creates a fresh binding, so a closure kept
+  inside the loop captures that iteration's value.
 
 ## Rule 7: memory is freed when the owner's scope ends
 
@@ -773,9 +772,9 @@ single ownership. They use library types, so the cost is visible in the type:
   Reads and changes go through `read` and `update`. See
   [concurrency](concurrency.md).
 - `Weak<T>`: a handle that does not keep the object alive, for back links.
-- `Pool<T>` and `Handle<T>`: the cheap way to build trees with parent links
-  and graphs. A pool owns the objects; a handle is a small copyable value
-  that can be stored anywhere.
+- `Pool<T>` and `Handle<T>`: the low-overhead way to build trees with parent
+  links and graphs. A pool owns the objects; a handle is a small copyable
+  value that can be stored anywhere.
 
 ```ts
 type Node = { name: string; parent: Handle<Node>?; children: Handle<Node>[] };
@@ -790,14 +789,14 @@ nodes.get(leaf);
 ```
 
 A handle carries a slot number and a generation count. `get` checks both, so
-a handle to a removed object gives `null` even after the slot is reused.
-This is the technique used by game engines and by the Vale language. It
-costs one comparison per lookup, with no reference counting and no lock.
+a handle to a removed object returns `null` even after the slot is reused.
+Checking both fields costs one comparison per lookup, with no reference
+counting and no lock.
 
 ## A complete example
 
-This is valid TypeScript apart from `Item?`, which TypeScript spells
-`Item | null`.
+Here is an inventory example showing inferred borrowing, mutation, and moves
+working together:
 
 ```ts
 type Item = { sku: string; qty: number };
@@ -867,37 +866,3 @@ from. The compiler builds the summaries; no one writes them. A function that
 takes a callback has no summary of its own for that parameter: it is checked
 again with each closure it is given. There are no lifetime parameters,
 because rule 4 keeps borrows out of fields and collections.
-
-## What this design gives up compared to Rust
-
-- **No borrows in fields.** A struct cannot hold a view into someone else's
-  data, so there are no borrowing iterator objects and no parser that points
-  into its input. These use `Shared<T>`, indices, or own their data.
-- **Modes are not visible in the code.** `process(order)` may read, change or
-  consume `order`; the editor shows which.
-- **Changing a function's body can change what callers may do**, because
-  modes are inferred. This normally shows as a compile error at the caller.
-  One case is silent: if a function starts keeping an argument that the
-  caller never used again, the caller still compiles, and the value is now
-  cleaned up by the function instead of at the end of the caller's scope.
-  Writing the mode on a function pins it.
-- **Callbacks cannot hand back part of what they were lent**, and closures
-  that are kept cannot share variables with the code around them. Event
-  handlers that update their owner's state need a `Shared`, a `Pool` handle
-  or a channel.
-- **An error about a closure can come from inside the function it was passed
-  to.** The message is shown at the caller, but its cause is a line in the
-  other function. Jolt turns down Zig-style generics for this reason and
-  accepts it for closures, because the alternative is writing the mode on
-  every callback parameter.
-
-## Open questions
-
-- **Borrows inside other values.** A borrowed result may be optional
-  (`User?`). Whether it may also sit in a tuple or a `Result`.
-- **Partial borrows across calls.** Whether calling a method that touches
-  one field should leave the object's other fields free to use. Without it,
-  `for (const x of this.items) this.count(x)` is rejected.
-- **Swapping a value in a field.** `take()` covers optional fields and
-  `drain()` covers arrays. Whether a general "put this in and give me the old
-  one" is needed for tree rotations and similar code.

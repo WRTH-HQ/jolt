@@ -1,7 +1,7 @@
 # Low-level programming in Jolt
 
-System software needs control over memory layout, exact integer behaviour,
-and a way to talk to C and the operating system. This document covers those
+System software needs control over memory layout, exact integer behavior,
+and a way to talk to C and the operating system. This chapter covers those
 features. Everything in the first half is safe; the second half is `unsafe`.
 
 ## Fixed-size arrays
@@ -20,13 +20,13 @@ type Packet = {
 };
 ```
 
-`T[]` is the growable array TypeScript developers know, and `[A, B]` is a tuple
-whose positions can have different types. `Array<T, N>` is for when all `N`
-elements share one type, the size is known at compile time, and allocation
+`T[]` is a growable heap-allocated array, and `[A, B]` is a tuple whose
+positions can have different types. `Array<T, N>` is for when all `N` elements
+share one type, the size is known at compile time, and avoiding heap allocation
 matters.
 
 `Array.fill(value)` fills every slot with `value`, inferring the element type
-and length from the context (or written explicitly as `Array.fill<u8, 16>(0)`).
+and length from context (or written explicitly as `Array.fill<u8, 16>(0)`).
 Fixed-size arrays support indexing, `.length`, `for...of`, `.view()`,
 `.slice()`, `.pointer()`, `.clone()`, and passing directly to functions taking
 `View<T>`.
@@ -35,46 +35,46 @@ Fixed-size arrays support indexing, `.length`, `for...of`, `.view()`,
 
 `Bytes` is an alias for `u8[]`.
 
-For bytes, as for every array, `slice` gives a view of a part of the
-array where it is, and copies nothing. `clone()` makes a separate array
-of it. See [a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
+For bytes, as for every array, `slice` returns a view of a part of the
+array without copying. `clone()` allocates a separate array copy. See
+[a part of an array is a view](types.md#a-part-of-an-array-is-a-view).
 
 ```ts
 const sum = checksum(packet.slice(4, 20));
 ```
 
-`view` gives a window by positions as they are, and is the same kind of
-value: a `View<T>`. With `mut` in front it can change the original:
+`view` returns a window of type `View<T>`. Prefixing with `mut` creates a
+mutable view that writes to the underlying buffer:
 
 ```ts
 const header = mut buffer.view(0, 4);
 header[0] = 0x7f;
 ```
 
-- A view has a length, indexing, `for...of` and `view` (a smaller window). It
-  has no `push`, `pop` or any other method that changes the length, because
-  it does not own the memory.
-- A view is a borrow, so it follows the borrow rules. While a view is in
-  use, `buffer` cannot be resized, replaced or moved. A `mut` view is
-  exclusive: while it is in use, `buffer` cannot be read or written
-  through another name either.
-- Like every value that holds a borrow, a view can be a local or an
-  argument. It cannot be kept: not in a field, and not inside a collection
-  or any other type that stores it (`View<u8>[]`, `Stack<View<u8>>`).
+- A view supports `length`, indexing, `for...of`, and `view` (a smaller window).
+  It has no `push`, `pop`, or other length-changing methods because it does not
+  own the memory.
+- A view is a borrow, so while it is in use, `buffer` cannot be resized,
+  replaced, or moved. A `mut` view is exclusive: while it is in use, `buffer`
+  cannot be read or written through another name.
+- A view can be a local or an argument, and can be returned when it borrows
+  from a parameter. It cannot be stored in a field or collection (`View<u8>[]`,
+  `Stack<View<u8>>`).
 
 ## Integer arithmetic
 
-The ordinary operators are checked. Overflow stops the program, and so do
-`.div` and `%` with a zero divisor. `/` gives a `number` and never stops; see
-[types](types.md).
+Standard integer operators are checked in debug and test builds: overflow stops
+the program, as do `.div` and `%` with a zero divisor. `/` produces a `number`
+and never stops; see [types](types.md#numbers).
 
 ```ts
 const a: u8 = 250;
 const b = a + 10;                 // stops: 260 does not fit in u8
 ```
 
-Where wrapping, clamping, or checked overflow is the intended behaviour, as in
-hashes and checksums, import `wrap`, `clamp`, or `safe` from `"std/math"`:
+When wrapping, saturating, or checked overflow is required in all build modes
+(for example in hashes and checksums), import `wrap`, `clamp`, or `safe` from
+`"std/math"`:
 
 ```ts
 import { wrap, clamp, safe } from "std/math";
@@ -92,30 +92,28 @@ for (const byte of data) {
 | `clamp.add` `clamp.sub`                    | Stays at the limit                       |
 | `safe.add` `safe.sub` `safe.mul`           | Returns `null`                           |
 
-The bit operators `&`, `|`, `^`, `~`, `<<` and `>>` work at the width of the
-type, so they need a type whose width you chose: `u8` to `u64`, `i8` to
-`i64`, or `usize` and `isize` where the code writes them. On a `number`, or
-on a variable whose integer type was only inferred, they are a compile error
-that asks for one. TypeScript always works at 32 bits (`1 << 32` is `1`),
-and no single width would match it silently.
+The bitwise operators `&`, `|`, `^`, `~`, `<<`, and `>>` operate at the exact
+bit width of the operand type (`u8` to `u64`, `i8` to `i64`, `isize`, `usize`).
+Using them on `number` or on an unannotated inferred integer is a compile error
+so the intended width is always explicit.
 
-`&`, `|` and `^` take two integers of one type, after the automatic
-widening of a smaller one. A shift gives the type of its left side, and
-shifts by any integer, an inferred one included. Bits moved past either end
-are dropped. `>>` on a signed integer keeps the sign.
+`&`, `|`, and `^` take two integers of one type (after automatic widening of a
+smaller integer of the same signedness). A shift produces the type of its left
+operand and shifts by any integer. Bits shifted past either end are dropped,
+and `>>` preserves the sign bit on signed integers.
 
 ```ts
 let bits: u32 = 0;
 for (let i = 0; i < flags.length; i++) if (flags[i]) bits |= 1 << i;
 ```
 
-Shifting by the width of the type or more is a bug and stops the program.
-`>>>` is for unsigned types only.
+Shifting by the width of the type or more stops the program. `>>>` is for
+unsigned types only.
 
 ## Controlling layout
 
-By default the compiler is free to reorder fields to save space. Attributes
-fix the layout when it must match hardware, a file format or C.
+By default the compiler is free to reorder fields to reduce padding. Layout
+attributes fix the layout when it must match hardware, a binary format, or C:
 
 ```ts
 @layout("C")
@@ -128,28 +126,24 @@ type Header = { kind: u8; length: u32 };
 type Counter = { value: u64 };
 ```
 
-`sizeOf<T>()` and `alignOf<T>()` (imported from `"std/mem"`) give a type's size
-and alignment in bytes as compile-time `usize` constants.
+`sizeOf<T>()` and `alignOf<T>()` (imported from `"std/mem"`) return a type's
+size and alignment in bytes as compile-time `usize` constants.
 
-Two rules keep these attributes safe:
+Two rules keep layout attributes safe:
 
-- **A type with a layout attribute is its own type.** Ordinary object types
-  with the same fields are interchangeable. A `Timespec` is not: a variable
-  of type `{ seconds: i64; nanos: i64 }` is not accepted where a `Timespec`
-  is expected, and nothing is converted behind your back. Build one with a
-  literal: `const t: Timespec = { seconds: 1, nanos: 0 }`. Otherwise the same
-  bytes could be read under two different layouts.
-- **Fields of a `@packed` type are copied in and out, never borrowed.** A
-  packed field may sit at an address its type cannot be read from directly,
-  so `header.length` reads a copy and `header.length = 5` writes one, and
-  passing `header.length` to a function that changes its argument is a
-  compile error.
+- **A type with a layout attribute is nominal.** Ordinary object types with the
+  same fields are structurally interchangeable, but a layout-attributed type is
+  not: `{ seconds: i64; nanos: i64 }` cannot be passed where `Timespec` is
+  expected. Construct one directly with its type:
+  `const t: Timespec = { seconds: 1, nanos: 0 }`.
+- **Fields of a `@packed` type are copied, never borrowed.** A packed field may
+  be unaligned, so reading or writing `header.length` copies the value in or
+  out, and passing `header.length` by mutable borrow is a compile error.
 
 ## Heap boxing
 
-Values are stored inline on the stack by default. Two cases need heap storage
-because their size is not fixed statically, and the compiler boxes them
-automatically without any wrapper type:
+Values are stored inline on the stack by default. Two cases use automatic heap
+boxing because their size is not fixed statically:
 
 ```ts
 type Tree = { value: number; left: Tree?; right: Tree? };
@@ -157,38 +151,33 @@ type Tree = { value: number; left: Tree?; right: Tree? };
 const shapes: Shape[] = [new Circle(1), new Square(2)];
 ```
 
-Recursive fields (`Tree?`) are represented as nullable pointers on the heap and
-freed deterministically when the owner goes out of scope. Direct, unguarded
-self-containment (`type Bad = { next: Bad }`) is still rejected as an infinite
-type.
+Recursive optional fields (`Tree?`) are represented as nullable heap pointers
+and freed deterministically when the owner goes out of scope. Direct unguarded
+self-containment (`type Bad = { next: Bad }`) is rejected as an infinite type.
 
 ```ts
 const t: Tree = { value: 1, left: { value: 2 } };
 console.log(t.left?.value);
 ```
 
-Interface values (`Shape`) are represented as a two-word `{ data, vtable }`
-fat pointer when stored in variables, fields, arrays, optionals, or return
-values, while module functions called with a concrete class still specialize
+Stored interface values (`Shape`) are represented as a two-word
+`{ data, vtable }` fat pointer in variables, fields, arrays, optionals, and
+return values, while functions called with a concrete class specialize
 statically.
 
 ## `unsafe`
 
-Everything above is checked by the compiler. Writing an allocator, a driver
-or a binding to a C library needs operations the compiler cannot check. These
-are allowed only:
+Writing an allocator, a driver, or a C binding requires operations the compiler
+cannot verify statically. These operations are allowed only:
 
 - inside an `unsafe` expression or block, and
-- in a package the application has granted the `unsafe` permission. See
-  [projects](projects.md).
-
-The build tool lists every package in a program that opts in, so the code
-that needs auditing is always known.
+- in a package granted the `unsafe` permission (or `"unsafe": true` in the
+  application's `jolt.json`); see [projects](projects.md#what-a-dependency-is-allowed-to-do).
 
 ### Calling C
 
-`declare function` states that a function is defined elsewhere, as it does in
-TypeScript. `@extern("C")` says it follows C calling rules.
+`declare function` declares a function defined externally, and `@extern("C")`
+specifies the C ABI calling convention:
 
 ```ts
 import { Pointer } from "std/mem";
@@ -197,33 +186,30 @@ import { Pointer } from "std/mem";
 declare function write(fd: i32, buf: Pointer<u8>, count: usize): isize;
 ```
 
-Calling it is `unsafe`, because the compiler cannot check what C does with
-the pointer:
+Calling an `@extern("C")` function requires `unsafe`:
 
 ```ts
 const n = unsafe write(fd, data.pointer(), data.length as usize);
 ```
 
-`unsafe` reads like `await`. It covers the call to its right with everything
-chained onto it and everything inside its brackets
-(`unsafe p.add(1).read()` and the arguments of `unsafe write(...)` are
-all covered), and stops at the next operator: in `unsafe f(x) + g(y)` only `f(x)` is covered. For more
-than one statement, write a block: `unsafe { ... }`, which is always a block
-and never an object literal. `unsafe` is a reserved word.
+`unsafe` covers the expression or call to its right, including chained calls
+and arguments (`unsafe p.add(1).read()` and the arguments of
+`unsafe write(...)`), and stops at the next binary operator (`unsafe f(x) + g(y)`
+covers only `f(x)`). For multiple statements, write `unsafe { ... }`.
 
 ### Raw pointers
 
-`Pointer<T>` (imported from `"std/mem"`) is an address with no ownership and no
-borrow tracking.
+`Pointer<T>` (imported from `"std/mem"`) is a raw address with no ownership and
+no borrow tracking.
 
 | Operation                        | Meaning                               |
 | -------------------------------- | ------------------------------------- |
-| `array.pointer()`, `Pointer.of(x)` | Get a pointer (safe; using it is not) |
+| `array.pointer()`, `Pointer.of(x)` | Get a pointer (safe; dereferencing is `unsafe`) |
 | `p[i]`, `p[i] = v`               | Load or store at element offset `i`   |
 | `p.read()`, `p.write(v)`         | Load or store at offset 0             |
-| `p.add(n)` / `p.offset(n)`       | Move by `n` elements                  |
-| `p.cast<U>()`                    | Treat as a pointer to another type    |
-| `Pointer<T>?`                    | A pointer that may be `null`          |
+| `p.add(n)` / `p.offset(n)`       | Advance by `n` elements               |
+| `p.cast<U>()`                    | Reinterpret as a pointer to another type |
+| `Pointer<T>?`                    | Nullable raw pointer                  |
 
 `@extern("C")` functions accept and return primitive numbers, `boolean`,
 `Pointer<T>`, `Pointer<T>?`, and plain C-compatible structs by value.
@@ -252,7 +238,7 @@ unsafe free(bigger);
 `new Arena(bytes)` frees its backing block automatically when it leaves scope.
 `Arena.fromBuffer(ptr, bytes)` works in freestanding `"runtime": "none"` builds
 with zero heap allocation. `arena.alloc<T>(count)` returns `Pointer<T>?`
-(`null` when out of room).
+(`null` when out of space).
 
 ### Inline assembly
 
@@ -274,9 +260,8 @@ optional `clobbers` lists clobbered registers or `"memory"` / `"cc"`.
 
 ### Wrapping unsafe code in a safe function
 
-The point of `unsafe` is to keep it small. A package wraps each unsafe
-operation in a function whose signature is safe, and everything built on top
-stays checked:
+Keep `unsafe` blocks small and wrap them behind safe function signatures so
+callers stay fully checked:
 
 ```ts
 export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
@@ -290,25 +275,24 @@ export function writeAll(fd: i32, data: Bytes): Result<void, IoError> {
 }
 ```
 
-Callers of `writeAll` need no `unsafe` and cannot misuse it: the borrow of
-`data` guarantees the buffer stays alive and unchanged for the whole call.
+Callers of `writeAll` need no `unsafe`: the borrow of `data` guarantees the
+buffer stays alive and unchanged for the duration of the call.
 
 ## Without an operating system
 
-Kernels, bootloaders and microcontrollers have no heap and no thread pool
-until they build their own. Setting `"runtime": "none"` in `jolt.json` (or
-passing `--runtime none` to `jolt build`, `jolt run`, or `jolt check`) selects
-this mode:
+Kernels, bootloaders, and embedded targets run without a heap or OS thread
+pool. Setting `"runtime": "none"` in `jolt.json` (or passing `--runtime none`
+to `jolt build`, `jolt run`, or `jolt check`) enables freestanding mode:
 
-- The heap types (`T[]`, `Bytes`, `Map`, `Set`, recursive and interface heap
-  boxes, `Shared`, and building new strings) are rejected at compile time with
+- Heap types (`T[]`, `Bytes`, `Map`, `Set`, recursive and interface heap boxes,
+  `Shared`, and dynamic string allocation) are rejected at compile time with
   `runtime-required`.
 - Fixed-size arrays (`Array<T, N>`), views, objects, classes, layout attributes,
-  numbers, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, borrows, `Result`
-  and generics all work without linking `libjolt_runtime.a`.
-- `async`, `await`, `spawn`, `Channel`, `TaskGroup`, `console`, `panic`, and
-  OS standard library modules (`std/fs`, `std/os`, `std/random`, `std/test`,
-  `std/time`) are unavailable in this mode.
+  numbers, `std/math`, `std/mem`, `unsafe`, `@extern("C")`, borrows, `Result`,
+  and generics all work without linking `libjolt_core.a`.
+- `async`, `await`, `spawn`, `blocking`, `Channel`, `TaskGroup`, `console`,
+  `panic`, and OS standard library modules (`std/fs`, `std/os`, `std/random`,
+  `std/test`, `std/time`) are unavailable in this mode.
 
 ## Volatile
 
@@ -325,9 +309,9 @@ unsafe volatile.write(reg, status | 1);
 
 ## Atomics
 
-`Atomic<T>` (imported from `"std/mem"`) stores an integer (`i8`–`i64`,
-`u8`–`u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation and
-provides lock-free sequentially consistent operations. It works in both the
+`Atomic<T>` (imported from `"std/mem"`) stores an integer (`i8` to `i64`,
+`u8` to `u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation
+and provides lock-free sequentially consistent operations. It works in both the
 default runtime and `"runtime": "none"`.
 
 ```ts
@@ -347,8 +331,3 @@ const swapped = hits.compareExchange(0, 1);
 | `exchange(v)` | Replace and return the previous value |
 | `compareExchange(expected, replacement)` | Swap if equal, returning `boolean` |
 | `add(v)`, `sub(v)`, `and(v)`, `or(v)`, `xor(v)` | Integer atomic read-modify-write, returning the previous value |
-
-## Later
-
-- Inline assembly.
-- Custom allocators chosen per collection.

@@ -1,7 +1,6 @@
 # Projects, modules and tools
 
-One tool, `jolt`, builds, runs, tests and formats. There is no separate
-bundler, test runner, linter configuration or type-check step to set up.
+One tool, `jolt`, builds, runs, checks, tests, formats, and manages packages.
 
 ## A project
 
@@ -27,42 +26,33 @@ my-app/
 }
 ```
 
-`jolt.json` is the only configuration file.
+`jolt.json` is the single project configuration file.
 
-- **`edition`** names the version of the language the package is written
-  in. A later edition can change the language without breaking packages
-  written for an earlier one, and the two can be used together. This is
-  taken from Rust.
-- **`allow`** is explained under "What a dependency is allowed to do".
-- **`"runtime": "none"`** is described in
-  [low-level programming](low-level.md).
+- **`edition`** specifies the language edition of the package so newer editions can evolve without breaking older packages in the same dependency graph.
+- **`allow`** declares which capabilities a dependency may use; see [What a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
+- **`"runtime": "none"`** enables freestanding mode; see [low-level programming](low-level.md#without-an-operating-system).
 
 ## Commands
 
-| Command            | Does                                                    |
-| ------------------ | ------------------------------------------------------- |
-| `jolt new <name>`  | Create a project                                        |
-| `jolt run`         | Build and run                                           |
-| `jolt build`       | Build one native executable (`--release` to optimize, `--target linux-arm64` to build for another system) |
-| `jolt check`       | Type-check and ownership-check without building         |
-| `jolt test`        | Run every `*.test.jt` file                            |
-| `jolt fmt`         | Format the code; there are no style options             |
-| `jolt add <pkg>`   | Add a dependency                                        |
+| Command            | Purpose |
+| ------------------ | ------- |
+| `jolt init [<name>]` | Create a new project |
+| `jolt run`         | Build and run the program |
+| `jolt build`       | Build a native executable or library (`--release`, `--target <triple>`) |
+| `jolt check`       | Type-check, ownership-check, and permission-check without linking |
+| `jolt test`        | Discover and run `*.test.jt` files |
+| `jolt fmt`         | Format source files in Jolt's standard layout |
+| `jolt add <pkg>`   | Add and install a dependency |
 
-`jolt run` ends with the exit code of the program. A program that the
-system stopped, as it does after a memory fault, has no exit code: `jolt
-run` says so with the number of the signal, and ends with 128 plus that
-number.
+See the [CLI manual](../tooling/cli.md) for all subcommands and flags.
 
-Code may nest a few thousand levels deep: blocks inside blocks, brackets
-inside brackets, and the operators of one long chain, which nest as well.
-Past that, every command reports `nested-too-deep` at the place where the
-code goes deeper, and none of them reads further.
+`jolt run` exits with the program's exit code. If the program is terminated by a signal, `jolt run` reports the signal number and exits with `128 + signal`.
+
+Deep nesting in blocks, parentheses, or operator chains is bounded to prevent stack overflow in the compiler. Exceeding the limit reports `nested-too-deep` at that location.
 
 ## Formatting
 
-`jolt fmt` rewrites a file in one layout. There is nothing to configure, so
-all Jolt code looks the same.
+`jolt fmt` formats files into one canonical layout with no style configuration:
 
 ```ts
 import {readText} from "std/fs"
@@ -82,37 +72,21 @@ function total(items: Item[], tax: number): number {
 }
 ```
 
-- **Lines.** Two spaces for each level, and at most 80 columns where the
-  code can be broken.
-- **Statements** end with `;`.
-- **Lists** (arguments, parameters, array elements, fields) stay on one line
-  when they fit. A list that does not fit gets one item per line, with a
-  comma after the last. An object whose first field starts on a new line
-  stays one field per line.
-- **Members** of classes, interfaces and enums are always one per line.
-- **Blank lines** between statements and members are kept, at most one at a
-  time.
-- **Strings, numbers and template strings** are written as they were.
-- **Brackets** that change nothing are removed. They are kept, or added,
-  where a reader could take the line two ways: `(a - b) as usize`,
-  `(a && b) || c`, `(-a) ** b`.
-- **Comments are never lost.** A comment on a line of its own stays above
-  what it was above, and a comment at the end of a line stays at the end of
-  that line. A comment in the middle of an expression has no place in the
-  layout: the file is left as it is and the comment is reported.
-- **The program never changes.** The formatter reads its own output and
-  compares it with what it was given. A file with syntax errors is not
-  formatted. Formatting a formatted file changes nothing. The brackets the
-  layout adds are levels of nesting too, so a file close to the deepest
-  nesting the compiler reads can be over it once laid out: it is left as
-  it is and reported.
+- **Indentation and width.** Two spaces per level, targeting 80 columns when breaking lines.
+- **Semicolons.** Statements end with `;`.
+- **Lists.** Arguments, parameters, array literals, and object literals stay on one line when they fit, or break to one item per line with a trailing comma. An object whose first field starts on a new line stays multi-line.
+- **Members.** Class, interface, and enum members are always one per line.
+- **Blank lines.** Blank lines between statements and members are preserved, collapsed to at most one.
+- **Literals.** Strings, numbers, and template strings keep their original spelling.
+- **Parentheses.** Redundant parentheses are removed; clarifying parentheses such as `(a - b) as usize`, `(a && b) || c`, and `(-a) ** b` are preserved or added.
+- **Comment safety.** Standalone comments stay above the item they precede, and end-of-line comments stay on the same line. If a comment sits where it cannot be preserved without moving it (such as inside an expression), `jolt fmt` leaves the file untouched and reports the comment.
+- **AST verification.** The formatter parses its own output and compares it against the input before writing. Files with syntax errors are left untouched.
 
-`jolt fmt --check` changes no file. It lists the files that `jolt fmt` would
-change, and fails when there is one.
+`jolt fmt --check` leaves files untouched, prints any files that would change, and exits non-zero if formatting is needed.
 
 ## Modules
 
-Modules are ES modules.
+Each `.jt` file is a module with explicit `import` and `export` declarations:
 
 ```ts
 // config.jt
@@ -128,58 +102,24 @@ import { readText, IoError } from "std/fs";
 import { Server } from "http";
 ```
 
-- **Relative paths** import from the same package, **`std/...`** from the
-  standard library, and **a bare name** from a dependency.
-- **A relative path names a file beside the one the import is in.**
-  `"./config"` is `config.jt` in the same folder, `"./lib/text"` is
-  `text.jt` in the folder `lib`, and `"../config"` is one folder up.
-  `.jt` may be written and need not be. A path to a file that is not
-  there is the compile error `unknown-module`.
-- **A name is imported only where its file exports it.** A declaration
-  without `export` belongs to its file alone, so two files can each
-  have a `helper` of their own. Importing one is `unknown-name`. A name
-  is imported under another with `as`: `import { parse as parsePort }`.
-- **A program is the file it is built from and the files that one
-  imports from**, each read once however many files import from it. It
-  starts in the `main` of the file it is built from; a `main` in another
-  file is a function like any other. What is wrong in a file is reported
-  in that file, with its own path and line.
-- **Named exports only.** There is no `export default`. The one default
-  import is for an embedded file, described below. An `export` is written
-  at the top of a module: on a declaration inside a function it is a
-  compile error.
-- **No import cycles.** Two modules cannot import each other, whether
-  one names the other or a chain of files leads back: the compile error
-  `import-cycle`, at the import that closes the circle.
-- **Nothing runs on import.** A module's top level holds only declarations:
-  `function`, `class`, `type`, `interface`, `enum`, and `const` with a value
-  known at compile time. There is no module-level `let`. In a test file a
-  top-level `test(...)` call is a declaration too: it names a test and runs
-  nothing until `jolt test` asks.
-- **Constants can be computed.** A module-level `const` may call functions,
-  as long as they do no input or output. The compiler runs them during the
-  build and stores the result in the executable. This is taken from Zig.
-- **A constant that cannot be worked out is a compile error.** Where the
-  program would stop, as for a number that does not fit its type, the error
-  names the place it would stop at. Code that is still running after ten
-  million steps is taken not to end.
+- **Import paths.** Relative paths (`"./..."`, `"../..."`) import from the same package, `"std/..."` imports from the standard library, and bare package names import from dependencies declared in `jolt.json`.
+- **Relative resolution.** `"./config"` resolves to `config.jt` in the same directory; `.jt` is optional. A missing path reports `unknown-module`.
+- **Explicit exports.** Only declarations marked `export` can be imported by another module; unexported declarations are private to their file. Rename imports with `as` (`import { parse as parsePort }`).
+- **Entry module.** Building a program compiles the entry file and every module it imports, reading each module once. Execution starts in the `main` of the entry file; `main` in an imported module is an ordinary function.
+- **Named exports only.** Jolt uses named exports (`export function`, `export const`, `export { ... }`). Default imports are used only for [embedded files](#embedding-files). `export` is valid at module top level only.
+- **No import cycles.** Circular imports are a compile error (`import-cycle`).
+- **No top-level execution.** A module's top level holds only declarations (`function`, `class`, `type`, `interface`, `enum`, `const`, `import`, `export`, and `test(...)` in `*.test.jt` files). There is no module-level `let`.
+- **Compile-time constants.** A module-level `const` may call pure functions during compilation and embed the computed result directly into the binary. Constants that trap at compile time or exceed ten million evaluation steps are compile errors.
 
 ```ts
-function buildCrcTable(): u32[256] { ... }
+function buildCrcTable(): Array<u32, 256> { ... }
 
 const CRC_TABLE = buildCrcTable();
 ```
 
-A module-level `const` is read-only all the way down. `CRC_TABLE[0] = 1` and
-`CONFIG.tags.push("x")` are compile errors, because every task can see the
-value at once. A local `const` only stops reassignment, as in TypeScript.
-A `Shared`, a `Channel` or anything else that needs the running program
-cannot be made at compile time, so it cannot be a module-level `const`.
-`static` fields of classes follow the same rules.
+A module-level `const` is deeply read-only (`CRC_TABLE[0] = 1` and `CONFIG.tags.push("x")` are compile errors) so every task can read it safely without locks. Runtime-only types such as `Shared` and `Channel` cannot be module-level constants. Class `static` fields follow the same rules.
 
-Together these rules mean a program has no hidden global state and no
-start-up order to get wrong. State is created in `main` and passed to what
-needs it, or wrapped in a `Shared<T>` and handed out.
+Because modules hold no mutable global state and run no code on import, program state is created in `main` and passed explicitly (or shared via `Shared<T>`).
 
 ## The program entry
 
@@ -195,65 +135,33 @@ function main(): Result<void, IoError> {
 }
 ```
 
-A program starts in `main`. A file with no `main` can be checked, and
-cannot be built into a program.
+A program starts in `main`. Files without `main` can be checked with `jolt check` or compiled as libraries (`--emit obj|bc|shared|static`). `main` takes no parameters, may be `async`, and may return `void` or `Result<void, E>`. Returning `Err` from `main` prints the error to standard error and exits with status 1.
 
-`main` takes no parameters. It may be `async`, and may return `void` or a
-`Result`. An `Err` from `main` prints the error and exits with a failure
-code.
+### Console output
 
-`console` is how a program prints and logs, and it is there with no
-import. `console.log` writes its arguments on one line of the program's
-output, with a space between them, each as [its value is
-written](objects.md#printing). Each argument is written as it is: a `%d`
-in a string is written as those two characters, and no other argument
-takes its place. A value goes into text with `${}`.
-
-A `%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O` or `%c` in the first argument
-is where a JavaScript program would have the next argument put, and a
-`%%` there is written by one as a single `%`. So where the first of
-several arguments is text written in the call and holds one of them, the
-call is rejected. The text may be joined in the
-call from written pieces, with `+` or `${}`, or chosen from them with `? :`:
+`console` is available in application code without an import (dependencies require the `io` permission). `console.log` writes all arguments separated by spaces to standard output using [Jolt's value format](objects.md#printing). Every argument is printed literally; interpolate values with template strings (`${...}`). Format placeholders like `%d` or `%s` in the first of multiple arguments are rejected at compile time so they are never printed by mistake:
 
 ```ts
-console.log("%d items", count);    // error: `%d` is written as it is
+console.log("%d items", count);      // error: `%d` is written as it is
 console.log("%" + "d items", count); // error: the same text, joined
 console.log(`${count} items`);
 console.log("100%", count);
 ```
 
-`console.error` writes the same line to the program's error output. The
-other four are log lines, each with a level:
+`console.error` writes to standard error. Leveled log methods write to standard error prefixed with `[level]` according to the `JOLT_LOG` environment variable (`trace`, `debug`, `info`, `warn`, or `off`; defaults to `info`):
 
-| Call | Level | Written |
-| ---- | ----- | ------- |
-| `console.warn` | `warn` | Unless `JOLT_LOG` is `off` |
-| `console.info` | `info` | Unless `JOLT_LOG` is `warn` or `off` |
-| `console.debug` | `debug` | Only when `JOLT_LOG` is `debug` or `trace` |
-| `console.trace` | `trace` | Only when `JOLT_LOG` is `trace` |
+| Call | Level | Written when `JOLT_LOG` is |
+| ---- | ----- | -------------------------- |
+| `console.warn` | `warn` | Anything except `off` |
+| `console.info` | `info` | `trace`, `debug`, `info` (default) |
+| `console.debug` | `debug` | `trace` or `debug` |
+| `console.trace` | `trace` | `trace` |
 
-- **A log line goes to the error output, with its level in front**:
-  `console.warn("disk is", 91, "% full")` writes `[warn] disk is 91 %
-  full`. The program's output stays what the program printed.
-- **`JOLT_LOG` says how much is logged.** It is a variable of the
-  environment the program is started in: `trace`, `debug`, `info`, `warn`
-  or `off`, each writing its own level and the ones above it in the
-  table. With no `JOLT_LOG`, or one that is none of those, the level is
-  `info`: `debug` and `trace` are off unless `JOLT_LOG` turns them on.
-- **The arguments of a log line are worked out whether it is written or
-  not.** A call in an argument runs either way, so a program does the same
-  with logging on and off.
-- **`console.trace` is the lowest level, and writes no stack trace.**
-- All of them take what `console.log` takes, under the same rules.
+Arguments to leveled log calls are always evaluated before filtering so side effects do not depend on `JOLT_LOG`. `console.trace` logs at `trace` level and does not print a stack trace.
 
-`console` is available in the application's own code without an import. A
-dependency needs a permission to use it. See
-[what a dependency is allowed to do](#what-a-dependency-is-allowed-to-do).
+### Process arguments, environment, and exit
 
-What the system gives a program, and the way out of it, come from
-`std/os`. A program has no `process`: nothing it did not import reaches
-the system for it.
+OS interaction is imported explicitly from `std/os`:
 
 ```ts
 import { args, program, env, exit } from "std/os";
@@ -269,25 +177,14 @@ function main() {
 }
 ```
 
-- `args()` gives what was written after the program's name when it was
-  started, as an array of strings, and nothing else: the first argument is
-  `args()[0]`. Each call makes the array, so a program calls it once and
-  keeps what it gives.
-- `program()` gives the path the program was started by.
-- `env(name)` gives the value of a variable of the environment, a
-  `string?`: `null` where no variable has that name.
-- `exit(code)` ends the program at once with the number `code` as its
-  exit code, and runs no cleanup. Nothing written after it runs, so a function that ends with it
-  needs no `return`. Returning from `main` cleans up everything, so prefer
-  that.
-- `process` is no name: `process.argv`, `process.env`, `process.exit` and
-  any other use of it are the compile error `unknown-name`, whose help
-  names `std/os`.
+- `args()` returns the command-line arguments passed after the program name as `string[]` (the first user argument is `args()[0]`).
+- `program()` returns the executable path.
+- `env(name)` returns `string?` (`null` if unset).
+- `exit(code)` terminates the process immediately with exit status `code` without running cleanups. Prefer returning from `main` so cleanups run.
 
 ## Tests
 
-Tests live next to the code in `*.test.jt` files and are never part of a
-normal build.
+Tests live alongside source files in `*.test.jt` files and are excluded from normal builds:
 
 ```ts
 import { test, expect } from "std/test";
@@ -308,35 +205,9 @@ test("gives up after the time limit", async () => {
 });
 ```
 
-- **A test is a call of `test` at the top of a test file**, with the name
-  of the test and the function that is the test. The tests of a file run
-  in the order they are written. In any other file such a call is a
-  compile error, like every statement at the top of a module.
-- **`expect(value)` holds a value against what it should be.**
-  `toBe(expected)` and `toEqual(expected)` both pass when the two are
-  equal as `===` says, which compares what objects hold.
-- **`expect(value)` borrows the value.** What it gives is an
-  `Expectation<T>`, and that is the value where it is kept: nothing is
-  copied, and the test still has the value afterwards. While the
-  `Expectation` is in use the value is borrowed, so changing or moving
-  it is `borrowed-while-changed` or `moved-while-borrowed`, also in the
-  argument of the check: `expect(user).toEqual(renamed(user))` is an
-  error where `renamed` changes `user`. An `Expectation` is used where
-  it is made, or under a `const`, or passed to a function. It cannot be
-  kept: storing it or returning it past the value is
-  `moved-out-of-borrow`. Where the value holds no object, as a number, a
-  string and a `boolean` do, it is copied for nothing and the
-  `Expectation` is a value of its own. A view is no value to pass:
-  [`expect(numbers.slice(1))` is a compile
-  error](types.md#a-part-of-an-array-is-a-view), and `.clone()` gives
-  the array to pass.
-- **A test fails when one of its checks does**, and goes on to its end.
-  Each failed check writes what was expected and what was there.
-- **`jolt test` runs the test files it is given**, and the ones under a
-  folder it is given, or under the current folder when it is given
-  nothing. Folders whose name starts with a dot, `target` and
-  `node_modules` are left out. Its exit code is 0 when every test of
-  every file passed.
+- **Top-level declarations.** `test(name, fn)` is valid at module top level in `*.test.jt` files only, and runs tests in declaration order.
+- **`expect(value)`.** `toBe(expected)` and `toEqual(expected)` both compare by value (`===`). `expect(value)` borrows owned values without copying, so `value` stays usable afterward (pass `.clone()` when asserting on a [view](types.md#a-part-of-an-array-is-a-view)).
+- **Running tests.** `jolt test` runs all `*.test.jt` files passed on the command line or found under the current directory (skipping dot-directories, `target`, and `node_modules`). Pass `--check-memory` to verify zero leaks and zero use-after-free bugs, `--filter <pat>` to filter by test name, or `--bench` to run `bench(...)` benchmarks.
 
 ```
 $ jolt test
@@ -351,105 +222,59 @@ FAIL rejects text
 
 ## The standard library
 
-| Module            | Contains                                                           |
-| ----------------- | ------------------------------------------------------------------ |
-| built in          | `string`, arrays, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Box`, `Shared`, `Weak`, `Channel`, `spawn`, `TaskGroup`, `isolate`, `StringPos`, `View` |
-| `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle`                |
-| `std/crypto`      | `Sha256`, `Sha512`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
-| `std/fs`          | Files and directories                                              |
-| `std/http`        | Async HTTP/1.1 `fetch`, `serve`, `Request`, `Response`             |
-| `std/io`          | `readLine`, `readAll`, `writeStdout`, `writeStderr`, `Utf8`        |
-| `std/json`        | Parse into and print from typed values                             |
-| `std/math`        | `wrap`, `clamp`, `safe` arithmetic helpers                         |
-| `std/mem`         | `Pointer`, `Arena`, `Atomic`, `volatile`, allocators, `asm` (`unsafe` packages only) |
-| `std/net`         | Non-blocking async TCP listeners and streams                       |
-| `std/os`          | Arguments, environment, exit                                       |
-| `std/path`        | Path manipulation helpers                                          |
-| `std/process`     | Child process spawning and capture                                 |
-| `std/random`      | [`random`](types.md#numbers)                                       |
-| `std/regex`       | Linear-time `RegExp` matching, capture groups, and replacement     |
-| `std/test`        | `test`, `expect`                                                   |
-| `std/time`        | Clocks, `sleep`, `timeout`, `AbortController`, `AbortSignal`       |
+| Module            | Contents |
+| ----------------- | -------- |
+| built in          | `string`, `T[]`, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Shared`, `Weak`, `Channel`, `spawn`, `blocking`, `TaskGroup`, `isolate`, `StringPos`, `View` |
+| `std/cli`         | Command-line argument and flag parser |
+| `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle<T>` |
+| `std/compress`    | `gzip`, `gunzip`, `deflate`, `inflate`, `zlib` |
+| `std/crypto`      | `Sha256`, `Sha512`, `HmacSha256`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
+| `std/fs`          | Files, `File`, directories, `Symlink`, metadata |
+| `std/http`        | Async HTTP/1.1, HTTP/2, TLS, WebSockets, SSE (`fetch`, `serve`, `serveAsync`) |
+| `std/io`          | `Reader`, `Writer`, `Buffer`, `readLine`, `readAll`, `writeStdout`, `writeStderr`, `Utf8` |
+| `std/json`        | Typed `Json.parse<T>` and `Json.stringify` |
+| `std/log`         | Structured leveled logging |
+| `std/math`        | `BigInt`, `wrap`, `clamp`, `safe` arithmetic helpers |
+| `std/mem`         | `Pointer`, `Arena`, `Atomic`, `volatile`, `sizeOf`, `alignOf`, `alloc`, `realloc`, `free`, `asm` |
+| `std/net`         | Async TCP, UDP, and TLS listeners and streams |
+| `std/os`          | `args`, `program`, `env`, `setEnv`, `exit`, `os`, `arch`, `cpuCount` |
+| `std/path`        | Cross-platform path joining, normalization, and splitting |
+| `std/process`     | `Command`, child process spawning, `pid` |
+| `std/random`      | [`random`](types.md#numbers) |
+| `std/regex`       | Linear-time `RegExp` matching, capture groups, and replacement |
+| `std/test`        | `test`, `bench`, `expect` |
+| `std/time`        | Clocks, `DateTime`, `TimeZone`, `sleep`, `timeout`, `AbortController`, `AbortSignal` |
 
-`std/fs` reads and writes a file whole, as text, and waits for the system
-while it does: its functions are called with no `await`. `std/net` and
-`std/http` are non-blocking and async: `TcpListener.bind`, `accept`,
-`TcpStream.connect`, `read`, `write`, `readBytes`, `writeBytes`, `fetch`,
-and `serve` return promises and are called with `await`. Of `std/time`,
-`sleep`, `timeout`, `TimeoutError`, `nowMs`, `monotonicMs`,
-`AbortController`, and `AbortSignal` are built.
-
-```ts
-import { readText, writeText, exists, IoError } from "std/fs";
-
-function copy(from: string, to: string): Result<void, IoError> {
-  const text = try readText(from);
-  try writeText(to, text);
-  return Ok();
-}
-```
-
-- `readText(path)` gives the text of the file, a `Result<string, IoError>`.
-  A file that holds something other than text is an error.
-- `writeText(path, text)` makes the file hold `text` and nothing else, and
-  gives a `Result<void, IoError>`.
-- `exists(path)` says whether there is a file or a folder at `path`.
-- An `IoError` has the `path` that was asked for, a `kind`, and the
-  `message` the system gave. The `kind` is what a program decides by, and
-  the `message` is for a person to read:
-
-  | `kind` | The failure |
-  | ------ | ----------- |
-  | `"not-found"` | Nothing is at the path, or a folder on the way to it is not there |
-  | `"denied"` | The system does not let the program read or write there |
-  | `"not-text"` | The file was read, and what it holds is not text |
-  | `"other"` | Anything else, such as a path that names a folder |
-
-- **The names say what the functions do**, which is not what the
-  functions of the same job do in Node: they wait, and they deal in text.
-  `readFile` and `writeFile` are no part of `std/fs`, and importing one is
-  the compile error `unknown-name`, whose help names the function to
-  import.
-
-Method names follow JavaScript where a JavaScript equivalent exists: `push`,
-`map`, `filter`, `includes`, `startsWith`, `padStart`, `Map.get`, `Set.has`.
+See the [Standard Library Reference](../std/README.md) for detailed module documentation.
 
 ## Embedding files
 
-A file can be built into the executable with an import, using TypeScript's
-import-attribute syntax. Go does the same with `go:embed`.
+Embed static files directly into the compiled binary using an import with a `with` attribute:
 
 ```ts
 import schema from "./schema.sql" with { type: "text" };
 import logo from "./logo.png" with { type: "bytes" };
 ```
 
-The program then ships as one file with nothing to install beside it.
+`type: "text"` produces a `string` (validated as UTF-8 at compile time); `type: "bytes"` produces a `Bytes` (`u8[]`). Embedded files must live inside the package that imports them.
 
 ## One executable, any target
 
-`jolt build` produces a single self-contained executable with no runtime to
-install, as Go does. `--target` builds for a different operating system or
-CPU from the same machine. LLVM, which the compiler is built on, can
-produce code for every supported system from one install, and the `jolt`
-tool ships with it.
+`jolt build` compiles a program into a single standalone executable with no external runtime to install. Pass `--target <triple>` to cross-compile for another operating system or CPU architecture from the same machine. See [Cross-Compilation](../tooling/cross-compilation.md).
 
 ## What a dependency is allowed to do
 
-Memory safety stops a dependency from corrupting your program. It does not
-stop a YAML parser from opening a network connection. Jolt closes that gap
-with permissions, an idea taken from Deno and applied at compile time.
+Memory safety prevents a dependency from corrupting memory, but does not stop a parser library from reading files or opening network sockets. Jolt enforces capability permissions on third-party packages at compile time.
 
-A dependency can compute, and nothing else, unless the application grants
-more:
+By default, a dependency can perform pure computation only. Capabilities are granted explicitly in the application's `jolt.json`:
 
-| Permission | Allows                                                    |
-| ---------- | --------------------------------------------------------- |
-| `fs`       | `std/fs`                                                  |
-| `net`      | `std/net`                                                 |
-| `os`       | `std/os`                                                  |
-| `io`       | `console`, and reading standard input                     |
-| `unsafe`   | `unsafe` code and `std/mem`                               |
+| Permission | Allows |
+| ---------- | ------ |
+| `fs`       | `std/fs` |
+| `net`      | `std/net`, `std/http` |
+| `os`       | `std/os`, `std/process` |
+| `io`       | `console`, `std/io` standard streams |
+| `unsafe`   | `unsafe` code and `std/mem` |
 
 ```json
 "dependencies": {
@@ -458,61 +283,33 @@ more:
 }
 ```
 
-Here `yaml` cannot touch files, the network, the environment, the terminal
-or raw memory.
+Here `yaml` cannot access files, the network, environment variables, terminal I/O, or raw memory.
 
-**A package cannot pass on more than it was given.** Everything `yaml`
-depends on is limited to what `yaml` itself was granted, however those
-packages are declared further down. So the application's `jolt.json` is the
-one place that decides what each part of the program may reach.
+- **No privilege escalation.** Transitive dependencies of `yaml` are restricted to the intersection of permissions granted along every path to them, so the root `jolt.json` controls every capability in the program.
+- **`unsafe` implies all permissions** because external C code is unchecked.
+- **Clocks and randomness** (`std/time`, `std/random`) require no permission.
+- **Capability passing.** Permissions restrict what a dependency can import on its own, not values passed to it as arguments (a dependency handed an open `File` can write to it without needing `fs`).
+- **Application code.** The root application may use all safe standard library modules and enables `unsafe` with `"unsafe": true` in `jolt.json`.
 
-- A package reached through two dependencies must be allowed by both.
-- `unsafe` includes every other permission, because C code can do anything.
-- An embedded file must be inside the package that imports it.
-- Clocks and random numbers (`std/time`, `std/random`) need no permission.
-
-If a later version starts importing `std/net`, the build fails and says so:
+If a dependency starts importing a module it was not granted, compilation fails:
 
 ```
 error: package `yaml` 0.5.0 imports `std/net`, which it is not allowed to use
   add "allow": ["net"] to its entry in jolt.json if you trust it with the network
 ```
 
-This works because a package has no other way to reach the outside world:
-nothing runs on import, module-level values are read-only so there is no
-shared state to reach through, `console` is gated like any import, and without the `unsafe` permission it cannot call C.
-
-The application's own code may use everything except `unsafe`, which it
-turns on for itself with `"unsafe": true` in `jolt.json`. A program with no
-such line, and no dependency granted `unsafe`, contains no unchecked code
-outside the standard library.
-
-A value the application hands to a dependency is still usable by it: a
-package given an open `File` can write to it without the `fs` permission.
-Permissions limit what a package can reach on its own, not what it is given.
-
 ## Publishing a library
 
-A library is an ordinary package. There is no separate declaration file to
-write or generate: the compiler reads the library's source, as Rust and Go
-do.
+A Jolt library is a normal package with a `jolt.json` and `.jt` source files; no separate header or declaration files are needed.
 
-Jolt works out from a function's body whether it reads, changes or keeps
-each argument. If a library author edits a body so that this changes, code
-that calls it may stop compiling, with an explanation. One change is silent:
-a function that starts keeping an argument its caller never used again still
-compiles, and now cleans the value up itself.
-
-An author who wants to promise a signature writes it out, and the compiler
-then holds the body to it:
+Because the compiler infers parameter ownership modes from function bodies, changing a public function's body to mutate or consume an argument can affect callers. Library authors can pin public API contracts by writing `mut`, `own`, or `ref` explicitly in exported signatures:
 
 ```ts
 export function archive(own user: User): void { ... }
 export function find(inv: Inventory, sku: string): ref Item? { ... }
 ```
 
-This is optional. It is good practice for the handful of functions that are
-a library's public face.
+The compiler verifies that the function body upholds the written signature.
 
 ## Conditional compilation
 
@@ -553,12 +350,3 @@ Valid target names are string literals, optionally prefixed with `!` to negate:
 Within a single `@target(...)` attribute, positive OS names are ORed, positive CPU names are ORed, negated names are ANDed, and the OS and CPU conditions are ANDed together. For example, `@target("macos", "ios", "aarch64")` matches macOS or iOS on 64-bit ARM, and `@target("!windows")` matches every non-Windows target. Multiple `@target(...)` attributes on the same declaration are ANDed.
 
 Inactive branches are still parsed and validated for typos on every machine, and `jolt fmt` formats all branches together. Inactive declarations and imports are dropped before module loading and type checking, so platform-specific files and `@extern("C")` declarations only need to exist on their own target. Use `jolt check --target <triple>` and `jolt build --target <triple>` to verify or compile another target from any host.
-
-## Open questions
-
-- **A default public registry.** The CLI supports `file://` and `http(s)://`
-  registries (`--registry`, `registry` in `jolt.json`, or `JOLT_REGISTRY`) with
-  semver ranges, SHA-256 verification, and `jolt publish`, while a default
-  hosted public registry is not yet operated.
-- **Lazy globals.** Whether a module may declare a value that is created on
-  first use.

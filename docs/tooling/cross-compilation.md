@@ -53,7 +53,7 @@ Use `@target(...)` on top-level declarations, imports, and `@extern("C")` bindin
 
 ## Building C-compatible shared and static libraries
 
-Jolt code can be compiled into a `.so`, `.dylib`, `.dll`, or `.a` library and called directly from C, C++, Rust, Swift, Python, or Node native addons. Mark exported functions with `@extern("C")` so they use the platform C calling convention without name mangling:
+Jolt code can be compiled into a `.so`, `.dylib`, `.dll`, or `.a` library and called from C or any language that supports the C ABI. Mark exported functions with `@extern("C")` so they use the platform C calling convention without name mangling:
 
 ```ts
 @extern("C")

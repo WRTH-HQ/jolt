@@ -6,7 +6,7 @@ import { random } from "std/random";
 
 `std/random` provides a fast, non-cryptographic pseudo-random number generator suitable for simulations, games, jitter, and randomized tests.
 
-`random(): number` returns a uniform floating-point number in the half-open interval $[0, 1)$. Do not use `random()` for security-sensitive values such as tokens, keys, or nonces; use [`randomBytes`](crypto.md#cryptographic-randomness) from `std/crypto` instead.
+`random(): number` returns a uniform floating-point number in the half-open interval `[0, 1)`. Do not use `random()` for security-sensitive values such as tokens, keys, or nonces; use [`randomBytes`](crypto.md#cryptographic-randomness-and-uuids) from `std/crypto` instead.
 
 ```ts
 import { random } from "std/random";

@@ -261,8 +261,7 @@ bug[integer-overflow]: `+` gave a number that does not fit in a `u8`
 
 A server should not go down because one request hit a bug. `isolate` runs a
 function, plain or `async`, as its own task and, if that task hits a bug,
-reports it to the caller as an ordinary error. This follows Erlang's "let it
-crash".
+reports it to the caller as an ordinary error:
 
 ```ts
 async function serveOne(conn: Connection): Promise<void> {
@@ -309,8 +308,3 @@ the outcome of many tasks:
 const r = await upload(path);
 if (r.ok) uploaded += 1;
 ```
-
-## Open questions
-
-- **Adding context.** A standard way to wrap an error with "while doing X"
-  as it passes up.
