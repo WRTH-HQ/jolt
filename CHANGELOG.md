@@ -3,6 +3,58 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/roadmap.md#versions).
 
+## v0.8.7
+
+Release v0.8.7 includes 5 features, 2 fixes, 15 performance improvements, 3 refactors, 4 CI updates: add semver registry, publish, check cache, and VSIX; add TimeZone, ZonedDateTime, calendar math, and WS tests; add embedded files, radix, getter borrows, generics.
+
+feat:
+- **cli,cache,lsp:** add semver registry, publish, check cache, and VSIX ([`1b70fa9`](https://github.com/rink3y/jolt/commit/1b70fa95dd6b8dbef7de277cfe6901ea18c9cebc4bec9533b7dff5099ea1329b))
+- **std:** add TimeZone, ZonedDateTime, calendar math, and WS tests ([`3065e2d`](https://github.com/rink3y/jolt/commit/3065e2dd87bc36e14841688dd8214914cf2ccfaaee4d327c5e9f7378783cff8b))
+- **compiler,core:** add embedded files, radix, getter borrows, generics ([`9949d8b`](https://github.com/rink3y/jolt/commit/9949d8beed05138dbda7a4e3613915aa54b403c10763c3ff946ba76a19e403df))
+- **lsp,vscode:** add member symbols, preferred quick-fixes, tasks, and DWARF debug command ([`46851ee`](https://github.com/rink3y/jolt/commit/46851eea3c318068f62233a553cae8ae39ebe4cb5a9acd5ce10d4d3eae97d6a1))
+- **sema,codegen:** add lazy view join/search, mut view returns, class compare, caller error spans ([`77a9bc4`](https://github.com/rink3y/jolt/commit/77a9bc4b119cb05811c82bff3cd8c591f747ae3ca9b9858cdbf84e273264cf0c))
+
+fix:
+- **ci:** restore apt recommends for arm64 cross CRT sysroot ([`964a11a`](https://github.com/rink3y/jolt/commit/964a11a717b5b8d54dee52a1e4dd13aafbc6f522adb0565d067ed07cbbbb1afe))
+- **codegen,sema:** handle optional array pop/shift and check library top-level ([`acc49fa`](https://github.com/rink3y/jolt/commit/acc49fa152e8c22eba168f0823c458c8e67a11e13ed7569c9e98bba220affe87))
+
+perf:
+- **codegen:** elide string retains in map keys, fields, and indexing ([`ec6abb3`](https://github.com/rink3y/jolt/commit/ec6abb31c4ad6085ede5da6f960c0a4cbf9462220c954be13e88ea9ae33e4807))
+- **codegen:** add canonical loop bounds-check elimination ([`34010fd`](https://github.com/rink3y/jolt/commit/34010fd728856bf2f3d1c4d1a41a5f7bec2503c77eddbaafebecd7ae70cb5514))
+- **codegen:** elide COW uniqueness check on unique local arrays ([`71f567f`](https://github.com/rink3y/jolt/commit/71f567faba6f0a8b7c1de3d73030251b3dcd1463492f2a925cf1699165c3c28d))
+- **codegen,core:** use InitialExec TLS model and tune channel spin yield ([`3544673`](https://github.com/rink3y/jolt/commit/3544673473a65b30a58546764727b12e7a9aa3e04da0db369bdfb7a3260ac54a))
+- **std:** add buffered SSE writes, single-pass HTTP/1.1 parser, and BufReader ([`ab8fb79`](https://github.com/rink3y/jolt/commit/ab8fb793ecb7f3cb537c718c85f4dd64630b8319a02311d8523aaf7e42705ab6))
+- **core,std:** isolate channel lock, direct ring ops, interleaved Map/Set ([`99646fc`](https://github.com/rink3y/jolt/commit/99646fc922e528211311aeda2a14ae6b07824dbd57dfeaaa3ec3d9c074232e65))
+- **codegen,core:** add native LLVM TLS, borrow attrs, and member TBAA ([`3c6fb4c`](https://github.com/rink3y/jolt/commit/3c6fb4c504d17ab49bf4bb52e5e54243943d2f9ada6c3d462cdfff4cdd66fee7))
+- **codegen:** direct integer length casts for BCE and release strip-all ([`c093aae`](https://github.com/rink3y/jolt/commit/c093aae5c20e407514f88fce7c08404a2d805cc5eab9458914694f6bcdad36fa))
+- **http:** cursor H2 framing, cached HPACK Huffman, zero-copy WS/SSE/HTTP1 ([`4cb9557`](https://github.com/rink3y/jolt/commit/4cb9557b4ad037717e0b890f699021b04baaaf20738113d43e1e373079db613f))
+- **std:** pre-multiplied regex DFA, pooled zlib streams, zero-copy UDP/SHA256 ([`674b28c`](https://github.com/rink3y/jolt/commit/674b28c0a1ba32672e141d1f15cf0cdd4e651187c2dc1bb064558d472bda2884))
+- **std:** zero-copy file/text I/O, buffered stdin, unboxed collections ([`87f970c`](https://github.com/rink3y/jolt/commit/87f970cf59a443460d418802171c71f67f06885bf39b4c9e446b95fbd41c40e3))
+- **core:** expand TLS slab, split busy counters, lock-free channel recycle ([`423d128`](https://github.com/rink3y/jolt/commit/423d12838adeaefb95fdef371bc8c2cf5d89f3bccf4239cab502942fec0b15a6))
+- **codegen:** add LLVM IR contracts, scalar TBAA, and ELF sections ([`dcbf2de`](https://github.com/rink3y/jolt/commit/dcbf2debf7836d429b806776f2746ec8158c167cc323028f9327cf8eee509cd2))
+- **core,json:** zero-copy JSON stringify, fast reader, and batched split ([`887db69`](https://github.com/rink3y/jolt/commit/887db69537695f30006e3069c2832f02739971a63564577a0fce1bcedf58e261))
+- **compiler:** cut frontend 4.1x and dev multi-CGU 7.6x ([`bd779d3`](https://github.com/rink3y/jolt/commit/bd779d33a3424183668c2754122800567435868e7ee230fabeea55e8fe83e31e))
+
+refactor:
+- deduplicate opt walker, array push IR, and helpers ([`6a0dc99`](https://github.com/rink3y/jolt/commit/6a0dc9940e971d1be0bc9af8f8f04db8df3b194e9bad28422be3347699a2e379))
+- **cli,time:** replace tar shell-out and simplify control flow ([`1add2a7`](https://github.com/rink3y/jolt/commit/1add2a777fd9f78a529e380ac93238aab1ca583e0b5caaacd65b8dec8a3d9b74))
+- **std,core:** remove temporary v0.8.4 bootstrap shim ([`927679d`](https://github.com/rink3y/jolt/commit/927679def282cbfffae56c143d051c77a1abfcc0133c28abe955d3a599d10232))
+
+test:
+- **runner:** update expected stdlib_anomalies count to 14 ([`9bf20f1`](https://github.com/rink3y/jolt/commit/9bf20f1af30139914b821d10705c0ff3042b2388ede553bf6a05f6f93c9f73de))
+- **runner:** expect 6 tests in http_net_concurrency suite ([`db13aba`](https://github.com/rink3y/jolt/commit/db13aba5fb8c9f03b081db8f35fdbe0c9530bcb793e1696cd9f13cf615a1d8e7))
+
+docs:
+- **roadmap:** remove completed view, compare, and library diagnostic items ([`6e9c811`](https://github.com/rink3y/jolt/commit/6e9c811bec30277ee390e3ff6c8bf49904dfec676aa2f948eb0dbc7a5bffd9ac))
+
+ci:
+- build cross-target test suites in debug mode and parallelize emits ([`f2a56ca`](https://github.com/rink3y/jolt/commit/f2a56cad7151d65b2dd39624a7eef28b97c9a7e9a9a552039261d2d5205f9ce1))
+- add macOS/Windows conformance checks and RELEASE_PR_TOKEN support ([`37e6280`](https://github.com/rink3y/jolt/commit/37e6280b19a8d86e751191e4753f908a40161cd088f8704e4b55515c0aff0e76))
+- run native macOS/Windows test suites with memory checks and add job timeouts ([`9ca3cf9`](https://github.com/rink3y/jolt/commit/9ca3cf9a17d5ca8c3f21260e0a4f81d0af7bdce2a6b15fd23eda470d0d17e5c2))
+- **release:** tag after builds pass and add concurrency stress ([`2202244`](https://github.com/rink3y/jolt/commit/22022442ca5d7e09201d5739b48115d636618af1e8c3d4774a590745832da3bb))
+
+**Full Changelog**: [`v0.8.6...v0.8.7`](https://github.com/rink3y/jolt/compare/v0.8.6...v0.8.7)
+
 ## v0.8.6
 
 Release v0.8.6 includes 1 fix: eliminate WAITER_BUSY deadlock and popRunnext stuck race.
