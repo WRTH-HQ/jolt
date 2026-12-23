@@ -1167,52 +1167,12 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         for b in bench_data["binaries"]
     )
 
-    leak_rows_html = "".join(
-        f"<tr>"
-        f'<td><code>{html.escape(item["workload"])}</code></td>'
-        f'<td><span class="badge-good">{html.escape(item["status"])}</span></td>'
-        f'<td class="num">{html.escape(str(item["ops"]))}</td>'
-        f'<td class="num">{_fmt_num(item["ram_mb"])} MB</td>'
-        f'<td class="num">{item["wall_ms"]:,.1f} ms</td>'
-        f'<td class="num">{item["dropped"]}</td>'
-        f'<td class="num">{item["errors"]}</td>'
-        f"</tr>"
-        for item in bench_data["leak_audit"]
-    )
-
-    meta = bench_data["meta"]
     body = f"""
   <main class="page-wrap">
     <div class="container">
-      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:14px;">21-Workload Benchmark Suite</h1>
-      <p class="hero-sub" style="max-width:66ch;margin-bottom:28px;">
-        {meta["runs"]}-run {html.escape(meta["aggregation"])}s comparing <strong>Jolt</strong>, <strong>C (gcc -O3)</strong>, <strong>Rust</strong>, <strong>Go 1.26</strong>, and <strong>Node.js 22</strong>. Every workload shows all five languages ranked #1 to #5.
-      </p>
+      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:24px;">Benchmarks</h1>
 
-      <div class="proof-ribbon">
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">21</span></span>
-          <span class="proof-label">Workloads</span>
-          <span class="proof-sub">Simple, advanced, and stress</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">5</span></span>
-          <span class="proof-label">Languages</span>
-          <span class="proof-sub">Jolt, C, Rust, Go, and Node.js</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">15</span> / 21</span>
-          <span class="proof-label">Lowest peak RAM</span>
-          <span class="proof-sub">Median RSS across suite</span>
-        </div>
-        <div class="proof-cell">
-          <span class="proof-val"><span class="accent">1.05</span> MB</span>
-          <span class="proof-label">Release binary</span>
-          <span class="proof-sub">Stripped native executable</span>
-        </div>
-      </div>
-
-      <section id="bench-explorer" class="explorer-frame" aria-label="Workload Explorer">
+      <section id="bench-explorer" class="explorer-frame" style="margin-top:0;" aria-label="Workload Explorer">
         <div class="explorer-bar">
           <div class="explorer-tabs" role="tablist" aria-label="Workload tier filter">
             <button type="button" class="explorer-tab" role="tab" data-exp-tier="all" aria-selected="true">All<span class="explorer-tab-count">{tier_counts["all"]}</span></button>
@@ -1262,8 +1222,8 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
                     <th class="num">Time</th>
                     <th class="num">RAM</th>
                     <th class="num">Throughput</th>
-                    <th class="num">CPU</th>
-                    <th class="num">Latency</th>
+                    <th class="num">CPU<span class="cell-sub">user / sys</span></th>
+                    <th id="exp-lat-hdr" class="num">Latency<span class="cell-sub">p50 / p95 / p99</span></th>
                     <th class="num">Drop/Err</th>
                   </tr>
                 </thead>
@@ -1314,38 +1274,12 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
           </tbody>
         </table>
       </div>
-
-      <h2 class="bench-section-title">Memory Leak Audit (<code>JOLT_CHECK_MEMORY=1</code>)</h2>
-      <p class="bench-section-sub">All {meta["leak_audit_passed"]} benchmark workloads verified with Jolt's runtime allocation tracker enabled at exit.</p>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Workload</th>
-              <th>Status</th>
-              <th class="num">Operations</th>
-              <th class="num">Peak RAM</th>
-              <th class="num">Wall Time</th>
-              <th class="num">Dropped</th>
-              <th class="num">Errors</th>
-            </tr>
-          </thead>
-          <tbody>
-            {leak_rows_html}
-          </tbody>
-        </table>
-      </div>
-
-      <div class="bench-foot-note">
-        <span>Build: <code>{html.escape(meta["jolt_build"])}</code> · {meta["runs"]}-run {html.escape(meta["aggregation"])}</span>
-        <a class="text-link" href="data.json">Raw benchmark JSON →</a>
-      </div>
     </div>
   </main>
 """
     return render_shell(
         title="Benchmarks | Jolt",
-        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, CPU, and leak audit.",
+        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, and CPU.",
         base="../",
         version=version,
         active_nav="benchmarks",

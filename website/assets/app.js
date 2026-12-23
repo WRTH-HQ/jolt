@@ -410,6 +410,7 @@
     const barLabelEl = document.getElementById("exp-bar-label");
     const barSummaryEl = document.getElementById("exp-bar-summary");
     const barsEl = document.getElementById("exp-bars");
+    const latHdrEl = document.getElementById("exp-lat-hdr");
     const tbodyEl = document.getElementById("exp-tbody");
     const tierBtns = Array.from(explorer.querySelectorAll("[data-exp-tier]"));
     const metricBtns = Array.from(explorer.querySelectorAll("[data-exp-metric]"));
@@ -536,6 +537,18 @@
       }
       return esc(raw);
     }
+
+      if (latHdrEl) {
+        const sample = w.rows[0] ? String(w.rows[0].latency || "") : "";
+        const latParts = sample.split(" / ").length;
+        if (latParts === 4) {
+          latHdrEl.innerHTML = 'Latency<span class="cell-sub">p50/p95 · p99/p99.9</span>';
+        } else if (latParts === 3) {
+          latHdrEl.innerHTML = 'Latency<span class="cell-sub">p50 / p95 / p99</span>';
+        } else {
+          latHdrEl.textContent = "Latency";
+        }
+      }
 
       tbodyEl.innerHTML = w.rows
         .map(
