@@ -465,10 +465,15 @@ def markdown_to_html(
     strip_nav_bar: bool = False,
 ) -> tuple[str, str, list[tuple[int, str, str]], str]:
     lines = md.splitlines()
-    if strip_nav_bar and lines and re.match(r"^\[←\s", lines[0].strip()):
-        lines = lines[1:]
+    if strip_nav_bar:
         while lines and not lines[0].strip():
             lines = lines[1:]
+        if lines and re.match(r"^\[[^\]]+\]\([^)]+\)", lines[0].strip()) and (
+            "·" in lines[0] or lines[0].strip().startswith("[←")
+        ):
+            lines = lines[1:]
+            while lines and not lines[0].strip():
+                lines = lines[1:]
 
     out: list[str] = []
     toc: list[tuple[int, str, str]] = []
