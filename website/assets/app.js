@@ -318,4 +318,245 @@
     );
     headings.forEach((h) => observer.observe(h));
   }
+
+  /* Workload Explorer */
+  const explorer = document.getElementById("bench-explorer");
+  const benchData = window.__JOLT_BENCHMARKS__;
+  if (explorer && benchData && Array.isArray(benchData.workloads)) {
+    const rail = document.getElementById("exp-rail");
+    const nameEl = document.getElementById("exp-name");
+    const metaEl = document.getElementById("exp-meta");
+    const descEl = document.getElementById("exp-desc");
+    const barLabelEl = document.getElementById("exp-bar-label");
+    const barSummaryEl = document.getElementById("exp-bar-summary");
+    const barsEl = document.getElementById("exp-bars");
+    const tbodyEl = document.getElementById("exp-tbody");
+    const tierBtns = Array.from(explorer.querySelectorAll("[data-exp-tier]"));
+    const metricBtns = Array.from(explorer.querySelectorAll("[data-exp-metric]"));
+
+    let activeTier = "all";
+    let activeMetric = "time";
+    let activeId = benchData.workloads[0].id;
+
+    function esc(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtNum(v) {
+      return Number(v).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+
+    function isJoltLang(lang) {
+      return lang === "Jolt" || lang.startsWith("Jolt ");
+    }
+
+    function filteredWorkloads() {
+      if (activeTier === "all") return benchData.workloads;
+      return benchData.workloads.filter((w) => w.tier === activeTier);
+    }
+
+    function renderRail() {
+      const list = filteredWorkloads();
+      if (!list.some((w) => w.id === activeId) && list.length > 0) {
+        activeId = list[0].id;
+      }
+      rail.innerHTML = list
+        .map((w) => {
+          const jolt = w.rows.find((r) => isJoltLang(r.lang));
+          const rank = jolt ? jolt.rank : 0;
+          const selected = w.id === activeId ? "true" : "false";
+          return (
+            '<button type="button" class="explorer-item" role="tab" data-exp-id="' +
+            esc(w.id) +
+            '" aria-selected="' +
+            selected +
+            '">' +
+            '<span class="explorer-item-name">' +
+            esc(w.id) +
+            "</span>" +
+            '<span class="explorer-item-rank' +
+            (rank === 1 ? " is-win" : "") +
+            '">#' +
+            rank +
+            "</span></button>"
+          );
+        })
+        .join("");
+    }
+
+    function renderDetail() {
+      const w = benchData.workloads.find((item) => item.id === activeId) || benchData.workloads[0];
+      if (!w) return;
+      const jolt = w.rows.find((r) => isJoltLang(r.lang));
+      const totalErrors = w.rows.reduce((acc, r) => acc + (Number(r.errors) || 0), 0);
+      const totalDropped = w.rows.reduce((acc, r) => acc + (Number(r.dropped) || 0), 0);
+
+      nameEl.textContent = w.id;
+      metaEl.textContent =
+        w.tier +
+        " · Jolt #" +
+        (jolt ? jolt.rank : "-") +
+        " · " +
+        totalDropped +
+        " dropped · " +
+        totalErrors +
+        " errors";
+      descEl.textContent = w.description;
+
+      const isRam = activeMetric === "ram";
+      const key = isRam ? "ram_mb" : "time_ms";
+      const unit = isRam ? " MB" : " ms";
+      const sorted = w.rows.slice().sort((a, b) => a[key] - b[key]);
+      const bestVal = sorted[0][key];
+      const maxVal = Math.max(...sorted.map((r) => r[key]), 0.01);
+      const joltIdx = sorted.findIndex((r) => isJoltLang(r.lang));
+      const joltMetricRank = joltIdx >= 0 ? joltIdx + 1 : 0;
+      const ratio = jolt && bestVal > 0 ? jolt[key] / bestVal : 1;
+
+      barLabelEl.textContent = isRam
+        ? "Peak RAM (MB) · lower is better"
+        : "Median time (ms) · lower is better";
+      barSummaryEl.innerHTML =
+        joltMetricRank === 1
+          ? "<strong>Jolt #1</strong>" + (isRam ? " lowest RAM" : " fastest")
+          : "<strong>Jolt #" +
+            joltMetricRank +
+            "</strong> · " +
+            ratio.toFixed(2) +
+            "× of #1";
+
+      barsEl.innerHTML = sorted
+        .map((r) => {
+          const pct = Math.max(4, (r[key] / maxVal) * 100);
+          return (
+            '<div class="exp-row' +
+            (isJoltLang(r.lang) ? " is-jolt" : "") +
+            '">' +
+            '<div class="exp-lang">' +
+            esc(r.lang) +
+            "</div>" +
+            '<div class="exp-track"><div class="exp-fill" style="width:' +
+            pct.toFixed(1) +
+            '%"></div></div>' +
+            '<div class="exp-val">' +
+            fmtNum(r[key]) +
+            unit +
+            "</div></div>"
+          );
+        })
+        .join("");
+
+    function fmtCpu(raw) {
+      const m = String(raw).match(/^([^\s(]+)\s*\(([^)]+)\)$/);
+      if (!m) return esc(raw);
+      return esc(m[1]) + '<span class="cell-sub">' + esc(m[2]) + "</span>";
+    }
+
+    function fmtLatency(raw) {
+      const parts = String(raw).split(" / ");
+      if (parts.length === 4) {
+        return esc(parts[0] + " / " + parts[1]) + '<span class="cell-sub">' + esc(parts[2] + " / " + parts[3]) + "</span>";
+      }
+      return esc(raw);
+    }
+
+      tbodyEl.innerHTML = w.rows
+        .map(
+          (r) =>
+            '<tr' +
+            (isJoltLang(r.lang) ? ' class="is-jolt"' : "") +
+            ">" +
+            '<td class="num">#' +
+            r.rank +
+            "</td>" +
+            "<td>" +
+            esc(r.lang) +
+            "</td>" +
+            '<td class="num">' +
+            fmtNum(r.time_ms) +
+            " ms</td>" +
+            '<td class="num">' +
+            fmtNum(r.ram_mb) +
+            " MB</td>" +
+            '<td class="num">' +
+            esc(r.throughput) +
+            "</td>" +
+            '<td class="num">' +
+            fmtCpu(r.cpu) +
+            "</td>" +
+            '<td class="num">' +
+            fmtLatency(r.latency) +
+            "</td>" +
+            '<td class="num">' +
+            esc(r.dropped) +
+            "/" +
+            esc(r.errors) +
+            "</td></tr>",
+        )
+        .join("");
+    }
+
+    function selectWorkload(id, updateHash) {
+      activeId = id;
+      rail.querySelectorAll(".explorer-item").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.getAttribute("data-exp-id") === id ? "true" : "false");
+      });
+      renderDetail();
+      if (updateHash && window.history && window.history.replaceState) {
+        window.history.replaceState(null, "", "#" + id);
+      }
+    }
+
+    rail.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-exp-id]");
+      if (!btn) return;
+      selectWorkload(btn.getAttribute("data-exp-id"), true);
+    });
+
+    tierBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTier = btn.getAttribute("data-exp-tier");
+        tierBtns.forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
+        renderRail();
+        renderDetail();
+      });
+    });
+
+    metricBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeMetric = btn.getAttribute("data-exp-metric");
+        metricBtns.forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
+        renderDetail();
+      });
+    });
+
+    explorer.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const list = filteredWorkloads();
+      if (!list.length) return;
+      e.preventDefault();
+      const idx = Math.max(0, list.findIndex((w) => w.id === activeId));
+      const nextIdx = e.key === "ArrowDown" ? (idx + 1) % list.length : (idx - 1 + list.length) % list.length;
+      selectWorkload(list[nextIdx].id, true);
+      const activeBtn = rail.querySelector('[data-exp-id="' + list[nextIdx].id + '"]');
+      if (activeBtn) {
+        activeBtn.focus({ preventScroll: true });
+        activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+
+    const initialHash = window.location.hash ? window.location.hash.slice(1) : "";
+    if (initialHash && benchData.workloads.some((w) => w.id === initialHash)) {
+      activeId = initialHash;
+      renderRail();
+      renderDetail();
+    }
+  }
 })();
