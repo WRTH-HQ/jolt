@@ -1615,7 +1615,10 @@ function call(
     return asmCalled(g, prog, eng, asmCall);
   }
   if (prog.names.isSpawn(prog.tree, callee)) {
-    return someResult(spawned(g, prog, eng, id, args));
+    return someResult(spawned(g, prog, eng, id, args, false));
+  }
+  if (prog.names.isBlocking(prog.tree, callee)) {
+    return someResult(spawned(g, prog, eng, id, args, true));
   }
   if (prog.names.isIsolate(prog.tree, callee)) {
     return someResult(isolated(g, prog, eng, id, args));

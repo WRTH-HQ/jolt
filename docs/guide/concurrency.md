@@ -139,6 +139,23 @@ with what the function uses of the code around it. The result is a
 a promise itself, an `async` one included, has that promise's `T`: there is
 no promise of a promise.
 
+`blocking` runs a synchronous function on a separate bounded pool of OS
+threads so a blocking system call or FFI call never stalls the scheduler
+workers that run other tasks:
+
+```ts
+const digest = await blocking(() => computeDigest(path));
+```
+
+- **Synchronous functions only.** Passing an `async` function or one that
+  returns a `Promise` is a compile error; use `spawn` for async work.
+- **Same ownership and cancellation rules as `spawn`.** `await blocking(...)`
+  may borrow from the caller; storing the promise moves its captures. A
+  queued blocking task that is dropped before starting never runs, and one
+  already running finishes before the caller moves on.
+- **Bounded thread pool.** The runtime grows the blocking pool on demand up
+  to its limit (at most 64 threads) and retires idle workers automatically.
+
 Waiting for several tasks uses the two names TypeScript already has, with
 the meanings they already have:
 
@@ -674,8 +691,6 @@ Neither of these is a memory bug, and Go and Rust do not prevent them either.
 - **Cancellation points.** A task stops only at an `await`. Whether code can
   mark a section as "finish this before stopping", and whether a long plain
   function can ask "have I been cancelled?" so that it can stop early.
-- **Blocking calls.** Go parks a goroutine that blocks. Jolt needs a rule for
-  a task that blocks in a system call without yielding.
 - **Closing channels automatically** when the last sending handle is gone.
 - **Cost of `Shared`.** Every handle copy is an atomic counter update, and
   every access takes a lock.

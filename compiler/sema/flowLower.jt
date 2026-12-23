@@ -1087,7 +1087,7 @@ class Lowering {
       this.call(tree, names, methods, effects, e.a, args);
       return;
     }
-    const isSpawn = names.isSpawn(tree, e.a);
+    const isSpawn = names.isSpawn(tree, e.a) || names.isBlocking(tree, e.a);
     const isIsolate = names.isIsolate(tree, e.a);
     const sp = names.spawned(tree, e.a, argsRange);
     let callIdx: usize? = null;
@@ -1113,7 +1113,7 @@ class Lowering {
 
   call(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId, args: Argument[]): usize? {
     const started = callee;
-    if (args.length === 1 && names.isSpawn(tree, callee)) {
+    if (args.length === 1 && (names.isSpawn(tree, callee) || names.isBlocking(tree, callee))) {
       const sp = names.functionPassed(tree, args[0].value);
       if (sp !== null) {
         const at = args[0].value;
@@ -1255,7 +1255,7 @@ class Lowering {
       }
       return null;
     }
-    if (args.length === 1 && names.isSpawn(tree, callee)) {
+    if (args.length === 1 && (names.isSpawn(tree, callee) || names.isBlocking(tree, callee))) {
       this.taken(tree, names, methods, effects, args[0].value, takerTask(started));
       return null;
     }

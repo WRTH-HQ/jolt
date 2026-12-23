@@ -259,6 +259,7 @@ function globalFromText(text: string): Global? {
     text === "String" ||
     text === "Symbol" ||
     text === "TaskGroup" ||
+    text === "blocking" ||
     text === "isolate" ||
     text === "spawn"
   ) {
@@ -271,7 +272,7 @@ function allGlobalNames(): string[] {
   return [
     "console", "Array", "Box", "Channel", "Err", "Map", "Math", "Number",
     "Ok", "panic", "Pool", "Promise", "Set", "Shared", "String", "Symbol",
-    "TaskGroup", "isolate", "spawn",
+    "TaskGroup", "blocking", "isolate", "spawn",
   ];
 }
 
@@ -765,6 +766,11 @@ export class Names {
     return lib !== null && lib === "spawn";
   }
 
+  isBlocking(tree: Tree, callee: ExprId): boolean {
+    const lib = this.libraryCalled(tree, callee);
+    return lib !== null && lib === "blocking";
+  }
+
   isIsolate(tree: Tree, callee: ExprId): boolean {
     const lib = this.libraryCalled(tree, callee);
     return lib !== null && lib === "isolate";
@@ -817,7 +823,7 @@ export class Names {
     if (eachFn.isAsync || eachFn.bodyKind !== FunctionBodyKind.Expr) { return null; }
     const innerCall = tree.expr(eachFn.bodyId);
     if (innerCall.kind !== ExprKind.Call) { return null; }
-    if (this.isSpawn(tree, innerCall.a)) { return null; }
+    if (this.isSpawn(tree, innerCall.a) || this.isBlocking(tree, innerCall.a)) { return null; }
     return { mapped: mapCallee.a, each: eachExpr.a, call: eachFn.bodyId };
   }
 
@@ -844,7 +850,9 @@ export class Names {
   }
 
   spawned(tree: Tree, callee: ExprId, argsRange: Range): FunctionId? {
-    if (argsRange.len !== 1 || !this.isSpawn(tree, callee)) { return null; }
+    if (argsRange.len !== 1 || (!this.isSpawn(tree, callee) && !this.isBlocking(tree, callee))) {
+      return null;
+    }
     const arg = tree.extraArgs[argsRange.start as usize].clone();
     return this.functionPassed(tree, arg.value);
   }
@@ -2585,7 +2593,10 @@ class Resolver {
           } else if (cDef !== null && cDef.kind === DefKind.Variable) {
             givesResult = this.names.closure(cDef.id) !== null;
           } else {
-            givesResult = this.names.isSpawn(this.tree, e.a) || this.names.isIsolate(this.tree, e.a);
+            givesResult =
+              this.names.isSpawn(this.tree, e.a) ||
+              this.names.isBlocking(this.tree, e.a) ||
+              this.names.isIsolate(this.tree, e.a);
           }
           const ce = this.tree.expr(e.a);
           if (givesResult && ce.kind === ExprKind.Name) {

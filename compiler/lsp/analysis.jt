@@ -534,7 +534,7 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
   const globals = [
     "Array", "Bytes", "Channel", "Err", "Map", "Math", "Number", "Ok",
     "Promise", "Result", "Set", "Shared", "TaskGroup", "View", "Weak",
-    "console", "isolate", "panic", "spawn",
+    "blocking", "console", "isolate", "panic", "spawn",
   ];
   for (let i: usize = 0; i < (globals.length as usize); i += 1) {
     const g = globals[i].clone();

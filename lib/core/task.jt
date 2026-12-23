@@ -79,7 +79,13 @@ import {
   workerPushLocal,
   workerStealAny,
 } from "./taskCore.jt";
-import { ioReleaseTask, reactorHasPending, reactorIsDirectDriver, reactorPollOnce } from "./taskIo.jt";
+import {
+  blockingRemoveQueued,
+  ioReleaseTask,
+  reactorHasPending,
+  reactorIsDirectDriver,
+  reactorPollOnce,
+} from "./taskIo.jt";
 
 const WAITS_EVERY: usize = 0;
 const WAITS_EVERY_OK: usize = 1;
@@ -498,6 +504,7 @@ export function jolt_task_release(task: Pointer<u8>): void {
   }
   const destroyFn = schedDestroyFnLocked();
   schedulerUnlock();
+  blockingRemoveQueued(task);
   unsafe destroyFn.call<void>(task);
 }
 

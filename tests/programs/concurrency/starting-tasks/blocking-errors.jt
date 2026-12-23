@@ -1,0 +1,14 @@
+// concurrency #starting-tasks: `blocking` checks argument count and function shape
+function addOne(n: number): number {
+  return n + 1;
+}
+
+async function main() {
+  // error: wrong-argument-count
+  const a = await blocking();
+  // error: type-mismatch
+  const b = await blocking(123);
+  // error: type-mismatch
+  const c = await blocking(addOne);
+  console.log(a, b, c);
+}

@@ -1,0 +1,93 @@
+// concurrency #starting-tasks: `blocking` runs synchronous work on the bounded blocking thread pool
+import { sleep, timeout } from "std/time";
+
+class User {
+  constructor(public name: string, public score: number) {}
+}
+
+class Guard {
+  constructor(public tag: string) {}
+  [Symbol.dispose](): void {
+    console.log("guard:" + this.tag);
+  }
+}
+
+function workWith(n: number): number {
+  let acc = 0;
+  for (let i = 0; i < 1000; i += 1) {
+    acc += (i + n) % 7;
+  }
+  return acc + n;
+}
+
+async function main() {
+  const n = await blocking(() => 21 * 2);
+  // prints: 42
+  console.log(n);
+
+  const u = new User("ada", 9);
+  const borrowed = await blocking(() => u.name + ":" + u.score);
+  // prints: ada:9 ada
+  console.log(borrowed, u.name);
+
+  const owned = new User("grace", 10);
+  const p = blocking(() => owned.name + "!");
+  // prints: grace!
+  console.log(await p);
+
+  const fn = (): string => "held-fn";
+  // prints: held-fn
+  console.log(await blocking(fn));
+
+  await blocking(() => {
+    const g = new Guard("sync");
+    // prints: inside:sync
+    console.log("inside:" + g.tag);
+  });
+  // prints: guard:sync
+
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 80; i += 1) {
+    const idx = i;
+    tasks.push(blocking(() => workWith(idx)));
+  }
+  const results = await Promise.all(tasks);
+  let sum = 0;
+  for (let i = 0; i < results.length; i += 1) {
+    sum += results[i];
+  }
+  let expected = 0;
+  for (let i = 0; i < 80; i += 1) {
+    expected += workWith(i);
+  }
+  // prints: true 80
+  console.log(sum === expected, results.length);
+
+  const winner = await Promise.race([
+    blocking(() => {
+      let s = 0;
+      for (let i = 0; i < 200000; i += 1) {
+        s += i % 3;
+      }
+      return s;
+    }),
+    spawn(async () => {
+      await sleep(0);
+      return -7;
+    }),
+  ]);
+  // prints: true
+  console.log(winner === -7 || winner > 0);
+
+  const iso = await isolate(async () => {
+    return await blocking((): number => {
+      panic("blocking boom");
+    });
+  });
+  // prints: false
+  console.log(iso.ok);
+
+  const timed = await timeout(5000, blocking(() => "fast-enough"));
+  // prints: fast-enough
+  console.log(timed catch "timed-out");
+}

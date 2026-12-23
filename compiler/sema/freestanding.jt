@@ -683,6 +683,13 @@ class Checker {
             "needs the runtime scheduler",
             null,
           );
+        } else if (names.isBlocking(tree, e.a)) {
+          this.reject(
+            span.clone(),
+            "`blocking` needs the runtime scheduler, which is turned off by `\"runtime\": \"none\"`",
+            "needs the runtime scheduler",
+            null,
+          );
         } else if (names.waitsTogether(tree, e.a) !== null) {
           this.reject(
             span.clone(),

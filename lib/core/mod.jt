@@ -44,6 +44,7 @@ import {
   jolt_reactor_forget_fd,
   jolt_reactor_wait,
   jolt_reactor_wait_abortable,
+  jolt_task_later_blocking,
 } from "./taskIo.jt";
 
 function keepCoreModules(): usize {
@@ -82,6 +83,7 @@ function keepCoreModules(): usize {
       const _rw = jolt_reactor_wait(0, 0, 0);
       const _rwa = jolt_reactor_wait_abortable(0, 0, 0, 0);
       jolt_reactor_forget_fd(0);
+      jolt_task_later_blocking(s);
       jolt_task_release(s);
       jolt_test_start(s, 0);
       jolt_test_skip(s, 0);

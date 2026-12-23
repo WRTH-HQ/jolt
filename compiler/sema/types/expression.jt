@@ -88,6 +88,7 @@ import {
 } from "./numbers.jt";
 import {
   awaitedExpr,
+  blocked,
   borrowsKeptByTask,
   channelMade,
   channelMethodCall,
@@ -1995,6 +1996,9 @@ function callExpr(
         }
         if (names.isSpawn(tree, callee)) {
           return spawned(c, tree, names, flows, eng, body, id, args);
+        }
+        if (names.isBlocking(tree, callee)) {
+          return blocked(c, tree, names, flows, eng, body, id, args);
         }
         if (names.isIsolate(tree, callee)) {
           return isolated(c, tree, names, flows, eng, body, id, args);

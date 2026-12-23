@@ -1,5 +1,6 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
 import { jolt_array_release } from "./array.jt";
+import { runGuardedResume } from "./bug.jt";
 import {
   POLLERR,
   POLLHUP,
@@ -14,11 +15,15 @@ import {
   rawRealloc,
   writeLit,
 } from "./libc.jt";
-import { JoltString, jolt_string_release } from "./string.jt";
+import { JoltString, joltStringNull, jolt_string_release } from "./string.jt";
 import {
   sysCondBroadcast,
   sysCondInit,
+  sysCondInitMonotonic,
+  sysCondSignal,
+  sysCondTimedWaitRelNs,
   sysCondWait,
+  sysCpuCount,
   sysMutexDestroy,
   sysMutexInit,
   sysMutexLock,
@@ -43,27 +48,42 @@ import {
   registerAbortIoWakeFn,
 } from "./taskAbort.jt";
 import {
+  KIND_CRASHED,
   KIND_IO,
   RUN_ENDED,
+  RUN_QUEUED,
+  RUN_RUNNING,
+  RUN_WAITING,
   STATE_DONE,
   STATE_GOING,
+  STATE_TAKEN,
   TASK_CODE,
   TaskHeader,
   alignUp16,
   clearTaskWaiterLocked,
+  findIsolatedLocked,
   finishedInLocked,
   finishedToWorkerLocked,
+  hasIsolatedTasks,
   hasReadyWorkLocked,
+  hasWorkWaiters,
+  isolatedRemoveLocked,
   jolt_task_free,
   jolt_task_room,
   monotonicNs,
   registerIoWakeFn,
   runtimeTask,
   schedBusyIncWorker,
+  schedBusyLocked,
   schedIoPendingDecLocked,
+  schedIoPendingFast,
   schedIoPendingIncLocked,
+  schedIoPendingLocked,
   schedIoPendingSub,
+  schedResumeFnFast,
   schedulerLock,
+  schedulerNotifyAll,
+  schedulerNotifyStop,
   schedulerUnlock,
   taskHeaderPtr,
   taskRunAtom,
@@ -101,6 +121,11 @@ type FdWaitSlot = {
 };
 
 const BLOCKING_SYNC_SIZE: usize = 64;
+const BLOCKING_POOL_SYNC_SIZE: usize = 128;
+const BLOCKING_IDLE_NS: u64 = 10_000_000_000;
+const BLOCKING_MIN_THREADS: usize = 4;
+const BLOCKING_MAX_THREADS: usize = 64;
+const BLOCKING_WORKER_STACK: usize = 2 * 1024 * 1024;
 const REACTOR_SYNC_SIZE: usize = 128;
 
 @layout("C")
@@ -114,6 +139,23 @@ type BlockingSlot = {
   dropValueFn: Pointer<u8>;
   runFn: Pointer<u8>;
   ctx: Pointer<u8>;
+};
+
+@layout("C")
+type BlockingNode = {
+  next: Pointer<u8>;
+  task: Pointer<u8>;
+  slot: Pointer<BlockingSlot>;
+};
+
+@layout("C")
+type BlockingPool = {
+  head: Pointer<u8>;
+  tail: Pointer<u8>;
+  freeHead: Pointer<u8>;
+  totalThreads: usize;
+  idleThreads: usize;
+  maxThreads: usize;
 };
 
 // `claimed` (offset 1) and `inPending` (offset 2) are accessed atomically so reactor/abort/cancel never race on completion or freeing.
@@ -167,6 +209,9 @@ const REACTOR_DEADLINE_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const WAKE_PENDING: Atomic<u32> = new Atomic<u32>(0);
 const POLL_DRIVER_OWNER: Atomic<u32> = new Atomic<u32>(0);
 const POLL_DRIVER_SLEEPING: Atomic<u32> = new Atomic<u32>(0);
+const BLOCKING_POOL_STATE: Atomic<u32> = new Atomic<u32>(0);
+const BLOCKING_POOL_PTR: Atomic<usize> = new Atomic<usize>(0);
+const BLOCKING_QUEUED_COROS: Atomic<usize> = new Atomic<usize>(0);
 
 function ioMetaPtr(task: Pointer<u8>): Pointer<IoMeta> {
   const offset = (unsafe taskHeaderPtr(task).read()).due as usize;
@@ -1377,10 +1422,100 @@ function blockingSlotDropRef(slot: Pointer<BlockingSlot>): void {
   }
 }
 
-@extern("C")
-export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
-  const slot = unsafe arg.cast<BlockingSlot>();
+function blockingPoolBase(pool: Pointer<BlockingPool>): Pointer<u8> {
+  return unsafe pool.cast<u8>().sub(BLOCKING_POOL_SYNC_SIZE);
+}
+
+function blockingPoolCond(base: Pointer<u8>): Pointer<u8> {
+  return unsafe base.add(64);
+}
+
+function getBlockingPool(): Pointer<BlockingPool> {
+  if (BLOCKING_POOL_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<BlockingPool>(BLOCKING_POOL_PTR.load());
+  }
+  if (BLOCKING_POOL_STATE.compareExchange(0, 1)) {
+    const raw = rawAllocZeroed(BLOCKING_POOL_SYNC_SIZE + sizeOf<BlockingPool>());
+    sysMutexInit(raw);
+    sysCondInitMonotonic(blockingPoolCond(raw));
+    const pool = unsafe raw.add(BLOCKING_POOL_SYNC_SIZE).cast<BlockingPool>();
+    let cap: i64 = sysCpuCount() * 4;
+    if (cap < (BLOCKING_MIN_THREADS as i64)) {
+      cap = BLOCKING_MIN_THREADS as i64;
+    }
+    if (cap > (BLOCKING_MAX_THREADS as i64)) {
+      cap = BLOCKING_MAX_THREADS as i64;
+    }
+    unsafe {
+      let pv = pool.read();
+      pv.maxThreads = cap as usize;
+      pool.write(pv);
+    }
+    BLOCKING_POOL_PTR.store(pool.address());
+    BLOCKING_POOL_STATE.store(2);
+    return pool;
+  }
+  while (BLOCKING_POOL_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<BlockingPool>(BLOCKING_POOL_PTR.load());
+}
+
+function notifyIfIdleNoIo(): void {
+  if (hasWorkWaiters() && schedIoPendingFast() === 0 && schedBusyLocked() === 0) {
+    schedulerLock();
+    if (schedBusyLocked() === 0 && schedIoPendingLocked() === 0) {
+      schedulerNotifyAll();
+    }
+    schedulerUnlock();
+  }
+}
+
+function poolEnqueueLocked(
+  pool: Pointer<BlockingPool>,
+  task: Pointer<u8>,
+  slot: Pointer<BlockingSlot>,
+): boolean {
+  const base = blockingPoolBase(pool);
+  let shouldSpawn = false;
+  unsafe {
+    let pv = pool.read();
+    let nodeRaw = pv.freeHead;
+    if (!nodeRaw.isNull()) {
+      pv.freeHead = nodeRaw.cast<BlockingNode>().read().next;
+    } else {
+      nodeRaw = rawAlloc(sizeOf<BlockingNode>());
+    }
+    nodeRaw.cast<BlockingNode>().write({ next: Pointer.null<u8>(), task, slot });
+    if (pv.tail.isNull()) {
+      pv.head = nodeRaw;
+      pv.tail = nodeRaw;
+    } else {
+      const tailPtr = pv.tail.cast<BlockingNode>();
+      let tv = tailPtr.read();
+      tv.next = nodeRaw;
+      tailPtr.write(tv);
+      pv.tail = nodeRaw;
+    }
+    if (pv.idleThreads > 0) {
+      sysCondSignal(blockingPoolCond(base));
+    } else if (pv.totalThreads < pv.maxThreads) {
+      pv.totalThreads += 1;
+      shouldSpawn = true;
+    }
+    pool.write(pv);
+  }
+  return shouldSpawn;
+}
+
+function runBlockingSlot(slot: Pointer<BlockingSlot>): void {
   const mtx = slotMutex(slot);
+  sysMutexLock(mtx);
+  const alreadyCancelled = (unsafe slot.read()).task.isNull();
+  sysMutexUnlock(mtx);
+  if (alreadyCancelled) {
+    blockingSlotDropRef(slot);
+    return;
+  }
+
   const sv0 = unsafe slot.read();
   const valSize = sv0.valueSize;
   const runFn = sv0.runFn;
@@ -1417,12 +1552,184 @@ export function blockingWorkerMain(arg: Pointer<u8>): Pointer<u8> {
     sysMutexUnlock(mtx);
     if (decPending) {
       schedIoPendingDecLocked();
+      notifyIfIdleNoIo();
     }
     dropUnconsumedValue(dropValueFn, tmpBuf);
   }
   unsafe free(tmpBuf);
   blockingSlotDropRef(slot);
-  return Pointer.null<u8>();
+}
+
+function runBlockingCoroutine(task: Pointer<u8>): void {
+  const resumeFn = schedResumeFnFast();
+  let isoOwner = Pointer.null<u8>();
+  let isoOnCrash = Pointer.null<u8>();
+  let hasIso = false;
+  if (hasIsolatedTasks()) {
+    schedulerLock();
+    hasIso = findIsolatedLocked(task, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
+    schedulerUnlock();
+  }
+  if (!hasIso) {
+    unsafe resumeFn.call<void>(task);
+    return;
+  }
+  let crashText = joltStringNull();
+  const ok = runGuardedResume(resumeFn, task, Pointer.of(crashText));
+  if (ok !== 0) {
+    return;
+  }
+  unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
+  schedulerLock();
+  isolatedRemoveLocked(isoOwner);
+  unsafe {
+    const nh = taskHeaderPtr(task);
+    let nhv = nh.read();
+    nhv.kind = KIND_CRASHED;
+    nhv.run = RUN_WAITING;
+    if (task.address() !== isoOwner.address()) {
+      nhv.state = STATE_TAKEN;
+    }
+    nh.write(nhv);
+
+    const oh = taskHeaderPtr(isoOwner);
+    let ohv = oh.read();
+    ohv.kind = KIND_CRASHED;
+    ohv.run = RUN_WAITING;
+    oh.write(ohv);
+    finishedInLocked(isoOwner);
+  }
+  schedulerNotifyStop();
+  schedulerUnlock();
+}
+
+@extern("C")
+export function blockingPoolWorkerMain(_arg: Pointer<u8>): Pointer<u8> {
+  const pool = getBlockingPool();
+  const base = blockingPoolBase(pool);
+  const workCond = blockingPoolCond(base);
+  while (true) {
+    sysMutexLock(base);
+    let timedOut = false;
+    while ((unsafe pool.read()).head.isNull()) {
+      unsafe {
+        let pv = pool.read();
+        pv.idleThreads += 1;
+        pool.write(pv);
+      }
+      const deadline = monotonicNs() + BLOCKING_IDLE_NS;
+      const _rc = sysCondTimedWaitRelNs(workCond, base, deadline, BLOCKING_IDLE_NS);
+      unsafe {
+        let pv = pool.read();
+        pv.idleThreads -= 1;
+        if (pv.head.isNull() && monotonicNs() >= deadline) {
+          pv.totalThreads -= 1;
+          pool.write(pv);
+          timedOut = true;
+          break;
+        }
+        pool.write(pv);
+      }
+    }
+    if (timedOut) {
+      sysMutexUnlock(base);
+      return Pointer.null<u8>();
+    }
+    let coroTask = Pointer.null<u8>();
+    let slot = Pointer.null<BlockingSlot>();
+    unsafe {
+      let pv = pool.read();
+      const nodeRaw = pv.head;
+      const nodePtr = nodeRaw.cast<BlockingNode>();
+      const nv = nodePtr.read();
+      pv.head = nv.next;
+      if (pv.head.isNull()) {
+        pv.tail = Pointer.null<u8>();
+      }
+      coroTask = nv.task;
+      slot = nv.slot;
+      nodePtr.write({ next: pv.freeHead, task: Pointer.null<u8>(), slot: Pointer.null<BlockingSlot>() });
+      pv.freeHead = nodeRaw;
+      pool.write(pv);
+    }
+    if (slot.isNull()) {
+      const _after = BLOCKING_QUEUED_COROS.sub(1);
+      // Claim RUN_QUEUED -> RUN_RUNNING while holding pool lock so blockingRemoveQueued cannot free coroTask concurrently.
+      const claimed = unsafe taskRunAtom(coroTask)[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
+      sysMutexUnlock(base);
+      if (!claimed) {
+        schedIoPendingDecLocked();
+        notifyIfIdleNoIo();
+        continue;
+      }
+      runBlockingCoroutine(coroTask);
+      schedIoPendingDecLocked();
+      notifyIfIdleNoIo();
+      continue;
+    }
+    sysMutexUnlock(base);
+    runBlockingSlot(slot);
+  }
+}
+
+@extern("C")
+export function jolt_task_later_blocking(task: Pointer<u8>): void {
+  const pool = getBlockingPool();
+  const base = blockingPoolBase(pool);
+  schedIoPendingIncLocked();
+  const _prev = BLOCKING_QUEUED_COROS.add(1);
+  unsafe taskRunAtom(task)[0].store(RUN_QUEUED);
+  sysMutexLock(base);
+  const shouldSpawn = poolEnqueueLocked(pool, task, Pointer.null<BlockingSlot>());
+  sysMutexUnlock(base);
+  if (shouldSpawn) {
+    sysSpawnDetached(unsafe Pointer.fnOf(blockingPoolWorkerMain), Pointer.null<u8>(), BLOCKING_WORKER_STACK);
+  }
+}
+
+export function blockingRemoveQueued(task: Pointer<u8>): void {
+  if (BLOCKING_QUEUED_COROS.load() === 0 || BLOCKING_POOL_STATE.load() !== 2) {
+    return;
+  }
+  const pool = getBlockingPool();
+  const base = blockingPoolBase(pool);
+  let removed = false;
+  sysMutexLock(base);
+  unsafe {
+    let pv = pool.read();
+    let prev = Pointer.null<u8>();
+    let cur = pv.head;
+    while (!cur.isNull()) {
+      const curPtr = cur.cast<BlockingNode>();
+      const nv = curPtr.read();
+      if (nv.slot.isNull() && nv.task.address() === task.address()) {
+        if (prev.isNull()) {
+          pv.head = nv.next;
+        } else {
+          const prevPtr = prev.cast<BlockingNode>();
+          let prevV = prevPtr.read();
+          prevV.next = nv.next;
+          prevPtr.write(prevV);
+        }
+        if (pv.tail.address() === cur.address()) {
+          pv.tail = prev;
+        }
+        curPtr.write({ next: pv.freeHead, task: Pointer.null<u8>(), slot: Pointer.null<BlockingSlot>() });
+        pv.freeHead = cur;
+        pool.write(pv);
+        removed = true;
+        break;
+      }
+      prev = cur;
+      cur = nv.next;
+    }
+  }
+  sysMutexUnlock(base);
+  if (removed) {
+    const _after = BLOCKING_QUEUED_COROS.sub(1);
+    schedIoPendingDecLocked();
+    notifyIfIdleNoIo();
+  }
 }
 
 export function submitBlocking(
@@ -1447,7 +1754,14 @@ export function submitBlocking(
     slot.write(sv);
   }
   schedIoPendingIncLocked();
-  sysSpawnDetached(unsafe Pointer.fnOf(blockingWorkerMain), unsafe slot.cast<u8>(), 0);
+  const pool = getBlockingPool();
+  const base = blockingPoolBase(pool);
+  sysMutexLock(base);
+  const shouldSpawn = poolEnqueueLocked(pool, Pointer.null<u8>(), slot);
+  sysMutexUnlock(base);
+  if (shouldSpawn) {
+    sysSpawnDetached(unsafe Pointer.fnOf(blockingPoolWorkerMain), Pointer.null<u8>(), BLOCKING_WORKER_STACK);
+  }
   return task;
 }
 
