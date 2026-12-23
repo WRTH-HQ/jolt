@@ -769,6 +769,7 @@ def render_editor_panel(entry: dict[str, Any], active: bool) -> str:
     display = "block" if active else "none"
     return (
         f'<div data-file-panel="{entry["id"]}" style="display:{display}" '
+        f'data-file="{html.escape(entry["file"], quote=True)}" '
         f'data-cmd="{html.escape(entry["cmd"], quote=True)}" '
         f'data-out="{html.escape(entry["out"], quote=True)}" '
         f'data-metrics="{html.escape(metrics_attr, quote=True)}">'
@@ -903,11 +904,11 @@ def build_homepage(version: str) -> str:
               <div>
                 <div class="term-head">
                   <span id="term-cmd">{html.escape(first_file["cmd"])}</span>
-                  <span class="term-status" id="term-status">ok</span>
+                  <span class="term-status" id="term-status" data-state="idle">idle</span>
                 </div>
-                <div class="term-out" id="term-out">{html.escape(first_file["out"])}</div>
+                <div class="term-out is-idle" id="term-out">Press Run to execute {html.escape(first_file["file"])}<span class="term-cursor" aria-hidden="true"></span></div>
               </div>
-              <div class="term-metrics" id="term-metrics">{first_metrics_html}</div>
+              <div class="term-metrics is-hidden" id="term-metrics">{first_metrics_html}</div>
             </div>
           </div>
         </div>

@@ -91,17 +91,25 @@
   const termOut = document.getElementById("term-out");
   const termMetrics = document.getElementById("term-metrics");
   const runBtn = document.getElementById("run-btn");
+  let runTimers = [];
 
-  function syncEditor(key, animate) {
-    let activePanel = null;
+  function clearRunTimers() {
+    runTimers.forEach((id) => clearTimeout(id));
+    runTimers = [];
+  }
+
+  function getActivePanel(key) {
+    let found = null;
     editorPanels.forEach((p) => {
       const on = p.getAttribute("data-file-panel") === key;
       p.style.display = on ? "block" : "none";
-      if (on) activePanel = p;
+      if (on) found = p;
     });
-    if (!activePanel) return;
-    if (termCmd) termCmd.textContent = activePanel.getAttribute("data-cmd") || "";
-    const rawMetrics = activePanel.getAttribute("data-metrics") || "";
+    return found;
+  }
+
+  function renderMetrics(panel) {
+    const rawMetrics = panel.getAttribute("data-metrics") || "";
     if (termMetrics && rawMetrics) {
       termMetrics.innerHTML = rawMetrics
         .split("|")
@@ -111,18 +119,90 @@
         })
         .join("");
     }
-    const output = activePanel.getAttribute("data-out") || "";
-    if (animate && termStatus && termOut) {
-      termStatus.textContent = "building...";
-      termOut.textContent = "compiling native binary...";
-      setTimeout(() => {
-        termStatus.textContent = "ok";
-        termOut.textContent = output;
-      }, 220);
-    } else {
-      if (termStatus) termStatus.textContent = "ok";
-      if (termOut) termOut.textContent = output;
+  }
+
+  function setIdleState(key) {
+    clearRunTimers();
+    const panel = getActivePanel(key);
+    if (!panel) return;
+    const fileName = panel.getAttribute("data-file") || "main.jt";
+    if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
+    if (termStatus) {
+      termStatus.setAttribute("data-state", "idle");
+      termStatus.textContent = "idle";
     }
+    if (termOut) {
+      termOut.classList.add("is-idle");
+      termOut.innerHTML = 'Press Run to execute ' + fileName + '<span class="term-cursor" aria-hidden="true"></span>';
+    }
+    if (termMetrics) {
+      renderMetrics(panel);
+      termMetrics.classList.add("is-hidden");
+    }
+    if (runBtn) {
+      runBtn.disabled = false;
+      runBtn.textContent = "▶ Run";
+    }
+  }
+
+  function runActiveFile(key) {
+    clearRunTimers();
+    const panel = getActivePanel(key);
+    if (!panel) return;
+    const fileName = panel.getAttribute("data-file") || "main.jt";
+    const lines = (panel.getAttribute("data-out") || "").split("\n");
+
+    if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
+    if (termStatus) {
+      termStatus.setAttribute("data-state", "running");
+      termStatus.textContent = "running";
+    }
+    if (termMetrics) {
+      renderMetrics(panel);
+      termMetrics.classList.add("is-hidden");
+    }
+    if (runBtn) {
+      runBtn.disabled = true;
+      runBtn.textContent = "Running...";
+    }
+    if (termOut) {
+      termOut.classList.remove("is-idle");
+      termOut.innerHTML = 'compiling ' + fileName + '...<span class="term-cursor" aria-hidden="true"></span>';
+    }
+
+    let delay = 150;
+    const shown = [];
+    lines.forEach((line, idx) => {
+      runTimers.push(
+        setTimeout(() => {
+          shown.push(line);
+          if (termOut) {
+            termOut.textContent = shown.join("\n");
+            if (idx < lines.length - 1) {
+              const cur = document.createElement("span");
+              cur.className = "term-cursor";
+              cur.setAttribute("aria-hidden", "true");
+              termOut.appendChild(cur);
+            }
+          }
+        }, delay),
+      );
+      delay += 120;
+    });
+
+    runTimers.push(
+      setTimeout(() => {
+        if (termStatus) {
+          termStatus.setAttribute("data-state", "ok");
+          termStatus.textContent = "ok";
+        }
+        if (termMetrics) termMetrics.classList.remove("is-hidden");
+        if (runBtn) {
+          runBtn.disabled = false;
+          runBtn.textContent = "▶ Run";
+        }
+      }, delay - 30),
+    );
   }
 
   let activeFileKey = "http";
@@ -131,11 +211,11 @@
       tab.addEventListener("click", () => {
         activeFileKey = tab.getAttribute("data-file-tab");
         editorTabs.forEach((t) => t.setAttribute("aria-selected", t === tab ? "true" : "false"));
-        syncEditor(activeFileKey, false);
+        setIdleState(activeFileKey);
       });
     });
     if (runBtn) {
-      runBtn.addEventListener("click", () => syncEditor(activeFileKey, true));
+      runBtn.addEventListener("click", () => runActiveFile(activeFileKey));
     }
   }
 
