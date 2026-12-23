@@ -110,7 +110,7 @@ console.log(first.name);
   `tests/DISPUTED.md`: the test, what the docs say, and what you think the
   rule should be. Then carry on with other work.
 - A disputed test still runs and is reported. It does not fail the build.
-- Doc rules change by the owner's decision, recorded in `docs/decisions.md`.
+- Doc rules change by the owner's decision, recorded in `docs/spec/decisions.md`.
   Propose a change there; the owner makes it.
 - Stop and report when one run has changed or disputed more than five tests.
   That many usually means something larger was misunderstood.

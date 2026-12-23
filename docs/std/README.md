@@ -1,5 +1,3 @@
-[← Documentation Home](../README.md) · [Getting Started](../getting-started.md) · [CLI & Package Manager](../cli.md)
-
 # The Jolt Standard Library
 
 The Jolt standard library (`lib/std/`) ships with every toolchain and is written in Jolt with no external runtime dependencies. Every module is imported by its `"std/<name>"` path and compiles alongside your application into a single native binary.

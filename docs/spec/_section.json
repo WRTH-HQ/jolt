@@ -1,0 +1,15 @@
+{
+  "title": "Specification",
+  "order": 5,
+  "nav": "docs",
+  "pages": [
+    {
+      "file": "decisions.md",
+      "title": "Design Decisions"
+    },
+    {
+      "file": "roadmap.md",
+      "title": "Roadmap"
+    }
+  ]
+}

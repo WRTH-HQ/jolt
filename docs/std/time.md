@@ -1,5 +1,3 @@
-[← `std/test`](test.md) · [`std` Index](README.md)
-
 # Module `std/time`
 
 ```ts
@@ -64,4 +62,4 @@ async function main(): Promise<void> {
 }
 ```
 
-See [Concurrency](../concurrency.md) for structured task lifetimes and cancellation semantics, and [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt) for a multi-worker cancellation example.
+See [Concurrency](../guide/concurrency.md) for structured task lifetimes and cancellation semantics, and [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt) for a multi-worker cancellation example.

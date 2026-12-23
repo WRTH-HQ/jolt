@@ -1,5 +1,3 @@
-[← Getting Started](getting-started.md) · [Contents](README.md) · [Chapter 2: Types →](types.md)
-
 # Names, variables, functions and operators
 
 The everyday parts of Jolt are the everyday parts of TypeScript. This page

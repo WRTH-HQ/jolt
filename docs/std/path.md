@@ -1,5 +1,3 @@
-[← `std/os`](os.md) · [`std` Index](README.md) · Next: [`std/process`](process.md)
-
 # Module `std/path`
 
 ```ts

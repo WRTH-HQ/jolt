@@ -1,5 +1,3 @@
-[← Chapter 7: Low-Level](low-level.md) · [Contents](README.md) · [`std` Reference →](std/README.md)
-
 # Projects, modules and tools
 
 One tool, `jolt`, builds, runs, tests and formats. There is no separate

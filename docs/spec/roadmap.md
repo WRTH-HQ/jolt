@@ -1,5 +1,3 @@
-[← Design Decisions](decisions.md) · [Documentation Home](README.md)
-
 # Roadmap
 
 Status: Steps 0–7 are complete and Jolt is **fully self-hosted** on **LLVM 21**
@@ -103,12 +101,12 @@ chosen now and not left for when the compiler is large:
 - **Recursion is handled on purpose.** Two functions that call each other
   each need the other's modes first. The ownership module solves such a
   group together, by repeating until nothing changes, as
-  [ownership](ownership.md#what-the-checker-has-to-do) describes.
+  [ownership](../guide/ownership.md#what-the-checker-has-to-do) describes.
 - **Errors travel with answers.** A query returns the errors it found along
   with its result, so a cached answer still reports them.
 
 The working rules for anyone adding code are in
-[`.agents/skills/design`](../.agents/skills/design/SKILL.md).
+[`.agents/skills/design`](../../.agents/skills/design/SKILL.md).
 
 ## Compiler messages
 
@@ -329,8 +327,8 @@ under [what step 4 leaves](#what-step-4-leaves).
 | Source positions and compiler messages | Done, in the format shown under [compiler messages](#compiler-messages) |
 | Lexer | Done |
 | Parser for the grammar in these documents | Done. Every code sample in `docs/` is read without error |
-| Names | Done: every name is looked up, following [names](basics.md#names) and the [module rules](projects.md#modules). A name imported from another file of the program, or from a module of the library, is the name of what that file exports |
-| Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, unions of objects and other types, enums, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](basics.md), [numbers](types.md#numbers), [strings](types.md#strings), [optionals](types.md#optional-t), [objects](objects.md#objects) and [conditions](types.md#conditions). Everything else is reported as `not-built-yet` |
+| Names | Done: every name is looked up, following [names](../guide/basics.md#names) and the [module rules](../guide/projects.md#modules). A name imported from another file of the program, or from a module of the library, is the name of what that file exports |
+| Type checking | Done for `number`, `f32`, the sized integers, `boolean`, `string`, object types and their fields, optional types with `null` and the checks that narrow them, types that are a fixed set of strings, unions of numbers, strings and booleans with the `typeof` checks that narrow them, unions of objects that a field tells apart, unions of objects and other types, enums, functions, `let` and `const`, module-level constants, operators, template strings, `if`, `switch` and the loops, following [basics](../guide/basics.md), [numbers](../guide/types.md#numbers), [strings](../guide/types.md#strings), [optionals](../guide/types.md#optional-t), [objects](../guide/objects.md#objects) and [conditions](../guide/types.md#conditions). Everything else is reported as `not-built-yet` |
 | Ownership | Done for numbers, strings, objects, functions and tasks. A named object moves when it is stored in a field or a new object, assigned to a variable (`const b = a` or `let b = a`), returned, or passed to a function that keeps it, and a use after the move is reported. Which parameters a function changes and which it keeps is worked out from its body and the functions it calls, and one object passed for two parameters of a call is reported when the function changes or keeps either. A check of a field holds past a call that only reads the object. `clone` copies an object. A `const` declared with a field, an element, a view or a borrowed result borrows it, protecting its source from changes and moves while the name is in use, or owns it when the name is kept, has a wider type or is declared with a choice between objects. A `const` or `let` declared with another whole variable owns its object, moving it from the first name. A function that returns a parameter or a part of one returns a borrow, and a `const` declared with its result is a second name for a part of the arguments. The result can also be used where the call stands: read, passed on, changed through or returned. An object picked with `? :` or `??` is lent, moved or returned from the side that is picked. `mut` and `own` written before a parameter, and `ref` before a result type, are promises the body is checked against. A `const` declared with a function inside a function is a closure: it is called by its name, uses the variables around it where they are, and each call is checked for what its body does to them. A parameter can have a function type: a call passes it a closure, a function written in place, a declared function or a callback of its own, and the function changes what it hands to its callback only when the callback does. A closure that gives a variable away is passed to a function that calls it once at most. A function can return a closure, a declared function or a function it holds: the variables the closure uses go with it, and the variable that holds the result owns it like an object, calls it, lends it to a function and moves it on. Tasks are checked and run: an `async` function gives a `Promise<T>`, `await` waits for one and uses it up, a call that `await` stands right before lends what it is passed, and any other call of an `async` function moves what it is passed into its task. `spawn` starts a task with a function: awaited there, the function runs as a call of it, and anywhere else the task takes the variables the function uses. A promise that a function owns is awaited or handed on, on every way to its end. What later steps add is below |
 | LLVM output | Done for everything the type checker handles. A `number` is an `f64`, and an `f32` is LLVM's `float`. A string is a pointer and a size, with a count in front of its bytes that frees them when the last holder lets go. An object is its fields side by side, and a function is passed a pointer to it. A variable whose object or array moves on holds nothing from there, so an array has one holder and is never copied because two places count it. A borrowed result is a pointer to where the object is kept. A function value is the address of its code and of a block: the places of the variables a closure uses while it is only passed, and the variables themselves, counted like a string, once it is kept. A `T?` is a `T` with a bit in front that says whether it is there, and a `string?` is a string whose address is zero for `null`. A value of a fixed set of strings is a number that stands for its string. A union is a number that says which type it holds, and then room for the largest of them. Integer arithmetic, `as` and `!` are checked, and a bug stops the program with a message that names the place; the stack trace is not built. An `async` function is an LLVM coroutine: its task is one block that holds its variables and its value, and a promise is the address of that block. A function that `spawn` runs and that is not `async` gets a coroutine of its own that calls it |
 | Runtime | Started, in `runtime/`: writing to the output, a number as text, `**`, strings, their counts and their methods, joining, arrays, stopping on a bug, tasks with their queue and timers on every core, the groups that wait for several tasks, channels, shared objects, task groups, and the [memory check](decisions.md#designer-decisions) the tests run with |
@@ -338,7 +336,7 @@ under [what step 4 leaves](#what-step-4-leaves).
 | `jolt test [path]` | Runs the tests of the `*.test.jt` files it is given or finds, and ends with 0 when all pass |
 | `jolt check <file>` | Reports syntax, name, type and ownership errors |
 | Tests | Jolt programs under `tests/`, one folder per rule: pieces of code that are only read in `tests/syntax/`, whole programs that go through every check in `tests/programs/` and are built and run when they say what they print or where they stop. The reading rules are in `tests/reading.rs`, the formatter's layout in `tests/formatting.rs`, whole messages in `tests/messages.rs`, and the `jolt test` command and the examples in `tests/testing.rs` |
-| Formatter (`jolt fmt`) | Done, with the layout described under [formatting](projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
+| Formatter (`jolt fmt`) | Done, with the layout described under [formatting](../guide/projects.md#formatting). A file with a comment in the middle of an expression, or between `}` and `else`, is refused |
 | Syntax highlighting | Done: a TextMate grammar and a VS Code extension in `editors/vscode/`. On GitHub, `.jt` files are coloured as TypeScript |
 | Code samples in `docs/` as tests | Done for syntax: every `ts` block in `README.md` and `docs/` is read and formatted by `tests/doc_samples.rs`. `...` stands for left-out code |
 
@@ -442,7 +440,7 @@ place, and nothing that breaks one of them is accepted.
   in an array, returned by `find` as a `User?`. A borrow lent as any
   other wider type, an object picked with `?.` that moves or is passed,
   and `Promise.all`, `Promise.race` and rule B of
-  [concurrency](concurrency.md), which take an array of promises, move
+  [concurrency](../guide/concurrency.md), which take an array of promises, move
   on with [what step 4 leaves](#what-step-4-leaves).
 - **The generated code.** Four cases are checked and not yet written out
   as code: a function that changes its argument is passed a choice between
@@ -538,7 +536,7 @@ it needs. Until then each is reported as `not-built-yet` at the exact
 place, or is a compile error that says what to write.
 
 - **Step 5, with the task runtime**, took `Promise.all`,
-  `Promise.race` and rule B of [concurrency](concurrency.md), with
+  `Promise.race` and rule B of [concurrency](../guide/concurrency.md), with
   arrays of promises, and `sleep` and `timeout` of `std/time`. A function
   or a promise in a field, a function type inside another type, `mut`
   and `own` on a function type and the two kinds of kept closure they
@@ -546,7 +544,7 @@ place, or is a compile error that says what to write.
   a function or gone through in a closure, and the rest of `std/time` and
   `std/net` move on with [what step 5 leaves](#what-step-5-leaves).
 - **Step 6, with the heap types written in Jolt.** `Box<T>`, which
-  [low-level programming](low-level.md#boxt) describes: a type that
+  [low-level programming](../guide/low-level.md#boxt) describes: a type that
   holds itself, as in `next: Box<Node>?` and, through an array, in
   `kids: Tree[]`, and an interface with methods as the type of a
   variable, a field, a result or an element, as in `Box<Shape>[]`.
@@ -572,7 +570,7 @@ place, or is a compile error that says what to write.
 Tasks run on every core, are waited for one at a time or several at once,
 pass values through channels and share objects through `Shared`, and are
 ended with their owner. Rule A and rule B of
-[concurrency](concurrency.md) are checked by the compiler. What was left
+[concurrency](../guide/concurrency.md) are checked by the compiler. What was left
 for step 5 by the steps before it, and is not about running tasks, goes
 on to the step that builds what it needs. Until then each is reported as
 `not-built-yet` at the exact place.
@@ -600,7 +598,7 @@ on to the step that builds what it needs. Until then each is reported as
   be empty is checked when the program runs, as the bug `empty-race`.
   Two shared objects that hold handles to each other are never freed,
   and dropping a promise inside `update` waits for ever where that task
-  waits for the same lock: [what is not prevented](concurrency.md#what-is-not-prevented)
+  waits for the same lock: [what is not prevented](../guide/concurrency.md#what-is-not-prevented)
   says so.
 
 ## Versions
@@ -645,7 +643,7 @@ owner.
   milestones, for a grouped batch of smaller fixes (such as before a large
   change), or when the project owner asks — not for single small fixes.
   One feature may span multiple commits before being tagged. Each
-  release's notes are in [`CHANGELOG.md`](../CHANGELOG.md).
+  release's notes are in [`CHANGELOG.md`](../../CHANGELOG.md).
 
 This is the version of the `jolt` tool. It is separate from `"edition"` in
 `jolt.json`, which names the version of the language a package is written

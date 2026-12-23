@@ -1,5 +1,3 @@
-[Documentation Home](README.md) · [`std` Reference](std/README.md) · Next: [Cross-Compilation](cross-compilation.md)
-
 # The `jolt` CLI and Package Manager
 
 Jolt ships as a single executable, `jolt`, that handles building, running, testing, formatting, package management, cross-compilation, and editor integration via LSP. You do not need a separate build tool, bundler, or test runner.
@@ -90,7 +88,7 @@ Because permissions are checked during compilation, a dependency cannot quietly 
 
 ## Testing, watch mode, formatting, and editor support
 
-`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail/skip results. Test files import `test`, `testAsync`, `describe`, `skip`, `bench`, `expect`, `Assert`, and `Suite` from [`std/test`](std/test.md) and do not define `main`. Pass `--filter <pattern>` (`-f`) to run matching tests, `--fail-fast` (`-x`) to stop on the first failure, `--check-memory` to enable Jolt's leak and use-after-free detector, `--timing` to show per-test durations, `--release` to compile optimized test binaries, or `--bench` to run `bench(...)` micro-benchmarks in release mode.
+`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail/skip results. Test files import `test`, `testAsync`, `describe`, `skip`, `bench`, `expect`, `Assert`, and `Suite` from [`std/test`](../std/test.md) and do not define `main`. Pass `--filter <pattern>` (`-f`) to run matching tests, `--fail-fast` (`-x`) to stop on the first failure, `--check-memory` to enable Jolt's leak and use-after-free detector, `--timing` to show per-test durations, `--release` to compile optimized test binaries, or `--bench` to run `bench(...)` micro-benchmarks in release mode.
 
 `jolt watch <check|test|run> [args...]` polls `.jt` and `jolt.json` files and re-runs the command automatically whenever a file changes (pass `--once` to execute a single pass). Combined with per-CGU incremental `.o` caching (`.jolt/cache/cgu/`), single-function edits only re-optimize the affected codegen unit.
 
@@ -101,7 +99,7 @@ jolt fmt src/main.jt
 jolt fmt --check src/main.jt
 ```
 
-`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live diagnostics, hover types, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix code actions, completions, and format-on-save.
+`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live diagnostics, hover types, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix code actions, completions, and format-on-save.
 
 ## Complete command summary
 

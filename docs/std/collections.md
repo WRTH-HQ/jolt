@@ -1,5 +1,3 @@
-[← `std` Index](README.md) · Next: [`std/compress`](compress.md)
-
 # Module `std/collections`
 
 ```ts
@@ -84,4 +82,4 @@ function main(): void {
 }
 ```
 
-For standard arrays, maps, and sets, see [Types: Arrays, `Map`, and `Set`](../types.md#arrays-map-and-set). For a larger multi-core example combining `PriorityQueue` and `Pool`, see [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt).
+For standard arrays, maps, and sets, see [Types: Arrays, `Map`, and `Set`](../guide/types.md#arrays-map-and-set). For a larger multi-core example combining `PriorityQueue` and `Pool`, see [`examples/job_scheduler.jt`](../../examples/job_scheduler.jt).

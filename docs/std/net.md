@@ -1,5 +1,3 @@
-[← `std/mem`](mem.md) · [`std` Index](README.md) · Next: [`std/os`](os.md)
-
 # Module `std/net`
 
 ```ts

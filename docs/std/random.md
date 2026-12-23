@@ -1,5 +1,3 @@
-[← `std/process`](process.md) · [`std` Index](README.md) · Next: [`std/regex`](regex.md)
-
 # Module `std/random`
 
 ```ts

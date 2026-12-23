@@ -19,67 +19,90 @@ DIST_DIR = WEBSITE_DIR / "dist"
 DOCS_DIR = ROOT / "docs"
 REPO_URL = "https://github.com/rink3y/jolt"
 
-DOC_SECTIONS: list[tuple[str, list[tuple[str, str, str]]]] = [
-    (
-        "Overview",
-        [
-            ("README.md", "Documentation", "docs/"),
-            ("getting-started.md", "Getting Started", "docs/getting-started/"),
-        ],
-    ),
-    (
-        "Language Guide",
-        [
-            ("basics.md", "1. Basics & Control Flow", "docs/basics/"),
-            ("types.md", "2. Types & Collections", "docs/types/"),
-            ("objects.md", "3. Objects & Generics", "docs/objects/"),
-            ("ownership.md", "4. Ownership & Borrowing", "docs/ownership/"),
-            ("errors.md", "5. Errors & Result", "docs/errors/"),
-            ("concurrency.md", "6. Concurrency & Channels", "docs/concurrency/"),
-            ("low-level.md", "7. Low-Level & C FFI", "docs/low-level/"),
-            ("projects.md", "8. Projects & Testing", "docs/projects/"),
-        ],
-    ),
-    (
-        "Tooling & Platforms",
-        [
-            ("cli.md", "CLI & Package Manager", "docs/cli/"),
-            ("cross-compilation.md", "Cross-Compilation & FFI", "docs/cross-compilation/"),
-        ],
-    ),
-    (
-        "Standard Library",
-        [
-            ("std/README.md", "Stdlib Overview", "docs/std/"),
-            ("std/http.md", "std/http", "docs/std/http/"),
-            ("std/net.md", "std/net", "docs/std/net/"),
-            ("std/json.md", "std/json", "docs/std/json/"),
-            ("std/fs.md", "std/fs", "docs/std/fs/"),
-            ("std/io.md", "std/io", "docs/std/io/"),
-            ("std/collections.md", "std/collections", "docs/std/collections/"),
-            ("std/crypto.md", "std/crypto", "docs/std/crypto/"),
-            ("std/compress.md", "std/compress", "docs/std/compress/"),
-            ("std/regex.md", "std/regex", "docs/std/regex/"),
-            ("std/time.md", "std/time", "docs/std/time/"),
-            ("std/os.md", "std/os", "docs/std/os/"),
-            ("std/path.md", "std/path", "docs/std/path/"),
-            ("std/process.md", "std/process", "docs/std/process/"),
-            ("std/mem.md", "std/mem", "docs/std/mem/"),
-            ("std/math.md", "std/math", "docs/std/math/"),
-            ("std/random.md", "std/random", "docs/std/random/"),
-            ("std/cli.md", "std/cli", "docs/std/cli/"),
-            ("std/log.md", "std/log", "docs/std/log/"),
-            ("std/test.md", "std/test", "docs/std/test/"),
-        ],
-    ),
-    (
-        "Specification",
-        [
-            ("decisions.md", "Design Decisions", "docs/decisions/"),
-            ("roadmap.md", "Roadmap", "docs/roadmap/"),
-        ],
-    ),
-]
+def _extract_doc_title(md_path: Path, folder_name: str) -> str:
+    for line in md_path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^#\s+(.+)$", line.strip())
+        if m:
+            raw = m.group(1).strip()
+            mod_m = re.match(r"^Module\s+`([^`]+)`$", raw)
+            if mod_m:
+                return mod_m.group(1)
+            return re.sub(r"`([^`]+)`", r"\1", raw)
+    if folder_name == "std":
+        return f"std/{md_path.stem}"
+    return md_path.stem.replace("-", " ").title()
+
+
+def _doc_url_for(src_rel: str) -> str:
+    rel = Path(src_rel)
+    if rel.name == "README.md":
+        parent = rel.parent.as_posix()
+        return "docs/" if parent == "." else f"docs/{parent}/"
+    return f"docs/{rel.with_suffix('').as_posix()}/"
+
+
+def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+    section_dirs = sorted(
+        (d for d in DOCS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")),
+        key=lambda d: (
+            json.loads((d / "_section.json").read_text(encoding="utf-8")).get("order", 999)
+            if (d / "_section.json").exists()
+            else 999,
+            d.name,
+        ),
+    )
+
+    sections: list[tuple[str, str, list[tuple[str, str, str]]]] = []
+    for sdir in section_dirs:
+        meta_path = sdir / "_section.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        section_title = meta.get("title") or sdir.name.replace("-", " ").title()
+        nav_key = meta.get("nav") or ("std" if sdir.name == "std" else "docs")
+
+        items: list[tuple[str, str, str]] = []
+        seen: set[str] = set()
+
+        if meta.get("includeRootReadme") and (DOCS_DIR / "README.md").exists():
+            label = meta.get("readmeTitle") or _extract_doc_title(DOCS_DIR / "README.md", "")
+            items.append(("README.md", label, _doc_url_for("README.md")))
+            seen.add("README.md")
+
+        readme = sdir / "README.md"
+        if readme.exists():
+            rel = readme.relative_to(DOCS_DIR).as_posix()
+            label = meta.get("readmeTitle") or _extract_doc_title(readme, sdir.name)
+            items.append((rel, label, _doc_url_for(rel)))
+            seen.add(rel)
+
+        for entry in meta.get("pages", []):
+            fname = entry["file"] if isinstance(entry, dict) else str(entry)
+            fpath = sdir / fname
+            if fpath.exists():
+                rel = fpath.relative_to(DOCS_DIR).as_posix()
+                if rel not in seen:
+                    label = (
+                        entry.get("title")
+                        if isinstance(entry, dict) and entry.get("title")
+                        else _extract_doc_title(fpath, sdir.name)
+                    )
+                    items.append((rel, label, _doc_url_for(rel)))
+                    seen.add(rel)
+
+        for fpath in sorted(sdir.rglob("*.md")):
+            rel = fpath.relative_to(DOCS_DIR).as_posix()
+            if rel in seen:
+                continue
+            label = _extract_doc_title(fpath, sdir.name)
+            items.append((rel, label, _doc_url_for(rel)))
+            seen.add(rel)
+
+        if items:
+            sections.append((section_title, nav_key, items))
+
+    return sections
+
+
+DOC_SECTIONS = discover_doc_sections()
 
 HOMEPAGE_FILES: list[dict[str, Any]] = [
     {
@@ -346,7 +369,7 @@ def highlight_code(code: str, lang: str) -> str:
 
 def build_doc_url_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
-    for _, items in DOC_SECTIONS:
+    for _, _, items in DOC_SECTIONS:
         for src_rel, _, url_path in items:
             mapping[src_rel] = url_path
     return mapping
@@ -671,7 +694,7 @@ def render_shell(
           <span class="brand-version">v{html.escape(version)}</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="{base}docs/getting-started/"{nav_cls("docs")}>Docs</a>
+          <a href="{base}docs/overview/getting-started/"{nav_cls("docs")}>Docs</a>
           <a href="{base}docs/std/"{nav_cls("std")}>Stdlib</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
@@ -705,7 +728,7 @@ def render_shell(
     <div class="container footer-inner">
       <div>Jolt v{html.escape(version)} · MIT License</div>
       <div class="footer-links">
-        <a href="{base}docs/getting-started/">Docs</a>
+        <a href="{base}docs/overview/getting-started/">Docs</a>
         <a href="{base}docs/std/">Stdlib</a>
         <a href="{base}benchmarks/">Benchmarks</a>
         <a href="{base}changelog/">Changelog</a>
@@ -825,7 +848,7 @@ def build_homepage(version: str) -> str:
           </div>
 
           <div class="hero-cta">
-            <a class="cta-primary" href="docs/getting-started/">Get Started →</a>
+            <a class="cta-primary" href="docs/overview/getting-started/">Get Started →</a>
             <a class="cta-ghost" href="benchmarks/">See Benchmarks</a>
           </div>
         </div>
@@ -920,7 +943,7 @@ def build_homepage(version: str) -> str:
             <h2 class="sec-h2">Everything in one binary.</h2>
             <p class="sec-sub">No setup, no runtime, no memory leaks.</p>
           </div>
-          <a class="text-link" href="docs/cli/">CLI manual →</a>
+          <a class="text-link" href="docs/tooling/cli/">CLI manual →</a>
         </div>
 
         <div class="bento">
@@ -1353,7 +1376,7 @@ def build_changelog_page(version: str) -> str:
 
 def build_sidebar(current_url: str, base: str) -> str:
     groups_html: list[str] = []
-    for group_name, items in DOC_SECTIONS:
+    for group_name, _, items in DOC_SECTIONS:
         links = "".join(
             f'<li><a href="{base}{url}" class="{"active" if url == current_url else ""}">{html.escape(label)}</a></li>'
             for _, label, url in items
@@ -1368,11 +1391,11 @@ def build_sidebar(current_url: str, base: str) -> str:
 
 
 def build_docs(version: str) -> list[dict[str, str]]:
-    flat_docs: list[tuple[str, str, str, str]] = []
-    for section, items in DOC_SECTIONS:
+    flat_docs: list[tuple[str, str, str, str, str]] = []
+    for section, nav_key, items in DOC_SECTIONS:
         for src_rel, label, url in items:
             if (DOCS_DIR / src_rel).exists():
-                flat_docs.append((section, src_rel, label, url))
+                flat_docs.append((section, nav_key, src_rel, label, url))
 
     search_entries: list[dict[str, str]] = [
         {
@@ -1391,7 +1414,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
         },
     ]
 
-    for idx, (section, src_rel, label, url) in enumerate(flat_docs):
+    for idx, (section, nav_key, src_rel, label, url) in enumerate(flat_docs):
         src_path = DOCS_DIR / src_rel
         out_path = DIST_DIR / url / "index.html"
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,7 +1427,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
 
         prev_html = "<div></div>"
         if idx > 0:
-            _, _, prev_label, prev_url = flat_docs[idx - 1]
+            _, _, _, prev_label, prev_url = flat_docs[idx - 1]
             prev_html = (
                 f'<a class="pager-link prev" href="{base}{prev_url}">'
                 f'<span class="pager-dir">← Previous</span>'
@@ -1413,7 +1436,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
 
         next_html = "<div></div>"
         if idx + 1 < len(flat_docs):
-            _, _, next_label, next_url = flat_docs[idx + 1]
+            _, _, _, next_label, next_url = flat_docs[idx + 1]
             next_html = (
                 f'<a class="pager-link next" href="{base}{next_url}">'
                 f'<span class="pager-dir">Next →</span>'
@@ -1449,13 +1472,12 @@ def build_docs(version: str) -> list[dict[str, str]]:
     {toc_aside}
   </div>
 """
-        active_nav = "std" if src_rel.startswith("std/") else "docs"
         full_html = render_shell(
             title=f"{page_title} | Jolt Docs",
             description=excerpt or f"Jolt documentation for {page_title}.",
             base=base,
             version=version,
-            active_nav=active_nav,
+            active_nav=nav_key,
             body_html=body,
             has_sidebar=True,
         )

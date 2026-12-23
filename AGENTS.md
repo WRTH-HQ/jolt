@@ -48,7 +48,7 @@ and follow its message rules. In this repository:
   1. Raise the version in `compiler/jolt.json`, `lib/core/jolt.json`,
      `compiler/cli/main.jt` (`VERSION`), `compiler/lsp/server.jt`
      (`SERVER_VERSION`), and `editors/vscode/package.json`
-     to the next `0.M.R` (see `docs/roadmap.md`).
+     to the next `0.M.R` (see `docs/spec/roadmap.md`).
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
      - A description: two or three plain sentences on what the release
        adds and what can be done with it that could not be done before.

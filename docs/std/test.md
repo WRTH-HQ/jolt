@@ -1,5 +1,3 @@
-[← `std/regex`](regex.md) · [`std` Index](README.md) · Next: [`std/time`](time.md)
-
 # Module `std/test`
 
 ```ts
@@ -54,4 +52,4 @@ describe("path helpers", () => {
 });
 ```
 
-Run tests with `jolt test`, filter by name with `--filter <pattern>` (`-f`), stop on first failure with `--fail-fast` (`-x`), print per-test timings with `--timing`, detect leaks and use-after-free bugs with `--check-memory`, or run benchmarks with `--bench`. See [CLI: Testing](../cli.md#testing-watch-mode-formatting-and-editor-support) and [Projects: Tests](../projects.md#tests) for details.
+Run tests with `jolt test`, filter by name with `--filter <pattern>` (`-f`), stop on first failure with `--fail-fast` (`-x`), print per-test timings with `--timing`, detect leaks and use-after-free bugs with `--check-memory`, or run benchmarks with `--bench`. See [CLI: Testing](../tooling/cli.md#testing-watch-mode-formatting-and-editor-support) and [Projects: Tests](../guide/projects.md#tests) for details.

@@ -1,5 +1,3 @@
-[← CLI & Package Manager](cli.md) · [Documentation Home](README.md) · Next: [Design Decisions](decisions.md)
-
 # Cross-Compilation, C Libraries, and Freestanding Builds
 
 Jolt compiles directly through LLVM 21 and ships native OS backends under `lib/core/sys/` and `lib/std/sys/`. Linux and Android use `epoll` and `getrandom`, macOS and iOS use `kqueue` and `arc4random_buf`, and Windows uses native Win32 APIs (`WSAPoll`, `CreateThread`, `BCryptGenRandom`) with no POSIX compatibility layer and no `winpthreads` dependency.
@@ -92,7 +90,7 @@ import { Pointer } from "std/mem";
 declare function puts(text: Pointer<u8>): i32;
 ```
 
-When passing structs across the C ABI boundary, annotate the type with `@layout("C")` (and `@packed` or `@align(N)` if the C struct uses them) so Jolt's field order and padding match C. See [Low-Level Programming](low-level.md#controlling-layout) for the exact layout rules.
+When passing structs across the C ABI boundary, annotate the type with `@layout("C")` (and `@packed` or `@align(N)` if the C struct uses them) so Jolt's field order and padding match C. See [Low-Level Programming](../guide/low-level.md#controlling-layout) for the exact layout rules.
 
 ## Freestanding mode
 

@@ -1,5 +1,3 @@
-[← Chapter 2: Types](types.md) · [Contents](README.md) · [Chapter 4: Ownership →](ownership.md)
-
 # Objects, interfaces, classes and generics
 
 ## Objects

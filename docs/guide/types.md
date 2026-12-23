@@ -1,5 +1,3 @@
-[← Chapter 1: Basics](basics.md) · [Contents](README.md) · [Chapter 3: Objects & Generics →](objects.md)
-
 # Types in Jolt
 
 ## Primitive types

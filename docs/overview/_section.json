@@ -1,0 +1,13 @@
+{
+  "title": "Overview",
+  "order": 1,
+  "nav": "docs",
+  "includeRootReadme": true,
+  "readmeTitle": "Documentation",
+  "pages": [
+    {
+      "file": "getting-started.md",
+      "title": "Getting Started"
+    }
+  ]
+}
