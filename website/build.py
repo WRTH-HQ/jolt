@@ -1,0 +1,1334 @@
+#!/usr/bin/env python3
+"""Zero-dependency static site generator for the Jolt website and docs."""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+WEBSITE_DIR = ROOT / "website"
+ASSETS_DIR = WEBSITE_DIR / "assets"
+DIST_DIR = WEBSITE_DIR / "dist"
+DOCS_DIR = ROOT / "docs"
+REPO_URL = "https://github.com/rink3y/jolt"
+
+DOC_SECTIONS: list[tuple[str, list[tuple[str, str, str]]]] = [
+    (
+        "Overview",
+        [
+            ("README.md", "Documentation", "docs/"),
+            ("getting-started.md", "Getting Started", "docs/getting-started/"),
+        ],
+    ),
+    (
+        "Language Guide",
+        [
+            ("basics.md", "1. Basics & Control Flow", "docs/basics/"),
+            ("types.md", "2. Types & Collections", "docs/types/"),
+            ("objects.md", "3. Objects & Generics", "docs/objects/"),
+            ("ownership.md", "4. Ownership & Borrowing", "docs/ownership/"),
+            ("errors.md", "5. Errors & Result", "docs/errors/"),
+            ("concurrency.md", "6. Concurrency & Channels", "docs/concurrency/"),
+            ("low-level.md", "7. Low-Level & C FFI", "docs/low-level/"),
+            ("projects.md", "8. Projects & Testing", "docs/projects/"),
+        ],
+    ),
+    (
+        "Tooling & Platforms",
+        [
+            ("cli.md", "CLI & Package Manager", "docs/cli/"),
+            ("cross-compilation.md", "Cross-Compilation & FFI", "docs/cross-compilation/"),
+        ],
+    ),
+    (
+        "Standard Library",
+        [
+            ("std/README.md", "Stdlib Overview", "docs/std/"),
+            ("std/http.md", "std/http", "docs/std/http/"),
+            ("std/net.md", "std/net", "docs/std/net/"),
+            ("std/json.md", "std/json", "docs/std/json/"),
+            ("std/fs.md", "std/fs", "docs/std/fs/"),
+            ("std/io.md", "std/io", "docs/std/io/"),
+            ("std/collections.md", "std/collections", "docs/std/collections/"),
+            ("std/crypto.md", "std/crypto", "docs/std/crypto/"),
+            ("std/compress.md", "std/compress", "docs/std/compress/"),
+            ("std/regex.md", "std/regex", "docs/std/regex/"),
+            ("std/time.md", "std/time", "docs/std/time/"),
+            ("std/os.md", "std/os", "docs/std/os/"),
+            ("std/path.md", "std/path", "docs/std/path/"),
+            ("std/process.md", "std/process", "docs/std/process/"),
+            ("std/mem.md", "std/mem", "docs/std/mem/"),
+            ("std/math.md", "std/math", "docs/std/math/"),
+            ("std/random.md", "std/random", "docs/std/random/"),
+            ("std/cli.md", "std/cli", "docs/std/cli/"),
+            ("std/log.md", "std/log", "docs/std/log/"),
+            ("std/test.md", "std/test", "docs/std/test/"),
+        ],
+    ),
+    (
+        "Specification",
+        [
+            ("decisions.md", "Design Decisions", "docs/decisions/"),
+            ("roadmap.md", "Roadmap", "docs/roadmap/"),
+        ],
+    ),
+]
+
+HOMEPAGE_FILES: list[dict[str, Any]] = [
+    {
+        "id": "http",
+        "file": "server.jt",
+        "cmd": "$ jolt run server.jt",
+        "hi": 6,
+        "code": """import { Request, Response, serve } from "std/http";
+import { stringify } from "std/json";
+
+type Status = { ok: boolean; service: string };
+
+function handle(req: Request): Response {
+  if (req.path === "/health") {
+    return Response.json(stringify({ ok: true, service: "api" }));
+  }
+  return Response.text("Not found", 404);
+}
+
+async function main() {
+  await serve("127.0.0.1:8080", handle);
+}""",
+        "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
+        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("0", "Leaks")],
+    },
+    {
+        "id": "async",
+        "file": "workers.jt",
+        "cmd": "$ jolt run workers.jt",
+        "hi": 10,
+        "code": """async function square(jobs: Channel<number>, out: Channel<number>) {
+  while (true) {
+    const n = await jobs.receive();
+    if (n === null) break;
+    await out.send(n * n);
+  }
+}
+
+async function main() {
+  const jobs = new Channel<number>(64);
+  const out = new Channel<number>(64);
+  spawn(square(jobs, out));
+  await jobs.send(12);
+  console.log(await out.receive());
+}""",
+        "out": "compiled workers.jt in 34ms\n144\nexited 0 (all tasks joined)",
+        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("0", "Data races")],
+    },
+    {
+        "id": "json",
+        "file": "config.jt",
+        "cmd": "$ jolt run config.jt",
+        "hi": 10,
+        "code": """import { JsonError, parse, stringify } from "std/json";
+
+type Config = {
+  name: string;
+  port: u16;
+  tls: boolean;
+};
+
+function main(): Result<void, JsonError> {
+  const raw = stringify({ name: "api", port: 8080, tls: true });
+  const cfg = try parse<Config>(raw);
+  console.log(`${cfg.name}:${cfg.port}`);
+  return Ok();
+}""",
+        "out": "compiled config.jt in 29ms\napi:8080\nexited 0 (0 allocations leaked)",
+        "metrics": [("191 MB/s", "Throughput"), ("#1", "vs C/Rust/Go"), ("0", "Leaks")],
+    },
+]
+
+HOMEPAGE_BENCHES: list[dict[str, Any]] = [
+    {
+        "id": "http1",
+        "label": "HTTP/1.1",
+        "title": "HTTP/1.1 Server (requests / sec)",
+        "callout": "2.1× faster than C · 2.5× faster than Go",
+        "rows": [
+            ("Jolt", 31821, "31,821 /s", True),
+            ("C (gcc -O3)", 15518, "15,518 /s", False),
+            ("Go 1.26", 12710, "12,710 /s", False),
+            ("Rust (Tokio)", 8021, "8,021 /s", False),
+            ("Node.js 22", 2876, "2,876 /s", False),
+        ],
+    },
+    {
+        "id": "ws",
+        "label": "WebSocket",
+        "title": "WebSocket Echo (messages / sec)",
+        "callout": "#1 overall · 1.86 MB RAM",
+        "rows": [
+            ("Jolt", 54427, "54,427 /s", True),
+            ("Go 1.26", 48853, "48,853 /s", False),
+            ("C (gcc -O3)", 43836, "43,836 /s", False),
+            ("Rust (Tokio)", 14239, "14,239 /s", False),
+            ("Node.js 22", 8399, "8,399 /s", False),
+        ],
+    },
+    {
+        "id": "json",
+        "label": "JSON",
+        "title": "1M-Record JSON Roundtrip (MB / sec)",
+        "callout": "1.4× faster than Rust · 5.2× faster than Go",
+        "rows": [
+            ("Jolt", 191.0, "191 MB/s", True),
+            ("Rust", 136.0, "136 MB/s", False),
+            ("Node.js 22", 57.4, "57 MB/s", False),
+            ("Go 1.26", 36.9, "37 MB/s", False),
+            ("C (gcc -O3)", 29.0, "29 MB/s", False),
+        ],
+    },
+    {
+        "id": "api",
+        "label": "API Service",
+        "title": "Full API Service (JSON + HMAC + State, req / sec)",
+        "callout": "#1 overall · 7.5 MB RAM",
+        "rows": [
+            ("Jolt", 18609, "18,609 /s", True),
+            ("C (gcc -O3)", 14477, "14,477 /s", False),
+            ("Rust (Tokio)", 5226, "5,226 /s", False),
+            ("Node.js 22", 2597, "2,597 /s", False),
+            ("Go 1.26", 1441, "1,441 /s", False),
+        ],
+    },
+]
+
+ALL_21_ROWS: list[tuple[str, str, str, str, str, str]] = [
+    ("http1", "Simple", "62.85 ms", "1.92 MB", "#1", "Jolt (62.85 ms)"),
+    ("http2", "Simple", "52.68 ms", "2.10 MB", "#2", "C gcc -O3 (51.44 ms)"),
+    ("ws", "Simple", "36.75 ms", "1.86 MB", "#1", "Jolt (36.75 ms)"),
+    ("sse", "Simple", "2.97 ms", "1.81 MB", "#2", "Go 1.26 (2.67 ms)"),
+    ("udp", "Simple", "73.56 ms", "1.66 MB", "#2", "Go 1.26 (72.65 ms)"),
+    ("gzip", "Simple", "45.49 ms", "1.92 MB", "#2", "Rust (26.27 ms)"),
+    ("crypto", "Simple", "87.52 ms", "3.30 MB", "#1", "Jolt (87.52 ms)"),
+    ("json", "Simple", "1,191.19 ms", "473.69 MB", "#1", "Jolt (1,191.19 ms)"),
+    ("map", "Simple", "9.92 ms", "2.11 MB", "#4", "Go 1.26 (5.18 ms)"),
+    ("regex", "Simple", "4.97 ms", "1.68 MB", "#3", "C gcc -O3 (2.10 ms)"),
+    ("concurrency", "Simple", "12.21 ms", "1.45 MB", "#2", "Go 1.26 (4.36 ms)"),
+    ("io", "Simple", "185.65 ms", "2.01 MB", "#4", "Rust (168.12 ms)"),
+    ("etl_agg", "Advanced", "334.87 ms", "139.49 MB", "#3", "C gcc -O3 (225.67 ms)"),
+    ("text_index", "Advanced", "386.87 ms", "27.52 MB", "#4", "C gcc -O3 (170.44 ms)"),
+    ("api_service", "Advanced", "1,100.52 ms", "7.52 MB", "#1", "Jolt (1,100.52 ms)"),
+    ("graph_algo", "Advanced", "561.76 ms", "52.26 MB", "#4", "C gcc -O3 (255.42 ms)"),
+    ("cpu_compute", "Advanced", "745.74 ms", "26.49 MB", "#2", "Rust (597.80 ms)"),
+    ("stress_http_storm", "Stress", "331.31 ms", "11.27 MB", "#3", "Rust (235.35 ms)"),
+    ("stress_ws_fanout", "Stress", "112.25 ms", "4.39 MB", "#3", "Rust (74.88 ms)"),
+    ("stress_pipeline", "Stress", "92.81 ms", "1.56 MB", "#2", "Go 1.26 (49.89 ms)"),
+    ("stress_mem_churn", "Stress", "295.05 ms", "3.54 MB", "#3", "Go 1.26 (206.14 ms)"),
+]
+
+JOLT_KEYWORDS = {
+    "import", "export", "from", "as", "type", "interface", "class", "enum",
+    "function", "const", "let", "mut", "return", "if", "else", "for", "of",
+    "in", "while", "break", "continue", "switch", "case", "default", "match",
+    "new", "this", "public", "private", "static", "readonly", "extends",
+    "implements", "async", "await", "try", "catch", "unsafe", "true", "false",
+    "null", "void", "typeof", "spawn", "isolate", "extern",
+}
+
+JOLT_TYPES = {
+    "string", "number", "boolean", "i8", "i16", "i32", "i64", "isize",
+    "u8", "u16", "u32", "u64", "usize", "f32", "f64", "char", "Bytes",
+    "Result", "Ok", "Err", "Promise", "Channel", "Shared", "Map", "Set",
+    "View", "Array", "Pointer", "Atomic", "Arena", "Copy", "TaskGroup",
+}
+
+SH_KEYWORDS = {"curl", "bash", "powershell", "jolt", "git", "make", "cd", "export"}
+
+
+def read_version() -> str:
+    main_jt = ROOT / "compiler" / "cli" / "main.jt"
+    if main_jt.exists():
+        m = re.search(r'const\s+VERSION\s*=\s*"([^"]+)"', main_jt.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1)
+    return "0.8.6"
+
+
+def slugify(text: str) -> str:
+    plain = re.sub(r"<[^>]+>", "", text)
+    plain = html.unescape(plain).lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
+    return slug or "section"
+
+
+def base_prefix(out_rel: str) -> str:
+    depth = out_rel.count("/")
+    return "./" if depth == 0 else "../" * depth
+
+
+def highlight_code(code: str, lang: str) -> str:
+    lang_norm = (lang or "").strip().lower()
+    if lang_norm in ("ts", "jt", "jolt", "js", "typescript", "javascript", "c", "rust"):
+        token_re = re.compile(
+            r"(?P<cmt>//[^\n]*|/\*[\s\S]*?\*/)"
+            r"|(?P<str>`(?:\\.|[^`\\])*`|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
+            r"|(?P<attr>@[A-Za-z_][A-Za-z0-9_]*)"
+            r"|(?P<num>\b0x[0-9a-fA-F_]+\b|\b\d+(?:\.\d+)?\b)"
+            r"|(?P<ident>\b[A-Za-z_][A-Za-z0-9_]*\b)"
+        )
+        out: list[str] = []
+        pos = 0
+        for m in token_re.finditer(code):
+            if m.start() > pos:
+                out.append(html.escape(code[pos : m.start()]))
+            kind = m.lastgroup
+            val = html.escape(m.group(0))
+            if kind == "cmt":
+                out.append(f'<span class="tok-cmt">{val}</span>')
+            elif kind == "str":
+                out.append(f'<span class="tok-str">{val}</span>')
+            elif kind == "attr":
+                out.append(f'<span class="tok-attr">{val}</span>')
+            elif kind == "num":
+                out.append(f'<span class="tok-num">{val}</span>')
+            elif kind == "ident":
+                raw = m.group(0)
+                if raw in JOLT_KEYWORDS:
+                    out.append(f'<span class="tok-kw">{val}</span>')
+                elif raw in JOLT_TYPES or (raw[0].isupper() and any(c.islower() for c in raw)):
+                    out.append(f'<span class="tok-type">{val}</span>')
+                else:
+                    out.append(val)
+            pos = m.end()
+        if pos < len(code):
+            out.append(html.escape(code[pos:]))
+        return "".join(out)
+
+    if lang_norm in ("bash", "sh", "shell", "zsh", "powershell", "ps1"):
+        token_re = re.compile(
+            r"(?P<cmt>#[^\n]*)"
+            r"|(?P<str>\"(?:\\.|[^\"\\])*\"|'[^']*')"
+            r"|(?P<flag>(?<!\w)--?[A-Za-z0-9][A-Za-z0-9_-]*)"
+            r"|(?P<ident>\b[A-Za-z_][A-Za-z0-9_-]*\b)"
+        )
+        out = []
+        pos = 0
+        for m in token_re.finditer(code):
+            if m.start() > pos:
+                out.append(html.escape(code[pos : m.start()]))
+            kind = m.lastgroup
+            val = html.escape(m.group(0))
+            if kind == "cmt":
+                out.append(f'<span class="tok-cmt">{val}</span>')
+            elif kind == "str":
+                out.append(f'<span class="tok-str">{val}</span>')
+            elif kind == "flag":
+                out.append(f'<span class="tok-type">{val}</span>')
+            elif kind == "ident" and m.group(0) in SH_KEYWORDS:
+                out.append(f'<span class="tok-kw">{val}</span>')
+            else:
+                out.append(val)
+            pos = m.end()
+        if pos < len(code):
+            out.append(html.escape(code[pos:]))
+        return "".join(out)
+
+    if lang_norm == "json":
+        token_re = re.compile(
+            r"(?P<key>\"(?:\\.|[^\"\\])*\"\s*:)"
+            r"|(?P<str>\"(?:\\.|[^\"\\])*\")"
+            r"|(?P<num>-?\b\d+(?:\.\d+)?\b)"
+            r"|(?P<kw>\b(?:true|false|null)\b)"
+        )
+        out = []
+        pos = 0
+        for m in token_re.finditer(code):
+            if m.start() > pos:
+                out.append(html.escape(code[pos : m.start()]))
+            kind = m.lastgroup
+            val = html.escape(m.group(0))
+            if kind == "key":
+                out.append(f'<span class="tok-type">{val}</span>')
+            elif kind == "str":
+                out.append(f'<span class="tok-str">{val}</span>')
+            elif kind == "num":
+                out.append(f'<span class="tok-num">{val}</span>')
+            elif kind == "kw":
+                out.append(f'<span class="tok-kw">{val}</span>')
+            pos = m.end()
+        if pos < len(code):
+            out.append(html.escape(code[pos:]))
+        return "".join(out)
+
+    return html.escape(code)
+
+
+def build_doc_url_map() -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for _, items in DOC_SECTIONS:
+        for src_rel, _, url_path in items:
+            mapping[src_rel] = url_path
+    return mapping
+
+
+DOC_URL_MAP = build_doc_url_map()
+
+
+def rewrite_link(href: str, src_rel: str | None, base: str) -> str:
+    if href.startswith(("http://", "https://", "mailto:", "#")):
+        return href
+    path_part, sep, frag = href.partition("#")
+    anchor = f"#{frag}" if sep else ""
+    if not path_part:
+        return anchor
+
+    if src_rel is None and path_part.startswith("docs/") and path_part.endswith(".md"):
+        doc_key = path_part[len("docs/"):]
+        if doc_key in DOC_URL_MAP:
+            return base + DOC_URL_MAP[doc_key] + anchor
+
+    if src_rel is not None:
+        src_dir = Path("docs") / Path(src_rel).parent
+        resolved = Path(os.path.normpath((src_dir / path_part).as_posix())).as_posix()
+        if resolved.startswith("docs/") and resolved.endswith(".md"):
+            doc_key = resolved[len("docs/"):]
+            if doc_key in DOC_URL_MAP:
+                return base + DOC_URL_MAP[doc_key] + anchor
+        if not resolved.startswith(".."):
+            kind = "tree" if (ROOT / resolved).is_dir() else "blob"
+            return f"{REPO_URL}/{kind}/main/{resolved}{anchor}"
+
+    if path_part.startswith(("examples/", "compiler/", "lib/", "scripts/", "editors/")):
+        kind = "tree" if (ROOT / path_part).is_dir() else "blob"
+        return f"{REPO_URL}/{kind}/main/{path_part}{anchor}"
+
+    return href
+
+
+def render_inline(text: str, src_rel: str | None, base: str) -> str:
+    placeholders: list[str] = []
+
+    def stash(snippet: str) -> str:
+        idx = len(placeholders)
+        placeholders.append(snippet)
+        return f"\x00PH{idx}\x00"
+
+    def repl_code(m: re.Match[str]) -> str:
+        return stash(f"<code>{html.escape(m.group(1))}</code>")
+
+    text = re.sub(r"`([^`]+)`", repl_code, text)
+
+    def repl_link(m: re.Match[str]) -> str:
+        label = render_inline_formatting(m.group(1))
+        href = rewrite_link(m.group(2).strip(), src_rel, base)
+        extra = ' target="_blank" rel="noopener noreferrer"' if href.startswith("http") else ""
+        return stash(f'<a href="{html.escape(href, quote=True)}"{extra}>{label}</a>')
+
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", repl_link, text)
+    text = render_inline_formatting(text)
+
+    for idx in range(len(placeholders) - 1, -1, -1):
+        text = text.replace(f"\x00PH{idx}\x00", placeholders[idx])
+    return text
+
+
+def render_inline_formatting(text: str) -> str:
+    escaped = html.escape(text)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"__([^_]+)__", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", escaped)
+    escaped = re.sub(r"~~([^~]+)~~", r"<del>\1</del>", escaped)
+    return escaped
+
+
+def parse_table_row(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    cells: list[str] = []
+    cur: list[str] = []
+    in_code = False
+    i = 0
+    while i < len(stripped):
+        ch = stripped[i]
+        if ch == "`":
+            in_code = not in_code
+            cur.append(ch)
+        elif ch == "\\" and i + 1 < len(stripped) and stripped[i + 1] == "|":
+            cur.append("|")
+            i += 1
+        elif ch == "|" and not in_code:
+            cells.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    cells.append("".join(cur).strip())
+    return cells
+
+
+def is_table_sep(line: str) -> bool:
+    s = line.strip()
+    if "|" not in s:
+        return False
+    cells = parse_table_row(s)
+    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", c) for c in cells)
+
+
+def markdown_to_html(
+    md: str,
+    src_rel: str | None,
+    base: str,
+    strip_nav_bar: bool = False,
+) -> tuple[str, str, list[tuple[int, str, str]], str]:
+    lines = md.splitlines()
+    if strip_nav_bar and lines and re.match(r"^\[←\s", lines[0].strip()):
+        lines = lines[1:]
+        while lines and not lines[0].strip():
+            lines = lines[1:]
+
+    out: list[str] = []
+    toc: list[tuple[int, str, str]] = []
+    used_ids: dict[str, int] = {}
+    first_h1 = ""
+    excerpt = ""
+
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+
+        if not stripped:
+            i += 1
+            continue
+
+        if stripped.startswith("```"):
+            lang = stripped[3:].strip().split()[0] if len(stripped) > 3 else ""
+            code_lines: list[str] = []
+            i += 1
+            while i < n and not lines[i].strip().startswith("```"):
+                code_lines.append(lines[i])
+                i += 1
+            if i < n:
+                i += 1
+            raw_code = "\n".join(code_lines)
+            highlighted = highlight_code(raw_code, lang)
+            label = html.escape(lang or "text")
+            out.append(
+                f'<div class="code-block">'
+                f'<div class="code-block-head"><span>{label}</span>'
+                f'<button type="button" class="copy-btn">Copy</button></div>'
+                f"<pre><code>{highlighted}</code></pre></div>"
+            )
+            continue
+
+        heading_m = re.match(r"^(#{1,4})\s+(.*)$", stripped)
+        if heading_m:
+            level = len(heading_m.group(1))
+            raw_heading = heading_m.group(2).strip()
+            rendered = render_inline(raw_heading, src_rel, base)
+            plain = html.unescape(re.sub(r"<[^>]+>", "", rendered))
+            if level == 1 and not first_h1:
+                first_h1 = plain
+            slug = slugify(plain)
+            if slug in used_ids:
+                used_ids[slug] += 1
+                slug = f"{slug}-{used_ids[slug]}"
+            else:
+                used_ids[slug] = 1
+            if level in (2, 3):
+                toc.append((level, slug, plain))
+            anchor = f'<a class="heading-anchor" href="#{slug}" aria-label="Link to section">#</a>' if level >= 2 else ""
+            out.append(f'<h{level} id="{slug}">{rendered}{anchor}</h{level}>')
+            i += 1
+            continue
+
+        if re.fullmatch(r"(?:-{3,}|\*{3,}|_{3,})", stripped):
+            out.append("<hr>")
+            i += 1
+            continue
+
+        if i + 1 < n and "|" in line and is_table_sep(lines[i + 1]):
+            headers = parse_table_row(line)
+            i += 2
+            rows: list[list[str]] = []
+            while i < n and lines[i].strip() and "|" in lines[i]:
+                rows.append(parse_table_row(lines[i]))
+                i += 1
+            thead = "".join(f"<th>{render_inline(c, src_rel, base)}</th>" for c in headers)
+            tbody_rows = []
+            for row in rows:
+                padded = row + [""] * max(0, len(headers) - len(row))
+                tds = "".join(f"<td>{render_inline(c, src_rel, base)}</td>" for c in padded[: len(headers)])
+                tbody_rows.append(f"<tr>{tds}</tr>")
+            out.append(f'<div class="table-wrap"><table><thead><tr>{thead}</tr></thead><tbody>{"".join(tbody_rows)}</tbody></table></div>')
+            continue
+
+        if stripped.startswith(">"):
+            bq_lines: list[str] = []
+            while i < n and lines[i].strip().startswith(">"):
+                bq_lines.append(re.sub(r"^>\s?", "", lines[i].strip()))
+                i += 1
+            inner_html, _, _, _ = markdown_to_html("\n".join(bq_lines), src_rel, base)
+            out.append(f"<blockquote>{inner_html}</blockquote>")
+            continue
+
+        if re.match(r"^[-*+]\s+", stripped) or re.match(r"^\d+\.\s+", stripped):
+            ordered = bool(re.match(r"^\d+\.\s+", stripped))
+            tag = "ol" if ordered else "ul"
+            pat = r"^\d+\.\s+" if ordered else r"^[-*+]\s+"
+            items: list[str] = []
+            while i < n:
+                s = lines[i].strip()
+                if re.match(pat, s):
+                    item_parts = [re.sub(pat, "", s)]
+                    i += 1
+                    while i < n and lines[i].startswith(("  ", "\t")) and not re.match(pat, lines[i].strip()):
+                        item_parts.append(lines[i].strip())
+                        i += 1
+                    items.append(f"<li>{render_inline(' '.join(item_parts), src_rel, base)}</li>")
+                else:
+                    break
+            out.append(f"<{tag}>{''.join(items)}</{tag}>")
+            continue
+
+        para_lines: list[str] = [stripped]
+        i += 1
+        while i < n:
+            nxt = lines[i].strip()
+            if (
+                not nxt
+                or nxt.startswith(("```", "#", ">"))
+                or re.fullmatch(r"(?:-{3,}|\*{3,}|_{3,})", nxt)
+                or re.match(r"^[-*+]\s+", nxt)
+                or re.match(r"^\d+\.\s+", nxt)
+                or (i + 1 < n and "|" in lines[i] and is_table_sep(lines[i + 1]))
+            ):
+                break
+            para_lines.append(nxt)
+            i += 1
+        para_text = " ".join(para_lines)
+        rendered_p = render_inline(para_text, src_rel, base)
+        if not excerpt:
+            plain_p = html.unescape(re.sub(r"<[^>]+>", "", rendered_p))
+            excerpt = plain_p[:155].rstrip() + ("..." if len(plain_p) > 155 else "")
+        out.append(f"<p>{rendered_p}</p>")
+
+    return "\n".join(out), first_h1, toc, excerpt
+
+
+def brand_svg() -> str:
+    return (
+        '<svg width="24" height="24" viewBox="0 0 128 128" fill="none" aria-hidden="true">'
+        '<defs>'
+        '<linearGradient id="jNavTop" x1="20" y1="16" x2="108" y2="112" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="var(--accent)"/>'
+        '<stop offset="100%" stop-color="var(--accent-2)"/>'
+        "</linearGradient>"
+        '<linearGradient id="jNavBot" x1="24" y1="68" x2="100" y2="114" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#f05336"/>'
+        '<stop offset="100%" stop-color="var(--accent)"/>'
+        "</linearGradient>"
+        "</defs>"
+        '<path d="M52 22h48l-10 22H74v26L52 84V22z" fill="url(#jNavTop)"/>'
+        '<path d="M96 58v26c0 15.5-12.5 28-28 28H48c-13.5 0-24-10.5-24-24v-4h24v2c0 3.3 2.7 6 6 6h12c4.4 0 8-3.6 8-8V72l22-14z" fill="url(#jNavBot)"/>'
+        "</svg>"
+    )
+
+
+def render_shell(
+    *,
+    title: str,
+    description: str,
+    base: str,
+    version: str,
+    active_nav: str,
+    body_html: str,
+    has_sidebar: bool = False,
+) -> str:
+    def nav_cls(key: str) -> str:
+        return ' class="active"' if active_nav == key else ""
+
+    mobile_btn = (
+        '<button type="button" id="mobile-menu-btn" class="icon-btn mobile-menu-btn" aria-label="Toggle navigation">'
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
+        '<path d="M4 7h16M4 12h16M4 17h16"/></svg></button>'
+        if has_sidebar
+        else ""
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-base="{base}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(title)}</title>
+  <meta name="description" content="{html.escape(description)}">
+  <link rel="icon" type="image/svg+xml" href="{base}assets/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{base}assets/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <div class="nav-left">
+        {mobile_btn}
+        <a class="brand" href="{base}">
+          {brand_svg()}
+          <span>Jolt</span>
+          <span class="brand-version">v{html.escape(version)}</span>
+        </a>
+        <nav class="nav-links" aria-label="Primary">
+          <a href="{base}docs/getting-started/"{nav_cls("docs")}>Docs</a>
+          <a href="{base}docs/std/"{nav_cls("std")}>Stdlib</a>
+          <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
+          <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
+        </nav>
+      </div>
+      <div class="nav-right">
+        <button type="button" id="search-trigger" class="search-trigger" aria-label="Search documentation">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+          </svg>
+          <span>Search docs</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <a class="icon-btn" href="{REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="Jolt on GitHub">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0112 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0022 12.26C22 6.58 17.52 2 12 2z"/>
+          </svg>
+        </a>
+        <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  {body_html}
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>Jolt v{html.escape(version)} · MIT License</div>
+      <div class="footer-links">
+        <a href="{base}docs/getting-started/">Docs</a>
+        <a href="{base}docs/std/">Stdlib</a>
+        <a href="{base}benchmarks/">Benchmarks</a>
+        <a href="{base}changelog/">Changelog</a>
+        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
+    <div class="search-dialog">
+      <div class="search-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+        </svg>
+        <input id="search-input" class="search-input" type="text" placeholder="Search Jolt docs, stdlib modules, guides..." autocomplete="off">
+        <kbd>Esc</kbd>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <script defer src="{base}assets/search-index.js"></script>
+  <script defer src="{base}assets/app.js"></script>
+</body>
+</html>
+"""
+
+
+def render_editor_panel(entry: dict[str, Any], active: bool) -> str:
+    highlighted = highlight_code(entry["code"], "jolt").splitlines()
+    hi_idx = entry["hi"]
+    lines_html = "".join(
+        f'<div class="code-line{" hi" if i == hi_idx else ""}">'
+        f'<span class="ln">{i + 1}</span><span>{line or " "}</span></div>'
+        for i, line in enumerate(highlighted)
+    )
+    metrics_attr = "|".join(f"{v}::{k}" for v, k in entry["metrics"])
+    display = "block" if active else "none"
+    return (
+        f'<div data-file-panel="{entry["id"]}" style="display:{display}" '
+        f'data-cmd="{html.escape(entry["cmd"], quote=True)}" '
+        f'data-out="{html.escape(entry["out"], quote=True)}" '
+        f'data-metrics="{html.escape(metrics_attr, quote=True)}">'
+        f"{lines_html}</div>"
+    )
+
+
+def render_kinetic_bench(entry: dict[str, Any], active: bool) -> str:
+    rows = entry["rows"]
+    max_val = max(r[1] for r in rows)
+    bars_html = "".join(
+        f'<div class="k-row{" jolt" if is_jolt else ""}">'
+        f'<div class="k-lang">{html.escape(lang)}</div>'
+        f'<div class="k-track"><div class="k-fill" style="width:{max(5.0, (val / max_val) * 100.0):.1f}%"></div></div>'
+        f'<div class="k-val">{html.escape(label)}</div>'
+        f"</div>"
+        for lang, val, label, is_jolt in rows
+    )
+    display = "block" if active else "none"
+    return (
+        f'<div data-bench-view="{entry["id"]}" style="display:{display}">'
+        f'<div class="bench-top">'
+        f'<div class="bench-headline">{html.escape(entry["title"])}</div>'
+        f'<div class="bench-callout">{html.escape(entry["callout"])}</div>'
+        f"</div>"
+        f'<div class="k-bars">{bars_html}</div>'
+        f"</div>"
+    )
+
+
+def build_homepage(version: str) -> str:
+    install_unix = "curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash"
+
+    file_tabs_html = "".join(
+        f'<button type="button" class="file-tab" role="tab" data-file-tab="{f["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(f["file"])}</button>'
+        for i, f in enumerate(HOMEPAGE_FILES)
+    )
+    file_panels_html = "".join(
+        render_editor_panel(f, active=(i == 0)) for i, f in enumerate(HOMEPAGE_FILES)
+    )
+    first_file = HOMEPAGE_FILES[0]
+    first_metrics_html = "".join(
+        f'<div class="tm"><span class="tm-v">{html.escape(v)}</span><span class="tm-k">{html.escape(k)}</span></div>'
+        for v, k in first_file["metrics"]
+    )
+
+    bench_tabs_html = "".join(
+        f'<button type="button" class="seg-btn" role="tab" data-bench-tab="{b["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(b["label"])}</button>'
+        for i, b in enumerate(HOMEPAGE_BENCHES)
+    )
+    bench_views_html = "".join(
+        render_kinetic_bench(b, active=(i == 0)) for i, b in enumerate(HOMEPAGE_BENCHES)
+    )
+
+    body = f"""
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1 class="hero-h1">TypeScript syntax.<br>Native speed.</h1>
+          <p class="hero-sub">Write familiar code. Ship tiny, fast native binaries with zero garbage collection.</p>
+
+          <div class="install-dock">
+            <div class="install-top">
+              <div class="tab-group" role="tablist" aria-label="Install platform">
+                <button type="button" class="tab-btn" role="tab" data-install-tab="unix" aria-selected="true">macOS / Linux</button>
+                <button type="button" class="tab-btn" role="tab" data-install-tab="windows" aria-selected="false">Windows</button>
+              </div>
+              <span class="install-meta">Standalone install</span>
+            </div>
+            <div class="install-body">
+              <p class="install-line"><span id="install-prompt" class="prompt">$</span><code id="install-command" data-raw="{html.escape(install_unix, quote=True)}">{html.escape(install_unix)}</code></p>
+              <button type="button" class="copy-pill" data-copy-target="install-command">Copy</button>
+            </div>
+          </div>
+
+          <div class="hero-cta">
+            <a class="cta-primary" href="docs/getting-started/">Get Started →</a>
+            <a class="cta-ghost" href="benchmarks/">See Benchmarks</a>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <svg class="hero-art" viewBox="0 0 240 240" fill="none">
+            <defs>
+              <linearGradient id="jHeroTop" x1="40" y1="28" x2="196" y2="208" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="var(--accent)"/>
+                <stop offset="100%" stop-color="var(--accent-2)"/>
+              </linearGradient>
+              <linearGradient id="jHeroBot" x1="46" y1="124" x2="188" y2="210" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#f05336"/>
+                <stop offset="100%" stop-color="var(--accent)"/>
+              </linearGradient>
+              <linearGradient id="frameStroke" x1="24" y1="24" x2="216" y2="216" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="rgba(255,255,255,0.22)"/>
+                <stop offset="100%" stop-color="rgba(255,255,255,0.03)"/>
+              </linearGradient>
+              <linearGradient id="frameFill" x1="120" y1="18" x2="120" y2="222" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="rgba(255,255,255,0.06)"/>
+                <stop offset="100%" stop-color="rgba(255,255,255,0.01)"/>
+              </linearGradient>
+            </defs>
+            <rect x="20" y="20" width="200" height="200" rx="44" fill="url(#frameFill)" stroke="url(#frameStroke)" stroke-width="1.5"/>
+            <rect x="34" y="34" width="172" height="172" rx="34" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+            <g transform="translate(36 36) scale(1.3125)">
+              <path d="M52 22h48l-10 22H74v26L52 84V22z" fill="url(#jHeroTop)"/>
+              <path d="M96 58v26c0 15.5-12.5 28-28 28H48c-13.5 0-24-10.5-24-24v-4h24v2c0 3.3 2.7 6 6 6h12c4.4 0 8-3.6 8-8V72l22-14z" fill="url(#jHeroBot)"/>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <section class="stage-section" id="code">
+      <div class="container">
+        <div class="editor-frame">
+          <div class="editor-chrome">
+            <div class="chrome-left">
+              <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="file-tabs" role="tablist" aria-label="Example files">
+                {file_tabs_html}
+              </div>
+            </div>
+            <button type="button" class="run-btn" id="run-btn">▶ Run</button>
+          </div>
+
+          <div class="editor-split">
+            <div class="code-area">{file_panels_html}</div>
+            <div class="term-area">
+              <div>
+                <div class="term-head">
+                  <span id="term-cmd">{html.escape(first_file["cmd"])}</span>
+                  <span class="term-status" id="term-status">ok</span>
+                </div>
+                <div class="term-out" id="term-out">{html.escape(first_file["out"])}</div>
+              </div>
+              <div class="term-metrics" id="term-metrics">{first_metrics_html}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="speed">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <h2 class="sec-h2">Fast out of the box.</h2>
+            <p class="sec-sub">Head-to-head against C, Rust, Go, and Node.js.</p>
+          </div>
+          <div class="seg-control" role="tablist" aria-label="Benchmark workloads">
+            {bench_tabs_html}
+          </div>
+        </div>
+
+        <div class="bench-stage">
+          {bench_views_html}
+          <div class="bench-foot-row">
+            <span>17/21 Top-3 · 15/21 lowest RAM · 22/22 zero leaks</span>
+            <a class="text-link" href="benchmarks/">Full 21-workload report →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="toolkit">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <h2 class="sec-h2">Everything in one binary.</h2>
+            <p class="sec-sub">No setup, no runtime, no memory leaks.</p>
+          </div>
+          <a class="text-link" href="docs/cli/">CLI manual →</a>
+        </div>
+
+        <div class="bento">
+          <div class="tile tile-7">
+            <div>
+              <h3>Built-in toolchain</h3>
+              <p>Build, test, format, and run LSP from a single self-hosted binary.</p>
+            </div>
+            <div>
+              <div class="chip-row" role="tablist" aria-label="CLI commands">
+                <button type="button" class="chip-btn" role="tab" data-cli="build" aria-selected="true">jolt build</button>
+                <button type="button" class="chip-btn" role="tab" data-cli="test" aria-selected="false">jolt test</button>
+                <button type="button" class="chip-btn" role="tab" data-cli="fmt" aria-selected="false">jolt fmt</button>
+                <button type="button" class="chip-btn" role="tab" data-cli="init" aria-selected="false">jolt init</button>
+              </div>
+              <div class="mini-term" id="cli-out">$ jolt build --release
+✓ compiled 14 modules in 0.42s
+✓ dist/app (1.05 MB · stripped)</div>
+            </div>
+          </div>
+
+          <div class="tile tile-5">
+            <div>
+              <h3>Zero GC. Tiny RAM.</h3>
+              <p>Memory frees when scopes end. No pauses, no lifetime annotations.</p>
+            </div>
+            <div class="ram-list">
+              <div class="ram-item jolt">
+                <div class="ram-row"><span>Jolt</span><span>1.9 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:4%"></div></div>
+              </div>
+              <div class="ram-item">
+                <div class="ram-row"><span>Rust</span><span>3.8 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:7%"></div></div>
+              </div>
+              <div class="ram-item">
+                <div class="ram-row"><span>Go</span><span>13.4 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:25%"></div></div>
+              </div>
+              <div class="ram-item">
+                <div class="ram-row"><span>Node.js</span><span>54.5 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:100%"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tile tile-6">
+            <div>
+              <h3>Cross-compile anywhere</h3>
+              <p>Pass <code>--target</code> to build native binaries for desktop and mobile.</p>
+            </div>
+            <div class="targets-grid">
+              <div class="target-chip"><span>linux-x64</span><em>✓</em></div>
+              <div class="target-chip"><span>linux-arm64</span><em>✓</em></div>
+              <div class="target-chip"><span>macos-arm64</span><em>✓</em></div>
+              <div class="target-chip"><span>windows-x64</span><em>✓</em></div>
+              <div class="target-chip"><span>android</span><em>✓</em></div>
+              <div class="target-chip"><span>ios</span><em>✓</em></div>
+            </div>
+          </div>
+
+          <div class="tile tile-6" id="stdlib">
+            <div>
+              <h3>Batteries included</h3>
+              <p>19 built-in standard modules. <a class="text-link" href="docs/std/">Browse all →</a></p>
+            </div>
+            <div>
+              <div class="chip-row" role="tablist" aria-label="Standard library modules">
+                <button type="button" class="chip-btn" role="tab" data-std="http" aria-selected="true">std/http</button>
+                <button type="button" class="chip-btn" role="tab" data-std="json" aria-selected="false">std/json</button>
+                <button type="button" class="chip-btn" role="tab" data-std="crypto" aria-selected="false">std/crypto</button>
+                <button type="button" class="chip-btn" role="tab" data-std="regex" aria-selected="false">std/regex</button>
+                <button type="button" class="chip-btn" role="tab" data-std="fs" aria-selected="false">std/fs</button>
+              </div>
+              <div class="mini-term" id="std-out">import {{ serve, Response }} from "std/http";
+await serve(":8080", () =&gt; Response.text("hello"));</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+"""
+    return render_shell(
+        title="Jolt | TypeScript syntax. Native speed.",
+        description="Write familiar TypeScript syntax and ship tiny, fast native binaries with zero garbage collection.",
+        base="./",
+        version=version,
+        active_nav="home",
+        body_html=body,
+    )
+
+
+def build_benchmarks_page(version: str) -> str:
+    all_rows_html = "".join(
+        f'<tr class="{"is-jolt" if rank == "#1" else ""}">'
+        f"<td><code>{html.escape(name)}</code></td>"
+        f"<td>{html.escape(tier)}</td>"
+        f'<td class="num">{html.escape(time_ms)}</td>'
+        f'<td class="num">{html.escape(rss)}</td>'
+        f'<td class="num">{html.escape(rank)}</td>'
+        f"<td>{html.escape(winner)}</td>"
+        f"</tr>"
+        for name, tier, time_ms, rss, rank, winner in ALL_21_ROWS
+    )
+
+    body = f"""
+  <main class="page-wrap">
+    <div class="container">
+      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:14px;">21-Workload Benchmark Report</h1>
+      <p class="hero-sub" style="max-width:64ch;margin-bottom:32px;">
+        Head-to-head across <strong>Jolt</strong>, <strong>C (gcc -O3)</strong>, <strong>Rust</strong>, <strong>Go 1.26</strong>, and <strong>Node.js 22</strong>. 0 errors, 0 dropped, and 22/22 zero leaks.
+      </p>
+
+      <div class="proof-ribbon">
+        <div class="proof-cell">
+          <span class="proof-val"><span class="accent">17</span> / 21</span>
+          <span class="proof-label">Top-3 finishes</span>
+          <span class="proof-sub">5× #1, 7× #2, 5× #3</span>
+        </div>
+        <div class="proof-cell">
+          <span class="proof-val"><span class="accent">15</span> / 21</span>
+          <span class="proof-label">Lowest peak RSS</span>
+          <span class="proof-sub">Beats C, Rust, Go &amp; Node</span>
+        </div>
+        <div class="proof-cell">
+          <span class="proof-val"><span class="accent">0</span> / 21</span>
+          <span class="proof-label">Last-place finishes</span>
+          <span class="proof-sub">Consistent across every tier</span>
+        </div>
+        <div class="proof-cell">
+          <span class="proof-val"><span class="accent">1.05</span> MB</span>
+          <span class="proof-label">Release binary</span>
+          <span class="proof-sub">5× smaller than Rust, 9.5× smaller than Go</span>
+        </div>
+      </div>
+
+      <h2 style="margin:36px 0 14px;letter-spacing:-0.025em;">Overall Podium (21 Workloads)</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Overall</th>
+              <th>Language</th>
+              <th class="num">#1 Wins</th>
+              <th class="num">#2</th>
+              <th class="num">#3</th>
+              <th class="num">#4</th>
+              <th class="num">#5</th>
+              <th class="num">Top-3</th>
+              <th class="num">Lowest RSS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>Go (1.26)</td><td class="num">6</td><td class="num">2</td><td class="num">5</td><td class="num">5</td><td class="num">3</td><td class="num">13 / 21</td><td class="num">0 / 21</td></tr>
+            <tr class="is-jolt"><td>2</td><td>Jolt (--release)</td><td class="num">5</td><td class="num">7</td><td class="num">5</td><td class="num">4</td><td class="num">0</td><td class="num">17 / 21</td><td class="num">15 / 21</td></tr>
+            <tr><td>3</td><td>C (gcc -O3)</td><td class="num">5</td><td class="num">5</td><td class="num">4</td><td class="num">2</td><td class="num">5</td><td class="num">14 / 21</td><td class="num">5 / 21</td></tr>
+            <tr><td>4</td><td>Rust (Tokio/Hyper)</td><td class="num">5</td><td class="num">4</td><td class="num">5</td><td class="num">6</td><td class="num">1</td><td class="num">14 / 21</td><td class="num">1 / 21</td></tr>
+            <tr><td>5</td><td>Node.js (22.23)</td><td class="num">0</td><td class="num">3</td><td class="num">2</td><td class="num">4</td><td class="num">12</td><td class="num">5 / 21</td><td class="num">0 / 21</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 style="margin:40px 0 14px;letter-spacing:-0.025em;">All 21 Workloads</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th>Tier</th>
+              <th class="num">Jolt Time</th>
+              <th class="num">Jolt Peak RSS</th>
+              <th class="num">Jolt Rank</th>
+              <th>Current #1</th>
+            </tr>
+          </thead>
+          <tbody>
+            {all_rows_html}
+          </tbody>
+        </table>
+      </div>
+
+      <h2 style="margin:40px 0 14px;letter-spacing:-0.025em;">Binary Size &amp; Memory Safety</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Language</th>
+              <th class="num">Simple Suite Binary</th>
+              <th class="num">Advanced Suite Binary</th>
+              <th>Memory Model</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>C (gcc -O3)</td><td class="num">49.7 KB</td><td class="num">72.8 KB</td><td>Manual malloc/free</td></tr>
+            <tr class="is-jolt"><td>Jolt (--release)</td><td class="num">1,166.2 KB</td><td class="num">1,050.2 KB</td><td>Inferred ownership + zero-leak RC <span class="badge-good">22/22 0 leaks</span></td></tr>
+            <tr><td>Rust (Tokio/Hyper)</td><td class="num">6,535.6 KB</td><td class="num">5,313.3 KB</td><td>Borrow checker</td></tr>
+            <tr><td>Go (1.26)</td><td class="num">11,040.1 KB</td><td class="num">10,070.7 KB</td><td>Tracing GC</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+"""
+    return render_shell(
+        title="Benchmarks | Jolt",
+        description="Head-to-head benchmarks comparing Jolt against C, Rust, Go, and Node.js across 21 networking, data, compute, and stress workloads.",
+        base="../",
+        version=version,
+        active_nav="benchmarks",
+        body_html=body,
+    )
+
+
+def build_changelog_page(version: str) -> str:
+    changelog_md = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    body_md, _, toc, _ = markdown_to_html(changelog_md, None, "../")
+    toc_items = "".join(
+        f'<li><a href="#{slug}" class="depth-{depth}">{html.escape(text)}</a></li>'
+        for depth, slug, text in toc[:40]
+    )
+    body = f"""
+  <div class="docs-layout" style="grid-template-columns: minmax(0, 1fr) 230px; max-width: 1100px;">
+    <main class="docs-main prose" style="max-width: 82ch;">
+      {body_md}
+    </main>
+    <aside class="docs-toc" aria-label="Releases">
+      <p class="toc-title">Releases</p>
+      <ul class="toc-list">{toc_items}</ul>
+    </aside>
+  </div>
+"""
+    return render_shell(
+        title="Changelog | Jolt",
+        description="Release history and changelog for the Jolt programming language.",
+        base="../",
+        version=version,
+        active_nav="changelog",
+        body_html=body,
+    )
+
+
+def build_sidebar(current_url: str, base: str) -> str:
+    groups_html: list[str] = []
+    for group_name, items in DOC_SECTIONS:
+        links = "".join(
+            f'<li><a href="{base}{url}" class="{"active" if url == current_url else ""}">{html.escape(label)}</a></li>'
+            for _, label, url in items
+        )
+        groups_html.append(
+            f'<div class="sidebar-group">'
+            f'<div class="sidebar-heading">{html.escape(group_name)}</div>'
+            f'<ul class="sidebar-list">{links}</ul>'
+            f"</div>"
+        )
+    return "".join(groups_html)
+
+
+def build_docs(version: str) -> list[dict[str, str]]:
+    flat_docs: list[tuple[str, str, str, str]] = []
+    for section, items in DOC_SECTIONS:
+        for src_rel, label, url in items:
+            if (DOCS_DIR / src_rel).exists():
+                flat_docs.append((section, src_rel, label, url))
+
+    search_entries: list[dict[str, str]] = [
+        {
+            "title": "Benchmarks (21 Workloads)",
+            "section": "Performance",
+            "url": "benchmarks/",
+            "headings": "http1 http2 ws sse udp gzip crypto json map regex concurrency io etl_agg api_service rss leaks",
+            "excerpt": "Head-to-head benchmarks comparing Jolt against C, Rust, Go, and Node.js across 21 workloads.",
+        },
+        {
+            "title": "Changelog",
+            "section": "Releases",
+            "url": "changelog/",
+            "headings": f"v{version} release notes history",
+            "excerpt": "Complete release history and commit log for Jolt.",
+        },
+    ]
+
+    for idx, (section, src_rel, label, url) in enumerate(flat_docs):
+        src_path = DOCS_DIR / src_rel
+        out_path = DIST_DIR / url / "index.html"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_rel = out_path.relative_to(DIST_DIR).as_posix()
+        base = base_prefix(out_rel)
+
+        md_text = src_path.read_text(encoding="utf-8")
+        content_html, h1, toc, excerpt = markdown_to_html(md_text, src_rel, base, strip_nav_bar=True)
+        page_title = h1 or label
+
+        prev_html = "<div></div>"
+        if idx > 0:
+            _, _, prev_label, prev_url = flat_docs[idx - 1]
+            prev_html = (
+                f'<a class="pager-link prev" href="{base}{prev_url}">'
+                f'<span class="pager-dir">← Previous</span>'
+                f'<span class="pager-title">{html.escape(prev_label)}</span></a>'
+            )
+
+        next_html = "<div></div>"
+        if idx + 1 < len(flat_docs):
+            _, _, next_label, next_url = flat_docs[idx + 1]
+            next_html = (
+                f'<a class="pager-link next" href="{base}{next_url}">'
+                f'<span class="pager-dir">Next →</span>'
+                f'<span class="pager-title">{html.escape(next_label)}</span></a>'
+            )
+
+        toc_html = "".join(
+            f'<li><a href="#{slug}" class="depth-{depth}">{html.escape(text)}</a></li>'
+            for depth, slug, text in toc
+        )
+        toc_aside = (
+            f'<aside class="docs-toc" aria-label="On this page">'
+            f'<p class="toc-title">On this page</p>'
+            f'<ul class="toc-list">{toc_html}</ul></aside>'
+            if toc_html
+            else '<aside class="docs-toc"></aside>'
+        )
+
+        body = f"""
+  <div class="docs-layout">
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation">
+      {build_sidebar(url, base)}
+    </aside>
+    <main class="docs-main">
+      <article class="prose">
+        {content_html}
+      </article>
+      <nav class="docs-pager" aria-label="Pagination">
+        {prev_html}
+        {next_html}
+      </nav>
+    </main>
+    {toc_aside}
+  </div>
+"""
+        active_nav = "std" if src_rel.startswith("std/") else "docs"
+        full_html = render_shell(
+            title=f"{page_title} | Jolt Docs",
+            description=excerpt or f"Jolt documentation for {page_title}.",
+            base=base,
+            version=version,
+            active_nav=active_nav,
+            body_html=body,
+            has_sidebar=True,
+        )
+        out_path.write_text(full_html, encoding="utf-8")
+
+        search_entries.append(
+            {
+                "title": page_title,
+                "section": section,
+                "url": url,
+                "headings": " ".join(text for _, _, text in toc),
+                "excerpt": excerpt,
+            }
+        )
+
+    return search_entries
+
+
+def main() -> None:
+    version = read_version()
+    if DIST_DIR.exists():
+        shutil.rmtree(DIST_DIR)
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ASSETS_DIR, DIST_DIR / "assets")
+
+    (DIST_DIR / "index.html").write_text(build_homepage(version), encoding="utf-8")
+
+    bench_dir = DIST_DIR / "benchmarks"
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    (bench_dir / "index.html").write_text(build_benchmarks_page(version), encoding="utf-8")
+
+    changelog_dir = DIST_DIR / "changelog"
+    changelog_dir.mkdir(parents=True, exist_ok=True)
+    (changelog_dir / "index.html").write_text(build_changelog_page(version), encoding="utf-8")
+
+    search_entries = build_docs(version)
+    search_json = json.dumps(search_entries, ensure_ascii=False)
+    (DIST_DIR / "search-index.json").write_text(search_json, encoding="utf-8")
+    (DIST_DIR / "assets" / "search-index.js").write_text(
+        f"window.__JOLT_SEARCH__ = {search_json};\n",
+        encoding="utf-8",
+    )
+    print(f"Built Jolt v{version} website -> {DIST_DIR} ({len(search_entries)} indexed pages)")
+
+
+if __name__ == "__main__":
+    main()

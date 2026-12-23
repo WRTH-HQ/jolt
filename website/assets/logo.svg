@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="jTop" x1="20" y1="16" x2="108" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff7a59"/>
+      <stop offset="100%" stop-color="#ffb347"/>
+    </linearGradient>
+    <linearGradient id="jBot" x1="24" y1="68" x2="100" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f05336"/>
+      <stop offset="100%" stop-color="#ff8c52"/>
+    </linearGradient>
+  </defs>
+  <path d="M52 22h48l-10 22H74v26L52 84V22z" fill="url(#jTop)"/>
+  <path d="M96 58v26c0 15.5-12.5 28-28 28H48c-13.5 0-24-10.5-24-24v-4h24v2c0 3.3 2.7 6 6 6h12c4.4 0 8-3.6 8-8V72l22-14z" fill="url(#jBot)"/>
+</svg>
