@@ -705,7 +705,7 @@ def render_shell(
             <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
           </svg>
           <span>Search docs</span>
-          <kbd>⌘K</kbd>
+          <kbd id="search-kbd">⌘K</kbd>
         </button>
         <a class="icon-btn" href="{REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="Jolt on GitHub">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -742,7 +742,7 @@ def render_shell(
           <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
         </svg>
         <input id="search-input" class="search-input" type="text" placeholder="Search Jolt docs, stdlib modules, guides..." autocomplete="off">
-        <kbd>Esc</kbd>
+        <button type="button" id="search-close" class="search-esc" aria-label="Close search">Esc</button>
       </div>
       <div id="search-results" class="search-results"></div>
     </div>
