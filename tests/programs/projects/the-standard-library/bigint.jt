@@ -24,6 +24,34 @@ function main() {
     bMin.sub(BigInt.one()).toI128() === null,
   );
 
+  const vI8: i8 = -128;
+  const vI16: i16 = -32768;
+  const vI32: i32 = -2147483648;
+  const vI64: i64 = -9223372036854775808;
+  const vIsize: isize = -9223372036854775808;
+  const vU8: u8 = 255;
+  const vU16: u16 = 65535;
+  const vU32: u32 = 4294967295;
+  const vU64: u64 = 18446744073709551615;
+  const vUsize: usize = 18446744073709551615;
+  // prints: 0 -128 -32768 -2147483648 -9223372036854775808 -9223372036854775808
+  console.log(
+    new BigInt().toString(),
+    BigInt.from(vI8).toString(),
+    new BigInt(vI16).toString(),
+    BigInt.from(vI32).toString(),
+    BigInt.from(vI64).toString(),
+    BigInt.from(vIsize).toString(),
+  );
+  // prints: 255 65535 4294967295 18446744073709551615 18446744073709551615
+  console.log(
+    BigInt.fromUnsigned(vU8).toString(),
+    BigInt.fromUnsigned(vU16).toString(),
+    BigInt.fromUnsigned(vU32).toString(),
+    BigInt.fromUnsigned(vU64).toString(),
+    BigInt.fromUnsigned(vUsize).toString(),
+  );
+
   let fact = BigInt.one();
   for (let i: u64 = 2; i <= 50; i += 1) {
     fact = fact.mul(BigInt.fromUnsigned(i));
