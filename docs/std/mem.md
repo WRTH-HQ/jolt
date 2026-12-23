@@ -1,5 +1,3 @@
-[← `std/math`](math.md) · [`std` Index](README.md) · Next: [`std/net`](net.md)
-
 # Module `std/mem`
 
 ```ts
@@ -59,4 +57,4 @@ function main(): void {
 }
 ```
 
-See [Low-level programming](../low-level.md) for the complete specification of `unsafe`, layout attributes, and freestanding builds, and [`examples/low_level_packet.jt`](../../examples/low_level_packet.jt) for a runnable systems example.
+See [Low-level programming](../guide/low-level.md) for the complete specification of `unsafe`, layout attributes, and freestanding builds, and [`examples/low_level_packet.jt`](../../examples/low_level_packet.jt) for a runnable systems example.

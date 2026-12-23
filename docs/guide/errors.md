@@ -1,5 +1,3 @@
-[← Chapter 4: Ownership](ownership.md) · [Contents](README.md) · [Chapter 6: Concurrency →](concurrency.md)
-
 # Errors in Jolt
 
 Jolt has no exceptions. A function that can fail says so in its return type

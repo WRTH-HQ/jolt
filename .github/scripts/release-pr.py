@@ -355,6 +355,21 @@ def upsert_release_pr(next_tag: str, notes: str) -> None:
         print(f"Created Release PR: {title}")
 
 
+RELEASABLE_PREFIXES = ("compiler/", "lib/", "editors/", "scripts/")
+RELEASABLE_FILES = {"Makefile"}
+
+
+def has_releasable_changes(prev_tag: str) -> bool:
+    out = run(["git", "diff", "--name-only", f"{prev_tag}..HEAD"]).stdout
+    for raw in out.splitlines():
+        path = raw.strip()
+        if not path:
+            continue
+        if path in RELEASABLE_FILES or path.startswith(RELEASABLE_PREFIXES):
+            return True
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create or update the automated Release PR.")
     parser.add_argument("--version", default="", help="Optional version override (e.g. 0.9.0)")
@@ -378,6 +393,10 @@ def main() -> int:
     commits = collect_commits(prev_tag)
     if not commits:
         print(f"No unreleased commits since {prev_tag}; nothing to do.")
+        return 0
+
+    if not args.version and not has_releasable_changes(prev_tag):
+        print(f"No releasable compiler/stdlib/toolchain changes since {prev_tag}; skipping Release PR.")
         return 0
 
     repo_slug = detect_repo_slug()

@@ -1,5 +1,3 @@
-[← `std/crypto`](crypto.md) · [`std` Index](README.md) · Next: [`std/http`](http.md)
-
 # Module `std/fs`
 
 ```ts
@@ -91,4 +89,4 @@ function main(): Result<void, IoError> {
 }
 ```
 
-Combine `std/fs` with [`std/path`](path.md) for portable path handling across POSIX and Windows. For error handling patterns with `try` and `catch`, see [Errors](../errors.md).
+Combine `std/fs` with [`std/path`](path.md) for portable path handling across POSIX and Windows. For error handling patterns with `try` and `catch`, see [Errors](../guide/errors.md).

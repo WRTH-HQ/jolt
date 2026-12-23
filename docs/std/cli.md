@@ -1,5 +1,3 @@
-[`std` Index](README.md) · Next: [`std/collections`](collections.md)
-
 # Module `std/cli`
 
 ```ts

@@ -1,5 +1,3 @@
-[← `std/random`](random.md) · [`std` Index](README.md) · Next: [`std/test`](test.md)
-
 # Module `std/regex`
 
 ```ts

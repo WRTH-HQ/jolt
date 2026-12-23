@@ -14,71 +14,95 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 WEBSITE_DIR = ROOT / "website"
 ASSETS_DIR = WEBSITE_DIR / "assets"
+DATA_DIR = WEBSITE_DIR / "data"
 DIST_DIR = WEBSITE_DIR / "dist"
 DOCS_DIR = ROOT / "docs"
 REPO_URL = "https://github.com/rink3y/jolt"
 
-DOC_SECTIONS: list[tuple[str, list[tuple[str, str, str]]]] = [
-    (
-        "Overview",
-        [
-            ("README.md", "Documentation", "docs/"),
-            ("getting-started.md", "Getting Started", "docs/getting-started/"),
-        ],
-    ),
-    (
-        "Language Guide",
-        [
-            ("basics.md", "1. Basics & Control Flow", "docs/basics/"),
-            ("types.md", "2. Types & Collections", "docs/types/"),
-            ("objects.md", "3. Objects & Generics", "docs/objects/"),
-            ("ownership.md", "4. Ownership & Borrowing", "docs/ownership/"),
-            ("errors.md", "5. Errors & Result", "docs/errors/"),
-            ("concurrency.md", "6. Concurrency & Channels", "docs/concurrency/"),
-            ("low-level.md", "7. Low-Level & C FFI", "docs/low-level/"),
-            ("projects.md", "8. Projects & Testing", "docs/projects/"),
-        ],
-    ),
-    (
-        "Tooling & Platforms",
-        [
-            ("cli.md", "CLI & Package Manager", "docs/cli/"),
-            ("cross-compilation.md", "Cross-Compilation & FFI", "docs/cross-compilation/"),
-        ],
-    ),
-    (
-        "Standard Library",
-        [
-            ("std/README.md", "Stdlib Overview", "docs/std/"),
-            ("std/http.md", "std/http", "docs/std/http/"),
-            ("std/net.md", "std/net", "docs/std/net/"),
-            ("std/json.md", "std/json", "docs/std/json/"),
-            ("std/fs.md", "std/fs", "docs/std/fs/"),
-            ("std/io.md", "std/io", "docs/std/io/"),
-            ("std/collections.md", "std/collections", "docs/std/collections/"),
-            ("std/crypto.md", "std/crypto", "docs/std/crypto/"),
-            ("std/compress.md", "std/compress", "docs/std/compress/"),
-            ("std/regex.md", "std/regex", "docs/std/regex/"),
-            ("std/time.md", "std/time", "docs/std/time/"),
-            ("std/os.md", "std/os", "docs/std/os/"),
-            ("std/path.md", "std/path", "docs/std/path/"),
-            ("std/process.md", "std/process", "docs/std/process/"),
-            ("std/mem.md", "std/mem", "docs/std/mem/"),
-            ("std/math.md", "std/math", "docs/std/math/"),
-            ("std/random.md", "std/random", "docs/std/random/"),
-            ("std/cli.md", "std/cli", "docs/std/cli/"),
-            ("std/log.md", "std/log", "docs/std/log/"),
-            ("std/test.md", "std/test", "docs/std/test/"),
-        ],
-    ),
-    (
-        "Specification",
-        [
-            ("decisions.md", "Design Decisions", "docs/decisions/"),
-            ("roadmap.md", "Roadmap", "docs/roadmap/"),
-        ],
-    ),
-]
+def _extract_doc_title(md_path: Path, folder_name: str) -> str:
+    for line in md_path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^#\s+(.+)$", line.strip())
+        if m:
+            raw = m.group(1).strip()
+            mod_m = re.match(r"^Module\s+`([^`]+)`$", raw)
+            if mod_m:
+                return mod_m.group(1)
+            return re.sub(r"`([^`]+)`", r"\1", raw)
+    if folder_name == "std":
+        return f"std/{md_path.stem}"
+    return md_path.stem.replace("-", " ").title()
+
+
+def _doc_url_for(src_rel: str) -> str:
+    rel = Path(src_rel)
+    if rel.name == "README.md":
+        parent = rel.parent.as_posix()
+        return "docs/" if parent == "." else f"docs/{parent}/"
+    return f"docs/{rel.with_suffix('').as_posix()}/"
+
+
+def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+    section_dirs = sorted(
+        (d for d in DOCS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")),
+        key=lambda d: (
+            json.loads((d / "_section.json").read_text(encoding="utf-8")).get("order", 999)
+            if (d / "_section.json").exists()
+            else 999,
+            d.name,
+        ),
+    )
+
+    sections: list[tuple[str, str, list[tuple[str, str, str]]]] = []
+    for sdir in section_dirs:
+        meta_path = sdir / "_section.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        section_title = meta.get("title") or sdir.name.replace("-", " ").title()
+        nav_key = meta.get("nav") or "docs"
+
+        items: list[tuple[str, str, str]] = []
+        seen: set[str] = set()
+
+        if meta.get("includeRootReadme") and (DOCS_DIR / "README.md").exists():
+            label = meta.get("readmeTitle") or _extract_doc_title(DOCS_DIR / "README.md", "")
+            items.append(("README.md", label, _doc_url_for("README.md")))
+            seen.add("README.md")
+
+        readme = sdir / "README.md"
+        if readme.exists():
+            rel = readme.relative_to(DOCS_DIR).as_posix()
+            label = meta.get("readmeTitle") or _extract_doc_title(readme, sdir.name)
+            items.append((rel, label, _doc_url_for(rel)))
+            seen.add(rel)
+
+        for entry in meta.get("pages", []):
+            fname = entry["file"] if isinstance(entry, dict) else str(entry)
+            fpath = sdir / fname
+            if fpath.exists():
+                rel = fpath.relative_to(DOCS_DIR).as_posix()
+                if rel not in seen:
+                    label = (
+                        entry.get("title")
+                        if isinstance(entry, dict) and entry.get("title")
+                        else _extract_doc_title(fpath, sdir.name)
+                    )
+                    items.append((rel, label, _doc_url_for(rel)))
+                    seen.add(rel)
+
+        for fpath in sorted(sdir.rglob("*.md")):
+            rel = fpath.relative_to(DOCS_DIR).as_posix()
+            if rel in seen:
+                continue
+            label = _extract_doc_title(fpath, sdir.name)
+            items.append((rel, label, _doc_url_for(rel)))
+            seen.add(rel)
+
+        if items:
+            sections.append((section_title, nav_key, items))
+
+    return sections
+
+
+DOC_SECTIONS = discover_doc_sections()
 
 HOMEPAGE_FILES: list[dict[str, Any]] = [
     {
@@ -204,30 +228,6 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
             ("Go 1.26", 1441, "1,441 /s", False),
         ],
     },
-]
-
-ALL_21_ROWS: list[tuple[str, str, str, str, str, str]] = [
-    ("http1", "Simple", "62.85 ms", "1.92 MB", "#1", "Jolt (62.85 ms)"),
-    ("http2", "Simple", "52.68 ms", "2.10 MB", "#2", "C gcc -O3 (51.44 ms)"),
-    ("ws", "Simple", "36.75 ms", "1.86 MB", "#1", "Jolt (36.75 ms)"),
-    ("sse", "Simple", "2.97 ms", "1.81 MB", "#2", "Go 1.26 (2.67 ms)"),
-    ("udp", "Simple", "73.56 ms", "1.66 MB", "#2", "Go 1.26 (72.65 ms)"),
-    ("gzip", "Simple", "45.49 ms", "1.92 MB", "#2", "Rust (26.27 ms)"),
-    ("crypto", "Simple", "87.52 ms", "3.30 MB", "#1", "Jolt (87.52 ms)"),
-    ("json", "Simple", "1,191.19 ms", "473.69 MB", "#1", "Jolt (1,191.19 ms)"),
-    ("map", "Simple", "9.92 ms", "2.11 MB", "#4", "Go 1.26 (5.18 ms)"),
-    ("regex", "Simple", "4.97 ms", "1.68 MB", "#3", "C gcc -O3 (2.10 ms)"),
-    ("concurrency", "Simple", "12.21 ms", "1.45 MB", "#2", "Go 1.26 (4.36 ms)"),
-    ("io", "Simple", "185.65 ms", "2.01 MB", "#4", "Rust (168.12 ms)"),
-    ("etl_agg", "Advanced", "334.87 ms", "139.49 MB", "#3", "C gcc -O3 (225.67 ms)"),
-    ("text_index", "Advanced", "386.87 ms", "27.52 MB", "#4", "C gcc -O3 (170.44 ms)"),
-    ("api_service", "Advanced", "1,100.52 ms", "7.52 MB", "#1", "Jolt (1,100.52 ms)"),
-    ("graph_algo", "Advanced", "561.76 ms", "52.26 MB", "#4", "C gcc -O3 (255.42 ms)"),
-    ("cpu_compute", "Advanced", "745.74 ms", "26.49 MB", "#2", "Rust (597.80 ms)"),
-    ("stress_http_storm", "Stress", "331.31 ms", "11.27 MB", "#3", "Rust (235.35 ms)"),
-    ("stress_ws_fanout", "Stress", "112.25 ms", "4.39 MB", "#3", "Rust (74.88 ms)"),
-    ("stress_pipeline", "Stress", "92.81 ms", "1.56 MB", "#2", "Go 1.26 (49.89 ms)"),
-    ("stress_mem_churn", "Stress", "295.05 ms", "3.54 MB", "#3", "Go 1.26 (206.14 ms)"),
 ]
 
 JOLT_KEYWORDS = {
@@ -369,7 +369,7 @@ def highlight_code(code: str, lang: str) -> str:
 
 def build_doc_url_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
-    for _, items in DOC_SECTIONS:
+    for _, _, items in DOC_SECTIONS:
         for src_rel, _, url_path in items:
             mapping[src_rel] = url_path
     return mapping
@@ -488,10 +488,15 @@ def markdown_to_html(
     strip_nav_bar: bool = False,
 ) -> tuple[str, str, list[tuple[int, str, str]], str]:
     lines = md.splitlines()
-    if strip_nav_bar and lines and re.match(r"^\[←\s", lines[0].strip()):
-        lines = lines[1:]
+    if strip_nav_bar:
         while lines and not lines[0].strip():
             lines = lines[1:]
+        if lines and re.match(r"^\[[^\]]+\]\([^)]+\)", lines[0].strip()) and (
+            "·" in lines[0] or lines[0].strip().startswith("[←")
+        ):
+            lines = lines[1:]
+            while lines and not lines[0].strip():
+                lines = lines[1:]
 
     out: list[str] = []
     toc: list[tuple[int, str, str]] = []
@@ -652,6 +657,7 @@ def render_shell(
     active_nav: str,
     body_html: str,
     has_sidebar: bool = False,
+    extra_scripts: str = "",
 ) -> str:
     def nav_cls(key: str) -> str:
         return ' class="active"' if active_nav == key else ""
@@ -688,8 +694,7 @@ def render_shell(
           <span class="brand-version">v{html.escape(version)}</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="{base}docs/getting-started/"{nav_cls("docs")}>Docs</a>
-          <a href="{base}docs/std/"{nav_cls("std")}>Stdlib</a>
+          <a href="{base}docs/overview/getting-started/"{nav_cls("docs")}>Docs</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
         </nav>
@@ -722,8 +727,7 @@ def render_shell(
     <div class="container footer-inner">
       <div>Jolt v{html.escape(version)} · MIT License</div>
       <div class="footer-links">
-        <a href="{base}docs/getting-started/">Docs</a>
-        <a href="{base}docs/std/">Stdlib</a>
+        <a href="{base}docs/overview/getting-started/">Docs</a>
         <a href="{base}benchmarks/">Benchmarks</a>
         <a href="{base}changelog/">Changelog</a>
         <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -745,7 +749,7 @@ def render_shell(
   </div>
 
   <script defer src="{base}assets/search-index.js"></script>
-  <script defer src="{base}assets/app.js"></script>
+  {extra_scripts}<script defer src="{base}assets/app.js"></script>
 </body>
 </html>
 """
@@ -763,6 +767,7 @@ def render_editor_panel(entry: dict[str, Any], active: bool) -> str:
     display = "block" if active else "none"
     return (
         f'<div data-file-panel="{entry["id"]}" style="display:{display}" '
+        f'data-file="{html.escape(entry["file"], quote=True)}" '
         f'data-cmd="{html.escape(entry["cmd"], quote=True)}" '
         f'data-out="{html.escape(entry["out"], quote=True)}" '
         f'data-metrics="{html.escape(metrics_attr, quote=True)}">'
@@ -842,7 +847,7 @@ def build_homepage(version: str) -> str:
           </div>
 
           <div class="hero-cta">
-            <a class="cta-primary" href="docs/getting-started/">Get Started →</a>
+            <a class="cta-primary" href="docs/overview/getting-started/">Get Started →</a>
             <a class="cta-ghost" href="benchmarks/">See Benchmarks</a>
           </div>
         </div>
@@ -897,11 +902,11 @@ def build_homepage(version: str) -> str:
               <div>
                 <div class="term-head">
                   <span id="term-cmd">{html.escape(first_file["cmd"])}</span>
-                  <span class="term-status" id="term-status">ok</span>
+                  <span class="term-status" id="term-status" data-state="idle">idle</span>
                 </div>
-                <div class="term-out" id="term-out">{html.escape(first_file["out"])}</div>
+                <div class="term-out is-idle" id="term-out">Press Run to execute {html.escape(first_file["file"])}<span class="term-cursor" aria-hidden="true"></span></div>
               </div>
-              <div class="term-metrics" id="term-metrics">{first_metrics_html}</div>
+              <div class="term-metrics is-hidden" id="term-metrics">{first_metrics_html}</div>
             </div>
           </div>
         </div>
@@ -937,7 +942,7 @@ def build_homepage(version: str) -> str:
             <h2 class="sec-h2">Everything in one binary.</h2>
             <p class="sec-sub">No setup, no runtime, no memory leaks.</p>
           </div>
-          <a class="text-link" href="docs/cli/">CLI manual →</a>
+          <a class="text-link" href="docs/tooling/cli/">CLI manual →</a>
         </div>
 
         <div class="bento">
@@ -1031,25 +1036,147 @@ await serve(":8080", () =&gt; Response.text("hello"));</div>
     )
 
 
-def build_benchmarks_page(version: str) -> str:
-    all_rows_html = "".join(
-        f'<tr class="{"is-jolt" if rank == "#1" else ""}">'
-        f"<td><code>{html.escape(name)}</code></td>"
-        f"<td>{html.escape(tier)}</td>"
-        f'<td class="num">{html.escape(time_ms)}</td>'
-        f'<td class="num">{html.escape(rss)}</td>'
-        f'<td class="num">{html.escape(rank)}</td>'
-        f"<td>{html.escape(winner)}</td>"
-        f"</tr>"
-        for name, tier, time_ms, rss, rank, winner in ALL_21_ROWS
+def _is_jolt_lang(lang: str) -> bool:
+    return lang == "Jolt" or lang.startswith("Jolt ")
+
+
+def _fmt_num(val: float) -> str:
+    return f"{val:,.2f}"
+
+
+def _fmt_cpu_html(raw: str) -> str:
+    m = re.match(r"^([^\s(]+)\s*\(([^)]+)\)$", raw.strip())
+    if not m:
+        return html.escape(raw)
+    return f'{html.escape(m.group(1))}<span class="cell-sub">{html.escape(m.group(2))}</span>'
+
+
+def _fmt_latency_html(raw: str) -> str:
+    parts = raw.split(" / ")
+    if len(parts) == 4:
+        return (
+            f'{html.escape(parts[0] + " / " + parts[1])}'
+            f'<span class="cell-sub">{html.escape(parts[2] + " / " + parts[3])}</span>'
+        )
+    return html.escape(raw)
+
+
+def filter_changelog_from(md_text: str, min_version: tuple[int, int, int]) -> str:
+    kept: list[str] = []
+    for line in md_text.splitlines():
+        m = re.match(r"^##\s+v(\d+)\.(\d+)\.(\d+)\b", line.strip())
+        if m:
+            ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            if ver < min_version:
+                break
+        kept.append(line)
+    return "\n".join(kept).rstrip() + "\n"
+
+
+def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
+    workloads: list[dict[str, Any]] = bench_data["workloads"]
+    tier_counts = {
+        "all": len(workloads),
+        "simple": sum(1 for w in workloads if w["tier"] == "simple"),
+        "advanced": sum(1 for w in workloads if w["tier"] == "advanced"),
+        "stress": sum(1 for w in workloads if w["tier"] == "stress"),
+    }
+
+    default_w = workloads[0]
+    default_jolt = next((r for r in default_w["rows"] if _is_jolt_lang(r["lang"])), None)
+    default_errors = sum(int(r["errors"]) for r in default_w["rows"])
+    default_dropped = sum(int(r["dropped"]) for r in default_w["rows"])
+
+    rail_html = "".join(
+        (
+            f'<button type="button" class="explorer-item" role="tab" '
+            f'data-exp-id="{html.escape(w["id"], quote=True)}" '
+            f'aria-selected="{"true" if idx == 0 else "false"}">'
+            f'<span class="explorer-item-name">{html.escape(w["id"])}</span>'
+            f'<span class="explorer-item-rank{" is-win" if j_rank == 1 else ""}">#{j_rank}</span>'
+            f"</button>"
+        )
+        for idx, w in enumerate(workloads)
+        for j_rank in [next((r["rank"] for r in w["rows"] if _is_jolt_lang(r["lang"])), 0)]
     )
 
+    sorted_bars = sorted(default_w["rows"], key=lambda r: r["time_ms"])
+    max_bar = max((r["time_ms"] for r in sorted_bars), default=1.0)
+    jolt_bar_rank = next((i + 1 for i, r in enumerate(sorted_bars) if _is_jolt_lang(r["lang"])), 1)
+    if jolt_bar_rank == 1:
+        bar_summary = "<strong>Jolt #1</strong> fastest"
+    else:
+        ratio = (default_jolt["time_ms"] / sorted_bars[0]["time_ms"]) if default_jolt else 1.0
+        bar_summary = f"<strong>Jolt #{jolt_bar_rank}</strong> · {ratio:.2f}× of #1"
+
+    bars_html = "".join(
+        f'<div class="exp-row{" is-jolt" if _is_jolt_lang(r["lang"]) else ""}">'
+        f'<div class="exp-lang">{html.escape(r["lang"])}</div>'
+        f'<div class="exp-track"><div class="exp-fill" style="width:{max(4.0, (r["time_ms"] / max_bar) * 100.0):.1f}%"></div></div>'
+        f'<div class="exp-val">{_fmt_num(r["time_ms"])} ms</div>'
+        f"</div>"
+        for r in sorted_bars
+    )
+
+    detail_rows_html = "".join(
+        f'<tr class="{"is-jolt" if _is_jolt_lang(r["lang"]) else ""}">'
+        f'<td class="num">#{r["rank"]}</td>'
+        f'<td>{html.escape(r["lang"])}</td>'
+        f'<td class="num">{_fmt_num(r["time_ms"])} ms</td>'
+        f'<td class="num">{_fmt_num(r["ram_mb"])} MB</td>'
+        f'<td class="num">{html.escape(str(r["throughput"]))}</td>'
+        f'<td class="num">{_fmt_cpu_html(str(r["cpu"]))}</td>'
+        f'<td class="num">{_fmt_latency_html(str(r["latency"]))}</td>'
+        f'<td class="num">{html.escape(str(r["dropped"]))}/{html.escape(str(r["errors"]))}</td>'
+        f"</tr>"
+        for r in default_w["rows"]
+    )
+
+    podium_rows_html = "".join(
+        f'<tr class="{"is-jolt" if _is_jolt_lang(p["lang"]) else ""}">'
+        f'<td class="num">#{p["rank"]}</td>'
+        f'<td>{html.escape(p["lang"])}</td>'
+        f'<td class="num">{p["w1"]}</td>'
+        f'<td class="num">{p["w2"]}</td>'
+        f'<td class="num">{p["w3"]}</td>'
+        f'<td class="num">{p["w4"]}</td>'
+        f'<td class="num">{p["w5"]}</td>'
+        f'<td class="num">{html.escape(str(p["top3"]))}</td>'
+        f'<td class="num">{html.escape(str(p["lowest_rss"]))}</td>'
+        f"</tr>"
+        for p in bench_data["podium"]
+    )
+
+    binary_rows_html = "".join(
+        f'<tr class="{"is-jolt" if _is_jolt_lang(b["lang"]) else ""}">'
+        f'<td>{html.escape(b["lang"])}</td>'
+        f'<td class="num">{html.escape(str(b["simple"]))}</td>'
+        f'<td class="num">{html.escape(str(b["advanced"]))}</td>'
+        f'<td>{html.escape(str(b["memory_model"]))}</td>'
+        f"</tr>"
+        for b in bench_data["binaries"]
+    )
+
+    leak_rows_html = "".join(
+        f"<tr>"
+        f'<td><code>{html.escape(item["workload"])}</code></td>'
+        f'<td><span class="badge-good">{html.escape(item["status"])}</span></td>'
+        f'<td class="num">{html.escape(str(item["ops"]))}</td>'
+        f'<td class="num">{_fmt_num(item["ram_mb"])} MB</td>'
+        f'<td class="num">{item["wall_ms"]:,.1f} ms</td>'
+        f'<td class="num">{item["dropped"]}</td>'
+        f'<td class="num">{item["errors"]}</td>'
+        f"</tr>"
+        for item in bench_data["leak_audit"]
+    )
+
+    meta = bench_data["meta"]
     body = f"""
   <main class="page-wrap">
     <div class="container">
-      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:14px;">21-Workload Benchmark Report</h1>
-      <p class="hero-sub" style="max-width:64ch;margin-bottom:32px;">
-        Head-to-head across <strong>Jolt</strong>, <strong>C (gcc -O3)</strong>, <strong>Rust</strong>, <strong>Go 1.26</strong>, and <strong>Node.js 22</strong>. 0 errors, 0 dropped, and 22/22 zero leaks.
+      <h1 class="hero-h1" style="font-size:clamp(2rem,3.6vw,2.8rem);max-width:none;margin-bottom:14px;">21-Workload Benchmark Suite</h1>
+      <p class="hero-sub" style="max-width:66ch;margin-bottom:28px;">
+        {meta["runs"]}-run {html.escape(meta["aggregation"])}s comparing <strong>Jolt</strong>, <strong>C (gcc -O3)</strong>, <strong>Rust</strong>, <strong>Go 1.26</strong>, and <strong>Node.js 22</strong>. Every workload shows all five languages ranked #1 to #5.
       </p>
 
       <div class="proof-ribbon">
@@ -1066,23 +1193,87 @@ def build_benchmarks_page(version: str) -> str:
         <div class="proof-cell">
           <span class="proof-val"><span class="accent">0</span> / 21</span>
           <span class="proof-label">Last-place finishes</span>
-          <span class="proof-sub">Consistent across every tier</span>
+          <span class="proof-sub">0 errors, 0 dropped across suite</span>
         </div>
         <div class="proof-cell">
-          <span class="proof-val"><span class="accent">1.05</span> MB</span>
-          <span class="proof-label">Release binary</span>
-          <span class="proof-sub">5× smaller than Rust, 9.5× smaller than Go</span>
+          <span class="proof-val"><span class="accent">22</span> / 22</span>
+          <span class="proof-label">Zero-leak audit</span>
+          <span class="proof-sub">Verified with JOLT_CHECK_MEMORY=1</span>
         </div>
       </div>
 
-      <h2 style="margin:36px 0 14px;letter-spacing:-0.025em;">Overall Podium (21 Workloads)</h2>
+      <section id="bench-explorer" class="explorer-frame" aria-label="Workload Explorer">
+        <div class="explorer-bar">
+          <div class="explorer-tabs" role="tablist" aria-label="Workload tier filter">
+            <button type="button" class="explorer-tab" role="tab" data-exp-tier="all" aria-selected="true">All<span class="explorer-tab-count">{tier_counts["all"]}</span></button>
+            <button type="button" class="explorer-tab" role="tab" data-exp-tier="simple" aria-selected="false">Simple<span class="explorer-tab-count">{tier_counts["simple"]}</span></button>
+            <button type="button" class="explorer-tab" role="tab" data-exp-tier="advanced" aria-selected="false">Advanced<span class="explorer-tab-count">{tier_counts["advanced"]}</span></button>
+            <button type="button" class="explorer-tab" role="tab" data-exp-tier="stress" aria-selected="false">Stress<span class="explorer-tab-count">{tier_counts["stress"]}</span></button>
+          </div>
+          <div class="explorer-controls">
+            <div class="explorer-metric-group" role="tablist" aria-label="Bar chart metric">
+              <button type="button" class="explorer-metric-btn" role="tab" data-exp-metric="time" aria-selected="true">Time (ms)</button>
+              <button type="button" class="explorer-metric-btn" role="tab" data-exp-metric="ram" aria-selected="false">RAM (MB)</button>
+            </div>
+            <kbd class="explorer-kbd" title="Use Up and Down arrow keys to switch workloads">↑↓</kbd>
+          </div>
+        </div>
+
+        <div class="explorer-grid">
+          <div id="exp-rail" class="explorer-rail" role="tablist" aria-label="Workloads">
+            {rail_html}
+          </div>
+
+          <div class="explorer-canvas">
+            <div class="explorer-head">
+              <div class="explorer-title-row">
+                <h2 id="exp-name" class="explorer-name">{html.escape(default_w["id"])}</h2>
+                <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])} · Jolt #{default_jolt["rank"] if default_jolt else "-"} · {default_dropped} dropped · {default_errors} errors</span>
+              </div>
+              <p id="exp-desc" class="explorer-desc">{html.escape(default_w["description"])}</p>
+            </div>
+
+            <div class="explorer-bars-wrap">
+              <div class="explorer-subhead">
+                <span id="exp-bar-label">Median time (ms) · lower is better</span>
+                <span id="exp-bar-summary">{bar_summary}</span>
+              </div>
+              <div id="exp-bars" class="exp-bars">
+                {bars_html}
+              </div>
+            </div>
+
+            <div class="explorer-tbl-wrap">
+              <table class="explorer-tbl">
+                <thead>
+                  <tr>
+                    <th class="num">#</th>
+                    <th>Language</th>
+                    <th class="num">Time</th>
+                    <th class="num">RAM</th>
+                    <th class="num">Throughput</th>
+                    <th class="num">CPU</th>
+                    <th class="num">Latency</th>
+                    <th class="num">Drop/Err</th>
+                  </tr>
+                </thead>
+                <tbody id="exp-tbody">
+                  {detail_rows_html}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <h2 class="bench-section-title">Overall Podium (21 Workloads)</h2>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Overall</th>
+              <th class="num">Rank</th>
               <th>Language</th>
-              <th class="num">#1 Wins</th>
+              <th class="num">#1</th>
               <th class="num">#2</th>
               <th class="num">#3</th>
               <th class="num">#4</th>
@@ -1092,35 +1283,12 @@ def build_benchmarks_page(version: str) -> str:
             </tr>
           </thead>
           <tbody>
-            <tr><td>1</td><td>Go (1.26)</td><td class="num">6</td><td class="num">2</td><td class="num">5</td><td class="num">5</td><td class="num">3</td><td class="num">13 / 21</td><td class="num">0 / 21</td></tr>
-            <tr class="is-jolt"><td>2</td><td>Jolt (--release)</td><td class="num">5</td><td class="num">7</td><td class="num">5</td><td class="num">4</td><td class="num">0</td><td class="num">17 / 21</td><td class="num">15 / 21</td></tr>
-            <tr><td>3</td><td>C (gcc -O3)</td><td class="num">5</td><td class="num">5</td><td class="num">4</td><td class="num">2</td><td class="num">5</td><td class="num">14 / 21</td><td class="num">5 / 21</td></tr>
-            <tr><td>4</td><td>Rust (Tokio/Hyper)</td><td class="num">5</td><td class="num">4</td><td class="num">5</td><td class="num">6</td><td class="num">1</td><td class="num">14 / 21</td><td class="num">1 / 21</td></tr>
-            <tr><td>5</td><td>Node.js (22.23)</td><td class="num">0</td><td class="num">3</td><td class="num">2</td><td class="num">4</td><td class="num">12</td><td class="num">5 / 21</td><td class="num">0 / 21</td></tr>
+            {podium_rows_html}
           </tbody>
         </table>
       </div>
 
-      <h2 style="margin:40px 0 14px;letter-spacing:-0.025em;">All 21 Workloads</h2>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Workload</th>
-              <th>Tier</th>
-              <th class="num">Jolt Time</th>
-              <th class="num">Jolt Peak RSS</th>
-              <th class="num">Jolt Rank</th>
-              <th>Current #1</th>
-            </tr>
-          </thead>
-          <tbody>
-            {all_rows_html}
-          </tbody>
-        </table>
-      </div>
-
-      <h2 style="margin:40px 0 14px;letter-spacing:-0.025em;">Binary Size &amp; Memory Safety</h2>
+      <h2 class="bench-section-title">Binary Size &amp; Memory Model</h2>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
@@ -1132,28 +1300,53 @@ def build_benchmarks_page(version: str) -> str:
             </tr>
           </thead>
           <tbody>
-            <tr><td>C (gcc -O3)</td><td class="num">49.7 KB</td><td class="num">72.8 KB</td><td>Manual malloc/free</td></tr>
-            <tr class="is-jolt"><td>Jolt (--release)</td><td class="num">1,166.2 KB</td><td class="num">1,050.2 KB</td><td>Inferred ownership + zero-leak RC <span class="badge-good">22/22 0 leaks</span></td></tr>
-            <tr><td>Rust (Tokio/Hyper)</td><td class="num">6,535.6 KB</td><td class="num">5,313.3 KB</td><td>Borrow checker</td></tr>
-            <tr><td>Go (1.26)</td><td class="num">11,040.1 KB</td><td class="num">10,070.7 KB</td><td>Tracing GC</td></tr>
+            {binary_rows_html}
           </tbody>
         </table>
+      </div>
+
+      <h2 class="bench-section-title">Memory Leak Audit (<code>JOLT_CHECK_MEMORY=1</code>)</h2>
+      <p class="bench-section-sub">All {meta["leak_audit_passed"]} benchmark workloads verified with Jolt's runtime allocation tracker enabled at exit.</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Workload</th>
+              <th>Status</th>
+              <th class="num">Operations</th>
+              <th class="num">Peak RAM</th>
+              <th class="num">Wall Time</th>
+              <th class="num">Dropped</th>
+              <th class="num">Errors</th>
+            </tr>
+          </thead>
+          <tbody>
+            {leak_rows_html}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="bench-foot-note">
+        <span>Build: <code>{html.escape(meta["jolt_build"])}</code> · {meta["runs"]}-run {html.escape(meta["aggregation"])}</span>
+        <a class="text-link" href="data.json">Raw benchmark JSON →</a>
       </div>
     </div>
   </main>
 """
     return render_shell(
         title="Benchmarks | Jolt",
-        description="Head-to-head benchmarks comparing Jolt against C, Rust, Go, and Node.js across 21 networking, data, compute, and stress workloads.",
+        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, CPU, and leak audit.",
         base="../",
         version=version,
         active_nav="benchmarks",
         body_html=body,
+        extra_scripts='<script defer src="../assets/benchmarks-data.js"></script>\n  ',
     )
 
 
 def build_changelog_page(version: str) -> str:
-    changelog_md = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    raw_changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    changelog_md = filter_changelog_from(raw_changelog, (0, 8, 3))
     body_md, _, toc, _ = markdown_to_html(changelog_md, None, "../")
     toc_items = "".join(
         f'<li><a href="#{slug}" class="depth-{depth}">{html.escape(text)}</a></li>'
@@ -1172,7 +1365,7 @@ def build_changelog_page(version: str) -> str:
 """
     return render_shell(
         title="Changelog | Jolt",
-        description="Release history and changelog for the Jolt programming language.",
+        description="Release history and changelog for the Jolt programming language from v0.8.3 onwards.",
         base="../",
         version=version,
         active_nav="changelog",
@@ -1182,7 +1375,7 @@ def build_changelog_page(version: str) -> str:
 
 def build_sidebar(current_url: str, base: str) -> str:
     groups_html: list[str] = []
-    for group_name, items in DOC_SECTIONS:
+    for group_name, _, items in DOC_SECTIONS:
         links = "".join(
             f'<li><a href="{base}{url}" class="{"active" if url == current_url else ""}">{html.escape(label)}</a></li>'
             for _, label, url in items
@@ -1197,11 +1390,11 @@ def build_sidebar(current_url: str, base: str) -> str:
 
 
 def build_docs(version: str) -> list[dict[str, str]]:
-    flat_docs: list[tuple[str, str, str, str]] = []
-    for section, items in DOC_SECTIONS:
+    flat_docs: list[tuple[str, str, str, str, str]] = []
+    for section, nav_key, items in DOC_SECTIONS:
         for src_rel, label, url in items:
             if (DOCS_DIR / src_rel).exists():
-                flat_docs.append((section, src_rel, label, url))
+                flat_docs.append((section, nav_key, src_rel, label, url))
 
     search_entries: list[dict[str, str]] = [
         {
@@ -1220,7 +1413,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
         },
     ]
 
-    for idx, (section, src_rel, label, url) in enumerate(flat_docs):
+    for idx, (section, nav_key, src_rel, label, url) in enumerate(flat_docs):
         src_path = DOCS_DIR / src_rel
         out_path = DIST_DIR / url / "index.html"
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1233,7 +1426,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
 
         prev_html = "<div></div>"
         if idx > 0:
-            _, _, prev_label, prev_url = flat_docs[idx - 1]
+            _, _, _, prev_label, prev_url = flat_docs[idx - 1]
             prev_html = (
                 f'<a class="pager-link prev" href="{base}{prev_url}">'
                 f'<span class="pager-dir">← Previous</span>'
@@ -1242,7 +1435,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
 
         next_html = "<div></div>"
         if idx + 1 < len(flat_docs):
-            _, _, next_label, next_url = flat_docs[idx + 1]
+            _, _, _, next_label, next_url = flat_docs[idx + 1]
             next_html = (
                 f'<a class="pager-link next" href="{base}{next_url}">'
                 f'<span class="pager-dir">Next →</span>'
@@ -1278,13 +1471,12 @@ def build_docs(version: str) -> list[dict[str, str]]:
     {toc_aside}
   </div>
 """
-        active_nav = "std" if src_rel.startswith("std/") else "docs"
         full_html = render_shell(
             title=f"{page_title} | Jolt Docs",
             description=excerpt or f"Jolt documentation for {page_title}.",
             base=base,
             version=version,
-            active_nav=active_nav,
+            active_nav=nav_key,
             body_html=body,
             has_sidebar=True,
         )
@@ -1312,9 +1504,18 @@ def main() -> None:
 
     (DIST_DIR / "index.html").write_text(build_homepage(version), encoding="utf-8")
 
+    bench_raw = (DATA_DIR / "benchmarks.json").read_text(encoding="utf-8")
+    bench_data = json.loads(bench_raw)
+    bench_compact = json.dumps(bench_data, ensure_ascii=False)
+
     bench_dir = DIST_DIR / "benchmarks"
     bench_dir.mkdir(parents=True, exist_ok=True)
-    (bench_dir / "index.html").write_text(build_benchmarks_page(version), encoding="utf-8")
+    (bench_dir / "index.html").write_text(build_benchmarks_page(version, bench_data), encoding="utf-8")
+    (bench_dir / "data.json").write_text(bench_raw, encoding="utf-8")
+    (DIST_DIR / "assets" / "benchmarks-data.js").write_text(
+        f"window.__JOLT_BENCHMARKS__ = {bench_compact};\n",
+        encoding="utf-8",
+    )
 
     changelog_dir = DIST_DIR / "changelog"
     changelog_dir.mkdir(parents=True, exist_ok=True)

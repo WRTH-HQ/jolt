@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/getting-started.md">Getting Started</a> ·
+  <a href="docs/overview/getting-started.md">Getting Started</a> ·
   <a href="docs/README.md">Docs</a> ·
   <a href="docs/std/README.md">Stdlib</a> ·
   <a href="examples/">Examples</a> ·
@@ -77,10 +77,10 @@ jolt build --release examples/words.jt -o words
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md): install, create a project, and key differences from TypeScript
+- [Getting Started](docs/overview/getting-started.md): install, create a project, and key differences from TypeScript
 - [Language Guide](docs/README.md): types, ownership, `Result`, multi-core concurrency, and low-level FFI
 - [Standard Library](docs/std/README.md): all 19 built-in `std/*` modules
-- [CLI & Cross-Compilation](docs/cli.md): package manager, testing, formatting, LSP, and [cross-targets](docs/cross-compilation.md)
+- [CLI & Cross-Compilation](docs/tooling/cli.md): package manager, testing, formatting, LSP, and [cross-targets](docs/tooling/cross-compilation.md)
 - [Examples](examples/) and [VS Code extension](editors/vscode)
 
 ## Building from source

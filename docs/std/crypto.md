@@ -1,5 +1,3 @@
-[← `std/compress`](compress.md) · [`std` Index](README.md) · Next: [`std/fs`](fs.md)
-
 # Module `std/crypto`
 
 ```ts

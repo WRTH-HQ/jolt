@@ -1,5 +1,3 @@
-[← `std/http`](http.md) · [`std` Index](README.md) · Next: [`std/json`](json.md)
-
 # Module `std/io`
 
 ```ts

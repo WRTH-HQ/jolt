@@ -1,5 +1,3 @@
-[← Chapter 6: Concurrency](concurrency.md) · [Contents](README.md) · [Chapter 8: Projects & Modules →](projects.md)
-
 # Low-level programming in Jolt
 
 System software needs control over memory layout, exact integer behaviour,

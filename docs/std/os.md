@@ -1,5 +1,3 @@
-[← `std/net`](net.md) · [`std` Index](README.md) · Next: [`std/path`](path.md)
-
 # Module `std/os`
 
 ```ts
@@ -58,4 +56,4 @@ async function main(): Promise<void> {
 }
 ```
 
-See [`std/process`](process.md) for spawning child processes, `cwd`, and `pid`, and [Cross-Compilation](../cross-compilation.md) for the full list of supported targets.
+See [`std/process`](process.md) for spawning child processes, `cwd`, and `pid`, and [Cross-Compilation](../tooling/cross-compilation.md) for the full list of supported targets.

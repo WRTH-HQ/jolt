@@ -4,18 +4,18 @@ This documentation is organized into three parts: a guide to learning the langua
 
 ## Learning Jolt
 
-Start with [Getting Started](getting-started.md) to install Jolt, compile your first program, create a project with `jolt init`, and learn how Jolt's ownership, error handling, and type rules relate to TypeScript.
+Start with [Getting Started](overview/getting-started.md) to install Jolt, compile your first program, create a project with `jolt init`, and learn how Jolt's ownership, error handling, and type rules relate to TypeScript.
 
 Once you have a project running, read the language guide in order or jump to a specific topic:
 
-1. [Names, variables, functions and operators](basics.md) covers lexical scoping, `const` and `let`, function declarations, control flow, and operators.
-2. [Types](types.md) explains primitive types, sized integers (`i8` through `u64`, `isize`, `usize`), UTF-8 strings, optionals (`T?`), union narrowing, arrays, views, `Map`, `Set`, and enums.
-3. [Objects, interfaces, classes and generics](objects.md) describes object layouts, methods, interfaces, value equality (`===`), and monomorphized generics.
-4. [Ownership](ownership.md) presents the eight ownership and borrowing rules that let Jolt free memory deterministically without a garbage collector or lifetime annotations.
-5. [Errors](errors.md) introduces `Result<T, E>`, `Ok`, `Err`, propagating errors with `try`, and recovering with `catch`.
-6. [Concurrency](concurrency.md) covers multi-core `async` and `await`, `spawn`, structured task lifetimes, `Channel<T>`, `Shared<T>`, `TaskGroup`, and `isolate`.
-7. [Low-level programming](low-level.md) documents fixed-size arrays, C-compatible struct layout, `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline assembly, C FFI, and freestanding builds.
-8. [Projects, modules and tools](projects.md) explains module imports, program entry points, built-in testing, embedded files, and dependency permissions.
+1. [Names, variables, functions and operators](guide/basics.md) covers lexical scoping, `const` and `let`, function declarations, control flow, and operators.
+2. [Types](guide/types.md) explains primitive types, sized integers (`i8` through `u64`, `isize`, `usize`), UTF-8 strings, optionals (`T?`), union narrowing, arrays, views, `Map`, `Set`, and enums.
+3. [Objects, interfaces, classes and generics](guide/objects.md) describes object layouts, methods, interfaces, value equality (`===`), and monomorphized generics.
+4. [Ownership](guide/ownership.md) presents the eight ownership and borrowing rules that let Jolt free memory deterministically without a garbage collector or lifetime annotations.
+5. [Errors](guide/errors.md) introduces `Result<T, E>`, `Ok`, `Err`, propagating errors with `try`, and recovering with `catch`.
+6. [Concurrency](guide/concurrency.md) covers multi-core `async` and `await`, `spawn`, structured task lifetimes, `Channel<T>`, `Shared<T>`, `TaskGroup`, and `isolate`.
+7. [Low-level programming](guide/low-level.md) documents fixed-size arrays, C-compatible struct layout, `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline assembly, C FFI, and freestanding builds.
+8. [Projects, modules and tools](guide/projects.md) explains module imports, program entry points, built-in testing, embedded files, and dependency permissions.
 
 ## Standard Library
 
@@ -25,10 +25,10 @@ The [standard library reference](std/README.md) documents the built-in prelude (
 
 ## Tooling and Platforms
 
-The [CLI and package manager manual](cli.md) documents every `jolt` subcommand (`init`, `add`, `remove`, `install`, `update`, `tree`, `run`, `build`, `test`, `check`, `watch`, `fmt`, `lsp`, `upgrade`), the `jolt.json` manifest and workspaces, deterministic lockfiles (`jolt.lock`), per-CGU incremental build caching, parallel codegen, and VS Code integration.
+The [CLI and package manager manual](tooling/cli.md) documents every `jolt` subcommand (`init`, `add`, `remove`, `install`, `update`, `tree`, `run`, `build`, `test`, `check`, `watch`, `fmt`, `lsp`, `upgrade`), the `jolt.json` manifest and workspaces, deterministic lockfiles (`jolt.lock`), per-CGU incremental build caching, parallel codegen, and VS Code integration.
 
-The [cross-compilation and C FFI guide](cross-compilation.md) explains how to build native binaries and libraries for Linux, macOS, Windows, Android, and iOS, how to expose Jolt functions to C via `@extern("C")`, and how to target freestanding environments with `"runtime": "none"`.
+The [cross-compilation and C FFI guide](tooling/cross-compilation.md) explains how to build native binaries and libraries for Linux, macOS, Windows, Android, and iOS, how to expose Jolt functions to C via `@extern("C")`, and how to target freestanding environments with `"runtime": "none"`.
 
 ## Specification and Architecture
 
-For the design principles behind the language and the exact places where Jolt deliberately diverges from TypeScript, read [Design Decisions](decisions.md). For the compiler's query-based module architecture and milestone history, read [Roadmap](roadmap.md).
+For the design principles behind the language and the exact places where Jolt deliberately diverges from TypeScript, read [Design Decisions](spec/decisions.md). For the compiler's query-based module architecture and milestone history, read [Roadmap](spec/roadmap.md).

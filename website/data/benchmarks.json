@@ -1,0 +1,1596 @@
+{
+  "meta": {
+    "runs": 3,
+    "aggregation": "median",
+    "jolt_build": "jolt build --release (default portable target)",
+    "total_workloads": 21,
+    "leak_audit_passed": 22
+  },
+  "podium": [
+    {
+      "rank": 1,
+      "lang": "Go (1.26)",
+      "w1": 6,
+      "w2": 2,
+      "w3": 5,
+      "w4": 5,
+      "w5": 3,
+      "top3": "13 / 21",
+      "lowest_rss": "0 / 21"
+    },
+    {
+      "rank": 2,
+      "lang": "Jolt",
+      "w1": 5,
+      "w2": 7,
+      "w3": 5,
+      "w4": 4,
+      "w5": 0,
+      "top3": "17 / 21",
+      "lowest_rss": "15 / 21"
+    },
+    {
+      "rank": 3,
+      "lang": "C (gcc -O3)",
+      "w1": 5,
+      "w2": 5,
+      "w3": 4,
+      "w4": 2,
+      "w5": 5,
+      "top3": "14 / 21",
+      "lowest_rss": "5 / 21"
+    },
+    {
+      "rank": 4,
+      "lang": "Rust (Tokio/Hyper)",
+      "w1": 5,
+      "w2": 4,
+      "w3": 5,
+      "w4": 6,
+      "w5": 1,
+      "top3": "14 / 21",
+      "lowest_rss": "1 / 21"
+    },
+    {
+      "rank": 5,
+      "lang": "Node.js (22.23)",
+      "w1": 0,
+      "w2": 3,
+      "w3": 2,
+      "w4": 4,
+      "w5": 12,
+      "top3": "5 / 21",
+      "lowest_rss": "0 / 21"
+    }
+  ],
+  "binaries": [
+    {
+      "lang": "C (gcc -O3)",
+      "simple": "49.7 KB",
+      "advanced": "72.8 KB",
+      "memory_model": "Manual malloc / free"
+    },
+    {
+      "lang": "Jolt",
+      "simple": "1,166.2 KB",
+      "advanced": "1,050.2 KB",
+      "memory_model": "Inferred ownership + RC (22/22 zero leaks)"
+    },
+    {
+      "lang": "Rust (Tokio/Hyper)",
+      "simple": "6,535.6 KB",
+      "advanced": "5,313.3 KB",
+      "memory_model": "Borrow checker"
+    },
+    {
+      "lang": "Go (1.26)",
+      "simple": "11,040.1 KB",
+      "advanced": "10,070.7 KB",
+      "memory_model": "Tracing GC"
+    }
+  ],
+  "workloads": [
+    {
+      "id": "http1",
+      "tier": "simple",
+      "description": "2,000 HTTP/1.1 keep-alive requests",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Jolt",
+          "time_ms": 62.85,
+          "throughput": "31,821.2 ops/s",
+          "latency": "24.9 / 70.0 / 106.8 us",
+          "ram_mb": 1.92,
+          "cpu": "94.3% (53.4ms / 22.6ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "C (gcc -O3)",
+          "time_ms": 128.88,
+          "throughput": "15,517.9 ops/s",
+          "latency": "56.5 / 93.8 / 148.5 us",
+          "ram_mb": 2.38,
+          "cpu": "95.0% (17.7ms / 114.7ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Go (1.26)",
+          "time_ms": 157.36,
+          "throughput": "12,709.9 ops/s",
+          "latency": "51.1 / 179.0 / 343.2 us",
+          "ram_mb": 13.36,
+          "cpu": "108.5% (131.4ms / 69.9ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 249.34,
+          "throughput": "8,021.3 ops/s",
+          "latency": "115.0 / 184.5 / 255.9 us",
+          "ram_mb": 3.78,
+          "cpu": "103.9% (101.3ms / 161.9ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 695.51,
+          "throughput": "2,875.6 ops/s",
+          "latency": "306.4 / 523.1 / 1014.2 us",
+          "ram_mb": 54.54,
+          "cpu": "125.9% (1062.8ms / 160.3ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "http2",
+      "tier": "simple",
+      "description": "2,000 multiplexed HTTP/2 streams",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "C (gcc -O3)",
+          "time_ms": 51.44,
+          "throughput": "38,877.6 ops/s",
+          "latency": "195.5 / 272.6 / 377.4 us",
+          "ram_mb": 2.46,
+          "cpu": "136.8% (27.1ms / 57.6ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 52.68,
+          "throughput": "37,966.9 ops/s",
+          "latency": "189.1 / 308.5 / 507.4 us",
+          "ram_mb": 2.1,
+          "cpu": "107.0% (46.4ms / 16.9ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 94.87,
+          "throughput": "21,081.3 ops/s",
+          "latency": "372.1 / 496.9 / 619.0 us",
+          "ram_mb": 4.28,
+          "cpu": "140.7% (80.8ms / 62.9ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Go (1.26)",
+          "time_ms": 177.75,
+          "throughput": "11,251.9 ops/s",
+          "latency": "656.2 / 1190.8 / 2163.4 us",
+          "ram_mb": 13.9,
+          "cpu": "122.6% (166.3ms / 65.2ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 513.08,
+          "throughput": "3,898.0 ops/s",
+          "latency": "1650.2 / 4471.8 / 6902.5 us",
+          "ram_mb": 67.05,
+          "cpu": "143.3% (939.1ms / 103.7ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "ws",
+      "tier": "simple",
+      "description": "2,000 WebSocket echo roundtrips",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Jolt",
+          "time_ms": 36.75,
+          "throughput": "54,426.5 ops/s",
+          "latency": "17.0 / 22.8 / 45.3 us",
+          "ram_mb": 1.86,
+          "cpu": "94.3% (20.5ms / 20.6ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Go (1.26)",
+          "time_ms": 40.94,
+          "throughput": "48,853.2 ops/s",
+          "latency": "16.9 / 31.0 / 84.7 us",
+          "ram_mb": 10.11,
+          "cpu": "98.4% (26.5ms / 30.4ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "C (gcc -O3)",
+          "time_ms": 45.63,
+          "throughput": "43,835.5 ops/s",
+          "latency": "19.3 / 25.1 / 48.7 us",
+          "ram_mb": 2.74,
+          "cpu": "94.9% (16.1ms / 35.9ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 140.46,
+          "throughput": "14,239.4 ops/s",
+          "latency": "65.5 / 95.4 / 136.2 us",
+          "ram_mb": 3.66,
+          "cpu": "96.5% (36.9ms / 98.1ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 238.11,
+          "throughput": "8,399.4 ops/s",
+          "latency": "96.0 / 197.9 / 374.0 us",
+          "ram_mb": 55.38,
+          "cpu": "137.9% (530.5ms / 113.3ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "sse",
+      "tier": "simple",
+      "description": "2,000 Server-Sent Events stream frames",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 2.67,
+          "throughput": "749,793.0 ops/s",
+          "latency": "stream",
+          "ram_mb": 8.24,
+          "cpu": "99.7% (5.5ms / 5.2ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 2.97,
+          "throughput": "672,516.9 ops/s",
+          "latency": "stream",
+          "ram_mb": 1.81,
+          "cpu": "93.6% (5.7ms / 2.8ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "C (gcc -O3)",
+          "time_ms": 6.18,
+          "throughput": "323,519.0 ops/s",
+          "latency": "stream",
+          "ram_mb": 2.33,
+          "cpu": "98.3% (6.5ms / 6.5ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 48.57,
+          "throughput": "41,177.6 ops/s",
+          "latency": "stream",
+          "ram_mb": 3.96,
+          "cpu": "109.2% (16.5ms / 37.0ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 55.93,
+          "throughput": "35,758.7 ops/s",
+          "latency": "stream",
+          "ram_mb": 52.24,
+          "cpu": "133.5% (273.9ms / 59.5ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "udp",
+      "tier": "simple",
+      "description": "5,000 UDP datagram echo roundtrips",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 72.65,
+          "throughput": "68,823.4 ops/s",
+          "latency": "12.9 / 19.0 / 49.1 us",
+          "ram_mb": 6.99,
+          "cpu": "99.5% (28.8ms / 53.4ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 73.56,
+          "throughput": "67,967.7 ops/s",
+          "latency": "13.7 / 14.9 / 40.5 us",
+          "ram_mb": 1.66,
+          "cpu": "96.4% (46.6ms / 31.1ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Node.js (22.23)",
+          "time_ms": 248.55,
+          "throughput": "20,116.4 ops/s",
+          "latency": "35.8 / 85.4 / 198.3 us",
+          "ram_mb": 50.84,
+          "cpu": "133.7% (458.8ms / 113.3ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "C (gcc -O3)",
+          "time_ms": 258.65,
+          "throughput": "19,330.8 ops/s",
+          "latency": "48.3 / 71.7 / 102.9 us",
+          "ram_mb": 2.41,
+          "cpu": "95.6% (20.6ms / 235.7ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 300.76,
+          "throughput": "16,624.7 ops/s",
+          "latency": "56.4 / 82.9 / 117.9 us",
+          "ram_mb": 3.47,
+          "cpu": "100.4% (56.8ms / 248.1ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "gzip",
+      "tier": "simple",
+      "description": "100 gzip compress + decompress cycles",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 26.27,
+          "throughput": "475.4 MB/s",
+          "latency": "-",
+          "ram_mb": 3.79,
+          "cpu": "93.5% (30.3ms / 0.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 45.49,
+          "throughput": "274.5 MB/s",
+          "latency": "-",
+          "ram_mb": 1.92,
+          "cpu": "95.2% (47.3ms / 4.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "C (gcc -O3)",
+          "time_ms": 48.42,
+          "throughput": "257.9 MB/s",
+          "latency": "-",
+          "ram_mb": 2.66,
+          "cpu": "94.1% (44.2ms / 10.6ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Node.js (22.23)",
+          "time_ms": 53.97,
+          "throughput": "231.3 MB/s",
+          "latency": "-",
+          "ram_mb": 63.06,
+          "cpu": "130.5% (241.2ms / 63.3ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Go (1.26)",
+          "time_ms": 66.86,
+          "throughput": "186.8 MB/s",
+          "latency": "-",
+          "ram_mb": 11.7,
+          "cpu": "119.4% (63.1ms / 31.5ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "crypto",
+      "tier": "simple",
+      "description": "20,000 SHA-256, HMAC, and UUID ops",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Jolt",
+          "time_ms": 87.52,
+          "throughput": "SHA 277.8 MB/s, HMAC 317,097/s, UUID 6,851,943/s",
+          "latency": "-",
+          "ram_mb": 3.3,
+          "cpu": "96.2% (90.5ms / 0.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "C (gcc -O3)",
+          "time_ms": 117.16,
+          "throughput": "SHA 282.5 MB/s, HMAC 262,550/s, UUID 345,158/s",
+          "latency": "-",
+          "ram_mb": 3.41,
+          "cpu": "97.1% (116.8ms / 3.9ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Go (1.26)",
+          "time_ms": 127.27,
+          "throughput": "SHA 210.5 MB/s, HMAC 250,084/s, UUID 690,773/s",
+          "latency": "-",
+          "ram_mb": 10.46,
+          "cpu": "100.8% (128.0ms / 12.4ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 168.59,
+          "throughput": "SHA 148.4 MB/s, HMAC 228,423/s, UUID 662,676/s",
+          "latency": "-",
+          "ram_mb": 3.15,
+          "cpu": "98.4% (160.7ms / 7.9ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 247.46,
+          "throughput": "SHA 125.4 MB/s, HMAC 70,166/s, UUID 488,605/s",
+          "latency": "-",
+          "ram_mb": 50.86,
+          "cpu": "133.1% (601.1ms / 79.8ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "json",
+      "tier": "simple",
+      "description": "1,000,000-record typed JSON parse and stringify",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Jolt",
+          "time_ms": 1191.19,
+          "throughput": "191.0 MB/s (0.8 rt/s)",
+          "latency": "-",
+          "ram_mb": 473.69,
+          "cpu": "98.7% (1239.5ms / 669.1ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 1672.58,
+          "throughput": "136.0 MB/s (0.6 rt/s)",
+          "latency": "-",
+          "ram_mb": 612.21,
+          "cpu": "99.1% (1543.8ms / 490.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Node.js (22.23)",
+          "time_ms": 3965.24,
+          "throughput": "57.4 MB/s (0.2 rt/s)",
+          "latency": "-",
+          "ram_mb": 998.55,
+          "cpu": "120.4% (4822.2ms / 1979.1ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Go (1.26)",
+          "time_ms": 6161.95,
+          "throughput": "36.9 MB/s (0.2 rt/s)",
+          "latency": "-",
+          "ram_mb": 777.99,
+          "cpu": "129.7% (6348.6ms / 3022.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "C (gcc -O3)",
+          "time_ms": 7855.77,
+          "throughput": "29.0 MB/s (0.1 rt/s)",
+          "latency": "-",
+          "ram_mb": 1435.16,
+          "cpu": "99.0% (5202.6ms / 3567.3ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "map",
+      "tier": "simple",
+      "description": "101,000 string hash map inserts and lookups",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 5.18,
+          "throughput": "19,479,424.9 ops/s",
+          "latency": "-",
+          "ram_mb": 8.33,
+          "cpu": "96.9% (9.7ms / 4.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "C (gcc -O3)",
+          "time_ms": 7.92,
+          "throughput": "12,748,037.7 ops/s",
+          "latency": "-",
+          "ram_mb": 3.94,
+          "cpu": "84.0% (4.5ms / 9.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 9.81,
+          "throughput": "10,294,971.3 ops/s",
+          "latency": "-",
+          "ram_mb": 4.7,
+          "cpu": "86.2% (11.4ms / 3.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Jolt",
+          "time_ms": 9.92,
+          "throughput": "10,179,089.5 ops/s",
+          "latency": "-",
+          "ram_mb": 2.11,
+          "cpu": "81.4% (12.5ms / 0.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 10.28,
+          "throughput": "9,824,443.0 ops/s",
+          "latency": "-",
+          "ram_mb": 51.62,
+          "cpu": "138.8% (213.9ms / 48.4ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "regex",
+      "tier": "simple",
+      "description": "20,000 regular expression matches",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "C (gcc -O3)",
+          "time_ms": 2.1,
+          "throughput": "9,519,974.4 ops/s",
+          "latency": "-",
+          "ram_mb": 2.66,
+          "cpu": "72.4% (4.5ms / 3.3ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Node.js (22.23)",
+          "time_ms": 4.17,
+          "throughput": "4,794,274.1 ops/s",
+          "latency": "-",
+          "ram_mb": 50.27,
+          "cpu": "135.4% (211.6ms / 39.9ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Jolt",
+          "time_ms": 4.97,
+          "throughput": "4,025,519.4 ops/s",
+          "latency": "-",
+          "ram_mb": 1.68,
+          "cpu": "74.6% (7.4ms / 0.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 6.26,
+          "throughput": "3,193,284.9 ops/s",
+          "latency": "-",
+          "ram_mb": 4.17,
+          "cpu": "81.1% (7.7ms / 3.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Go (1.26)",
+          "time_ms": 64.26,
+          "throughput": "311,257.8 ops/s",
+          "latency": "-",
+          "ram_mb": 9.45,
+          "cpu": "98.7% (69.0ms / 4.2ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "concurrency",
+      "tier": "simple",
+      "description": "40,000 concurrent task and channel ops",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 4.36,
+          "throughput": "9,171,880.1 ops/s",
+          "latency": "-",
+          "ram_mb": 6.45,
+          "cpu": "101.4% (12.3ms / 0.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 12.21,
+          "throughput": "3,276,906.1 ops/s",
+          "latency": "-",
+          "ram_mb": 1.45,
+          "cpu": "127.5% (17.1ms / 5.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 38.87,
+          "throughput": "1,029,127.8 ops/s",
+          "latency": "-",
+          "ram_mb": 3.31,
+          "cpu": "122.2% (23.4ms / 32.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Node.js (22.23)",
+          "time_ms": 57.9,
+          "throughput": "690,865.3 ops/s",
+          "latency": "-",
+          "ram_mb": 51.0,
+          "cpu": "140.5% (253.1ms / 51.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "C (gcc -O3)",
+          "time_ms": 59.76,
+          "throughput": "669,326.7 ops/s",
+          "latency": "-",
+          "ram_mb": 2.41,
+          "cpu": "115.1% (24.4ms / 50.3ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "io",
+      "tier": "simple",
+      "description": "100 sequential file read/write passes",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 168.12,
+          "throughput": "297.4 MB/s",
+          "latency": "-",
+          "ram_mb": 3.35,
+          "cpu": "17.2% (0.0ms / 31.6ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Node.js (22.23)",
+          "time_ms": 182.02,
+          "throughput": "274.7 MB/s",
+          "latency": "-",
+          "ram_mb": 80.76,
+          "cpu": "100.4% (249.5ms / 98.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Go (1.26)",
+          "time_ms": 185.29,
+          "throughput": "269.9 MB/s",
+          "latency": "-",
+          "ram_mb": 11.69,
+          "cpu": "69.8% (65.8ms / 70.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Jolt",
+          "time_ms": 185.65,
+          "throughput": "269.3 MB/s",
+          "latency": "-",
+          "ram_mb": 2.01,
+          "cpu": "17.3% (4.7ms / 30.4ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "C (gcc -O3)",
+          "time_ms": 186.25,
+          "throughput": "268.5 MB/s",
+          "latency": "-",
+          "ram_mb": 2.71,
+          "cpu": "20.0% (3.3ms / 35.8ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "etl_agg",
+      "tier": "advanced",
+      "description": "1,000,000-row CSV parse and group-by aggregation",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "C (gcc -O3)",
+          "time_ms": 225.67,
+          "throughput": "4,431,233.0 ops/s",
+          "latency": "-",
+          "ram_mb": 33.12,
+          "cpu": "98.2% (550.2ms / 23.2ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 312.71,
+          "throughput": "3,197,857.3 ops/s",
+          "latency": "-",
+          "ram_mb": 34.32,
+          "cpu": "98.5% (505.6ms / 19.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Jolt",
+          "time_ms": 334.87,
+          "throughput": "2,986,195.2 ops/s",
+          "latency": "-",
+          "ram_mb": 139.49,
+          "cpu": "97.3% (700.6ms / 87.5ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Go (1.26)",
+          "time_ms": 385.69,
+          "throughput": "2,592,746.6 ops/s",
+          "latency": "-",
+          "ram_mb": 111.49,
+          "cpu": "106.2% (938.0ms / 110.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 1011.72,
+          "throughput": "988,419.3 ops/s",
+          "latency": "-",
+          "ram_mb": 497.78,
+          "cpu": "140.8% (3831.8ms / 382.9ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "text_index",
+      "tier": "advanced",
+      "description": "40,000-document inverted full-text index",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "C (gcc -O3)",
+          "time_ms": 170.44,
+          "throughput": "234,681.3 ops/s",
+          "latency": "-",
+          "ram_mb": 19.12,
+          "cpu": "97.6% (188.7ms / 12.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 247.32,
+          "throughput": "161,731.2 ops/s",
+          "latency": "-",
+          "ram_mb": 21.32,
+          "cpu": "98.5% (320.8ms / 4.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Go (1.26)",
+          "time_ms": 364.79,
+          "throughput": "109,651.3 ops/s",
+          "latency": "-",
+          "ram_mb": 48.99,
+          "cpu": "106.9% (414.6ms / 46.3ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Jolt",
+          "time_ms": 386.87,
+          "throughput": "103,395.2 ops/s",
+          "latency": "-",
+          "ram_mb": 27.52,
+          "cpu": "98.8% (428.4ms / 31.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 544.54,
+          "throughput": "73,456.7 ops/s",
+          "latency": "-",
+          "ram_mb": 106.73,
+          "cpu": "112.5% (855.5ms / 102.5ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "api_service",
+      "tier": "advanced",
+      "description": "20,480 authenticated JSON + HMAC + shared state API requests",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Jolt",
+          "time_ms": 1100.52,
+          "throughput": "18,609.3 ops/s",
+          "latency": "3307.9 / 4862.5 / 5699.4 / 6415.9 us",
+          "ram_mb": 7.52,
+          "cpu": "183.8% (1380.0ms / 620.2ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "C (gcc -O3)",
+          "time_ms": 1414.7,
+          "throughput": "14,476.6 ops/s",
+          "latency": "2577.5 / 7494.1 / 15479.5 / 22318.7 us",
+          "ram_mb": 9.23,
+          "cpu": "196.0% (1299.0ms / 1492.4ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 3918.64,
+          "throughput": "5,226.3 ops/s",
+          "latency": "11738.4 / 18221.8 / 21193.4 / 26881.3 us",
+          "ram_mb": 7.64,
+          "cpu": "191.0% (3405.6ms / 4062.4ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Node.js (22.23)",
+          "time_ms": 7885.05,
+          "throughput": "2,597.3 ops/s",
+          "latency": "21206.7 / 34094.9 / 37625.2 / 455642.7 us",
+          "ram_mb": 102.13,
+          "cpu": "110.6% (7988.7ms / 1010.8ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Go (1.26)",
+          "time_ms": 14212.45,
+          "throughput": "1,441.0 ops/s",
+          "latency": "30254.9 / 109759.0 / 157049.4 / 208250.2 us",
+          "ram_mb": 50.43,
+          "cpu": "184.8% (16039.4ms / 10252.8ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "graph_algo",
+      "tier": "advanced",
+      "description": "2,871,435-edge Dijkstra shortest-path traversal",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "C (gcc -O3)",
+          "time_ms": 255.42,
+          "throughput": "11,241,895.3 ops/s",
+          "latency": "-",
+          "ram_mb": 29.0,
+          "cpu": "99.0% (264.1ms / 20.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 331.1,
+          "throughput": "8,672,385.6 ops/s",
+          "latency": "-",
+          "ram_mb": 30.19,
+          "cpu": "99.3% (336.4ms / 12.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Go (1.26)",
+          "time_ms": 438.93,
+          "throughput": "6,541,828.2 ops/s",
+          "latency": "-",
+          "ram_mb": 32.37,
+          "cpu": "120.2% (512.2ms / 44.4ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Jolt",
+          "time_ms": 561.76,
+          "throughput": "5,111,494.5 ops/s",
+          "latency": "-",
+          "ram_mb": 52.26,
+          "cpu": "99.1% (562.7ms / 26.2ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 597.37,
+          "throughput": "4,806,820.0 ops/s",
+          "latency": "-",
+          "ram_mb": 169.89,
+          "cpu": "138.3% (985.5ms / 149.0ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "cpu_compute",
+      "tier": "advanced",
+      "description": "159M numeric matrix and compute operations",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 597.8,
+          "throughput": "266,337,593.5 ops/s",
+          "latency": "-",
+          "ram_mb": 27.81,
+          "cpu": "99.4% (584.0ms / 16.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 745.74,
+          "throughput": "213,501,813.5 ops/s",
+          "latency": "-",
+          "ram_mb": 26.49,
+          "cpu": "99.1% (726.7ms / 27.7ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "C (gcc -O3)",
+          "time_ms": 871.49,
+          "throughput": "182,696,076.0 ops/s",
+          "latency": "-",
+          "ram_mb": 26.75,
+          "cpu": "98.4% (854.6ms / 20.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Go (1.26)",
+          "time_ms": 994.6,
+          "throughput": "160,081,723.2 ops/s",
+          "latency": "-",
+          "ram_mb": 31.86,
+          "cpu": "100.3% (976.9ms / 24.1ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 2015.85,
+          "throughput": "78,983,036.9 ops/s",
+          "latency": "-",
+          "ram_mb": 72.47,
+          "cpu": "104.5% (2208.3ms / 75.9ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "stress_http_storm",
+      "tier": "stress",
+      "description": "12,800 high-concurrency HTTP storm requests",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 235.35,
+          "throughput": "54,387.1 ops/s",
+          "latency": "1806.8 / 2725.0 / 4084.5 / 13938.4 us",
+          "ram_mb": 10.75,
+          "cpu": "160.4% (168.9ms / 218.2ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "C (gcc -O3)",
+          "time_ms": 260.58,
+          "throughput": "49,121.7 ops/s",
+          "latency": "1049.5 / 2280.4 / 7904.5 / 152426.1 us",
+          "ram_mb": 4.88,
+          "cpu": "190.2% (97.6ms / 413.5ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Jolt",
+          "time_ms": 331.31,
+          "throughput": "38,634.5 ops/s",
+          "latency": "3080.3 / 3742.0 / 6371.3 / 8785.5 us",
+          "ram_mb": 11.27,
+          "cpu": "182.5% (365.5ms / 250.8ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Go (1.26)",
+          "time_ms": 869.25,
+          "throughput": "14,725.3 ops/s",
+          "latency": "7653.8 / 16426.9 / 26017.6 / 49523.7 us",
+          "ram_mb": 21.28,
+          "cpu": "183.8% (1147.6ms / 441.1ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 3244.87,
+          "throughput": "3,944.7 ops/s",
+          "latency": "24923.6 / 31444.6 / 43118.0 / 1263511.5 us",
+          "ram_mb": 93.12,
+          "cpu": "116.9% (3437.5ms / 592.8ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "stress_ws_fanout",
+      "tier": "stress",
+      "description": "8,000 concurrent WebSocket fan-out messages",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 74.88,
+          "throughput": "106,838.7 ops/s",
+          "latency": "897.9 / 1245.0 / 1403.2 / 1560.6 us",
+          "ram_mb": 5.35,
+          "cpu": "127.4% (54.0ms / 116.5ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Go (1.26)",
+          "time_ms": 109.7,
+          "throughput": "72,927.5 ops/s",
+          "latency": "1109.1 / 2831.4 / 7297.3 / 9227.4 us",
+          "ram_mb": 15.83,
+          "cpu": "150.6% (105.5ms / 147.6ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Jolt",
+          "time_ms": 112.25,
+          "throughput": "71,268.1 ops/s",
+          "latency": "1372.3 / 1856.6 / 2132.2 / 2314.9 us",
+          "ram_mb": 4.39,
+          "cpu": "163.9% (111.0ms / 112.5ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "C (gcc -O3)",
+          "time_ms": 160.82,
+          "throughput": "49,743.9 ops/s",
+          "latency": "1415.5 / 2536.2 / 3663.0 / 5255.2 us",
+          "ram_mb": 3.38,
+          "cpu": "157.8% (68.3ms / 275.7ms)",
+          "dropped": "0",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "Node.js (22.23)",
+          "time_ms": 525.67,
+          "throughput": "15,218.6 ops/s",
+          "latency": "4996.6 / 14826.7 / 18860.7 / 19542.5 us",
+          "ram_mb": 56.56,
+          "cpu": "136.3% (891.7ms / 206.3ms)",
+          "dropped": "0",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "stress_pipeline",
+      "tier": "stress",
+      "description": "160,000 multi-stage channel pipeline messages",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 49.89,
+          "throughput": "3,207,030.9 ops/s",
+          "latency": "-",
+          "ram_mb": 6.33,
+          "cpu": "175.0% (93.6ms / 10.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Jolt",
+          "time_ms": 92.81,
+          "throughput": "1,723,897.1 ops/s",
+          "latency": "-",
+          "ram_mb": 1.56,
+          "cpu": "190.5% (161.1ms / 16.3ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 295.9,
+          "throughput": "540,728.6 ops/s",
+          "latency": "-",
+          "ram_mb": 3.06,
+          "cpu": "168.8% (342.2ms / 156.4ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Node.js (22.23)",
+          "time_ms": 374.45,
+          "throughput": "427,294.7 ops/s",
+          "latency": "-",
+          "ram_mb": 52.32,
+          "cpu": "123.8% (664.0ms / 76.8ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "C (gcc -O3)",
+          "time_ms": 1032.92,
+          "throughput": "154,900.0 ops/s",
+          "latency": "-",
+          "ram_mb": 2.0,
+          "cpu": "166.2% (256.7ms / 1471.6ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    },
+    {
+      "id": "stress_mem_churn",
+      "tier": "stress",
+      "description": "500,000 rapid heap allocation and free cycles",
+      "rows": [
+        {
+          "rank": 1,
+          "lang": "Go (1.26)",
+          "time_ms": 206.14,
+          "throughput": "2,425,477.6 ops/s",
+          "latency": "-",
+          "ram_mb": 11.55,
+          "cpu": "132.7% (234.2ms / 46.5ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 2,
+          "lang": "Node.js (22.23)",
+          "time_ms": 236.76,
+          "throughput": "2,111,818.8 ops/s",
+          "latency": "-",
+          "ram_mb": 84.52,
+          "cpu": "131.3% (498.0ms / 91.9ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 3,
+          "lang": "Jolt",
+          "time_ms": 295.05,
+          "throughput": "1,694,655.9 ops/s",
+          "latency": "-",
+          "ram_mb": 3.54,
+          "cpu": "96.4% (219.3ms / 72.0ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 4,
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 325.66,
+          "throughput": "1,535,322.7 ops/s",
+          "latency": "-",
+          "ram_mb": 5.42,
+          "cpu": "98.6% (324.0ms / 7.9ms)",
+          "dropped": "-",
+          "errors": 0
+        },
+        {
+          "rank": 5,
+          "lang": "C (gcc -O3)",
+          "time_ms": 397.56,
+          "throughput": "1,257,659.7 ops/s",
+          "latency": "-",
+          "ram_mb": 3.66,
+          "cpu": "98.8% (328.2ms / 69.1ms)",
+          "dropped": "-",
+          "errors": 0
+        }
+      ]
+    }
+  ],
+  "leak_audit": [
+    {
+      "workload": "http1",
+      "status": "PASS (0 leaks)",
+      "ops": "2,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 9.75,
+      "wall_ms": 82.8
+    },
+    {
+      "workload": "http2",
+      "status": "PASS (0 leaks)",
+      "ops": "2,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 16.39,
+      "wall_ms": 76.2
+    },
+    {
+      "workload": "ws",
+      "status": "PASS (0 leaks)",
+      "ops": "2,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 4.19,
+      "wall_ms": 49.8
+    },
+    {
+      "workload": "sse",
+      "status": "PASS (0 leaks)",
+      "ops": "2,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 2.23,
+      "wall_ms": 8.6
+    },
+    {
+      "workload": "udp",
+      "status": "PASS (0 leaks)",
+      "ops": "5,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 3.04,
+      "wall_ms": 82.9
+    },
+    {
+      "workload": "gzip",
+      "status": "PASS (0 leaks)",
+      "ops": "100",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 38.87,
+      "wall_ms": 77.8
+    },
+    {
+      "workload": "crypto",
+      "status": "PASS (0 leaks)",
+      "ops": "20,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 4.8,
+      "wall_ms": 96.2
+    },
+    {
+      "workload": "json",
+      "status": "PASS (0 leaks)",
+      "ops": "1,000,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 836.14,
+      "wall_ms": 2378.2
+    },
+    {
+      "workload": "map",
+      "status": "PASS (0 leaks)",
+      "ops": "101,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 4.42,
+      "wall_ms": 18.1
+    },
+    {
+      "workload": "regex",
+      "status": "PASS (0 leaks)",
+      "ops": "20,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 4.39,
+      "wall_ms": 12.3
+    },
+    {
+      "workload": "concurrency",
+      "status": "PASS (0 leaks)",
+      "ops": "40,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 1.43,
+      "wall_ms": 18.1
+    },
+    {
+      "workload": "io",
+      "status": "PASS (0 leaks)",
+      "ops": "100",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 71.11,
+      "wall_ms": 191.1
+    },
+    {
+      "workload": "stress",
+      "status": "PASS (0 leaks)",
+      "ops": "5,120",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 39.18,
+      "wall_ms": 170.0
+    },
+    {
+      "workload": "etl_agg",
+      "status": "PASS (0 leaks)",
+      "ops": "1,000,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 331.53,
+      "wall_ms": 983.9
+    },
+    {
+      "workload": "text_index",
+      "status": "PASS (0 leaks)",
+      "ops": "40,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 285.52,
+      "wall_ms": 712.4
+    },
+    {
+      "workload": "api_service",
+      "status": "PASS (0 leaks)",
+      "ops": "20,480",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 246.43,
+      "wall_ms": 1418.7
+    },
+    {
+      "workload": "graph_algo",
+      "status": "PASS (0 leaks)",
+      "ops": "2,871,435",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 183.99,
+      "wall_ms": 657.8
+    },
+    {
+      "workload": "cpu_compute",
+      "status": "PASS (0 leaks)",
+      "ops": "159,217,728",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 64.63,
+      "wall_ms": 795.0
+    },
+    {
+      "workload": "stress_http_storm",
+      "status": "PASS (0 leaks)",
+      "ops": "12,800",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 258.97,
+      "wall_ms": 617.2
+    },
+    {
+      "workload": "stress_ws_fanout",
+      "status": "PASS (0 leaks)",
+      "ops": "8,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 8.46,
+      "wall_ms": 144.8
+    },
+    {
+      "workload": "stress_pipeline",
+      "status": "PASS (0 leaks)",
+      "ops": "160,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 1.5,
+      "wall_ms": 108.3
+    },
+    {
+      "workload": "stress_mem_churn",
+      "status": "PASS (0 leaks)",
+      "ops": "500,000",
+      "dropped": 0,
+      "errors": 0,
+      "ram_mb": 163.64,
+      "wall_ms": 273.2
+    }
+  ]
+}

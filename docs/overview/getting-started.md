@@ -1,5 +1,3 @@
-[Documentation Home](README.md) · Next: [Basics](basics.md)
-
 # Getting Started
 
 This chapter walks you through installing Jolt, compiling and running your first program, starting a multi-file project, and adjusting your mental model if you are coming from TypeScript.
@@ -143,4 +141,4 @@ Fifth, **concurrency runs across all CPU cores without data races**. Calling an 
 
 ## Where to go next
 
-Continue to [Chapter 1: Basics](basics.md) for the full language guide, browse the [Standard Library Reference](std/README.md) to explore the built-in modules, or read the [CLI and Package Manager Manual](cli.md) for project configuration and editor setup.
+Continue to [Chapter 1: Basics](../guide/basics.md) for the full language guide, browse the [Standard Library Reference](../std/README.md) to explore the built-in modules, or read the [CLI and Package Manager Manual](../tooling/cli.md) for project configuration and editor setup.

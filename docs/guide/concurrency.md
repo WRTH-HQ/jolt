@@ -1,5 +1,3 @@
-[← Chapter 5: Errors](errors.md) · [Contents](README.md) · [Chapter 7: Low-Level →](low-level.md)
-
 # Concurrency in Jolt
 
 Jolt's concurrency takes one thing from each of three languages:

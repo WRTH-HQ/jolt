@@ -1,5 +1,3 @@
-[← `std/json`](json.md) · [`std` Index](README.md) · Next: [`std/math`](math.md)
-
 # Module `std/log`
 
 ```ts

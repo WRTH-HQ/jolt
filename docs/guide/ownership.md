@@ -1,5 +1,3 @@
-[← Chapter 3: Objects & Generics](objects.md) · [Contents](README.md) · [Chapter 5: Errors →](errors.md)
-
 # Ownership in Jolt
 
 Jolt has no garbage collector. Every object has one owner, and everything
@@ -285,7 +283,7 @@ function adopt(cache: Cache, mut user: User): void {
 parameter name, and before a result type. Anywhere else they are ordinary
 names, so existing code with a variable called `ref` still compiles.
 
-Why these words and not others is recorded in [decisions](decisions.md).
+Why these words and not others is recorded in [decisions](../spec/decisions.md).
 
 ## Rule 3: functions can return a borrow
 

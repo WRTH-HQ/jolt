@@ -1,5 +1,3 @@
-[← `std/json`](json.md) · [`std` Index](README.md) · Next: [`std/mem`](mem.md)
-
 # Module `std/math`
 
 ```ts
@@ -45,4 +43,4 @@ function main(): void {
 }
 ```
 
-See [Types: Numbers](../types.md#numbers) and [Low-level programming: Integer arithmetic](../low-level.md#integer-arithmetic) for the full numeric conversion and overflow rules.
+See [Types: Numbers](../guide/types.md#numbers) and [Low-level programming: Integer arithmetic](../guide/low-level.md#integer-arithmetic) for the full numeric conversion and overflow rules.

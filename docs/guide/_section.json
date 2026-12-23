@@ -1,0 +1,39 @@
+{
+  "title": "Language Guide",
+  "order": 2,
+  "nav": "docs",
+  "pages": [
+    {
+      "file": "basics.md",
+      "title": "1. Basics & Control Flow"
+    },
+    {
+      "file": "types.md",
+      "title": "2. Types & Collections"
+    },
+    {
+      "file": "objects.md",
+      "title": "3. Objects & Generics"
+    },
+    {
+      "file": "ownership.md",
+      "title": "4. Ownership & Borrowing"
+    },
+    {
+      "file": "errors.md",
+      "title": "5. Errors & Result"
+    },
+    {
+      "file": "concurrency.md",
+      "title": "6. Concurrency & Channels"
+    },
+    {
+      "file": "low-level.md",
+      "title": "7. Low-Level & C FFI"
+    },
+    {
+      "file": "projects.md",
+      "title": "8. Projects & Testing"
+    }
+  ]
+}
