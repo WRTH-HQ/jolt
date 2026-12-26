@@ -1,0 +1,45 @@
+import { gunzip, gzip } from "std/compress";
+import { Utf8 } from "std/io";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+function buildGzipPayload(): Bytes {
+  const row = `{"id":123456,"user":"alice_wonder","role":"engineer","active":true,"score":98.5,"tags":["http2","ws","jolt","bench"]},\n`;
+  let text = "[";
+  while (text.byteLength < 65400) {
+    text = text + row;
+  }
+  text = text + `{"end":true}]`;
+  return Utf8.encode(text);
+}
+
+function benchGzip(): void {
+  const raw = buildGzipPayload();
+  const iters = 100;
+  let errors = 0;
+  let lastCompLen = 0;
+  const tStart = monotonicMs();
+  for (let i = 0; i < iters; i += 1) {
+    const comp = gzip(raw);
+    lastCompLen = comp.length;
+    const dec = gunzip(comp);
+    if (!dec.ok || dec.value.length !== raw.length) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - tStart;
+  const totalMb = ((raw.length as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
+  const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"gzip","ops":${iters},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(mbSec)},"raw_bytes":${raw.length},"compressed_bytes":${lastCompLen}}`,
+  );
+}
+
+
+function main(): void {
+  benchGzip();
+}

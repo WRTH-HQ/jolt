@@ -1,0 +1,125 @@
+import {
+  HttpClient,
+  HttpError,
+  Request,
+  Response,
+  serve,
+} from "std/http";
+import { exit } from "std/os";
+import { monotonicMs } from "std/time";
+
+function quickSort(mut arr: number[], lo: isize, hi: isize): void {
+  if (lo >= hi) {
+    return;
+  }
+  const pivot = arr[((lo + hi) >> 1) as usize];
+  let i = lo;
+  let j = hi;
+  while (i <= j) {
+    while (arr[i as usize] < pivot) {
+      i += 1;
+    }
+    while (arr[j as usize] > pivot) {
+      j -= 1;
+    }
+    if (i <= j) {
+      const tmp = arr[i as usize];
+      arr[i as usize] = arr[j as usize];
+      arr[j as usize] = tmp;
+      i += 1;
+      j -= 1;
+    }
+  }
+  if (lo < j) {
+    quickSort(arr, lo, j);
+  }
+  if (i < hi) {
+    quickSort(arr, i, hi);
+  }
+}
+
+function pct(sorted: number[], p: number): number {
+  if (sorted.length === 0) {
+    return 0;
+  }
+  const idx = Math.floor(((sorted.length as number) - 1) * p) as usize;
+  return sorted[idx];
+}
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+function printLatencyJson(
+  bench: string,
+  ops: number,
+  errors: number,
+  dropped: number,
+  elapsedMs: number,
+  mut latsUs: number[],
+): void {
+  if (latsUs.length > 1) {
+    quickSort(latsUs, 0, (latsUs.length as isize) - 1);
+  }
+  const opsSec = elapsedMs > 0 ? (ops * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"${bench}","ops":${ops},"errors":${errors},"dropped":${dropped},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"p50_us":${fmt2(pct(latsUs, 0.5))},"p95_us":${fmt2(pct(latsUs, 0.95))},"p99_us":${fmt2(pct(latsUs, 0.99))}}`,
+  );
+}
+
+
+function handleHttpBench(req: Request): Response {
+  if (req.path === "/echo") {
+    const id = req.queryParams().get("i") ?? "0";
+    return Response.json(`{"ok":true,"id":${id}}`, 200);
+  }
+  if (req.path === "/item") {
+    const id = req.queryParams().get("i") ?? "0";
+    const pad = "0123456789abcdef".repeat(6);
+    return Response.text(`item:${id}:${pad}`, 200);
+  }
+  return Response.text("not found", 404);
+}
+
+
+async function benchHttp1(): Promise<Result<void, HttpError>> {
+  const server = try await serve({ port: 0 }, handleHttpBench);
+  const base = `http://127.0.0.1:${server.port}`;
+  const client = try await HttpClient.connect(base, { protocol: "http1" });
+
+  for (let i = 0; i < 100; i += 1) {
+    const _w = try await client.fetch(`/echo?i=${i}`);
+  }
+
+  const total = 2000;
+  let errors = 0;
+  let dropped = 0;
+  const lats: number[] = [];
+  const tStart = monotonicMs();
+  for (let i = 0; i < total; i += 1) {
+    const t0 = monotonicMs();
+    const res = await client.fetch(`/echo?i=${i}`);
+    const dtUs = (monotonicMs() - t0) * 1000.0;
+    lats.push(dtUs);
+    if (!res.ok) {
+      dropped += 1;
+      errors += 1;
+    } else if (res.value.status !== 200 || !res.value.body.startsWith("{\"ok\":true")) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - tStart;
+  await client.close();
+  await server.close();
+  printLatencyJson("http1", total, errors, dropped, elapsedMs, lats);
+  return Ok();
+}
+
+
+async function main(): Promise<void> {
+  const r = await benchHttp1();
+  if (!r.ok) {
+    console.log(`ERR ${r.error.message}`);
+    exit(1);
+  }
+}

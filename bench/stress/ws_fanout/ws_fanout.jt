@@ -1,0 +1,197 @@
+import {
+  HttpContext,
+  HttpError,
+  HttpListener,
+  WebSocket,
+} from "std/http";
+import { exit } from "std/os";
+import { monotonicMs } from "std/time";
+
+function quickSort(mut arr: number[], lo: isize, hi: isize): void {
+  if (lo >= hi) {
+    return;
+  }
+  const pivot = arr[((lo + hi) >> 1) as usize];
+  let i = lo;
+  let j = hi;
+  while (i <= j) {
+    while (arr[i as usize] < pivot) {
+      i += 1;
+    }
+    while (arr[j as usize] > pivot) {
+      j -= 1;
+    }
+    if (i <= j) {
+      const tmp = arr[i as usize];
+      arr[i as usize] = arr[j as usize];
+      arr[j as usize] = tmp;
+      i += 1;
+      j -= 1;
+    }
+  }
+  if (lo < j) {
+    quickSort(arr, lo, j);
+  }
+  if (i < hi) {
+    quickSort(arr, i, hi);
+  }
+}
+
+function pct(sorted: number[], p: number): number {
+  if (sorted.length === 0) {
+    return 0;
+  }
+  const idx = Math.floor(((sorted.length as number) - 1) * p) as usize;
+  return sorted[idx];
+}
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+function printLatencyJson(
+  bench: string,
+  ops: number,
+  errors: number,
+  dropped: number,
+  elapsedMs: number,
+  mut latsUs: number[],
+): void {
+  if (latsUs.length > 1) {
+    quickSort(latsUs, 0, (latsUs.length as isize) - 1);
+  }
+  const opsSec = elapsedMs > 0 ? (ops * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"${bench}","ops":${ops},"errors":${errors},"dropped":${dropped},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"p50_us":${fmt2(pct(latsUs, 0.5))},"p95_us":${fmt2(pct(latsUs, 0.95))},"p99_us":${fmt2(pct(latsUs, 0.99))},"p999_us":${fmt2(pct(latsUs, 0.999))}}`,
+  );
+}
+
+
+async function wsEchoServer(ctx: HttpContext): Promise<void> {
+  const wsRes = await ctx.upgrade();
+  if (!wsRes.ok) {
+    return;
+  }
+  const ws = wsRes.value;
+  while (true) {
+    const msgRes = await ws.receive();
+    if (!msgRes.ok) {
+      break;
+    }
+    const msg = msgRes.value;
+    if (msg === null) {
+      break;
+    }
+    const _s = await ws.sendText(msg.text);
+  }
+  await ws.close();
+}
+
+async function wsStormServe(incoming: Channel<HttpContext>): Promise<void> {
+  const group = new TaskGroup();
+  while (true) {
+    const ctx = await incoming.receive();
+    if (ctx === null) {
+      break;
+    }
+    group.add(wsEchoServer(ctx));
+  }
+  await group.join();
+}
+
+async function wsStormClient(
+  url: string,
+  cid: number,
+  msgs: number,
+  readyCh: Channel<number>,
+  goCh: Channel<number>,
+): Promise<{ errors: number; dropped: number; lats: number[] }> {
+  const wsRes = await WebSocket.connect(url);
+  if (!wsRes.ok) {
+    await readyCh.send(0);
+    const _g = await goCh.receive();
+    return { errors: msgs, dropped: 1, lats: [] };
+  }
+  const ws = wsRes.value;
+  await readyCh.send(1);
+  const _g = await goCh.receive();
+
+  let errors = 0;
+  let dropped = 0;
+  const lats: number[] = [];
+  const payload = `fanout-client-${cid}-payload-0123456789abcdef`;
+  for (let i = 0; i < msgs; i += 1) {
+    const t0 = monotonicMs();
+    const sRes = await ws.sendText(payload);
+    if (!sRes.ok) {
+      dropped += 1;
+      errors += msgs - i;
+      break;
+    }
+    const rRes = await ws.receive();
+    lats.push((monotonicMs() - t0) * 1000.0);
+    if (!rRes.ok || rRes.value === null) {
+      dropped += 1;
+      errors += msgs - i;
+      break;
+    }
+    if (rRes.value.text !== payload) {
+      errors += 1;
+    }
+  }
+  await ws.close();
+  return { errors, dropped, lats };
+}
+
+async function benchStressWsFanout(): Promise<Result<void, HttpError>> {
+  const clients = 100;
+  const msgsPerClient = 80;
+  const total = clients * msgsPerClient;
+  const listener = try await HttpListener.bind({ port: 0 });
+  const url = `ws://127.0.0.1:${listener.port}/ws`;
+  const serverTask = wsStormServe(listener.incoming());
+
+  const readyCh = new Channel<number>(clients);
+  const goCh = new Channel<number>(clients);
+
+  const tasks: Promise<{ errors: number; dropped: number; lats: number[] }>[] = [];
+  for (let c = 0; c < clients; c += 1) {
+    tasks.push(wsStormClient(url, c, msgsPerClient, readyCh, goCh));
+  }
+  for (let c = 0; c < clients; c += 1) {
+    const _r = await readyCh.receive();
+  }
+  const tStart = monotonicMs();
+  for (let c = 0; c < clients; c += 1) {
+    await goCh.send(1);
+  }
+  const results = await Promise.all(tasks);
+  const elapsedMs = monotonicMs() - tStart;
+  await listener.close();
+  await serverTask;
+  readyCh.close();
+  goCh.close();
+
+  let errors = 0;
+  let dropped = 0;
+  const allLats: number[] = [];
+  for (let i: usize = 0; i < (results.length as usize); i += 1) {
+    errors += results[i].errors;
+    dropped += results[i].dropped;
+    const cl = results[i].lats;
+    for (let k: usize = 0; k < (cl.length as usize); k += 1) {
+      allLats.push(cl[k]);
+    }
+  }
+  printLatencyJson("stress_ws_fanout", total, errors, dropped, elapsedMs, allLats);
+  return Ok();
+}
+
+
+async function main(): Promise<void> {
+  const r = await benchStressWsFanout();
+  if (!r.ok) {
+    console.log(`ERR ${r.error.message}`);
+    exit(1);
+  }
+}

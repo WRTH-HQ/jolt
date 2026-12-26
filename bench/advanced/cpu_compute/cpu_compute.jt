@@ -1,0 +1,178 @@
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+function benchCpuCompute(): void {
+  const t0 = monotonicMs();
+
+  // Part A: 512x512 f64 dense matrix multiply (i-k-j)
+  const n: usize = 512;
+  const a: f64[] = [];
+  const b: f64[] = [];
+  const c: f64[] = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    for (let j: usize = 0; j < n; j += 1) {
+      a.push((((i * 7 + j * 13) % 100) as f64) * 0.01);
+      b.push((((i * 11 + j * 5) % 100) as f64) * 0.01);
+      c.push(0.0);
+    }
+  }
+  for (let i: usize = 0; i < n; i += 1) {
+    const rowC = i * n;
+    const rowA = i * n;
+    for (let k: usize = 0; k < n; k += 1) {
+      const aik = a[rowA + k];
+      const rowB = k * n;
+      for (let j: usize = 0; j < n; j += 1) {
+        c[rowC + j] += aik * b[rowB + j];
+      }
+    }
+  }
+  let matSum: f64 = 0.0;
+  for (let i: usize = 0; i < n * n; i += 1) {
+    matSum += c[i];
+  }
+
+  // Part B: Sieve of Eratosthenes up to 20,000,000
+  const limit: usize = 20000000;
+  const isComp: u8[] = [];
+  for (let i: usize = 0; i <= limit; i += 1) {
+    isComp.push(0);
+  }
+  let p: usize = 2;
+  while (p * p <= limit) {
+    if (isComp[p] === 0) {
+      let m = p * p;
+      while (m <= limit) {
+        isComp[m] = 1;
+        m += p;
+      }
+    }
+    p += 1;
+  }
+  let primes = 0;
+  for (let i: usize = 2; i <= limit; i += 1) {
+    if (isComp[i] === 0) {
+      primes += 1;
+    }
+  }
+
+  // Part C: 5-body N-body simulation (5,000,000 steps)
+  const PI = 3.141592653589793;
+  const SOLAR_MASS = 4.0 * PI * PI;
+  const DAYS_PER_YEAR = 365.24;
+  let bx: Array<f64, 5> = [
+    0.0,
+    4.84143144246472090e+00,
+    8.34336671824457987e+00,
+    1.28943695621391310e+01,
+    1.53796971148509165e+01,
+  ];
+  let by: Array<f64, 5> = [
+    0.0,
+    -1.16032004402742839e+00,
+    4.12479856412430479e+00,
+    -1.51111514016986312e+01,
+    -2.59193146099879641e+01,
+  ];
+  let bz: Array<f64, 5> = [
+    0.0,
+    -1.03622044471123109e-01,
+    -4.03523417114321381e-01,
+    -2.23307578892655734e-01,
+    1.79258772950371181e-01,
+  ];
+  let vx: Array<f64, 5> = [
+    0.0,
+    1.66007664274403694e-03 * DAYS_PER_YEAR,
+    -2.76742510726862411e-03 * DAYS_PER_YEAR,
+    2.96460137564761618e-03 * DAYS_PER_YEAR,
+    2.68067772490389322e-03 * DAYS_PER_YEAR,
+  ];
+  let vy: Array<f64, 5> = [
+    0.0,
+    7.69901118419740425e-03 * DAYS_PER_YEAR,
+    4.99852801234917238e-03 * DAYS_PER_YEAR,
+    2.37847173959480950e-03 * DAYS_PER_YEAR,
+    1.62824170038242295e-03 * DAYS_PER_YEAR,
+  ];
+  let vz: Array<f64, 5> = [
+    0.0,
+    -6.90460016972063023e-05 * DAYS_PER_YEAR,
+    2.30417297573763929e-05 * DAYS_PER_YEAR,
+    -2.96589568540237556e-05 * DAYS_PER_YEAR,
+    -9.51592254519715870e-05 * DAYS_PER_YEAR,
+  ];
+  const mass: Array<f64, 5> = [
+    SOLAR_MASS,
+    9.54791938424326609e-04 * SOLAR_MASS,
+    2.85885980666130812e-04 * SOLAR_MASS,
+    4.36624404335156298e-05 * SOLAR_MASS,
+    5.15138902046611451e-05 * SOLAR_MASS,
+  ];
+  let px: f64 = 0.0;
+  let py: f64 = 0.0;
+  let pz: f64 = 0.0;
+  for (let i: usize = 0; i < 5; i += 1) {
+    px += vx[i] * mass[i];
+    py += vy[i] * mass[i];
+    pz += vz[i] * mass[i];
+  }
+  vx[0] = -px / SOLAR_MASS;
+  vy[0] = -py / SOLAR_MASS;
+  vz[0] = -pz / SOLAR_MASS;
+
+  const dt: f64 = 0.01;
+  for (let step = 0; step < 5000000; step += 1) {
+    for (let i: usize = 0; i < 5; i += 1) {
+      for (let j: usize = i + 1; j < 5; j += 1) {
+        const dx = bx[i] - bx[j];
+        const dy = by[i] - by[j];
+        const dz = bz[i] - bz[j];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        const mag = dt / (d2 * Math.sqrt(d2));
+        const mj = mass[j] * mag;
+        const mi = mass[i] * mag;
+        vx[i] -= dx * mj;
+        vy[i] -= dy * mj;
+        vz[i] -= dz * mj;
+        vx[j] += dx * mi;
+        vy[j] += dy * mi;
+        vz[j] += dz * mi;
+      }
+    }
+    for (let i: usize = 0; i < 5; i += 1) {
+      bx[i] += dt * vx[i];
+      by[i] += dt * vy[i];
+      bz[i] += dt * vz[i];
+    }
+  }
+  let energy: f64 = 0.0;
+  for (let i: usize = 0; i < 5; i += 1) {
+    energy += 0.5 * mass[i] * (vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]);
+    for (let j: usize = i + 1; j < 5; j += 1) {
+      const dx = bx[i] - bx[j];
+      const dy = by[i] - by[j];
+      const dz = bz[i] - bz[j];
+      energy -= (mass[i] * mass[j]) / Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+  }
+  const elapsedMs = monotonicMs() - t0;
+
+  const ops = 512 * 512 * 512 + 20000000 + 5000000;
+  const matInt = Math.round(matSum);
+  const engInt = Math.round(energy * 10000);
+  const errors = primes === 1270607 && matInt === 32882094 && engInt === -1691 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? (ops * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"cpu_compute","ops":${ops},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"primes":${primes},"mat_sum":${matInt},"energy_x10k":${engInt}}`,
+  );
+}
+
+
+function main(): void {
+  benchCpuCompute();
+}

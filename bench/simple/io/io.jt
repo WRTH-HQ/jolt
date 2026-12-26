@@ -1,0 +1,56 @@
+import { File, removeFile } from "std/fs";
+import { ByteBuffer, Io, Utf8 } from "std/io";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+function ioRoundtrip(path: string, payload: Bytes): Result<boolean, string> {
+  let writer = File.create(path) catch (e) {
+    return Err(e.message);
+  };
+  const wRes = writer.write(payload);
+  writer.close();
+  if (!wRes.ok) {
+    return Err(wRes.error.message);
+  }
+  let reader = File.open(path) catch (e) {
+    return Err(e.message);
+  };
+  let dst = new ByteBuffer();
+  const cRes = Io.copy(dst, reader);
+  reader.close();
+  if (!cRes.ok || cRes.value !== payload.length) {
+    return Err("copy");
+  }
+  const got = dst.takeBytes();
+  return Ok(got.length === payload.length && got[0] === payload[0] && got[got.length - 1] === payload[payload.length - 1]);
+}
+
+function benchIo(): void {
+  const payload = Utf8.encode("0123456789abcdef".repeat(16384));
+  const path = "/tmp/jolt-bench-io-jolt.bin";
+  const iters = 100;
+  let errors = 0;
+  const t0 = monotonicMs();
+  for (let i = 0; i < iters; i += 1) {
+    const r = ioRoundtrip(path, payload);
+    if (!r.ok || !r.value) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - t0;
+  const _rm = removeFile(path);
+  const totalMb = ((payload.length as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
+  const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"io","ops":${iters},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(mbSec)}}`,
+  );
+}
+
+
+function main(): void {
+  benchIo();
+}

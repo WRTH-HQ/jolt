@@ -1,0 +1,119 @@
+import {
+  HttpContext,
+  HttpError,
+  HttpListener,
+  Response,
+  fetchStream,
+} from "std/http";
+import { exit } from "std/os";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+async function handleWsSseExchange(ctx: HttpContext): Promise<void> {
+  if (ctx.req.path === "/ws") {
+    const wsRes = await ctx.upgrade();
+    if (!wsRes.ok) {
+      return;
+    }
+    const ws = wsRes.value;
+    while (true) {
+      const msgRes = await ws.receive();
+      if (!msgRes.ok || msgRes.value === null) {
+        break;
+      }
+      const msg = msgRes.value;
+      if (msg.kind === "text") {
+        const _w = await ws.sendText(msg.text);
+      } else {
+        const _w = await ws.sendBytes(msg.data);
+      }
+    }
+    return;
+  }
+  if (ctx.req.path === "/sse") {
+    const _s = await ctx.startSse(null);
+    for (let i = 0; i < 2000; i += 1) {
+      const _e = await ctx.sendEvent({
+        event: "tick",
+        data: `{"seq":${i},"msg":"jolt-sse-benchmark-payload-0123456789"}`,
+        id: `${i}`,
+        retryMs: null,
+      });
+    }
+    const _end = await ctx.end();
+    return;
+  }
+  const _nf = await ctx.send(Response.text("not found", 404));
+}
+
+async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> {
+  const group = new TaskGroup();
+  while (true) {
+    const ex = await incoming.receive();
+    if (ex === null) {
+      break;
+    }
+    group.add(handleWsSseExchange(ex));
+  }
+  await group.join();
+}
+
+
+async function runSseClient(port: number): Promise<Result<void, HttpError>> {
+  const tStart = monotonicMs();
+  const stream = try await fetchStream(`http://127.0.0.1:${port}/sse`);
+  let count = 0;
+  let errors = 0;
+  let dropped = 0;
+  while (true) {
+    const evRes = await stream.readEvent();
+    if (!evRes.ok) {
+      dropped += 1;
+      break;
+    }
+    const ev = evRes.value;
+    if (ev === null) {
+      break;
+    }
+    if (ev.event !== "tick" || ev.data.byteLength === 0) {
+      errors += 1;
+    }
+    count += 1;
+  }
+  const elapsedMs = monotonicMs() - tStart;
+  stream.close();
+  if (count !== 2000) {
+    if (dropped === 0) {
+      dropped += 1;
+    }
+    errors += 2000 - count;
+  }
+  const opsSec = elapsedMs > 0 ? (count * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"sse","ops":${count},"errors":${errors},"dropped":${dropped},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"p50_us":0,"p95_us":0,"p99_us":0}`,
+  );
+  return Ok();
+}
+
+async function benchSse(): Promise<Result<void, HttpError>> {
+  const listener = try await HttpListener.bind({ port: 0 });
+  const port = listener.port;
+  const serverTask = serveIncomingLoop(listener.incoming());
+  const clientRes = await runSseClient(port);
+  await listener.close();
+  await serverTask;
+  return clientRes;
+}
+
+
+async function main(): Promise<void> {
+  const r = await benchSse();
+  if (!r.ok) {
+    console.log(`ERR ${r.error.message}`);
+    exit(1);
+  }
+}

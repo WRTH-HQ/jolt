@@ -1,0 +1,150 @@
+import { parse, stringify } from "std/json";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+type AggBucket = {
+  key: string;
+  count: number;
+  sum: number;
+  min: number;
+  max: number;
+};
+
+type EtlSummaryRow = {
+  key: string;
+  count: number;
+  sum: number;
+  avg: number;
+  min: number;
+  max: number;
+};
+
+function sortAggDesc(mut arr: AggBucket[], lo: isize, hi: isize): void {
+  if (lo >= hi) {
+    return;
+  }
+  const pivot = arr[((lo + hi) >> 1) as usize].sum;
+  let i = lo;
+  let j = hi;
+  while (i <= j) {
+    while (arr[i as usize].sum > pivot) {
+      i += 1;
+    }
+    while (arr[j as usize].sum < pivot) {
+      j -= 1;
+    }
+    if (i <= j) {
+      const tmp = arr[i as usize].clone();
+      arr[i as usize] = arr[j as usize].clone();
+      arr[j as usize] = tmp;
+      i += 1;
+      j -= 1;
+    }
+  }
+  if (lo < j) {
+    sortAggDesc(arr, lo, j);
+  }
+  if (i < hi) {
+    sortAggDesc(arr, i, hi);
+  }
+}
+
+function benchEtlAgg(): void {
+  const regions = [
+    "us-east", "us-west", "eu-west", "eu-cent",
+    "ap-east", "ap-south", "sa-east", "af-west",
+  ];
+  const categories = [
+    "compute", "storage", "network", "database", "ml",
+    "analytics", "security", "edge", "iot", "media",
+  ];
+  const rows = 1000000;
+  const lines: string[] = [];
+  let x: u32 = 42;
+  for (let i = 0; i < rows; i += 1) {
+    x = (x * 1664525 + 1013904223) as u32;
+    const reg = regions[(i % 8) as usize];
+    const cat = categories[((x >> 8) % 10) as usize];
+    const cents = 100 + ((x % 50000) as number);
+    const dollars = Math.floor(cents / 100);
+    const rem = cents - dollars * 100;
+    const cc = rem < 10 ? `0${rem}` : `${rem}`;
+    const status = (x % 20) === 0 ? 500 : 200;
+    lines.push(`${i},${reg},${cat},${dollars}.${cc},${status}`);
+  }
+  const csv = lines.join("\n");
+
+  const t0 = monotonicMs();
+  const splitLines = csv.split("\n");
+  const groups = new Map<string, AggBucket>();
+  let kept = 0;
+  for (let i: usize = 0; i < (splitLines.length as usize); i += 1) {
+    const parts = splitLines[i].split(",");
+    if (parts.length !== 5) {
+      continue;
+    }
+    if (parts[4] !== "200") {
+      continue;
+    }
+    const amt = number.parse(parts[3]) ?? 0.0;
+    const key = `${parts[1]}:${parts[2]}`;
+    const existing = groups.get(key);
+    if (existing === null) {
+      groups.set(key, { key, count: 1, sum: amt, min: amt, max: amt });
+    } else {
+      const prevKey = existing.key.clone();
+      const nextCount = existing.count + 1;
+      const nextSum = existing.sum + amt;
+      const nextMin = amt < existing.min ? amt : existing.min;
+      const nextMax = amt > existing.max ? amt : existing.max;
+      groups.set(key, {
+        key: prevKey,
+        count: nextCount,
+        sum: nextSum,
+        min: nextMin,
+        max: nextMax,
+      });
+    }
+    kept += 1;
+  }
+
+  const list: AggBucket[] = [];
+  const vals = groups.values();
+  for (let i: usize = 0; i < (vals.length as usize); i += 1) {
+    list.push(vals[i].clone());
+  }
+  if (list.length > 1) {
+    sortAggDesc(list, 0, (list.length as isize) - 1);
+  }
+  const top: EtlSummaryRow[] = [];
+  const limit: usize = list.length < 20 ? (list.length as usize) : 20;
+  for (let i: usize = 0; i < limit; i += 1) {
+    const b = list[i];
+    top.push({
+      key: b.key.clone(),
+      count: b.count,
+      sum: Math.round(b.sum * 100) / 100,
+      avg: Math.round((b.sum / b.count) * 100) / 100,
+      min: b.min,
+      max: b.max,
+    });
+  }
+  const report = stringify(top);
+  const elapsedMs = monotonicMs() - t0;
+
+  const top0Sum = list.length > 0 ? Math.round(list[0].sum) : 0;
+  const errors = list.length === 80 && kept === 949927 && report.byteLength > 500 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? ((rows as number) * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"etl_agg","ops":${rows},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"kept":${kept},"top0_sum":${top0Sum}}`,
+  );
+}
+
+
+function main(): void {
+  benchEtlAgg();
+}

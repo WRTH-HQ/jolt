@@ -1,0 +1,57 @@
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+function benchMap(): void {
+  const keys: string[] = [];
+  for (let i = 0; i < 10000; i += 1) {
+    keys.push(`key-${i}`);
+  }
+  let errors = 0;
+  const t0 = monotonicMs();
+  for (let r = 0; r < 2; r += 1) {
+    const m = new Map<string, number>();
+    for (let i: usize = 0; i < 10000; i += 1) {
+      m.set(keys[i], (i as number) * 3 + 1);
+    }
+    let sum = 0;
+    for (let pass = 0; pass < 4; pass += 1) {
+      for (let i: usize = 0; i < 10000; i += 1) {
+        const v = m.get(keys[i]);
+        if (v !== null) {
+          sum += v;
+        }
+      }
+    }
+    if (sum !== 599980000) {
+      errors += 1;
+    }
+    for (let i = 9999; i >= 9750; i -= 1) {
+      if (!m.delete(keys[i as usize])) {
+        errors += 1;
+      }
+    }
+    for (let i = 0; i < 5000; i += 20) {
+      if (!m.delete(keys[i as usize])) {
+        errors += 1;
+      }
+    }
+    if (m.size !== 9500) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - t0;
+  const ops = 101000;
+  const opsSec = elapsedMs > 0 ? ((ops as number) * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"map","ops":${ops},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)}}`,
+  );
+}
+
+
+function main(): void {
+  benchMap();
+}

@@ -1,5 +1,7 @@
 /build
 /.jolt
 /website/dist
+/bench/bin
+/bench/target
 __pycache__/
 *.pyc
