@@ -13,6 +13,7 @@ import {
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
+import { sysIsMultiThreaded } from "./sys/mod.jt";
 import {
   pushDecI128,
   pushDecU128,
@@ -202,7 +203,20 @@ export function joltStringRetainN(buffer: Pointer<u8>, delta: usize): void {
   if (delta === 0 || buffer.isNull() || isSsoBuffer(buffer)) {
     return;
   }
-  const countPtr = unsafe buffer.sub(HEADER_SIZE).cast<Atomic<usize>>();
+  const block = unsafe buffer.sub(HEADER_SIZE);
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === 0) {
+      return;
+    }
+    if (cur === FREED_MARK) {
+      memoryUsedAfterFree("string");
+    }
+    unsafe countPtr.write(cur + delta);
+    return;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
   const cur = unsafe countPtr[0].load();
   if (cur === 0) {
     return;
@@ -224,6 +238,31 @@ export function jolt_string_release(buffer: Pointer<u8>): void {
     return;
   }
   const block = unsafe buffer.sub(HEADER_SIZE);
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === 0) {
+      return;
+    }
+    if (cur === FREED_MARK) {
+      memoryUsedAfterFree("string");
+    }
+    if (cur !== 1) {
+      unsafe countPtr.write(cur - 1);
+      return;
+    }
+    memoryFreed();
+    if (isMemoryChecked()) {
+      const size = unsafe block.add(8).cast<usize>().read();
+      unsafe {
+        countPtr.write(FREED_MARK);
+        memset(buffer, FREED_BYTE as i32, size);
+      }
+      return;
+    }
+    unsafe free(block);
+    return;
+  }
   const countPtr = unsafe block.cast<Atomic<usize>>();
   const cur = unsafe countPtr[0].load();
   if (cur === 0) {

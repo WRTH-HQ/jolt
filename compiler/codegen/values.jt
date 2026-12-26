@@ -2979,8 +2979,16 @@ function countValue(
   ty: Ty,
 ): void {
   if (eng.isBoxedOptional(g, prog, ty.clone())) {
-    const change = mode === CountMode.OneMore ? g.runtime.boxRetain : g.runtime.boxRelease;
-    g.call(change, [val], "");
+    const inner = prog.types.optionals.inner(ty.id);
+    if (mode === CountMode.OneMore) {
+      const hdr = llvmConstInt(g.sizeType, g.tboxHeaderSize(prog.types, inner.id), false);
+      g.call(g.runtime.tboxRetain, [val, hdr], "");
+    } else {
+      const rel = g.tboxReleases.get(inner.id);
+      if (rel !== null) {
+        g.call(rel, [val], "");
+      }
+    }
     return;
   }
   switch (ty.kind) {

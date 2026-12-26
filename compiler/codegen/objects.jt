@@ -1715,6 +1715,16 @@ export function defineBoxedHelpers(
 
   for (let i: usize = 0; i < (recursive.length as usize); i += 1) {
     const obj = recursive[i];
+    const relTy = llvmFunctionType(voidTy, [ptrTy], false);
+    const relFn = llvmAddFunction(g.module, `jolt.tbox.release.${obj}`, relTy);
+    llvmSetLinkage(relFn, Linkage.Private);
+    g.tboxReleases.set(obj, relFn);
+
+    const tCloneTy = llvmFunctionType(ptrTy, [ptrTy], false);
+    const tCloneFn = llvmAddFunction(g.module, `jolt.tbox.clone.${obj}`, tCloneTy);
+    llvmSetLinkage(tCloneFn, Linkage.Private);
+    g.tboxClones.set(obj, tCloneFn);
+
     const objTy = g.objectType(prog.types, obj);
     const objCloneTy = llvmFunctionType(objTy, [ptrTy], false);
     const objCloneFn = llvmAddFunction(g.module, `jolt.obj.clone.${obj}`, objCloneTy);
@@ -1738,6 +1748,8 @@ export function defineBoxedHelpers(
   }
 
   for (let i: usize = 0; i < (recursive.length as usize); i += 1) {
+    defineTboxRelease(g, prog, eng, recursive[i]);
+    defineTboxClone(g, prog, eng, recursive[i]);
     defineRecursiveClone(g, prog, eng, recursive[i]);
     defineRecursiveEq(g, prog, eng, recursive[i]);
     defineRecursiveShow(g, prog, eng, recursive[i]);
@@ -1768,6 +1780,102 @@ function defineBoxDrop(
   llvmBuildRetVoid(g.builder);
 }
 
+function defineTboxRelease(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: u32,
+): void {
+  const fn = g.tboxReleases.get(obj);
+  if (fn === null) {
+    return;
+  }
+  const hdrSize = g.tboxHeaderSize(prog.types, obj);
+  const bodySize = llvmAbiSizeOfType(g.target, g.objectType(prog.types, obj));
+  const totalSize = hdrSize + bodySize;
+  const hdrVal = llvmConstInt(g.sizeType, hdrSize, false);
+  const totalVal = llvmConstInt(g.sizeType, totalSize, false);
+  const negHdrVal = llvmConstInt(g.sizeType, (0 as u64) - hdrSize, false);
+
+  const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+  const checkBb = llvmAppendBasicBlock(g.context, fn, "check");
+  const dropBb = llvmAppendBasicBlock(g.context, fn, "drop");
+  const slowBb = llvmAppendBasicBlock(g.context, fn, "slow");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "done");
+
+  llvmPositionAtEnd(g.builder, entry);
+  const payload = llvmGetParam(fn, 0);
+  const isNull = llvmBuildIsNull(g.builder, payload, "is_null");
+  llvmBuildCondBr(g.builder, isNull, doneBb, checkBb);
+
+  llvmPositionAtEnd(g.builder, checkBb);
+  const block = llvmBuildInBoundsGEP2(
+    g.builder,
+    llvmInt8Type(g.context),
+    payload,
+    [negHdrVal],
+    "block",
+  );
+  const cnt = llvmBuildLoad2(g.builder, g.sizeType, block, "cnt");
+  const isUnique = expectBool(
+    g,
+    llvmBuildICmp(g.builder, IntPredicate.Eq, cnt, llvmConstInt(g.sizeType, 1, false), "unique"),
+    true,
+  );
+  llvmBuildCondBr(g.builder, isUnique, dropBb, slowBb);
+
+  llvmPositionAtEnd(g.builder, dropBb);
+  const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
+  const hasCleanup = prog.types.classes.cleanup(obj) !== null;
+  if (!hasCleanup) {
+    g.call(g.runtime.tboxFree, [payload, totalVal, hdrVal], "");
+    eng.endValue(g, prog, val, tyObject(obj));
+  } else {
+    eng.endValue(g, prog, val, tyObject(obj));
+    g.call(g.runtime.tboxFree, [payload, totalVal, hdrVal], "");
+  }
+  llvmBuildRetVoid(g.builder);
+
+  llvmPositionAtEnd(g.builder, slowBb);
+  const dropFn = g.boxDrops.get(obj);
+  const dropPtr = dropFn !== null ? dropFn : llvmConstPointerNull(g.ptrType());
+  g.call(g.runtime.tboxReleaseSlow, [payload, totalVal, hdrVal, dropPtr], "");
+  llvmBuildRetVoid(g.builder);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+  llvmBuildRetVoid(g.builder);
+}
+
+function defineTboxClone(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: u32,
+): void {
+  const fn = g.tboxClones.get(obj);
+  if (fn === null) {
+    return;
+  }
+  const ptrTy = g.ptrType();
+  const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+  const isNullBb = llvmAppendBasicBlock(g.context, fn, "null");
+  const copyBb = llvmAppendBasicBlock(g.context, fn, "copy");
+  llvmPositionAtEnd(g.builder, entry);
+  const payload = llvmGetParam(fn, 0);
+  const isNull = llvmBuildIsNull(g.builder, payload, "is_null");
+  llvmBuildCondBr(g.builder, isNull, isNullBb, copyBb);
+
+  llvmPositionAtEnd(g.builder, isNullBb);
+  llvmBuildRet(g.builder, llvmConstPointerNull(ptrTy));
+
+  llvmPositionAtEnd(g.builder, copyBb);
+  const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
+  eng.retain(g, prog, val, tyObject(obj));
+  const own = eng.copied(g, prog, val, tyObject(obj));
+  const boxed = boxValue(g, prog, own, obj);
+  llvmBuildRet(g.builder, boxed);
+}
+
 function defineBoxClone(
   mut g: CodegenState,
   prog: Program,
@@ -1794,7 +1902,7 @@ function defineBoxClone(
   const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
   eng.retain(g, prog, val, tyObject(obj));
   const own = eng.copied(g, prog, val, tyObject(obj));
-  const boxed = boxValue(g, prog, own, obj);
+  const boxed = boxInterfaceValue(g, prog, own, obj);
   llvmBuildRet(g.builder, boxed);
 }
 
@@ -1926,7 +2034,7 @@ function defineVtable(
   g.vtables.set(vtableKey(concrete, iface), global);
 }
 
-export function boxValue(
+function boxInterfaceValue(
   mut g: CodegenState,
   prog: Program,
   val: LlvmValue,
@@ -1941,6 +2049,21 @@ export function boxValue(
   return payload;
 }
 
+export function boxValue(
+  mut g: CodegenState,
+  prog: Program,
+  val: LlvmValue,
+  obj: u32,
+): LlvmValue {
+  const hdrSize = g.tboxHeaderSize(prog.types, obj);
+  const size = llvmAbiSizeOfType(g.target, g.objectType(prog.types, obj));
+  const totalVal = llvmConstInt(g.sizeType, hdrSize + size, false);
+  const hdrVal = llvmConstInt(g.sizeType, hdrSize, false);
+  const payload = g.call(g.runtime.tboxNew, [totalVal, hdrVal], "tbox");
+  llvmBuildStore(g.builder, val, payload);
+  return payload;
+}
+
 export function boxForInterface(
   mut g: CodegenState,
   prog: Program,
@@ -1948,7 +2071,7 @@ export function boxForInterface(
   concrete: u32,
   iface: u32,
 ): LlvmValue {
-  const data = boxValue(g, prog, val, concrete);
+  const data = boxInterfaceValue(g, prog, val, concrete);
   const vt = g.vtables.get(vtableKey(concrete, iface));
   const vtable = vt !== null ? vt : llvmConstPointerNull(g.ptrType());
   let fat = llvmGetUndef(g.interfaceFatType());
@@ -1963,9 +2086,12 @@ export function cloneBoxedOptional(
   val: LlvmValue,
   obj: u32,
 ): LlvmValue {
-  const cloneFn = g.boxClones.get(obj);
+  const cloneFn = g.tboxClones.get(obj);
   const cloned = cloneFn !== null ? g.call(cloneFn, [val], "cloned") : llvmConstPointerNull(g.ptrType());
-  g.call(g.runtime.boxRelease, [val], "");
+  const relFn = g.tboxReleases.get(obj);
+  if (relFn !== null) {
+    g.call(relFn, [val], "");
+  }
   return cloned;
 }
 

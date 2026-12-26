@@ -11,6 +11,7 @@ import {
   rawRealloc,
 } from "./libc.jt";
 import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
+import { sysIsMultiThreaded } from "./sys/mod.jt";
 import { JoltString, isSsoBuffer, joltStringCheckLive, joltStringNew, jolt_string_compare } from "./string.jt";
 
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
@@ -659,6 +660,15 @@ export function jolt_array_retain(block: Pointer<u8>): void {
   if (!checkLiveArray(block)) {
     return;
   }
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === 0) {
+      return;
+    }
+    unsafe countPtr.write(cur + 1);
+    return;
+  }
   const countPtr = unsafe block.cast<Atomic<usize>>();
   if (unsafe countPtr[0].load() === 0) {
     return;
@@ -671,15 +681,27 @@ export function jolt_array_release(block: Pointer<u8>): void {
   if (!checkLiveArray(block)) {
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
-  if (cur === 0) {
-    return;
-  }
-  if (cur !== 1) {
-    const prev = unsafe countPtr[0].sub(1);
-    if (prev !== 1) {
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === 0) {
       return;
+    }
+    if (cur !== 1) {
+      unsafe countPtr.write(cur - 1);
+      return;
+    }
+  } else {
+    const countPtr = unsafe block.cast<Atomic<usize>>();
+    const cur = unsafe countPtr[0].load();
+    if (cur === 0) {
+      return;
+    }
+    if (cur !== 1) {
+      const prev = unsafe countPtr[0].sub(1);
+      if (prev !== 1) {
+        return;
+      }
     }
   }
   const dropFn = unsafe block.add(32).cast<Pointer<u8>>().read();

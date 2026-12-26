@@ -271,6 +271,10 @@ export type Runtime = {
   boxNew: LlvmValue;
   boxRetain: LlvmValue;
   boxRelease: LlvmValue;
+  tboxNew: LlvmValue;
+  tboxRetain: LlvmValue;
+  tboxFree: LlvmValue;
+  tboxReleaseSlow: LlvmValue;
   memAlloc: LlvmValue;
   memRealloc: LlvmValue;
   memFree: LlvmValue;
@@ -651,6 +655,10 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     boxNew: declareFn(mod, "jolt_box_new", ptr, [sizeTy, ptr]),
     boxRetain: declareFn(mod, "jolt_box_retain", nothing, [ptr]),
     boxRelease: declareFn(mod, "jolt_box_release", nothing, [ptr]),
+    tboxNew: declareFn(mod, "jolt_tbox_new", ptr, [sizeTy, sizeTy]),
+    tboxRetain: declareFn(mod, "jolt_tbox_retain", nothing, [ptr, sizeTy]),
+    tboxFree: declareFn(mod, "jolt_tbox_free", nothing, [ptr, sizeTy, sizeTy]),
+    tboxReleaseSlow: declareFn(mod, "jolt_tbox_release_slow", nothing, [ptr, sizeTy, sizeTy, ptr]),
     memAlloc: declareFn(mod, "jolt_mem_alloc", ptr, [sizeTy, sizeTy]),
     memRealloc: declareFn(mod, "jolt_mem_realloc", ptr, [ptr, sizeTy, sizeTy]),
     memFree: declareFn(mod, "jolt_mem_free", nothing, [ptr]),
@@ -691,6 +699,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
   llvmAddParamAttribute(rt.arrayGrow, 0, nocapture);
   llvmAddFunctionAttribute(rt.arrayGrowFront, cold);
   llvmAddParamAttribute(rt.arrayGrowFront, 0, nocapture);
+  llvmAddFunctionAttribute(rt.tboxReleaseSlow, cold);
 
   const nounwindWillReturn: LlvmValue[] = [
     rt.numberPower,
@@ -763,6 +772,10 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.boxNew,
     rt.boxRetain,
     rt.boxRelease,
+    rt.tboxNew,
+    rt.tboxRetain,
+    rt.tboxFree,
+    rt.tboxReleaseSlow,
     rt.memAlloc,
     rt.memRealloc,
     rt.memFree,
@@ -835,6 +848,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
 
   const allocFns: LlvmValue[] = [
     rt.boxNew,
+    rt.tboxNew,
     rt.closureNew,
     rt.memAlloc,
     rt.arrayWithCapacity,
@@ -975,6 +989,8 @@ export class CodegenState {
   objectCloneCode: Map<u32, LlvmValue>;
   boxDrops: Map<u32, LlvmValue>;
   boxClones: Map<u32, LlvmValue>;
+  tboxReleases: Map<u32, LlvmValue>;
+  tboxClones: Map<u32, LlvmValue>;
   recursiveClones: Map<u32, LlvmValue>;
   recursiveEqs: Map<u32, LlvmValue>;
   recursiveShows: Map<u32, LlvmValue>;
@@ -1129,6 +1145,8 @@ export class CodegenState {
     this.objectCloneCode = new Map<u32, LlvmValue>();
     this.boxDrops = new Map<u32, LlvmValue>();
     this.boxClones = new Map<u32, LlvmValue>();
+    this.tboxReleases = new Map<u32, LlvmValue>();
+    this.tboxClones = new Map<u32, LlvmValue>();
     this.recursiveClones = new Map<u32, LlvmValue>();
     this.recursiveEqs = new Map<u32, LlvmValue>();
     this.recursiveShows = new Map<u32, LlvmValue>();
@@ -1428,6 +1446,11 @@ export class CodegenState {
     if (isNoCapture) {
       llvmAddParamAttribute(fnVal, paramIdx, this.nocaptureAttr);
     }
+  }
+
+  tboxHeaderSize(types: Types, obj: u32): u64 {
+    const align = llvmAbiAlignmentOfType(this.target, this.objectType(types, obj));
+    return align >= 16 ? 16 : 8;
   }
 
   tagTyped(instr: LlvmValue, ty: Ty): void {

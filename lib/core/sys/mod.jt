@@ -1,4 +1,4 @@
-import { Pointer } from "std/mem";
+import { Atomic, Pointer } from "std/mem";
 import {
   ANDROID_AF_INET6,
   ANDROID_CLOCK_MONOTONIC,
@@ -532,11 +532,18 @@ export function sysCondTimedWaitRelNs(
   return posixCondTimedWaitAbsNs(cond, mutex, absMonotonicNs);
 }
 
+const SYS_MULTI_THREADED: Atomic<u8> = new Atomic<u8>(0);
+
+export function sysIsMultiThreaded(): boolean {
+  return SYS_MULTI_THREADED.load() !== 0;
+}
+
 export function sysSpawnDetached(
   fnPtr: Pointer<u8>,
   arg: Pointer<u8>,
   stackSize: usize,
 ): void {
+  SYS_MULTI_THREADED.store(1);
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     winSpawnDetached(fnPtr, arg, stackSize);
     return;

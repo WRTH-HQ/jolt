@@ -1728,7 +1728,43 @@ function elementTaken(
   const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
   const optionalTy = prog.types.of(id);
   if (isLast) {
-    const last = g.call(g.runtime.arrayShrink, [block], "");
+    const fn = g.currentFunction();
+    const headerTy = arrayHeaderType(g);
+    const checkBb = llvmAppendBasicBlock(g.context, fn, "pop.check");
+    const takeBb = llvmAppendBasicBlock(g.context, fn, "pop.take");
+    const emptyBb = llvmAppendBasicBlock(g.context, fn, "pop.empty");
+    const mergeBb = llvmAppendBasicBlock(g.context, fn, "pop.done");
+    const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
+    llvmBuildCondBr(g.builder, nonNull, checkBb, emptyBb);
+
+    llvmPositionAtEnd(g.builder, checkBb);
+    const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
+    const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
+    if (llvmIsInstruction(len)) {
+      g.tagArrayHeader(len);
+    }
+    const nonEmpty = expectBool(
+      g,
+      llvmBuildICmp(g.builder, IntPredicate.Ne, len, llvmConstNull(g.sizeType), "non_empty"),
+      true,
+    );
+    llvmBuildCondBr(g.builder, nonEmpty, takeBb, emptyBb);
+
+    llvmPositionAtEnd(g.builder, takeBb);
+    const nextLen = llvmBuildSub(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
+    const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
+    g.tagArrayHeader(lenStore);
+    const elems = arrayElementsNonNull(g, block);
+    const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+    const lastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [nextLen], "last_slot");
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, emptyBb);
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, mergeBb);
+    const last = llvmBuildPhi(g.builder, ptrTy, "last");
+    llvmAddIncoming(last, [lastSlot, llvmConstPointerNull(ptrTy)], [takeBb, emptyBb]);
     return elementOrNull(g, prog, eng, last, elemTy, optionalTy, false);
   }
   const first = g.room(prog.types, elemTy.clone());

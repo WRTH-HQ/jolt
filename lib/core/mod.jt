@@ -27,7 +27,13 @@ import {
 } from "./console.jt";
 import { jolt_cttz_u64, jolt_hash_integer } from "./hash.jt";
 import { jolt_math_round } from "./math.jt";
-import { jolt_end } from "./memory.jt";
+import {
+  jolt_end,
+  jolt_tbox_free,
+  jolt_tbox_new,
+  jolt_tbox_release_slow,
+  jolt_tbox_retain,
+} from "./memory.jt";
 import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
@@ -59,6 +65,10 @@ function keepCoreModules(): usize {
     jolt_console_stopping();
     unsafe {
       const s = jolt_shown_new().cast<u8>();
+      const _tb = jolt_tbox_new(32, 8);
+      jolt_tbox_retain(_tb, 8);
+      jolt_tbox_free(_tb, 32, 8);
+      jolt_tbox_release_slow(_tb, 32, 8, s);
       jolt_args_init(0, s);
       jolt_args_get(0, s.cast<JoltString>());
       const _len = jolt_array_length(s);
