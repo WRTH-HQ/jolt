@@ -15,8 +15,9 @@ import {
   StmtKind,
 } from "../syntax/tree.jt";
 import { VariableId } from "../sema/names.jt";
+import { Types } from "../sema/types/tables.jt";
 import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
-import { analyzeFunctionOpt, emptyFunctionOptInfo } from "./opt.jt";
+import { analyzeFunctionOpt, emptyFunctionOptInfo, fnContainsUnsafe } from "./opt.jt";
 import {
   arrayElements,
   arrayLengthVal,
@@ -928,6 +929,50 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
   return !isInst && (generic || (!prog.tree.isCopy(fnId) && prog.types.isCopied(fnId)));
 }
 
+function hasInteriorMut(types: Types, ty: Ty, seen: Set<u32>): boolean {
+  switch (ty.kind) {
+    case TypeKind.Atomic:
+    case TypeKind.Arena:
+    case TypeKind.Shared:
+    case TypeKind.Channel:
+    case TypeKind.Pointer:
+    case TypeKind.TaskGroup:
+    case TypeKind.Promise:
+      return true;
+    case TypeKind.FixedArray:
+      return hasInteriorMut(types, types.fixedArrays.element(ty.id), seen);
+    case TypeKind.Optional:
+      return hasInteriorMut(types, types.optionals.inner(ty.id), seen);
+    case TypeKind.Object: {
+      if (types.interfaces.hasMethods(ty.id)) {
+        return true;
+      }
+      if (seen.has(ty.id)) {
+        return false;
+      }
+      seen.add(ty.id);
+      const fields = types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (hasInteriorMut(types, fields[i].ty.clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.Union: {
+      const members = types.unions.members(ty.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (hasInteriorMut(types, members[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
 function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {
   const written = g.paramTypes(prog.tree, prog.names, prog.types, id);
   const params: LlvmType[] = [];
@@ -967,14 +1012,50 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
+  const canInferAttrs = !fnNode.isAsync && caps.length === 0 && !fnContainsUnsafe(prog, id);
+  let hasViewParam = false;
+  for (let i: usize = 0; i < (written.length as usize); i += 1) {
+    if (written[i].ty.kind === TypeKind.View) {
+      hasViewParam = true;
+    }
+  }
+  if (recv !== null && prog.types.variable(recv.variable).kind === TypeKind.View) {
+    hasViewParam = true;
+  }
+  const returnsPlace = prog.types.returnsPlace(id);
   for (let i: usize = 0; i < (written.length as usize); i += 1) {
     if (written[i].ty.kind !== TypeKind.Optional && g.isLent(prog.types, written[i].ty)) {
       g.markBorrowParam(fnVal, i as u32, prog.types, written[i].ty);
+      if (canInferAttrs && prog.tree.extraParams[(fnNode.params.start as usize) + i].defaultExpr === NO_ID) {
+        const interiorMut = hasInteriorMut(prog.types, written[i].ty.clone(), new Set<u32>());
+        if (!interiorMut) {
+          const isOwn = prog.ownership.keeps(id, i);
+          const isMut = prog.ownership.changes(id, i);
+          const mayMut = prog.ownership.mayChange(id, i);
+          const isNoAlias = !hasViewParam && (isMut || isOwn);
+          const isReadOnly = !isOwn && !mayMut;
+          const isNoCapture = !isOwn && !returnsPlace;
+          g.markParamAccess(fnVal, i as u32, isNoAlias, isReadOnly, isNoCapture);
+        }
+      }
     }
   }
   let extraIdx = written.length as u32;
   if (recv !== null) {
     g.markNonNullParam(fnVal, extraIdx);
+    if (canInferAttrs) {
+      const recvTy = prog.types.variable(recv.variable);
+      const interiorMut = hasInteriorMut(prog.types, recvTy.clone(), new Set<u32>());
+      if (!interiorMut) {
+        const isOwn = prog.ownership.keeps(id, recv.index);
+        const isMut = prog.ownership.changes(id, recv.index);
+        const mayMut = prog.ownership.mayChange(id, recv.index);
+        const isNoAlias = !hasViewParam && (isMut || isOwn);
+        const isReadOnly = !isOwn && !mayMut;
+        const isNoCapture = !isOwn && !returnsPlace;
+        g.markParamAccess(fnVal, extraIdx, isNoAlias, isReadOnly, isNoCapture);
+      }
+    }
     extraIdx += 1;
   }
   for (let i: usize = 0; i < (caps.length as usize); i += 1) {

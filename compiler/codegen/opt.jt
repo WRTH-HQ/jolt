@@ -1,5 +1,6 @@
 // Local soundness analyses for array uniqueness, loop bounds-check elimination, and side-effect-free expressions.
 
+import { Pointer } from "std/mem";
 import { parseWholeLiteral } from "../syntax/literal.jt";
 import {
   BinaryOp,
@@ -23,7 +24,7 @@ import {
 import { Builtin, DefKind, VariableId, builtinFromId } from "../sema/names.jt";
 import { CheckedProgram } from "../sema/pipeline.jt";
 import { ArrayMakeKind } from "../sema/types/tables.jt";
-import { Integer, TypeKind, integerBits, integerFromId } from "../sema/types/ty.jt";
+import { Integer, TypeKind, integerBits, integerFromId, integerIsSigned } from "../sema/types/ty.jt";
 import { LlvmValue } from "./llvm.jt";
 
 export type FunctionOptInfo = {
@@ -34,10 +35,28 @@ export type FunctionOptInfo = {
   constLengthArrays: Map<VariableId, u64>;
 };
 
+export type AffineBcePair = {
+  arrVar: VariableId;
+  baseVar: VariableId;
+};
+
+export type LoopAffineBceEntry = {
+  arrVar: VariableId;
+  baseVar: VariableId;
+  baseVal: LlvmValue;
+};
+
 export type LoopBceEntry = {
   idxVar: VariableId;
   shadowIdx: LlvmValue;
   safeArrays: Set<VariableId>;
+  affineSafe: LoopAffineBceEntry[];
+};
+
+export type BceMatch = {
+  shadowIdx: LlvmValue;
+  hasBase: boolean;
+  baseVal: LlvmValue;
 };
 
 export type CanonicalForInfo = {
@@ -45,6 +64,13 @@ export type CanonicalForInfo = {
   initVal: u64;
   safeArrays: Set<VariableId>;
   hasCondArray: boolean;
+};
+
+export type VersionedForInfo = {
+  idxVar: VariableId;
+  initVal: u64;
+  limitExpr: ExprId;
+  checks: AffineBcePair[];
 };
 
 type LengthPair = {
@@ -66,12 +92,16 @@ type WalkState = {
   mode: WalkMode;
   idxVar: VariableId;
   idxMutated: boolean;
+  hasUnsafe: boolean;
+  hasNestedLoop: boolean;
+  stmtCount: u32;
   localVars: Set<VariableId>;
   uniqueArrays: Set<VariableId>;
   mutatedVars: Set<VariableId>;
   lengthMutatedArrays: Set<VariableId>;
   rawLengthPairs: LengthPair[];
   rawConstLengths: ConstLengthEntry[];
+  affineAccesses: AffineBcePair[];
 };
 
 export function emptyFunctionOptInfo(): FunctionOptInfo {
@@ -89,12 +119,16 @@ function makeWalkState(mode: WalkMode, idxVar: VariableId): WalkState {
     mode,
     idxVar,
     idxMutated: false,
+    hasUnsafe: false,
+    hasNestedLoop: false,
+    stmtCount: 0,
     localVars: new Set<VariableId>(),
     uniqueArrays: new Set<VariableId>(),
     mutatedVars: new Set<VariableId>(),
     lengthMutatedArrays: new Set<VariableId>(),
     rawLengthPairs: [],
     rawConstLengths: [],
+    affineAccesses: [],
   };
 }
 
@@ -252,6 +286,79 @@ function walkNestedFunction(prog: CheckedProgram, mut st: WalkState, nestedFnId:
   }
 }
 
+function isUnsigned64Var(prog: CheckedProgram, v: VariableId): boolean {
+  const ty = prog.types.variable(v);
+  if (ty.kind !== TypeKind.Integer) {
+    return false;
+  }
+  const intTy = integerFromId(ty.id);
+  return !integerIsSigned(intTy) && integerBits(intTy) === 64;
+}
+
+function unwrapIndexVar(prog: CheckedProgram, id: ExprId): VariableId? {
+  if (id === NO_ID) {
+    return null;
+  }
+  let cur = id;
+  const node = prog.tree.expr(cur);
+  if (node.kind === ExprKind.As) {
+    const targetTy = prog.types.of(cur);
+    if (targetTy.kind !== TypeKind.Integer || integerBits(integerFromId(targetTy.id)) < 64) {
+      return null;
+    }
+    cur = node.a;
+  }
+  return varOfExpr(prog, cur);
+}
+
+function matchAffineIndexExpr(
+  prog: CheckedProgram,
+  idxVar: VariableId,
+  indexExpr: ExprId,
+): { matched: boolean; baseVar: VariableId } {
+  const direct = unwrapIndexVar(prog, indexExpr);
+  if (direct !== null && direct === idxVar) {
+    return { matched: true, baseVar: NO_ID };
+  }
+  const e = prog.tree.expr(indexExpr);
+  if (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.Add) {
+    const leftIdx = unwrapIndexVar(prog, e.a);
+    const rightVar = varOfExpr(prog, e.b);
+    if (leftIdx !== null && leftIdx === idxVar && rightVar !== null && isUnsigned64Var(prog, rightVar)) {
+      return { matched: true, baseVar: rightVar };
+    }
+    const rightIdx = unwrapIndexVar(prog, e.b);
+    const leftVar = varOfExpr(prog, e.a);
+    if (rightIdx !== null && rightIdx === idxVar && leftVar !== null && isUnsigned64Var(prog, leftVar)) {
+      return { matched: true, baseVar: leftVar };
+    }
+  }
+  return { matched: false, baseVar: NO_ID };
+}
+
+function recordAffineIndex(
+  prog: CheckedProgram,
+  mut st: WalkState,
+  arrExpr: ExprId,
+  indexExpr: ExprId,
+  inNestedFn: boolean,
+): void {
+  if (st.mode !== WalkMode.LoopBody || inNestedFn || st.idxVar === NO_ID) {
+    return;
+  }
+  if (prog.types.of(arrExpr).kind !== TypeKind.Array) {
+    return;
+  }
+  const arrVar = varOfExpr(prog, arrExpr);
+  if (arrVar === null) {
+    return;
+  }
+  const m = matchAffineIndexExpr(prog, st.idxVar, indexExpr);
+  if (m.matched) {
+    st.affineAccesses.push({ arrVar, baseVar: m.baseVar });
+  }
+}
+
 function walkExpr(
   prog: CheckedProgram,
   mut st: WalkState,
@@ -284,6 +391,9 @@ function walkExpr(
     }
     case ExprKind.Unary: {
       const op = unaryOpFromU8(e.op);
+      if (op === UnaryOp.Unsafe) {
+        st.hasUnsafe = true;
+      }
       if (op === UnaryOp.Increment || op === UnaryOp.Decrement || op === UnaryOp.Mut) {
         const v = varOfExpr(prog, e.a);
         if (v !== null) {
@@ -315,6 +425,7 @@ function walkExpr(
           markMutated(st, v);
         }
       } else if (target.kind === ExprKind.Index && target.flags === 0) {
+        recordAffineIndex(prog, st, target.a, target.b, inNestedFn);
         const arrV = varOfExpr(prog, target.a);
         if (arrV !== null && prog.types.of(target.a).kind === TypeKind.Array && !inNestedFn) {
           walkExpr(prog, st, target.a, arrV, inNestedFn);
@@ -350,6 +461,7 @@ function walkExpr(
     }
     case ExprKind.Index: {
       if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+        recordAffineIndex(prog, st, e.a, e.b, inNestedFn);
         const v = varOfExpr(prog, e.a);
         if (v !== null) {
           walkExpr(prog, st, e.a, v, inNestedFn);
@@ -363,6 +475,9 @@ function walkExpr(
     }
     case ExprKind.Call: {
       const ptrOf = isPointerOfCall(prog, e.a);
+      if (ptrOf) {
+        st.hasUnsafe = true;
+      }
       const callee = prog.tree.expr(e.a);
       if (
         callee.kind === ExprKind.Member &&
@@ -535,6 +650,7 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
   if (id === NO_ID) {
     return;
   }
+  st.stmtCount += 1;
   const s = prog.tree.stmt(id);
   switch (s.kind) {
     case StmtKind.Error:
@@ -547,8 +663,14 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
     case StmtKind.Expr:
       walkExpr(prog, st, s.a, NO_ID, inNestedFn);
       return;
-    case StmtKind.Block:
+    case StmtKind.Block: {
+      for (let i: u32 = 0; i < s.b; i += 1) {
+        walkStmt(prog, st, prog.tree.extraIds[(s.a + i) as usize], inNestedFn);
+      }
+      return;
+    }
     case StmtKind.Unsafe: {
+      st.hasUnsafe = true;
       for (let i: u32 = 0; i < s.b; i += 1) {
         walkStmt(prog, st, prog.tree.extraIds[(s.a + i) as usize], inNestedFn);
       }
@@ -582,20 +704,32 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
       walkStmt(prog, st, s.c, inNestedFn);
       return;
     case StmtKind.While:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkExpr(prog, st, s.a, NO_ID, inNestedFn);
       walkStmt(prog, st, s.b, inNestedFn);
       return;
     case StmtKind.DoWhile:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkStmt(prog, st, s.a, inNestedFn);
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       return;
     case StmtKind.For:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkStmt(prog, st, s.a, inNestedFn);
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       walkExpr(prog, st, s.c, NO_ID, inNestedFn);
       walkStmt(prog, st, s.d, inNestedFn);
       return;
     case StmtKind.ForOf:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       walkStmt(prog, st, s.c, inNestedFn);
       return;
@@ -892,12 +1026,164 @@ export function matchCanonicalForLoop(
   };
 }
 
+export function fnContainsUnsafe(prog: CheckedProgram, fnId: FunctionId): boolean {
+  const st = makeWalkState(WalkMode.Function, NO_ID);
+  const fnNode = prog.tree.fnNode(fnId);
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    walkStmt(prog, st, fnNode.bodyId, false);
+  } else if (fnNode.bodyKind === FunctionBodyKind.Expr) {
+    walkExpr(prog, st, fnNode.bodyId, NO_ID, false);
+  }
+  return st.hasUnsafe;
+}
+
+function isSimpleLimitExpr(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  mutatedVars: Set<VariableId>,
+  id: ExprId,
+): boolean {
+  if (id === NO_ID) {
+    return false;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Number:
+      return wholeLiteralOf(prog, id) !== null;
+    case ExprKind.Name: {
+      const v = varOfExpr(prog, id);
+      return v !== null && optInfo.localVars.has(v) && !mutatedVars.has(v);
+    }
+    case ExprKind.As:
+      return isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a);
+    case ExprKind.Binary: {
+      const op = binaryOpFromU8(e.op);
+      if (op !== BinaryOp.Add && op !== BinaryOp.Subtract && op !== BinaryOp.Multiply) {
+        return false;
+      }
+      return (
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a) &&
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.b)
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+export function matchVersionedForLoop(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  initStmt: StmtId,
+  condExpr: ExprId,
+  stepExpr: ExprId,
+  bodyStmt: StmtId,
+): VersionedForInfo? {
+  if (initStmt === NO_ID || condExpr === NO_ID || stepExpr === NO_ID || bodyStmt === NO_ID) {
+    return null;
+  }
+  const initNode = prog.tree.stmt(initStmt);
+  if (initNode.kind !== StmtKind.Item) {
+    return null;
+  }
+  const item = prog.tree.itemNode(initNode.a);
+  if (item.kind !== ItemKind.Variable || item.b !== 1) {
+    return null;
+  }
+  const decl = prog.tree.extraDeclarators[item.a as usize];
+  if (decl.init === NO_ID || prog.tree.pattern(decl.pattern).kind !== PatternKind.Name) {
+    return null;
+  }
+  const idxVar = prog.names.binding(decl.pattern);
+  if (idxVar === null) {
+    return null;
+  }
+  const idxTy = prog.types.variable(idxVar);
+  if (idxTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const idxInt = integerFromId(idxTy.id);
+  const idxBits = integerBits(idxInt);
+  if (idxBits < 32 || idxBits > 64) {
+    return null;
+  }
+  const initVal = wholeLiteralOf(prog, decl.init);
+  if (initVal === null || initVal !== 0) {
+    return null;
+  }
+  if (!isStepIncrementOne(prog, stepExpr, idxVar)) {
+    return null;
+  }
+
+  const cond = prog.tree.expr(condExpr);
+  if (cond.kind !== ExprKind.Binary || binaryOpFromU8(cond.op) !== BinaryOp.Less) {
+    return null;
+  }
+  const leftVar = varOfExpr(prog, cond.a);
+  if (leftVar === null || leftVar !== idxVar) {
+    return null;
+  }
+  const limitTy = prog.types.usedAs(cond.b);
+  if (limitTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const limitBits = integerBits(integerFromId(limitTy.id));
+  if (limitBits < 32 || limitBits > 64) {
+    return null;
+  }
+
+  const bodyState = makeWalkState(WalkMode.LoopBody, idxVar);
+  walkStmt(prog, bodyState, bodyStmt, false);
+  if (bodyState.idxMutated || bodyState.hasNestedLoop || bodyState.stmtCount > 40) {
+    return null;
+  }
+  if (!isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b)) {
+    return null;
+  }
+
+  const checks: AffineBcePair[] = [];
+  for (let i: usize = 0; i < (bodyState.affineAccesses.length as usize); i += 1) {
+    const acc = bodyState.affineAccesses[i];
+    if (!optInfo.localVars.has(acc.arrVar) || bodyState.lengthMutatedArrays.has(acc.arrVar)) {
+      continue;
+    }
+    if (
+      acc.baseVar !== NO_ID &&
+      (!optInfo.localVars.has(acc.baseVar) || bodyState.mutatedVars.has(acc.baseVar))
+    ) {
+      continue;
+    }
+    let dup = false;
+    for (let j: usize = 0; j < (checks.length as usize); j += 1) {
+      if (checks[j].arrVar === acc.arrVar && checks[j].baseVar === acc.baseVar) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      checks.push({ arrVar: acc.arrVar, baseVar: acc.baseVar });
+      if (checks.length > 8) {
+        return null;
+      }
+    }
+  }
+  if (checks.length === 0) {
+    return null;
+  }
+  return {
+    idxVar,
+    initVal,
+    limitExpr: cond.b,
+    checks,
+  };
+}
+
 export function matchBceIndex(
   prog: CheckedProgram,
   loopBce: LoopBceEntry[],
   objExpr: ExprId,
   indexExpr: ExprId,
-): LlvmValue? {
+): BceMatch? {
   if (loopBce.length === 0) {
     return null;
   }
@@ -905,25 +1191,28 @@ export function matchBceIndex(
   if (arrVar === null) {
     return null;
   }
-  let idxExpr = indexExpr;
-  const idxNode = prog.tree.expr(idxExpr);
-  if (idxNode.kind === ExprKind.As) {
-    const targetTy = prog.types.of(idxExpr);
-    if (targetTy.kind !== TypeKind.Integer || integerBits(integerFromId(targetTy.id)) < 64) {
-      return null;
-    }
-    idxExpr = idxNode.a;
-  }
-  const idxVar = varOfExpr(prog, idxExpr);
-  if (idxVar === null) {
-    return null;
-  }
+  const directIdx = unwrapIndexVar(prog, indexExpr);
   let i = loopBce.length as usize;
   while (i > 0) {
     i -= 1;
     const entry = loopBce[i];
-    if (entry.idxVar === idxVar && entry.safeArrays.has(arrVar)) {
-      return entry.shadowIdx;
+    if (directIdx !== null && entry.idxVar === directIdx && entry.safeArrays.has(arrVar)) {
+      return { shadowIdx: entry.shadowIdx, hasBase: false, baseVal: Pointer.null<u8>() };
+    }
+    if (entry.affineSafe.length > 0) {
+      const m = matchAffineIndexExpr(prog, entry.idxVar, indexExpr);
+      if (m.matched) {
+        for (let k: usize = 0; k < (entry.affineSafe.length as usize); k += 1) {
+          const aff = entry.affineSafe[k];
+          if (aff.arrVar === arrVar && aff.baseVar === m.baseVar) {
+            return {
+              shadowIdx: entry.shadowIdx,
+              hasBase: aff.baseVar !== NO_ID,
+              baseVal: aff.baseVal,
+            };
+          }
+        }
+      }
     }
   }
   return null;

@@ -239,8 +239,8 @@ export function jolt_string_release(buffer: Pointer<u8>): void {
     }
   }
   memoryFreed();
-  const size = unsafe block.add(8).cast<usize>().read();
   if (isMemoryChecked()) {
+    const size = unsafe block.add(8).cast<usize>().read();
     unsafe {
       countPtr[0].store(FREED_MARK);
       memset(buffer, FREED_BYTE as i32, size);

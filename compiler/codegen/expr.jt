@@ -36,6 +36,7 @@ import {
   TypeKind,
   integerBits,
   integerFromId,
+  integerIsSigned,
   numberTypeNamed,
   tyEquals,
   tyInteger,
@@ -55,6 +56,7 @@ import {
   llvmAddGlobal,
   llvmAddIncoming,
   llvmAppendBasicBlock,
+  llvmBuildAnd,
   llvmBuildBr,
   llvmBuildCall2,
   llvmBuildCondBr,
@@ -73,9 +75,11 @@ import {
   llvmBuildNUWAdd,
   llvmBuildNot,
   llvmBuildPhi,
+  llvmBuildSExtOrBitCast,
   llvmBuildStore,
   llvmBuildStructGEP2,
   llvmBuildUnreachable,
+  llvmBuildZExtOrBitCast,
   llvmConstAllOnes,
   llvmConstArray,
   llvmConstBytes,
@@ -89,6 +93,7 @@ import {
   llvmDoubleType,
   llvmFloatType,
   llvmGetInsertBlock,
+  llvmGetIntrinsicDeclaration,
   llvmGetReturnType,
   llvmGetTypeKind,
   llvmGetUndef,
@@ -97,6 +102,7 @@ import {
   llvmInt8Type,
   llvmInt32Type,
   llvmIsConstantInt,
+  llvmLookupIntrinsicId,
   llvmPositionAtEnd,
   llvmSetAlignment,
   llvmSetGlobalConstant,
@@ -108,7 +114,14 @@ import {
   llvmTypeOf,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { CanonicalForInfo, isSideEffectFreeExpr, matchCanonicalForLoop } from "./opt.jt";
+import {
+  CanonicalForInfo,
+  LoopAffineBceEntry,
+  VersionedForInfo,
+  isSideEffectFreeExpr,
+  matchCanonicalForLoop,
+  matchVersionedForLoop,
+} from "./opt.jt";
 import {
   CallValueResult,
   CodegenEngine,
@@ -127,6 +140,7 @@ import {
   convert,
   divide,
   enterScope,
+  expectBool,
   handedOnExpr,
   hashCalled,
   integerMath,
@@ -2500,7 +2514,12 @@ export function stmt(
       if (bce !== null) {
         canonicalForLoop(g, prog, eng, s.b, s.c, s.d, bce);
       } else {
-        loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+        const vfor = g.optimize ? matchVersionedForLoop(prog, g.optInfo, s.a, s.b, s.c, s.d) : null;
+        if (vfor !== null) {
+          versionedForLoop(g, prog, eng, s.b, s.c, s.d, vfor);
+        } else {
+          loopStatement(g, prog, eng, s.b, s.c, s.d, true);
+        }
       }
       leaveScope(g, prog, eng);
       return;
@@ -2886,6 +2905,7 @@ function canonicalForLoop(
     idxVar: bce.idxVar,
     shadowIdx,
     safeArrays: bce.safeArrays,
+    affineSafe: [],
   });
   scoped(g, prog, eng, body);
   g.loopBce.pop();
@@ -2905,6 +2925,129 @@ function canonicalForLoop(
   llvmBuildStore(g.builder, nextShadow, shadowIdx);
   discard(g, prog, eng, stepExpr);
   llvmBuildBr(g.builder, testBlock);
+
+  llvmPositionAtEnd(g.builder, end);
+}
+
+function versionedForLoop(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  condition: ExprId,
+  stepExpr: ExprId,
+  body: StmtId,
+  vfor: VersionedForInfo,
+): void {
+  const ptrTy = g.ptrType();
+  const limitTy = prog.types.usedAs(vfor.limitExpr);
+  const limitInt = integerFromId(limitTy.id);
+  const rawLimit = eng.value(g, prog, vfor.limitExpr);
+  let allSafe = llvmConstInt(llvmInt1Type(g.context), 1, false);
+  let limitSize = rawLimit;
+  if (integerIsSigned(limitInt)) {
+    const zeroLimit = llvmConstNull(g.integerType(limitInt));
+    const nonNeg = llvmBuildICmp(g.builder, IntPredicate.Sge, rawLimit, zeroLimit, "lim_nonneg");
+    allSafe = llvmBuildAnd(g.builder, allSafe, nonNeg, "vfor_safe");
+    limitSize = llvmBuildSExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
+  } else {
+    limitSize = llvmBuildZExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
+  }
+
+  const uaddId = llvmLookupIntrinsicId("llvm.uadd.with.overflow");
+  const uaddFn = llvmGetIntrinsicDeclaration(g.module, uaddId, [g.sizeType]);
+  const affineSafe: LoopAffineBceEntry[] = [];
+  for (let i: usize = 0; i < (vfor.checks.length as usize); i += 1) {
+    const chk = vfor.checks[i];
+    const arrPlace = g.variables.get(chk.arrVar);
+    if (arrPlace === null) {
+      loopStatement(g, prog, eng, condition, stepExpr, body, true);
+      return;
+    }
+    const block = llvmBuildLoad2(g.builder, ptrTy, arrPlace, "vfor_arr");
+    if (llvmIsInstruction(block)) {
+      g.tagHandle(block);
+    }
+    const arrLen = eng.arrayLengthVal(g, prog, block);
+    if (chk.baseVar === NO_ID) {
+      const ok = llvmBuildICmp(g.builder, IntPredicate.Ule, limitSize, arrLen, "vfor_in_len");
+      allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
+      affineSafe.push({ arrVar: chk.arrVar, baseVar: NO_ID, baseVal: Pointer.null<u8>() });
+    } else {
+      const basePlace = g.variables.get(chk.baseVar);
+      if (basePlace === null) {
+        loopStatement(g, prog, eng, condition, stepExpr, body, true);
+        return;
+      }
+      const baseVal = llvmBuildLoad2(g.builder, g.sizeType, basePlace, "vfor_base");
+      const pair = g.call(uaddFn, [baseVal, limitSize], "vfor_end");
+      const endVal = llvmBuildExtractValue(g.builder, pair, 0, "vfor_end_val");
+      const ovf = llvmBuildExtractValue(g.builder, pair, 1, "vfor_ovf");
+      const noOvf = llvmBuildNot(g.builder, ovf, "vfor_no_ovf");
+      const inLen = llvmBuildICmp(g.builder, IntPredicate.Ule, endVal, arrLen, "vfor_in_len");
+      const ok = llvmBuildAnd(g.builder, noOvf, inLen, "vfor_chk");
+      allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
+      affineSafe.push({ arrVar: chk.arrVar, baseVar: chk.baseVar, baseVal });
+    }
+  }
+
+  const fn = g.currentFunction();
+  const fastEntry = llvmAppendBasicBlock(g.context, fn, "vfor.fast");
+  const fastTest = llvmAppendBasicBlock(g.context, fn, "vfor.test");
+  const fastBody = llvmAppendBasicBlock(g.context, fn, "vfor.body");
+  const fastStep = llvmAppendBasicBlock(g.context, fn, "vfor.step");
+  const slowEntry = llvmAppendBasicBlock(g.context, fn, "vfor.slow");
+  const end = llvmAppendBasicBlock(g.context, fn, "vfor.end");
+
+  const likelySafe = expectBool(g, allSafe, true);
+  llvmBuildCondBr(g.builder, likelySafe, fastEntry, slowEntry);
+
+  llvmPositionAtEnd(g.builder, fastEntry);
+  const shadowIdx = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstInt(g.sizeType, vfor.initVal, false), shadowIdx);
+  llvmBuildBr(g.builder, fastTest);
+
+  llvmPositionAtEnd(g.builder, fastTest);
+  const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "vfor_i");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, curShadow, limitSize, "vfor_more");
+  llvmBuildCondBr(g.builder, more, fastBody, end);
+
+  llvmPositionAtEnd(g.builder, fastBody);
+  g.breakables.push({
+    hasNext: true,
+    next: fastStep,
+    end,
+    depth: g.scopes.length as usize,
+  });
+  g.loopBce.push({
+    idxVar: vfor.idxVar,
+    shadowIdx,
+    safeArrays: new Set<VariableId>(),
+    affineSafe,
+  });
+  scoped(g, prog, eng, body);
+  g.loopBce.pop();
+  g.breakables.pop();
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, fastStep);
+  }
+
+  llvmPositionAtEnd(g.builder, fastStep);
+  const stepCur = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "vfor_i");
+  const stepNext = llvmBuildNUWAdd(
+    g.builder,
+    stepCur,
+    llvmConstInt(g.sizeType, 1, false),
+    "vfor_next",
+  );
+  llvmBuildStore(g.builder, stepNext, shadowIdx);
+  discard(g, prog, eng, stepExpr);
+  llvmBuildBr(g.builder, fastTest);
+
+  llvmPositionAtEnd(g.builder, slowEntry);
+  loopStatement(g, prog, eng, condition, stepExpr, body, true);
+  if (!g.ended()) {
+    llvmBuildBr(g.builder, end);
+  }
 
   llvmPositionAtEnd(g.builder, end);
 }

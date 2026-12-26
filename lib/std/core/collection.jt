@@ -14,6 +14,7 @@
 // from its slot on, up to a free one. The table has a power of two of
 // slots, and at most three in four are taken.
 declare function jolt_u32_array_alloc(length: usize): u32[];
+declare function jolt_cttz_u64(x: u64): usize;
 
 const SWISS_EMPTY: u8 = 0x80;
 const SWISS_DELETED: u8 = 0xfe;
@@ -42,11 +43,7 @@ function swissMatchEmptyOrDeleted(word: u64): u64 {
 }
 
 function swissFirstLane(mask: u64): usize {
-  const lsb = mask & ((~mask) + 1);
-  const b4: usize = (lsb & 0xffff_ffff_0000_0000) !== 0 ? 4 : 0;
-  const b2: usize = (lsb & 0xffff_0000_ffff_0000) !== 0 ? 2 : 0;
-  const b1: usize = (lsb & 0xff00_ff00_ff00_ff00) !== 0 ? 1 : 0;
-  return b4 | b2 | b1;
+  return jolt_cttz_u64(mask) >> 3;
 }
 
 function allocEmptyGroups(slotCap: usize): u32[] {

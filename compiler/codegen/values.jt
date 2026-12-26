@@ -1136,6 +1136,14 @@ export function runtimeCalled(
   if (intrinsicName === "jolt_target_triple") {
     return { hasValue: true, value: stringConstant(g, g.targetSpec.triple) };
   }
+  if (intrinsicName === "jolt_cttz_u64" && args.length === 1) {
+    const val = eng.value(g, prog, args[0].value);
+    const i64Ty = llvmInt64Type(g.context);
+    const cttzId = llvmLookupIntrinsicId("llvm.cttz");
+    const cttzFn = llvmGetIntrinsicDeclaration(g.module, cttzId, [i64Ty]);
+    const res = g.call(cttzFn, [val, llvmConstInt(llvmInt1Type(g.context), 1, false)], "cttz");
+    return { hasValue: true, value: res };
+  }
   const ptrTy = g.ptrType();
   const byteTy = llvmInt8Type(g.context);
   const held: HeldValue[] = [];

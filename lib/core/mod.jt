@@ -25,7 +25,7 @@ import {
   jolt_test_skip,
   jolt_test_start,
 } from "./console.jt";
-import { jolt_hash_integer } from "./hash.jt";
+import { jolt_cttz_u64, jolt_hash_integer } from "./hash.jt";
 import { jolt_math_round } from "./math.jt";
 import { jolt_end } from "./memory.jt";
 import { jolt_number_is_integer } from "./number.jt";
@@ -48,7 +48,7 @@ import {
 } from "./taskIo.jt";
 
 function keepCoreModules(): usize {
-  const _a = jolt_hash_integer(0);
+  const _a = jolt_hash_integer(0) ^ (jolt_cttz_u64(1) as u64);
   const _b = jolt_math_round(0.0);
   const _c = jolt_number_is_integer(0.0);
   const _i = jolt_abort_aborted(0);

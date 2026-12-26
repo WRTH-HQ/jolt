@@ -51,6 +51,7 @@ import {
   llvmBuildLoad2,
   llvmBuildMemSet,
   llvmBuildMul,
+  llvmBuildNUWAdd,
   llvmBuildOr,
   llvmBuildPhi,
   llvmBuildRet,
@@ -737,10 +738,13 @@ export function elementPlace(
   if (llvmIsInstruction(block)) {
     g.tagHandle(block);
   }
-  const bceShadow = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
+  const bceMatch = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
   let idx = Pointer.null<u8>();
-  if (bceShadow !== null) {
-    idx = llvmBuildLoad2(g.builder, g.sizeType, bceShadow, "bce_idx");
+  if (bceMatch !== null) {
+    const shadow = llvmBuildLoad2(g.builder, g.sizeType, bceMatch.shadowIdx, "bce_idx");
+    idx = bceMatch.hasBase
+      ? llvmBuildNUWAdd(g.builder, bceMatch.baseVal, shadow, "bce_affine")
+      : shadow;
   } else {
     const len = arrayLengthVal(g, prog, block);
     idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));

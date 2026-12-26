@@ -43,9 +43,11 @@ function checkLiveArray(block: Pointer<u8>): boolean {
   if (block.isNull()) {
     return false;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  if (unsafe countPtr[0].load() === FREED_MARK) {
-    memoryUsedAfterFree("array");
+  if (isMemoryChecked()) {
+    const countPtr = unsafe block.cast<Atomic<usize>>();
+    if (unsafe countPtr[0].load() === FREED_MARK) {
+      memoryUsedAfterFree("array");
+    }
   }
   return true;
 }

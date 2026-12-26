@@ -930,6 +930,9 @@ export class CodegenState {
   tbaaI8: LlvmValue;
   tbaaHandle: LlvmValue;
   nonnullAttr: LlvmValue;
+  noaliasAttr: LlvmValue;
+  readonlyAttr: LlvmValue;
+  nocaptureAttr: LlvmValue;
   derefKindId: u32;
   runtime: Runtime;
   target: LlvmTargetData;
@@ -1050,6 +1053,7 @@ export class CodegenState {
     const tbaaHandle = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHandleTy, tbaaHandleTy, zeroI64]));
     const tbaaKind = llvmGetMdKindId(ctx, "tbaa");
     const nonnullAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nonnull"), 0);
+    const noaliasAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("noalias"), 0);
     const derefKindId = llvmGetEnumAttributeKind("dereferenceable");
 
     this.context = ctx;
@@ -1072,6 +1076,9 @@ export class CodegenState {
     this.tbaaI8 = tbaaI8;
     this.tbaaHandle = tbaaHandle;
     this.nonnullAttr = nonnullAttr;
+    this.noaliasAttr = noaliasAttr;
+    this.readonlyAttr = readonlyAttr;
+    this.nocaptureAttr = nocaptureAttr;
     this.derefKindId = derefKindId;
     this.runtime = rt;
     this.target = target;
@@ -1402,6 +1409,24 @@ export class CodegenState {
     if (sz > 0) {
       const deref = llvmCreateEnumAttribute(this.context, this.derefKindId, sz);
       llvmAddParamAttribute(fnVal, paramIdx, deref);
+    }
+  }
+
+  markParamAccess(
+    fnVal: LlvmValue,
+    paramIdx: u32,
+    isNoAlias: boolean,
+    isReadOnly: boolean,
+    isNoCapture: boolean,
+  ): void {
+    if (isNoAlias) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.noaliasAttr);
+    }
+    if (isReadOnly) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.readonlyAttr);
+    }
+    if (isNoCapture) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.nocaptureAttr);
     }
   }
 
