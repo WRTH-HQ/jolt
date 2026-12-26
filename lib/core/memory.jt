@@ -11,6 +11,7 @@ import {
   writeI64Fd,
   writeLit,
 } from "./libc.jt";
+import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
 
 const MEMORY_EXIT_CODE: i32 = 71;
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
@@ -189,15 +190,31 @@ const BOX_SLAB_STRIDE: usize = 16;
 const BOX_SLAB_SMALL_CAP: usize = 4096;
 const BOX_SLAB_MED_CAP: usize = 1024;
 
-const JOLT_TLS_BOX_SLAB: Atomic<usize> = new Atomic<usize>(0);
+const BOX_SLAB_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const BOX_SLAB_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
+
+function getBoxSlabKey(): usize {
+  if (BOX_SLAB_KEY_STATE.load() === 2) {
+    return BOX_SLAB_KEY_VAL.load();
+  }
+  if (BOX_SLAB_KEY_STATE.compareExchange(0, 1)) {
+    const key = sysTlsCreate();
+    BOX_SLAB_KEY_VAL.store(key);
+    BOX_SLAB_KEY_STATE.store(2);
+    return key;
+  }
+  while (BOX_SLAB_KEY_STATE.load() !== 2) {}
+  return BOX_SLAB_KEY_VAL.load();
+}
 
 function getBoxSlab(): Pointer<u8> {
-  const existing = JOLT_TLS_BOX_SLAB.load();
-  if (existing !== 0) {
-    return unsafe Pointer.fromAddress<u8>(existing);
+  const key = getBoxSlabKey();
+  const existing = sysTlsGet(key);
+  if (existing !== null) {
+    return existing;
   }
   const slab = rawAllocZeroed(BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE);
-  JOLT_TLS_BOX_SLAB.store(slab.address());
+  sysTlsSet(key, slab);
   return slab;
 }
 

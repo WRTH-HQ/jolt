@@ -1,0 +1,50 @@
+// concurrency #starting-tasks: concurrent tasks allocate and drop boxed recursive trees safely
+class Node {
+  val: number;
+  left: Node?;
+  right: Node?;
+
+  constructor(val: number, left: Node?, right: Node?) {
+    this.val = val;
+    this.left = left;
+    this.right = right;
+  }
+}
+
+function makeTree(depth: number, seed: number): Node {
+  if (depth === 0) {
+    return new Node(seed, null, null);
+  }
+  return new Node(seed, makeTree(depth - 1, seed + 1), makeTree(depth - 1, seed + 2));
+}
+
+function sumTree(node: Node?): number {
+  if (node === null) {
+    return 0;
+  }
+  return node.val + sumTree(node.left) + sumTree(node.right);
+}
+
+function worker(seed: number): number {
+  let total = 0;
+  for (let i = 0; i < 6; i += 1) {
+    const root = makeTree(9, seed);
+    total += sumTree(root);
+  }
+  return total;
+}
+
+async function main(): Promise<void> {
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    const seed = i + 1;
+    tasks.push(spawn(() => worker(seed)));
+  }
+  const results = await Promise.all(tasks);
+  let sum = 0;
+  for (let i: usize = 0; i < (results.length as usize); i += 1) {
+    sum += results[i];
+  }
+  // prints: 810936
+  console.log(sum);
+}
