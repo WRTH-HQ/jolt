@@ -126,7 +126,7 @@ async function main() {
   await serve("127.0.0.1:8080", handle);
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
-        "metrics": [("1.05 MB", "Binary"), ("1.9 MB", "Peak RAM"), ("41 ms", "Compile")],
+        "metrics": [("230 KB", "Binary"), ("1.36 MB", "Peak RAM"), ("41 ms", "Compile")],
     },
     {
         "id": "async",
@@ -149,7 +149,7 @@ async function main() {
   console.log(await out.receive());
 }""",
         "out": "compiled workers.jt in 34ms\n144",
-        "metrics": [("1.45 MB", "Peak RAM"), ("3.28M/s", "Channel ops"), ("34 ms", "Compile")],
+        "metrics": [("0.88 MB", "Peak RAM"), ("1.32M/s", "Pipeline ops"), ("34 ms", "Compile")],
     },
     {
         "id": "json",
@@ -171,7 +171,7 @@ function main(): Result<void, JsonError> {
   return Ok();
 }""",
         "out": "compiled config.jt in 29ms\napi:8080",
-        "metrics": [("191 MB/s", "Throughput"), ("29 ms", "Compile"), ("1.05 MB", "Binary")],
+        "metrics": [("157 MB/s", "Throughput"), ("29 ms", "Compile"), ("200 KB", "Binary")],
     },
 ]
 
@@ -180,52 +180,48 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "http1",
         "label": "HTTP/1.1",
         "title": "HTTP/1.1 Server (requests / sec)",
-        "callout": "2.1× faster than C · 2.5× faster than Go",
+        "callout": "2.4× faster than C · 5.0× faster than Rust",
         "rows": [
-            ("Jolt", 31821, "31,821 /s", True),
-            ("C (gcc -O3)", 15518, "15,518 /s", False),
-            ("Go 1.26", 12710, "12,710 /s", False),
-            ("Rust (Tokio)", 8021, "8,021 /s", False),
-            ("Node.js 22", 2876, "2,876 /s", False),
+            ("Jolt", 29766, "29,766 /s", True),
+            ("C (gcc -O3)", 12331, "12,331 /s", False),
+            ("Rust (Tokio)", 6011, "6,011 /s", False),
+            ("Go 1.24", 5763, "5,763 /s", False),
         ],
     },
     {
         "id": "ws",
         "label": "WebSocket",
         "title": "WebSocket Echo (messages / sec)",
-        "callout": "#1 overall · 1.86 MB RAM",
+        "callout": "#1 overall · 1.21 MB RAM",
         "rows": [
-            ("Jolt", 54427, "54,427 /s", True),
-            ("Go 1.26", 48853, "48,853 /s", False),
-            ("C (gcc -O3)", 43836, "43,836 /s", False),
-            ("Rust (Tokio)", 14239, "14,239 /s", False),
-            ("Node.js 22", 8399, "8,399 /s", False),
+            ("Jolt", 46486, "46,486 /s", True),
+            ("Go 1.24", 42853, "42,853 /s", False),
+            ("C (gcc -O3)", 37516, "37,516 /s", False),
+            ("Rust (Tokio)", 11676, "11,676 /s", False),
         ],
     },
     {
         "id": "json",
         "label": "JSON",
         "title": "1M-Record JSON Roundtrip (MB / sec)",
-        "callout": "1.4× faster than Rust · 5.2× faster than Go",
+        "callout": "#1 overall · 4.7× faster than Go · 5.8× faster than C",
         "rows": [
-            ("Jolt", 191.0, "191 MB/s", True),
-            ("Rust", 136.0, "136 MB/s", False),
-            ("Node.js 22", 57.4, "57 MB/s", False),
-            ("Go 1.26", 36.9, "37 MB/s", False),
-            ("C (gcc -O3)", 29.0, "29 MB/s", False),
+            ("Jolt", 157.0, "157 MB/s", True),
+            ("Rust", 154.8, "155 MB/s", False),
+            ("Go 1.24", 33.3, "33 MB/s", False),
+            ("C (gcc -O3)", 26.9, "27 MB/s", False),
         ],
     },
     {
         "id": "api",
         "label": "API Service",
         "title": "Full API Service (JSON + HMAC + State, req / sec)",
-        "callout": "#1 overall · 7.5 MB RAM",
+        "callout": "1.5× faster than C · 2.4× faster than Rust",
         "rows": [
-            ("Jolt", 18609, "18,609 /s", True),
-            ("C (gcc -O3)", 14477, "14,477 /s", False),
-            ("Rust (Tokio)", 5226, "5,226 /s", False),
-            ("Node.js 22", 2597, "2,597 /s", False),
-            ("Go 1.26", 1441, "1,441 /s", False),
+            ("Jolt", 20530, "20,530 /s", True),
+            ("C (gcc -O3)", 13492, "13,492 /s", False),
+            ("Rust (Tokio)", 8416, "8,416 /s", False),
+            ("Go 1.24", 2058, "2,058 /s", False),
         ],
     },
 ]
@@ -250,12 +246,17 @@ SH_KEYWORDS = {"curl", "bash", "powershell", "jolt", "git", "make", "cd", "expor
 
 
 def read_version() -> str:
+    version_file = ROOT / "VERSION"
+    if version_file.exists():
+        v = version_file.read_text(encoding="utf-8").strip()
+        if v:
+            return v
     main_jt = ROOT / "compiler" / "cli" / "main.jt"
     if main_jt.exists():
         m = re.search(r'const\s+VERSION\s*=\s*"([^"]+)"', main_jt.read_text(encoding="utf-8"))
         if m:
             return m.group(1)
-    return "0.8.6"
+    return "0.0.0"
 
 
 def slugify(text: str) -> str:
@@ -912,7 +913,7 @@ def build_homepage(version: str) -> str:
         <div class="sec-head">
           <div>
             <h2 class="sec-h2">Fast out of the box.</h2>
-            <p class="sec-sub">Head-to-head against C, Rust, Go, and Node.js.</p>
+            <p class="sec-sub">Head-to-head against C, Rust, and Go.</p>
           </div>
           <div class="seg-control" role="tablist" aria-label="Benchmark workloads">
             {bench_tabs_html}
@@ -954,7 +955,7 @@ def build_homepage(version: str) -> str:
               </div>
               <div class="mini-term" id="cli-out">$ jolt build --release
 ✓ compiled 14 modules in 0.42s
-✓ dist/app (1.05 MB · stripped)</div>
+✓ dist/app (230 KB · stripped)</div>
             </div>
           </div>
 
@@ -965,19 +966,19 @@ def build_homepage(version: str) -> str:
             </div>
             <div class="ram-list">
               <div class="ram-item jolt">
-                <div class="ram-row"><span>Jolt</span><span>1.9 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:4%"></div></div>
+                <div class="ram-row"><span>Jolt</span><span>1.2 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:13%"></div></div>
               </div>
               <div class="ram-item">
-                <div class="ram-row"><span>Rust</span><span>3.8 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:7%"></div></div>
+                <div class="ram-row"><span>Rust</span><span>1.9 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:21%"></div></div>
               </div>
               <div class="ram-item">
-                <div class="ram-row"><span>Go</span><span>13.4 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:25%"></div></div>
+                <div class="ram-row"><span>C</span><span>3.0 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:33%"></div></div>
               </div>
               <div class="ram-item">
-                <div class="ram-row"><span>Node.js</span><span>54.5 MB</span></div>
+                <div class="ram-row"><span>Go</span><span>9.2 MB</span></div>
                 <div class="ram-bar"><div class="ram-fill" style="width:100%"></div></div>
               </div>
             </div>
@@ -1144,7 +1145,6 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         f'<td class="num">{p["w2"]}</td>'
         f'<td class="num">{p["w3"]}</td>'
         f'<td class="num">{p["w4"]}</td>'
-        f'<td class="num">{p["w5"]}</td>'
         f'<td class="num">{html.escape(str(p["top3"]))}</td>'
         f'<td class="num">{html.escape(str(p["lowest_rss"]))}</td>'
         f"</tr>"
@@ -1241,7 +1241,6 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
               <th class="num">#2</th>
               <th class="num">#3</th>
               <th class="num">#4</th>
-              <th class="num">#5</th>
               <th class="num">Top-3</th>
               <th class="num">Lowest RSS</th>
             </tr>
@@ -1273,7 +1272,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
 """
     return render_shell(
         title="Benchmarks | Jolt",
-        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, Go, and Node.js across time, throughput, latency, peak RAM, and CPU.",
+        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, and Go across time, throughput, latency, peak RAM, and CPU.",
         base="../",
         version=version,
         active_nav="benchmarks",
@@ -1340,7 +1339,7 @@ def build_docs(version: str) -> list[dict[str, str]]:
             "section": "Performance",
             "url": "benchmarks/",
             "headings": "http1 http2 ws sse udp gzip crypto json map regex concurrency io etl_agg api_service rss leaks",
-            "excerpt": "Head-to-head benchmarks comparing Jolt against C, Rust, Go, and Node.js across 21 workloads.",
+            "excerpt": "Head-to-head benchmarks comparing Jolt against C, Rust, and Go across 21 workloads.",
         },
         {
             "title": "Changelog",
