@@ -54,6 +54,7 @@ import {
   updateCommand,
 } from "./package.jt";
 import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
+import { compilerVersion } from "../version.jt";
 
 @extern("C") declare function fork(): i32;
 @extern("C") declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
@@ -62,8 +63,6 @@ import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
 @extern("C") declare function fflush(stream: Pointer<u8>): i32;
 @extern("C") declare function usleep(usec: u32): i32;
 @extern("C") declare function Sleep(dwMilliseconds: u32): void;
-
-const VERSION = "0.8.8";
 
 const USAGE =
   "usage: jolt init [<name>]                     create a new `jolt.json` project\n" +
@@ -1120,7 +1119,7 @@ function dispatch(argv: string[]): i32 {
   }
   const cmd = argv[0];
   if (cmd === "--version" && argv.length === 1) {
-    console.log(`jolt ${VERSION}`);
+    console.log(`jolt ${compilerVersion()}`);
     return 0;
   }
   if (cmd === "init") {
@@ -1173,7 +1172,7 @@ function dispatch(argv: string[]): i32 {
     return 0;
   }
   if (cmd === "upgrade") {
-    return upgradeCommand(sliceStrings(argv, 1), VERSION);
+    return upgradeCommand(sliceStrings(argv, 1), compilerVersion());
   }
   return usage();
 }

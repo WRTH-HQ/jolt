@@ -1,6 +1,7 @@
 import { exists, isFile, readBytes, readText } from "std/fs";
 import { Utf8 } from "std/io";
-import { dirname, join, normalize } from "std/path";
+import { dirname, isAbsolute, join, normalize } from "std/path";
+import { cwd } from "std/process";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { parse } from "./parser.jt";
 import {
@@ -218,8 +219,19 @@ function collectImports(tree: Tree, target: TargetFilter, mut diagnostics: Diagn
 }
 
 function isInsideRoot(target: string, root: string): boolean {
-  const normTarget = normalize(target);
-  const normRoot = normalize(root);
+  let normTarget = normalize(target);
+  let normRoot = normalize(root);
+  if (isAbsolute(normTarget) !== isAbsolute(normRoot)) {
+    const cur = cwd();
+    if (cur.ok) {
+      if (!isAbsolute(normTarget)) {
+        normTarget = normalize(join(cur.value, normTarget));
+      }
+      if (!isAbsolute(normRoot)) {
+        normRoot = normalize(join(cur.value, normRoot));
+      }
+    }
+  }
   if (normRoot === "" || normRoot === ".") {
     return !normTarget.startsWith("..") && !normTarget.startsWith("/");
   }

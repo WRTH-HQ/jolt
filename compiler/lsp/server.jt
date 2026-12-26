@@ -36,7 +36,7 @@ import {
   workspaceSymbols,
 } from "./analysis.jt";
 
-const SERVER_VERSION: string = "0.8.8";
+import { compilerVersion } from "../version.jt";
 
 class Document {
   path: string;
@@ -174,7 +174,7 @@ class Server {
       jsonSet(caps, "semanticTokensProvider", semTok);
       const info = jsonObject();
       jsonSet(info, "name", jsonString("jolt-lsp"));
-      jsonSet(info, "version", jsonString(SERVER_VERSION));
+      jsonSet(info, "version", jsonString(compilerVersion()));
       const result = jsonObject();
       jsonSet(result, "capabilities", caps);
       jsonSet(result, "serverInfo", info);
