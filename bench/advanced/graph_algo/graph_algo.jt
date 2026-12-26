@@ -1,0 +1,164 @@
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+class TreeNode {
+  val: number;
+  left: TreeNode?;
+  right: TreeNode?;
+
+  constructor(val: number, left: TreeNode?, right: TreeNode?) {
+    this.val = val;
+    this.left = left;
+    this.right = right;
+  }
+}
+
+function buildTree(depth: number, id: number): TreeNode {
+  if (depth === 0) {
+    return new TreeNode(id, null, null);
+  }
+  return new TreeNode(
+    id,
+    buildTree(depth - 1, id * 2 + 1),
+    buildTree(depth - 1, id * 2 + 2),
+  );
+}
+
+function sumTree(node: TreeNode?): number {
+  if (node === null) {
+    return 0;
+  }
+  return (node.val % 97) + sumTree(node.left) + sumTree(node.right);
+}
+
+function heapPush(mut dist: number[], mut node: i32[], d: number, u: i32): void {
+  dist.push(d);
+  node.push(u);
+  let i = (dist.length as usize) - 1;
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (dist[p] <= dist[i]) {
+      break;
+    }
+    const td = dist[p];
+    dist[p] = dist[i];
+    dist[i] = td;
+    const tn = node[p];
+    node[p] = node[i];
+    node[i] = tn;
+    i = p;
+  }
+}
+
+function heapPopNode(mut dist: number[], mut node: i32[]): { d: number; u: i32 } {
+  const rd = dist[0];
+  const ru = node[0];
+  const lastD = dist.pop() ?? 0;
+  const lastU = node.pop() ?? 0;
+  const n = dist.length as usize;
+  if (n > 0) {
+    dist[0] = lastD;
+    node[0] = lastU;
+    let i: usize = 0;
+    while (true) {
+      const l = i * 2 + 1;
+      if (l >= n) {
+        break;
+      }
+      const r = l + 1;
+      let sm = l;
+      if (r < n && dist[r] < dist[l]) {
+        sm = r;
+      }
+      if (dist[i] <= dist[sm]) {
+        break;
+      }
+      const td = dist[i];
+      dist[i] = dist[sm];
+      dist[sm] = td;
+      const tn = node[i];
+      node[i] = node[sm];
+      node[sm] = tn;
+      i = sm;
+    }
+  }
+  return { d: rd, u: ru };
+}
+
+function benchGraphAlgo(): void {
+  const nVerts: usize = 250000;
+  const edgesPerVert: usize = 4;
+  const totalEdges = nVerts * edgesPerVert;
+  const edgeTo: i32[] = [];
+  const edgeW: i32[] = [];
+  let x: u32 = 987654321;
+  for (let u: usize = 0; u < nVerts; u += 1) {
+    for (let e: usize = 0; e < edgesPerVert; e += 1) {
+      x = (x * 1664525 + 1013904223) as u32;
+      const v = e === 0
+        ? (((u + 1) % nVerts) as i32)
+        : (((x >> 4) % (nVerts as u32)) as i32);
+      const w = (1 + ((x % 1000) as i32)) as i32;
+      edgeTo.push(v);
+      edgeW.push(w);
+    }
+  }
+
+  const t0 = monotonicMs();
+  // Part A: Dijkstra from vertex 0
+  const INF = 1e15;
+  const best: number[] = [];
+  for (let i: usize = 0; i < nVerts; i += 1) {
+    best.push(INF);
+  }
+  best[0] = 0;
+  const hDist: number[] = [];
+  const hNode: i32[] = [];
+  heapPush(hDist, hNode, 0, 0);
+  while (hDist.length > 0) {
+    const top = heapPopNode(hDist, hNode);
+    const u = top.u as usize;
+    if (top.d > best[u]) {
+      continue;
+    }
+    const base = u * edgesPerVert;
+    for (let e: usize = 0; e < edgesPerVert; e += 1) {
+      const v = edgeTo[base + e] as usize;
+      const nd = top.d + (edgeW[base + e] as number);
+      if (nd < best[v]) {
+        best[v] = nd;
+        heapPush(hDist, hNode, nd, v as i32);
+      }
+    }
+  }
+  let dijkstraCheck = 0;
+  for (let i: usize = 0; i < nVerts; i += 1) {
+    if (best[i] < INF) {
+      dijkstraCheck = (dijkstraCheck + best[i]) % 1000000007;
+    }
+  }
+
+  // Part B: 5 rounds of depth-18 binary tree build + DFS + teardown (2,621,435 nodes)
+  let treeSum = 0;
+  for (let r = 0; r < 5; r += 1) {
+    const root = buildTree(18, r + 1);
+    treeSum += sumTree(root);
+  }
+  const elapsedMs = monotonicMs() - t0;
+
+  const ops = (nVerts as number) + 5 * 524287;
+  const errors = dijkstraCheck > 0 && treeSum > 0 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? (ops * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"graph_algo","ops":${ops},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"dijkstra":${dijkstraCheck},"tree_sum":${treeSum}}`,
+  );
+}
+
+
+function main(): void {
+  benchGraphAlgo();
+}

@@ -1,0 +1,108 @@
+[package]
+name = "jolt-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+hyper = { version = "1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full"] }
+http-body-util = "0.1"
+bytes = "1"
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+flate2 = "1"
+sha2 = "0.10"
+hmac = "0.12"
+uuid = { version = "1", features = ["v4"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[[bin]]
+name = "simple_http1"
+path = "simple/http1/http1.rs"
+
+[[bin]]
+name = "simple_http2"
+path = "simple/http2/http2.rs"
+
+[[bin]]
+name = "simple_ws"
+path = "simple/ws/ws.rs"
+
+[[bin]]
+name = "simple_sse"
+path = "simple/sse/sse.rs"
+
+[[bin]]
+name = "simple_udp"
+path = "simple/udp/udp.rs"
+
+[[bin]]
+name = "simple_gzip"
+path = "simple/gzip/gzip.rs"
+
+[[bin]]
+name = "simple_crypto"
+path = "simple/crypto/crypto.rs"
+
+[[bin]]
+name = "simple_json"
+path = "simple/json/json.rs"
+
+[[bin]]
+name = "simple_map"
+path = "simple/map/map.rs"
+
+[[bin]]
+name = "simple_regex"
+path = "simple/regex/regex.rs"
+
+[[bin]]
+name = "simple_concurrency"
+path = "simple/concurrency/concurrency.rs"
+
+[[bin]]
+name = "simple_io"
+path = "simple/io/io.rs"
+
+[[bin]]
+name = "advanced_etl_agg"
+path = "advanced/etl_agg/etl_agg.rs"
+
+[[bin]]
+name = "advanced_text_index"
+path = "advanced/text_index/text_index.rs"
+
+[[bin]]
+name = "advanced_api_service"
+path = "advanced/api_service/api_service.rs"
+
+[[bin]]
+name = "advanced_graph_algo"
+path = "advanced/graph_algo/graph_algo.rs"
+
+[[bin]]
+name = "advanced_cpu_compute"
+path = "advanced/cpu_compute/cpu_compute.rs"
+
+[[bin]]
+name = "stress_http_storm"
+path = "stress/http_storm/http_storm.rs"
+
+[[bin]]
+name = "stress_ws_fanout"
+path = "stress/ws_fanout/ws_fanout.rs"
+
+[[bin]]
+name = "stress_pipeline"
+path = "stress/pipeline/pipeline.rs"
+
+[[bin]]
+name = "stress_mem_churn"
+path = "stress/mem_churn/mem_churn.rs"

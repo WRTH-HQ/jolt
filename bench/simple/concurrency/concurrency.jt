@@ -1,0 +1,46 @@
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+async function chanProducer(ch: Channel<number>, start: number, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await ch.send(start + i);
+  }
+}
+
+async function benchConcurrency(): Promise<void> {
+  const ch = new Channel<number>(64);
+  const t0 = monotonicMs();
+  const producers = Promise.all([
+    chanProducer(ch, 1, 10000),
+    chanProducer(ch, 10001, 10000),
+    chanProducer(ch, 20001, 10000),
+    chanProducer(ch, 30001, 10000),
+  ]);
+  let sum = 0;
+  let count = 0;
+  while (count < 40000) {
+    const v = await ch.receive();
+    if (v === null) {
+      break;
+    }
+    sum += v;
+    count += 1;
+  }
+  await producers;
+  ch.close();
+  const elapsedMs = monotonicMs() - t0;
+  const errors = count === 40000 && sum === 800020000 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? (40000.0 * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"concurrency","ops":40000,"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)}}`,
+  );
+}
+
+
+async function main(): Promise<void> {
+  await benchConcurrency();
+}

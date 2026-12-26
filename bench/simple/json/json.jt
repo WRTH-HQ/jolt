@@ -1,0 +1,62 @@
+import { parse, stringify } from "std/json";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+type BenchUser = {
+  id: number;
+  user: string;
+  role: string;
+  active: boolean;
+  score: number;
+  tags: string[];
+};
+
+function buildJsonPayload(): string {
+  const parts: string[] = [];
+  for (let i = 0; i < 1000000; i += 1) {
+    const active = i % 2 === 0 ? "true" : "false";
+    parts.push(
+      `{"id":${i},"user":"user_${i}","role":"engineer","active":${active},"score":98.5,"tags":["jolt","http2","bench","perf"]}`,
+    );
+  }
+  return `[${parts.join(",")}]`;
+}
+
+function benchJson(): void {
+  const raw = buildJsonPayload();
+  const count = 1000000;
+  const iters = 1;
+  let errors = 0;
+  const t0 = monotonicMs();
+  for (let it = 0; it < iters; it += 1) {
+    const parsed = parse<BenchUser[]>(raw);
+    if (!parsed.ok || parsed.value.length !== count) {
+      errors += 1;
+      continue;
+    }
+    let idSum = 0;
+    for (let i: usize = 0; i < (parsed.value.length as usize); i += 1) {
+      idSum += parsed.value[i].id;
+    }
+    const out = stringify(parsed.value);
+    if (idSum !== 499999500000 || out.byteLength < 100000000) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - t0;
+  const totalMb = ((raw.byteLength as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
+  const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
+  const rtSec = elapsedMs > 0 ? ((iters as number) * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"json","ops":${count},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(mbSec)},"roundtrips_s":${fmt2(rtSec)},"raw_bytes":${raw.byteLength}}`,
+  );
+}
+
+
+function main(): void {
+  benchJson();
+}

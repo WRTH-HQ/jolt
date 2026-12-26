@@ -1,0 +1,178 @@
+import {
+  HttpContext,
+  HttpError,
+  HttpListener,
+  Response,
+  WebSocket,
+} from "std/http";
+import { exit } from "std/os";
+import { monotonicMs } from "std/time";
+
+function quickSort(mut arr: number[], lo: isize, hi: isize): void {
+  if (lo >= hi) {
+    return;
+  }
+  const pivot = arr[((lo + hi) >> 1) as usize];
+  let i = lo;
+  let j = hi;
+  while (i <= j) {
+    while (arr[i as usize] < pivot) {
+      i += 1;
+    }
+    while (arr[j as usize] > pivot) {
+      j -= 1;
+    }
+    if (i <= j) {
+      const tmp = arr[i as usize];
+      arr[i as usize] = arr[j as usize];
+      arr[j as usize] = tmp;
+      i += 1;
+      j -= 1;
+    }
+  }
+  if (lo < j) {
+    quickSort(arr, lo, j);
+  }
+  if (i < hi) {
+    quickSort(arr, i, hi);
+  }
+}
+
+function pct(sorted: number[], p: number): number {
+  if (sorted.length === 0) {
+    return 0;
+  }
+  const idx = Math.floor(((sorted.length as number) - 1) * p) as usize;
+  return sorted[idx];
+}
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+function printLatencyJson(
+  bench: string,
+  ops: number,
+  errors: number,
+  dropped: number,
+  elapsedMs: number,
+  mut latsUs: number[],
+): void {
+  if (latsUs.length > 1) {
+    quickSort(latsUs, 0, (latsUs.length as isize) - 1);
+  }
+  const opsSec = elapsedMs > 0 ? (ops * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"${bench}","ops":${ops},"errors":${errors},"dropped":${dropped},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"p50_us":${fmt2(pct(latsUs, 0.5))},"p95_us":${fmt2(pct(latsUs, 0.95))},"p99_us":${fmt2(pct(latsUs, 0.99))}}`,
+  );
+}
+
+
+async function handleWsSseExchange(ctx: HttpContext): Promise<void> {
+  if (ctx.req.path === "/ws") {
+    const wsRes = await ctx.upgrade();
+    if (!wsRes.ok) {
+      return;
+    }
+    const ws = wsRes.value;
+    while (true) {
+      const msgRes = await ws.receive();
+      if (!msgRes.ok || msgRes.value === null) {
+        break;
+      }
+      const msg = msgRes.value;
+      if (msg.kind === "text") {
+        const _w = await ws.sendText(msg.text);
+      } else {
+        const _w = await ws.sendBytes(msg.data);
+      }
+    }
+    return;
+  }
+  if (ctx.req.path === "/sse") {
+    const _s = await ctx.startSse(null);
+    for (let i = 0; i < 2000; i += 1) {
+      const _e = await ctx.sendEvent({
+        event: "tick",
+        data: `{"seq":${i},"msg":"jolt-sse-benchmark-payload-0123456789"}`,
+        id: `${i}`,
+        retryMs: null,
+      });
+    }
+    const _end = await ctx.end();
+    return;
+  }
+  const _nf = await ctx.send(Response.text("not found", 404));
+}
+
+async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> {
+  const group = new TaskGroup();
+  while (true) {
+    const ex = await incoming.receive();
+    if (ex === null) {
+      break;
+    }
+    group.add(handleWsSseExchange(ex));
+  }
+  await group.join();
+}
+
+
+async function runWsClient(port: number): Promise<Result<void, HttpError>> {
+  const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
+  const payload = "0123456789abcdef".repeat(16);
+
+  for (let i = 0; i < 50; i += 1) {
+    try await ws.sendText(payload);
+    const _m = try await ws.receive();
+  }
+
+  const total = 2000;
+  let errors = 0;
+  let dropped = 0;
+  const lats: number[] = [];
+  const tStart = monotonicMs();
+  for (let i = 0; i < total; i += 1) {
+    const t0 = monotonicMs();
+    const sRes = await ws.sendText(payload);
+    if (!sRes.ok) {
+      dropped += 1;
+      errors += total - i;
+      break;
+    }
+    const rRes = await ws.receive();
+    const dtUs = (monotonicMs() - t0) * 1000.0;
+    lats.push(dtUs);
+    if (!rRes.ok || rRes.value === null) {
+      dropped += 1;
+      errors += total - i;
+      break;
+    }
+    if (rRes.value.text.byteLength !== 256) {
+      errors += 1;
+    }
+  }
+  const elapsedMs = monotonicMs() - tStart;
+  await ws.close();
+  printLatencyJson("ws", total, errors, dropped, elapsedMs, lats);
+  return Ok();
+}
+
+async function benchWs(): Promise<Result<void, HttpError>> {
+  const listener = try await HttpListener.bind({ port: 0 });
+  const port = listener.port;
+  const serverTask = serveIncomingLoop(listener.incoming());
+  const clientRes = await runWsClient(port);
+  await listener.close();
+  await serverTask;
+  return clientRes;
+}
+
+
+async function main(): Promise<void> {
+  const r = await benchWs();
+  if (!r.ok) {
+    console.log(`ERR ${r.error.message}`);
+    exit(1);
+  }
+}

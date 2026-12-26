@@ -1,0 +1,54 @@
+import { Sha256, uuid } from "std/crypto";
+import { Utf8 } from "std/io";
+import { monotonicMs } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+
+function benchCrypto(): void {
+  const buf4k = Utf8.encode("0123456789abcdef".repeat(256));
+  const msg256 = Utf8.encode("hmac-benchmark-message-012345678".repeat(8));
+  const key = Utf8.encode("super-secret-benchmark-key-32byt");
+  let errors = 0;
+
+  const t0 = monotonicMs();
+  for (let i = 0; i < 5000; i += 1) {
+    const h = Sha256.bytes(buf4k);
+    if (h.length !== 32) {
+      errors += 1;
+    }
+  }
+  const t1 = monotonicMs();
+  for (let i = 0; i < 5000; i += 1) {
+    const m = Sha256.hmacBytes(key, msg256);
+    if (m.length !== 32) {
+      errors += 1;
+    }
+  }
+  const t2 = monotonicMs();
+  for (let i = 0; i < 10000; i += 1) {
+    const u = uuid();
+    if (u.byteLength !== 36) {
+      errors += 1;
+    }
+  }
+  const t3 = monotonicMs();
+
+  const shaMs = t1 - t0;
+  const hmacMs = t2 - t1;
+  const uuidMs = t3 - t2;
+  const totalMs = t3 - t0;
+  const shaMbSec = shaMs > 0 ? ((5000.0 * 4096.0) / (1024.0 * 1024.0)) * (1000.0 / shaMs) : 0;
+  const hmacOps = hmacMs > 0 ? (5000.0 * 1000.0) / hmacMs : 0;
+  const uuidOps = uuidMs > 0 ? (10000.0 * 1000.0) / uuidMs : 0;
+  console.log(
+    `{"bench":"crypto","ops":20000,"errors":${errors},"elapsed_ms":${fmt2(totalMs)},"sha256_mb_s":${fmt2(shaMbSec)},"hmac_ops_s":${fmt2(hmacOps)},"uuid_ops_s":${fmt2(uuidOps)}}`,
+  );
+}
+
+
+function main(): void {
+  benchCrypto();
+}
