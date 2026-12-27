@@ -33,22 +33,27 @@ export const TEST_RAN: Atomic<u64> = new Atomic<u64>(0);
 export const TEST_FAILED: Atomic<u64> = new Atomic<u64>(0);
 export const TEST_SKIPPED: Atomic<u64> = new Atomic<u64>(0);
 
-function initChecked(): boolean {
+@extern("C")
+export function jolt_memory_init_checked(): u8 {
+  const existing = CHECKED_FLAG.load();
+  if (existing !== 0) {
+    return existing === 2 ? 1 : 0;
+  }
   const env = unsafe getenv(litPtr("JOLT_CHECK_MEMORY"));
   const enabled = env !== null;
   CHECKED_FLAG.store(enabled ? 2 : 1);
-  return enabled;
+  return enabled ? 1 : 0;
 }
 
 export function isMemoryChecked(): boolean {
-  const state = CHECKED_FLAG.load();
+  const state = unsafe Pointer.of(CHECKED_FLAG).cast<u8>().read();
   if (state === 1) {
     return false;
   }
   if (state === 2) {
     return true;
   }
-  return initChecked();
+  return jolt_memory_init_checked() !== 0;
 }
 
 export function memoryMade(): void {

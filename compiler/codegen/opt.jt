@@ -70,7 +70,16 @@ export type VersionedForInfo = {
   idxVar: VariableId;
   initVal: u64;
   limitExpr: ExprId;
+  inclusive: boolean;
   checks: AffineBcePair[];
+};
+
+export type VersionedWhileInfo = {
+  idxVar: VariableId;
+  limitExpr: ExprId;
+  stepExpr: ExprId;
+  inclusive: boolean;
+  safeArrays: VariableId[];
 };
 
 type LengthPair = {
@@ -1108,7 +1117,7 @@ export function matchVersionedForLoop(
     return null;
   }
   const initVal = wholeLiteralOf(prog, decl.init);
-  if (initVal === null || initVal !== 0) {
+  if (initVal === null) {
     return null;
   }
   if (!isStepIncrementOne(prog, stepExpr, idxVar)) {
@@ -1116,9 +1125,14 @@ export function matchVersionedForLoop(
   }
 
   const cond = prog.tree.expr(condExpr);
-  if (cond.kind !== ExprKind.Binary || binaryOpFromU8(cond.op) !== BinaryOp.Less) {
+  if (cond.kind !== ExprKind.Binary) {
     return null;
   }
+  const condOp = binaryOpFromU8(cond.op);
+  if (condOp !== BinaryOp.Less && condOp !== BinaryOp.LessEqual) {
+    return null;
+  }
+  const inclusive = condOp === BinaryOp.LessEqual;
   const leftVar = varOfExpr(prog, cond.a);
   if (leftVar === null || leftVar !== idxVar) {
     return null;
@@ -1174,7 +1188,133 @@ export function matchVersionedForLoop(
     idxVar,
     initVal,
     limitExpr: cond.b,
+    inclusive,
     checks,
+  };
+}
+
+function matchWhileStepStmt(
+  prog: CheckedProgram,
+  stmtId: StmtId,
+  idxVar: VariableId,
+): ExprId {
+  const s = prog.tree.stmt(stmtId);
+  if (s.kind !== StmtKind.Expr) {
+    return NO_ID;
+  }
+  const e = prog.tree.expr(s.a);
+  if (e.kind !== ExprKind.Assign || binaryOpFromU8(e.op) !== BinaryOp.Add) {
+    return NO_ID;
+  }
+  const lhs = varOfExpr(prog, e.a);
+  if (lhs === null || lhs !== idxVar) {
+    return NO_ID;
+  }
+  const stepTy = prog.types.usedAs(e.b);
+  if (stepTy.kind !== TypeKind.Integer) {
+    return NO_ID;
+  }
+  const stepBits = integerBits(integerFromId(stepTy.id));
+  if (stepBits < 32 || stepBits > 64) {
+    return NO_ID;
+  }
+  return e.b;
+}
+
+export function matchVersionedWhileLoop(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  condExpr: ExprId,
+  bodyStmt: StmtId,
+): VersionedWhileInfo? {
+  if (condExpr === NO_ID || bodyStmt === NO_ID) {
+    return null;
+  }
+  const cond = prog.tree.expr(condExpr);
+  if (cond.kind !== ExprKind.Binary) {
+    return null;
+  }
+  const condOp = binaryOpFromU8(cond.op);
+  if (condOp !== BinaryOp.Less && condOp !== BinaryOp.LessEqual) {
+    return null;
+  }
+  const idxVar = varOfExpr(prog, cond.a);
+  if (idxVar === null || !optInfo.localVars.has(idxVar)) {
+    return null;
+  }
+  const idxTy = prog.types.variable(idxVar);
+  if (idxTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const idxBits = integerBits(integerFromId(idxTy.id));
+  if (idxBits < 32 || idxBits > 64) {
+    return null;
+  }
+  const limitTy = prog.types.usedAs(cond.b);
+  if (limitTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const limitBits = integerBits(integerFromId(limitTy.id));
+  if (limitBits < 32 || limitBits > 64) {
+    return null;
+  }
+  const body = prog.tree.stmt(bodyStmt);
+  if (body.kind !== StmtKind.Block || body.b < 2 || body.b > 16) {
+    return null;
+  }
+  const lastStmt = prog.tree.extraIds[(body.a + body.b - 1) as usize];
+  const stepExpr = matchWhileStepStmt(prog, lastStmt, idxVar);
+  if (stepExpr === NO_ID) {
+    return null;
+  }
+
+  const bodyState = makeWalkState(WalkMode.LoopBody, idxVar);
+  for (let i: u32 = 0; i + 1 < body.b; i += 1) {
+    walkStmt(prog, bodyState, prog.tree.extraIds[(body.a + i) as usize], false);
+  }
+  if (bodyState.idxMutated || bodyState.hasNestedLoop || bodyState.stmtCount > 24) {
+    return null;
+  }
+  if (
+    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b) ||
+    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, stepExpr)
+  ) {
+    return null;
+  }
+
+  const safeArrays: VariableId[] = [];
+  for (let i: usize = 0; i < (bodyState.affineAccesses.length as usize); i += 1) {
+    const acc = bodyState.affineAccesses[i];
+    if (
+      acc.baseVar !== NO_ID ||
+      !optInfo.localVars.has(acc.arrVar) ||
+      bodyState.lengthMutatedArrays.has(acc.arrVar)
+    ) {
+      continue;
+    }
+    let dup = false;
+    for (let j: usize = 0; j < (safeArrays.length as usize); j += 1) {
+      if (safeArrays[j] === acc.arrVar) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      safeArrays.push(acc.arrVar);
+      if (safeArrays.length > 6) {
+        return null;
+      }
+    }
+  }
+  if (safeArrays.length === 0) {
+    return null;
+  }
+  return {
+    idxVar,
+    limitExpr: cond.b,
+    stepExpr,
+    inclusive: condOp === BinaryOp.LessEqual,
+    safeArrays,
   };
 }
 

@@ -1715,11 +1715,60 @@ export function stringEqualInline(
   left: LlvmValue,
   right: LlvmValue,
 ): LlvmValue {
-  const leftParts = stringParts(g, prog, left);
-  const rightParts = stringParts(g, prog, right);
   const boolTy = llvmInt1Type(g.context);
   const fn = g.currentFunction();
-  const entry = llvmGetInsertBlock(g.builder);
+  const leftW0 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, left, 0, "l_w0"),
+    g.sizeType,
+    "l_w0_i",
+  );
+  const leftW1 = llvmBuildExtractValue(g.builder, left, 1, "l_w1");
+  const leftW2 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, left, 2, "l_w2"),
+    g.sizeType,
+    "l_w2_i",
+  );
+  const rightW0 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, right, 0, "r_w0"),
+    g.sizeType,
+    "r_w0_i",
+  );
+  const rightW1 = llvmBuildExtractValue(g.builder, right, 1, "r_w1");
+  const rightW2 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, right, 2, "r_w2"),
+    g.sizeType,
+    "r_w2_i",
+  );
+  const bothTag = llvmBuildAnd(g.builder, leftW2, rightW2, "both_sso_tag");
+  const bothSso = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Slt,
+    bothTag,
+    llvmConstNull(g.sizeType),
+    "both_sso",
+  );
+  const ssoBlk = llvmAppendBasicBlock(g.context, fn, "str.eq.sso");
+  const nonSsoBlk = llvmAppendBasicBlock(g.context, fn, "str.eq.non_sso");
+  const checkQuick = llvmAppendBasicBlock(g.context, fn, "str.eq.quick");
+  const cmpBytes = llvmAppendBasicBlock(g.context, fn, "str.eq.bytes");
+  const done = llvmAppendBasicBlock(g.context, fn, "str.eq.done");
+  llvmBuildCondBr(g.builder, bothSso, ssoBlk, nonSsoBlk);
+
+  llvmPositionAtEnd(g.builder, ssoBlk);
+  const d0 = llvmBuildXor(g.builder, leftW0, rightW0, "sso_d0");
+  const d1 = llvmBuildXor(g.builder, leftW1, rightW1, "sso_d1");
+  const d2 = llvmBuildXor(g.builder, leftW2, rightW2, "sso_d2");
+  const diff = llvmBuildOr(g.builder, llvmBuildOr(g.builder, d0, d1, "sso_d01"), d2, "sso_diff");
+  const ssoEq = llvmBuildICmp(g.builder, IntPredicate.Eq, diff, llvmConstNull(g.sizeType), "sso_eq");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, nonSsoBlk);
+  const leftParts = stringParts(g, prog, left);
+  const rightParts = stringParts(g, prog, right);
   const sameLen = llvmBuildICmp(
     g.builder,
     IntPredicate.Eq,
@@ -1727,9 +1776,6 @@ export function stringEqualInline(
     rightParts.length,
     "same_len",
   );
-  const checkQuick = llvmAppendBasicBlock(g.context, fn, "str.eq.quick");
-  const cmpBytes = llvmAppendBasicBlock(g.context, fn, "str.eq.bytes");
-  const done = llvmAppendBasicBlock(g.context, fn, "str.eq.done");
   llvmBuildCondBr(g.builder, sameLen, checkQuick, done);
 
   llvmPositionAtEnd(g.builder, checkQuick);
@@ -1769,7 +1815,7 @@ export function stringEqualInline(
   const phi = llvmBuildPhi(g.builder, boolTy, "str_eq");
   const no = llvmConstNull(boolTy);
   const yes = llvmConstAllOnes(boolTy);
-  llvmAddIncoming(phi, [no, yes, bytesEq], [entry, checkQuick, cmpBytes]);
+  llvmAddIncoming(phi, [ssoEq, no, yes, bytesEq], [ssoBlk, nonSsoBlk, checkQuick, cmpBytes]);
   return phi;
 }
 

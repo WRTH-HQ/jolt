@@ -103,6 +103,7 @@ import {
   llvmGetReturnType,
   llvmGetTargetFromTriple,
   llvmGetTypeKind,
+  llvmGetValueName,
   llvmGlobalGetValueType,
   llvmInitNativeTarget,
   llvmInt1Type,
@@ -1507,11 +1508,24 @@ export function writeProgramObjects(
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
   const nounwindKind = llvmGetEnumAttributeKind("nounwind");
   const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
+  const noinlineKind = llvmGetEnumAttributeKind("noinline");
+  const noinline = llvmCreateEnumAttribute(ctx, noinlineKind, 0);
+  const coldKind = llvmGetEnumAttributeKind("cold");
+  const coldAttr = llvmCreateEnumAttribute(ctx, coldKind, 0);
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
       llvmAddFunctionAttribute(curFn, uwtable);
       llvmAddFunctionAttribute(curFn, nounwind);
+      const fnName = llvmGetValueName(curFn);
+      if (
+        fnName === "jolt_memory_init_checked" ||
+        fnName === "jolt_buf_grow" ||
+        fnName.includes("memoryUsedAfterFree")
+      ) {
+        llvmAddFunctionAttribute(curFn, noinline);
+        llvmAddFunctionAttribute(curFn, coldAttr);
+      }
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1527,9 +1541,10 @@ export function writeProgramObjects(
 
   const definedFns = countDefinedFunctions(mod);
   let cguCount: usize = 1;
+  const autoThreshold: usize = optimize ? 1024 : 128;
   if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
     cguCount = requestedJobs as usize;
-  } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= 128) {
+  } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {
     cguCount = autoJobs as usize;
   }
   if (cguCount > 16) {

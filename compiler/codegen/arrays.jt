@@ -2467,7 +2467,9 @@ export function elementsOf(
   const ptrTy = g.ptrType();
   const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
   const count = arrayLengthVal(g, prog, block);
-  const first = g.call(g.runtime.arrayElements, [block], "");
+  const first = g.optimize
+    ? arrayElements(g, prog, block)
+    : g.call(g.runtime.arrayElements, [block], "");
   return { elements: first, length: count };
 }
 
