@@ -31,10 +31,10 @@ Use `Symlink.create(target: string, linkPath: string): Result<void, IoError>` to
 `Fs.createDir(path: string): Result<void, IoError>` creates a directory along with any missing parent directories, succeeding if it already exists. `Fs.createTempDir(prefix = "jolt-"): Result<string, IoError>` creates a unique temporary directory under the OS temp folder. `Fs.readDir(path: string): Result<string[], IoError>` returns the sorted entry names inside `path`, omitting `.` and `..`. `Fs.walk(path: string): Result<string[], IoError>` recursively collects all file paths under `path` in sorted order. `Fs.removeDir(path: string): Result<void, IoError>` removes a directory and its contents recursively without following directory symlinks.
 
 ```ts
-import { File, Fs, IoError } from "std/fs";
+import { File, Fs } from "std/fs";
 import { Path } from "std/path";
 
-function main(): Result<void, IoError> {
+function main(): Result<void, Error> {
   const dir = "/tmp/jolt-fs-guide";
   const file = Path.join(dir, "note.txt");
 

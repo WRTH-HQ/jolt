@@ -34,9 +34,9 @@ Use `Io.copy(dst, src, chunkSize = 16384): Result<number, IoError>` to stream by
 Because Jolt strings are guaranteed valid UTF-8 and are not indexed by raw byte offsets, converting to `Bytes` is the standard way to inspect or transform raw bytes. `Utf8.encode(text: string): Bytes` copies a string's UTF-8 bytes into a mutable `Bytes` buffer, and `Utf8.decode(bytes: Bytes): Result<string, Utf8Error>` validates UTF-8 and constructs a `string` from raw bytes.
 
 ```ts
-import { ByteBuffer, Io, IoError, Stdout, Utf8, Utf8Error } from "std/io";
+import { ByteBuffer, Io, Stdout, Utf8 } from "std/io";
 
-function main(): Result<void, IoError | Utf8Error> {
+function main(): Result<void, Error> {
   const src = ByteBuffer.fromText("alpha\nbeta\n");
   const dst = new ByteBuffer();
   const _n = try Io.copy(dst, src);

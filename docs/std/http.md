@@ -67,7 +67,7 @@ Both `Http.serve(options, handler)` and `Http.serveAsync(options, handler)` bind
 The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
-import { Http, HttpClient, HttpError, Request, Response } from "std/http";
+import { Http, HttpClient, Request, Response } from "std/http";
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === "GET" && req.path === "/ping") {
@@ -77,7 +77,7 @@ async function handle(req: Request): Promise<Response> {
   return Response.text("Not Found", 404);
 }
 
-async function main(): Promise<Result<void, HttpError>> {
+async function main(): Promise<Result<void, Error>> {
   const server = try await Http.serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
   const base = `http://127.0.0.1:${server.port}`;
 
@@ -114,7 +114,6 @@ On the client side, `WebSocket.connect(url, options)` connects to `ws://` and `w
 import {
   Http,
   HttpContext,
-  HttpError,
   HttpListener,
   Response,
   WebSocket,
@@ -155,7 +154,7 @@ async function serveIncoming(incoming: Channel<HttpContext>): Promise<void> {
   await group.join();
 }
 
-async function runClient(port: number): Promise<Result<void, HttpError>> {
+async function runClient(port: number): Promise<Result<void, Error>> {
   const sse = try await Http.fetchStream(`http://127.0.0.1:${port}/events`);
   const ev = try await sse.readEvent();
   if (ev !== null) {
@@ -173,7 +172,7 @@ async function runClient(port: number): Promise<Result<void, HttpError>> {
   return Ok();
 }
 
-async function main(): Promise<Result<void, HttpError>> {
+async function main(): Promise<Result<void, Error>> {
   const listener = try await HttpListener.bind({ host: "127.0.0.1", port: 0 });
   const port = listener.port;
   const serverTask = serveIncoming(listener.incoming());

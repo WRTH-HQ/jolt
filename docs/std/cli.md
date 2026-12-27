@@ -8,7 +8,7 @@ import { Ansi, Cli, CliError, FlagSpec, ParsedArgs } from "std/cli";
 
 ## Defining flags and options
 
-Construct a `new Cli(name, description = "", version = "")`, declare options with `flag`, `option`, and `intOption`, and parse an argument list (such as `args()` from [`std/os`](os.md)) with `parse(argv)`:
+Construct a `new Cli(name, description = "", version = "")`, declare options with `flag`, `option`, and `intOption`, and parse an argument list (such as `Os.args()` from [`std/os`](os.md)) with `parse(argv)`:
 
 - `flag(name, short = null, description = "")` registers a boolean flag (`--verbose`, `-v`, `--no-verbose`, or combined `-vc`).
 - `option(name, short = null, description = "", defaultValue = null)` registers a string option (`--host=0.0.0.0`, `--host 0.0.0.0`, or `-h 0.0.0.0`).
@@ -22,9 +22,9 @@ Construct a `new Cli(name, description = "", version = "")`, declare options wit
 `Ansi` exposes `bold`, `dim`, `red`, `green`, `yellow`, `blue`, `cyan`, `gray`, and `strip` (which removes ANSI CSI escape sequences).
 
 ```ts
-import { Ansi, Cli, CliError } from "std/cli";
+import { Ansi, Cli } from "std/cli";
 
-function main(): Result<void, CliError> {
+function main(): Result<void, Error> {
   const cli = new Cli("mytool", "Example CLI", "0.1.0");
   cli.flag("verbose", "v", "Verbose output");
   cli.intOption("port", "p", "Listen port", "8080");

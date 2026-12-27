@@ -758,7 +758,7 @@ object is freed by its new owner, never twice. An owner cannot be freed while
 a borrow of it is still in use (rule 5).
 
 ```ts
-function save(path: string, data: Bytes): Result<void, IoError> {
+function save(path: string, data: Bytes): Result<void, Error> {
   const f = try File.create(path);
   try f.write(data);
   return Ok();

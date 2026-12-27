@@ -23,7 +23,7 @@ runs on the caller's task up to its first `await`; after that it may resume on
 any worker core.
 
 ```ts
-type Price = Result<number, HttpError>;
+type Price = Result<number, Error>;
 
 async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
   const res = try await client.get(`/price/${sku}`);

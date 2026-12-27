@@ -25,9 +25,9 @@ Calling `cmd.spawn(): Result<Child, ProcessError>` launches the child with piped
 `Process.cwd(): Result<string, ProcessError>` returns the current process's working directory, `Process.setCwd(dir: string): Result<void, ProcessError>` changes it, and `Process.pid(): number` returns the operating-system process identifier of the running process.
 
 ```ts
-import { Command, Process, ProcessError } from "std/process";
+import { Command, Process } from "std/process";
 
-function main(): Result<void, ProcessError> {
+function main(): Result<void, Error> {
   const dir = try Process.cwd();
   const cmd = new Command("jolt");
   cmd.arg("--version");
