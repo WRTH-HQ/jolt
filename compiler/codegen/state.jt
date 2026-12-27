@@ -27,7 +27,7 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
-import { alignOf, sizeOf } from "../sema/types/lowlevel.jt";
+import { alignOf, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
 import {
   LlvmAttribute,
   LlvmBlock,
@@ -1251,14 +1251,11 @@ export class CodegenState {
 
   optionalType(types: Types, opt: u32): LlvmType {
     const inner = types.optionals.inner(opt);
-    if (inner.kind === TypeKind.String) {
-      return this.stringType;
-    }
-    if (inner.kind === TypeKind.Pointer) {
-      return this.ptrType();
-    }
     if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
       return this.ptrType();
+    }
+    if (optionalNichePath(types, inner.clone()) !== null) {
+      return this.llvmType(types, inner);
     }
     return llvmStructType(this.context, [llvmInt1Type(this.context), this.llvmType(types, inner)], false);
   }
