@@ -53,11 +53,13 @@ function classifyTargetName(name: string): TargetDim {
     name === "windows" ||
     name === "android" ||
     name === "ios" ||
+    name === "wasi" ||
+    name === "wasm" ||
     name === "unix"
   ) {
     return TargetDim.Os;
   }
-  if (name === "x86_64" || name === "aarch64") {
+  if (name === "x86_64" || name === "aarch64" || name === "wasm32") {
     return TargetDim.Arch;
   }
   return TargetDim.Invalid;
@@ -65,14 +67,16 @@ function classifyTargetName(name: string): TargetDim {
 
 function matchesSingleTarget(name: string, target: TargetFilter): boolean {
   if (name === "unix") {
-    return target.os !== "windows";
+    return target.os !== "windows" && target.os !== "wasm" && target.os !== "wasi";
   }
   if (
     name === "linux" ||
     name === "macos" ||
     name === "windows" ||
     name === "android" ||
-    name === "ios"
+    name === "ios" ||
+    name === "wasi" ||
+    name === "wasm"
   ) {
     return target.os === name;
   }

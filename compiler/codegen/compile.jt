@@ -1,4 +1,4 @@
-import { createDir, isDir, readDir, removeDir, removeFile } from "std/fs";
+import { createDir, exists, isDir, readDir, removeDir, removeFile } from "std/fs";
 import { Atomic } from "std/mem";
 import { env } from "std/os";
 import { join } from "std/path";
@@ -30,7 +30,7 @@ import {
 } from "./link.jt";
 import { defaultJobCount } from "./parallel.jt";
 import { Program } from "./state.jt";
-import { cloneTargetSpec, resolveTarget } from "./target.jt";
+import { TARGET_OS_WASM, cloneTargetSpec, resolveTarget } from "./target.jt";
 
 export type BuildOptions = {
   optimize: boolean;
@@ -41,6 +41,8 @@ export type BuildOptions = {
   cpu: string?;
   noCache: boolean;
   jobs: u32;
+  pgoGen: boolean;
+  pgoUse: string?;
 };
 
 export function defaultBuildOptions(): BuildOptions {
@@ -53,6 +55,8 @@ export function defaultBuildOptions(): BuildOptions {
     cpu: null,
     noCache: false,
     jobs: 0,
+    pgoGen: false,
+    pgoUse: null,
   };
 }
 
@@ -211,6 +215,9 @@ export function buildProgram(
   output: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+    return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
+  }
   const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
@@ -223,6 +230,13 @@ export function buildProgram(
   const wp = wholeProgram(source, targetFilter.clone());
   if (!wp.ok) {
     return Err(rejectedError(wp.error));
+  }
+  const effectiveLinkArgs: string[] = [];
+  for (let i: usize = 0; i < (options.linkArgs.length as usize); i += 1) {
+    effectiveLinkArgs.push(options.linkArgs[i].clone());
+  }
+  if (options.pgoGen) {
+    effectiveLinkArgs.push("-fprofile-instr-generate");
   }
   const coreBc = options.optimize && options.runtime !== RuntimeMode.None
     ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
@@ -241,6 +255,8 @@ export function buildProgram(
         targetSpec.features,
         effectiveJobs,
         coreBc,
+        options.pgoGen,
+        options.pgoUse,
       )
     : "";
   if (cacheDir !== null) {
@@ -251,7 +267,7 @@ export function buildProgram(
             cached.objectPaths,
             output,
             options.optimize,
-            options.linkArgs,
+            effectiveLinkArgs,
             targetSpec,
           )
         : cached.inlinedCore
@@ -259,14 +275,14 @@ export function buildProgram(
             cached.objectPaths,
             output,
             options.optimize,
-            options.linkArgs,
+            effectiveLinkArgs,
             targetSpec,
           )
         : linkProgram(
             cached.objectPaths,
             output,
             options.optimize,
-            options.linkArgs,
+            effectiveLinkArgs,
             options.runtimeLib,
             targetSpec,
           );
@@ -276,7 +292,8 @@ export function buildProgram(
       return Ok();
     }
   }
-  const prep = prepareFromWhole(wp.value, source, options.runtime, true, targetFilter);
+  const requireMain = !(targetSpec.osId === TARGET_OS_WASM && options.runtime === RuntimeMode.None);
+  const prep = prepareFromWhole(wp.value, source, options.runtime, requireMain, targetFilter);
   if (!prep.ok) {
     return Err(prep.error);
   }
@@ -294,6 +311,8 @@ export function buildProgram(
     options.jobs,
     autoJobs,
     cacheDir,
+    options.pgoGen,
+    options.pgoUse,
   );
   if (!written.ok) {
     removeDirAll(dir);
@@ -307,7 +326,7 @@ export function buildProgram(
         written.value.objectPaths,
         output,
         options.optimize,
-        options.linkArgs,
+        effectiveLinkArgs,
         targetSpec,
       )
     : written.value.inlinedCore
@@ -315,14 +334,14 @@ export function buildProgram(
         written.value.objectPaths,
         output,
         options.optimize,
-        options.linkArgs,
+        effectiveLinkArgs,
         targetSpec,
       )
     : linkProgram(
         written.value.objectPaths,
         output,
         options.optimize,
-        options.linkArgs,
+        effectiveLinkArgs,
         options.runtimeLib,
         targetSpec,
       );
@@ -338,6 +357,9 @@ export function buildObject(
   objectPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+    return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
+  }
   const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
@@ -350,7 +372,14 @@ export function buildObject(
   if (!prep.ok) {
     return Err(prep.error);
   }
-  const written = writeObject(prep.value, objectPath, options.optimize, targetRes.value);
+  const written = writeObject(
+    prep.value,
+    objectPath,
+    options.optimize,
+    targetRes.value,
+    options.pgoGen,
+    options.pgoUse,
+  );
   if (!written.ok) {
     return Err(failedError(written.error));
   }
@@ -362,6 +391,9 @@ export function buildBitcode(
   bitcodePath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+    return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
+  }
   const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
@@ -374,7 +406,14 @@ export function buildBitcode(
   if (!prep.ok) {
     return Err(prep.error);
   }
-  const written = writeBitcode(prep.value, bitcodePath, options.optimize, targetRes.value);
+  const written = writeBitcode(
+    prep.value,
+    bitcodePath,
+    options.optimize,
+    targetRes.value,
+    options.pgoGen,
+    options.pgoUse,
+  );
   if (!written.ok) {
     return Err(failedError(written.error));
   }
@@ -386,6 +425,9 @@ export function buildShared(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+    return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
+  }
   const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
@@ -417,16 +459,25 @@ export function buildShared(
     options.jobs,
     autoJobs,
     cacheDirectory(options.noCache),
+    options.pgoGen,
+    options.pgoUse,
   );
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));
   }
+  const effectiveLinkArgs: string[] = [];
+  for (let i: usize = 0; i < (options.linkArgs.length as usize); i += 1) {
+    effectiveLinkArgs.push(options.linkArgs[i].clone());
+  }
+  if (options.pgoGen) {
+    effectiveLinkArgs.push("-fprofile-instr-generate");
+  }
   const linked = linkSharedLibrary(
     written.value.objectPaths,
     outputPath,
     options.optimize,
-    options.linkArgs,
+    effectiveLinkArgs,
     options.runtimeLib,
     options.runtime !== RuntimeMode.None,
     written.value.inlinedCore,
@@ -444,6 +495,9 @@ export function buildStatic(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
+  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+    return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
+  }
   const targetRes = resolveTarget(options.target, options.cpu);
   if (!targetRes.ok) {
     return Err(failedError(targetRes.error));
@@ -462,7 +516,14 @@ export function buildStatic(
   }
   const dir = dirRes.value;
   const objPath = join(dir, "lib.o");
-  const written = writeObject(prep.value, objPath, options.optimize, cloneTargetSpec(targetRes.value));
+  const written = writeObject(
+    prep.value,
+    objPath,
+    options.optimize,
+    cloneTargetSpec(targetRes.value),
+    options.pgoGen,
+    options.pgoUse,
+  );
   if (!written.ok) {
     removeDirAll(dir);
     return Err(failedError(written.error));

@@ -6,11 +6,14 @@ import { jolt_target_os_id } from "std/sys/platform";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import {
   TARGET_ARCH_AARCH64,
+  TARGET_ARCH_WASM32,
   TARGET_ARCH_X86_64,
   TARGET_OS_ANDROID,
   TARGET_OS_IOS,
   TARGET_OS_LINUX,
   TARGET_OS_MACOS,
+  TARGET_OS_WASI,
+  TARGET_OS_WASM,
   TARGET_OS_WINDOWS,
   TargetSpec,
 } from "./target.jt";
@@ -651,6 +654,107 @@ function linkWithBundledLld(
   return Err(`the bundled linker \`${lldPath}\` failed:\n${out.value.stderr}`);
 }
 
+function resolveWasmLinker(): { program: string; useFlavor: boolean }? {
+  const fromEnv = env("JOLT_WASM_LD");
+  if (fromEnv !== null && fromEnv.byteLength > 0) {
+    return { program: fromEnv, useFlavor: false };
+  }
+  const wasmLd = findInPath("wasm-ld");
+  if (wasmLd !== null) {
+    return { program: wasmLd, useFlavor: false };
+  }
+  const exe = resolveExecutablePath();
+  if (exe.byteLength > 0) {
+    const bundled = resolveBundledLld(dirname(exe));
+    if (bundled !== null) {
+      return { program: bundled, useFlavor: true };
+    }
+  }
+  const pathLld = findInPath("ld.lld");
+  if (pathLld !== null) {
+    return { program: pathLld, useFlavor: true };
+  }
+  const home = env("HOME");
+  if (home !== null && home.byteLength > 0) {
+    const seedLld = join(join(join(home, ".jolt-seed"), "bin"), "ld.lld");
+    if (exists(seedLld)) {
+      return { program: seedLld, useFlavor: true };
+    }
+  }
+  return null;
+}
+
+function linkWasm(
+  objectPaths: string[],
+  runtimePath: string?,
+  outputPath: string,
+  optimize: boolean,
+  extraArgs: string[],
+  targetSpec: TargetSpec,
+): Result<void, string> {
+  const linker = resolveWasmLinker();
+  if (linker === null) {
+    return Err(
+      "cannot locate a WebAssembly linker (`wasm-ld` or `ld.lld`; set `JOLT_WASM_LD` or install `lld`)",
+    );
+  }
+  const cmd = new Command(linker.program);
+  if (linker.useFlavor) {
+    cmd.args(["-flavor", "wasm"]);
+  }
+  let hasEntry = false;
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i] === "--entry" || extraArgs[i].startsWith("--entry=")) {
+      hasEntry = true;
+      break;
+    }
+  }
+  if (!hasEntry && targetSpec.osId === TARGET_OS_WASM) {
+    cmd.arg("--no-entry");
+  }
+  cmd.args(["--export-dynamic", "--allow-undefined"]);
+  if (optimize) {
+    cmd.arg("--strip-debug");
+  }
+  if (targetSpec.osId === TARGET_OS_WASI) {
+    const wasiSysroot = env("WASI_SYSROOT");
+    if (wasiSysroot !== null && wasiSysroot.byteLength > 0) {
+      const crt = join(wasiSysroot, join("lib", join("wasm32-wasi", "crt1.o")));
+      if (exists(crt)) {
+        cmd.arg(crt);
+      }
+      cmd.arg(`-L${join(wasiSysroot, join("lib", "wasm32-wasi"))}`);
+    }
+  }
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
+  if (runtimePath !== null) {
+    cmd.arg(runtimePath);
+  }
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    pushRawLinkerArg(cmd, extraArgs[i]);
+  }
+  cmd.args(["-o", outputPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`cannot run the WebAssembly linker \`${linker.program}\`: ${out.error.message}`);
+  }
+  if (out.value.ok()) {
+    return Ok();
+  }
+  return Err(`the WebAssembly linker \`${linker.program}\` failed:\n${out.value.stderr}`);
+}
+
+function hasPgoGenArg(extraArgs: string[]): boolean {
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i] === "-fprofile-instr-generate") {
+      return true;
+    }
+  }
+  return false;
+}
+
 function runLinker(
   objectPaths: string[],
   runtimePath: string?,
@@ -661,21 +765,33 @@ function runLinker(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  const setup = findBundledLldSetup(targetSpec, shared);
-  if (setup !== null) {
-    return linkWithBundledLld(
-      setup,
-      objectPaths,
-      runtimePath,
-      outputPath,
-      optimize,
-      withRuntime,
-      shared,
-      extraArgs,
-      targetSpec,
-    );
+  if (targetSpec.archId === TARGET_ARCH_WASM32) {
+    return linkWasm(objectPaths, runtimePath, outputPath, optimize, extraArgs, targetSpec);
   }
-  const chosen = selectLinker(targetSpec);
+  const pgoGen = hasPgoGenArg(extraArgs);
+  if (!pgoGen) {
+    const setup = findBundledLldSetup(targetSpec, shared);
+    if (setup !== null) {
+      return linkWithBundledLld(
+        setup,
+        objectPaths,
+        runtimePath,
+        outputPath,
+        optimize,
+        withRuntime,
+        shared,
+        extraArgs,
+        targetSpec,
+      );
+    }
+  }
+  let chosen = selectLinker(targetSpec);
+  if (pgoGen && env("JOLT_CC") === null) {
+    const clang = findInPath("clang");
+    if (clang !== null) {
+      chosen = { program: clang, needsTargetFlag: chosen.needsTargetFlag };
+    }
+  }
   const cmd = new Command(chosen.program);
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
     cmd.arg(objectPaths[i]);

@@ -97,12 +97,23 @@ export function computeBuildCacheKey(
   targetFeatures: string,
   jobs: u32,
   coreBcPath: string?,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
 ): string {
   let coreSig = "none";
   if (coreBcPath !== null) {
     const rd = readBytes(coreBcPath);
     if (rd.ok) {
       coreSig = Hex.encode(Sha256.bytes(rd.value));
+    }
+  }
+  let pgoSig = pgoGen ? "gen" : "none";
+  if (pgoUse !== null) {
+    const prd = readBytes(pgoUse);
+    if (prd.ok) {
+      pgoSig = `use:${Hex.encode(Sha256.bytes(prd.value))}`;
+    } else {
+      pgoSig = `use:${pgoUse}`;
     }
   }
   const srcHash = Sha256.hash(wholeText);
@@ -117,6 +128,7 @@ export function computeBuildCacheKey(
     `${targetFeatures}\n` +
     `${jobs}\n` +
     `${coreSig}\n` +
+    `${pgoSig}\n` +
     `${embHash}\n` +
     `${srcHash}`;
   return Sha256.hash(header);

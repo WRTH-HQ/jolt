@@ -107,7 +107,7 @@ const USAGE =
   "       jolt tree                              display the resolved dependency tree\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--pgo-gen | --pgo-use <profdata>] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
   "       jolt test [-p <pkg>] [-k|--filter <pat>] [--list] [--failed] [--slowest <n>] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
@@ -500,6 +500,8 @@ function runCommand(rest: string[]): i32 {
     cpu: null,
     noCache,
     jobs: 0,
+    pgoGen: false,
+    pgoUse: null,
   };
   return runProgram(path, progArgs, options);
 }
@@ -636,6 +638,8 @@ function memberEntryPath(mem: WorkspaceMember): string? {
 
 function buildCommand(rest: string[]): i32 {
   let optimize = false;
+  let pgoGen = false;
+  let pgoUse: string? = null;
   let emitKind = "";
   let noCache = false;
   let jsonOut = false;
@@ -655,6 +659,15 @@ function buildCommand(rest: string[]): i32 {
     if (arg === "--release") {
       optimize = true;
       idx += 1;
+    } else if (arg === "--pgo-gen") {
+      pgoGen = true;
+      optimize = true;
+      idx += 1;
+    } else if (arg === "--pgo-use") {
+      if (idx + 1 >= len) { return usage(); }
+      pgoUse = rest[idx + 1].clone();
+      optimize = true;
+      idx += 2;
     } else if (arg === "--no-cache") {
       noCache = true;
       idx += 1;
@@ -725,6 +738,12 @@ function buildCommand(rest: string[]): i32 {
       idx += 1;
     }
   }
+  if (pgoGen && pgoUse !== null) {
+    const msg = "`--pgo-gen` and `--pgo-use` cannot be combined";
+    if (jsonOut) { return emitJsonReport([renderCliErrorJson(msg)], 1, 0); }
+    printCliError(msg);
+    return 2;
+  }
   let path = "";
   let resolvedRuntime = RuntimeMode.Default;
   let allLink: string[] = [];
@@ -770,6 +789,8 @@ function buildCommand(rest: string[]): i32 {
     cpu,
     noCache,
     jobs,
+    pgoGen,
+    pgoUse,
   };
   if (emitKind === "obj") {
     return buildObjectCommand(path, output, options, jsonOut);

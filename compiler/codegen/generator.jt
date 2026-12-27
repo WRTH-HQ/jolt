@@ -116,13 +116,20 @@ import {
   llvmRunPasses,
   llvmSetLinkage,
   llvmSetModuleDataLayout,
+  llvmSetPgoProfileFile,
   llvmSetTarget,
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
 import { join } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
-import { TARGET_OS_ANDROID, TARGET_OS_LINUX, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import {
+  TARGET_ARCH_WASM32,
+  TARGET_OS_ANDROID,
+  TARGET_OS_LINUX,
+  TARGET_OS_WINDOWS,
+  TargetSpec,
+} from "./target.jt";
 import {
   arenaRelease,
   declareExportedExtern,
@@ -1474,13 +1481,40 @@ export type EmittedObjects = {
   inlinedCore: boolean;
 };
 
+function buildPassPipeline(
+  optimize: boolean,
+  linkedCore: boolean,
+  programHasTasks: boolean,
+  pgoGen: boolean,
+  pgoUse: string?,
+  dceWhenDebug: boolean,
+): string {
+  const prefix = linkedCore ? "globaldce," : "";
+  if (pgoGen) {
+    return `${prefix}pgo-instr-gen,instrprof,default<O3>`;
+  }
+  if (pgoUse !== null) {
+    llvmSetPgoProfileFile(pgoUse);
+    return `${prefix}pgo-instr-use,default<O3>`;
+  }
+  if (optimize) {
+    return `${prefix}default<O3>`;
+  }
+  if (programHasTasks) {
+    return "coro-early,globaldce,cgscc(coro-split),coro-cleanup";
+  }
+  return dceWhenDebug ? "globaldce" : "";
+}
+
 export function writeObject(
   prog: Program,
   objectPath: string,
   optimize: boolean,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, null, targetSpec);
+  return writeModule(prog, objectPath, optimize, false, null, targetSpec, pgoGen, pgoUse);
 }
 
 export function writeBitcode(
@@ -1488,8 +1522,10 @@ export function writeBitcode(
   bitcodePath: string,
   optimize: boolean,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec);
+  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec, pgoGen, pgoUse);
 }
 
 export function writeProgramObjects(
@@ -1501,6 +1537,8 @@ export function writeProgramObjects(
   requestedJobs: u32,
   autoJobs: u32,
   cacheDir: string?,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
 ): Result<EmittedObjects, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1511,7 +1549,9 @@ export function writeProgramObjects(
     return Err(targetRes.error);
   }
   const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
-  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const reloc = (targetSpec.osId === TARGET_OS_WINDOWS || targetSpec.archId === TARGET_ARCH_WASM32)
+    ? RelocMode.Default
+    : RelocMode.Pic;
   const machine = llvmCreateTargetMachine(
     targetRes.value,
     triple,
@@ -1558,6 +1598,7 @@ export function writeProgramObjects(
   const programHasTasks = hasTasks(g, prog);
   llvmDisposeBuilder(g.builder);
 
+  const isWasm = targetSpec.archId === TARGET_ARCH_WASM32;
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
   const nounwindKind = llvmGetEnumAttributeKind("nounwind");
@@ -1569,7 +1610,9 @@ export function writeProgramObjects(
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
-      llvmAddFunctionAttribute(curFn, uwtable);
+      if (!isWasm) {
+        llvmAddFunctionAttribute(curFn, uwtable);
+      }
       llvmAddFunctionAttribute(curFn, nounwind);
       const fnName = llvmGetValueName(curFn);
       if (
@@ -1596,10 +1639,12 @@ export function writeProgramObjects(
   const definedFns = countDefinedFunctions(mod);
   let cguCount: usize = 1;
   const autoThreshold: usize = optimize ? 1024 : 128;
-  if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
-    cguCount = requestedJobs as usize;
-  } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {
-    cguCount = autoJobs as usize;
+  if (!pgoGen && pgoUse === null) {
+    if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
+      cguCount = requestedJobs as usize;
+    } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {
+      cguCount = autoJobs as usize;
+    }
   }
   if (cguCount > 16) {
     cguCount = 16;
@@ -1649,13 +1694,7 @@ export function writeProgramObjects(
     return Ok({ objectPaths: splitRes.value, inlinedCore: linkedCore });
   }
 
-  const passes = optimize
-    ? linkedCore
-      ? "globaldce,default<O3>"
-      : "default<O3>"
-    : programHasTasks
-    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "globaldce";
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, true);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);
@@ -1691,6 +1730,8 @@ function writeModule(
   emitBitcode: boolean,
   coreBitcode: string?,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
 ): Result<void, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1701,7 +1742,9 @@ function writeModule(
     return Err(targetRes.error);
   }
   const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
-  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const reloc = (targetSpec.osId === TARGET_OS_WINDOWS || targetSpec.archId === TARGET_ARCH_WASM32)
+    ? RelocMode.Default
+    : RelocMode.Pic;
   const machine = llvmCreateTargetMachine(
     targetRes.value,
     triple,
@@ -1719,8 +1762,9 @@ function writeModule(
   llvmSetTarget(mod, triple);
   const targetData = llvmCreateTargetDataLayout(machine);
   llvmSetModuleDataLayout(mod, targetData);
-
   const targetOsId = targetSpec.osId;
+  const isWasm = targetSpec.archId === TARGET_ARCH_WASM32;
+
   const g = new CodegenState(
     ctx,
     mod,
@@ -1747,7 +1791,9 @@ function writeModule(
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
-      llvmAddFunctionAttribute(curFn, uwtable);
+      if (!isWasm) {
+        llvmAddFunctionAttribute(curFn, uwtable);
+      }
       llvmAddFunctionAttribute(curFn, nounwind);
     }
     curFn = llvmGetNextFunction(curFn);
@@ -1775,13 +1821,7 @@ function writeModule(
     linkedCore = true;
   }
 
-  const passes = optimize
-    ? linkedCore
-      ? "globaldce,default<O3>"
-      : "default<O3>"
-    : programHasTasks
-    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "";
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, false);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);
