@@ -126,7 +126,7 @@ async function main() {
   await serve("127.0.0.1:8080", handle);
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
-        "metrics": [("230 KB", "Binary"), ("1.36 MB", "Peak RAM"), ("41 ms", "Compile")],
+        "metrics": [("102 KB", "Binary"), ("1.53 MB", "Peak RAM"), ("41 ms", "Compile")],
     },
     {
         "id": "async",
@@ -149,7 +149,7 @@ async function main() {
   console.log(await out.receive());
 }""",
         "out": "compiled workers.jt in 34ms\n144",
-        "metrics": [("0.88 MB", "Peak RAM"), ("1.32M/s", "Pipeline ops"), ("34 ms", "Compile")],
+        "metrics": [("0.88 MB", "Peak RAM"), ("994K/s", "Pipeline ops"), ("34 ms", "Compile")],
     },
     {
         "id": "json",
@@ -171,7 +171,7 @@ function main(): Result<void, JsonError> {
   return Ok();
 }""",
         "out": "compiled config.jt in 29ms\napi:8080",
-        "metrics": [("157 MB/s", "Throughput"), ("29 ms", "Compile"), ("200 KB", "Binary")],
+        "metrics": [("232 MB/s", "Throughput"), ("29 ms", "Compile"), ("90 KB", "Binary")],
     },
 ]
 
@@ -180,48 +180,48 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "http1",
         "label": "HTTP/1.1",
         "title": "HTTP/1.1 Server (requests / sec)",
-        "callout": "2.4× faster than C · 5.0× faster than Rust",
+        "callout": "2.7× faster than C · 5.7× faster than Rust",
         "rows": [
-            ("Jolt", 29766, "29,766 /s", True),
-            ("C (gcc -O3)", 12331, "12,331 /s", False),
-            ("Rust (Tokio)", 6011, "6,011 /s", False),
-            ("Go 1.24", 5763, "5,763 /s", False),
-        ],
-    },
-    {
-        "id": "ws",
-        "label": "WebSocket",
-        "title": "WebSocket Echo (messages / sec)",
-        "callout": "#1 overall · 1.21 MB RAM",
-        "rows": [
-            ("Jolt", 46486, "46,486 /s", True),
-            ("Go 1.24", 42853, "42,853 /s", False),
-            ("C (gcc -O3)", 37516, "37,516 /s", False),
-            ("Rust (Tokio)", 11676, "11,676 /s", False),
+            ("Jolt", 32702, "32,702 /s", True),
+            ("C (gcc -O3)", 12002, "12,002 /s", False),
+            ("Go 1.24", 5837, "5,837 /s", False),
+            ("Rust (Tokio)", 5723, "5,723 /s", False),
         ],
     },
     {
         "id": "json",
         "label": "JSON",
         "title": "1M-Record JSON Roundtrip (MB / sec)",
-        "callout": "#1 overall · 4.7× faster than Go · 5.8× faster than C",
+        "callout": "#1 overall · 1.5× faster than Rust · 7.4× faster than Go & C",
         "rows": [
-            ("Jolt", 157.0, "157 MB/s", True),
-            ("Rust", 154.8, "155 MB/s", False),
-            ("Go 1.24", 33.3, "33 MB/s", False),
-            ("C (gcc -O3)", 26.9, "27 MB/s", False),
+            ("Jolt", 231.9, "232 MB/s", True),
+            ("Rust", 155.7, "156 MB/s", False),
+            ("Go 1.24", 31.3, "31 MB/s", False),
+            ("C (gcc -O3)", 31.3, "31 MB/s", False),
+        ],
+    },
+    {
+        "id": "map",
+        "label": "HashMap",
+        "title": "HashMap 100K Insert + Lookup + Delete (ops / sec)",
+        "callout": "#1 overall · 2.0× faster than Rust · 2.4× faster than C",
+        "rows": [
+            ("Jolt", 28.58, "28.6M /s", True),
+            ("Rust", 13.96, "14.0M /s", False),
+            ("Go 1.24", 12.60, "12.6M /s", False),
+            ("C (gcc -O3)", 11.70, "11.7M /s", False),
         ],
     },
     {
         "id": "api",
         "label": "API Service",
         "title": "Full API Service (JSON + HMAC + State, req / sec)",
-        "callout": "1.5× faster than C · 2.4× faster than Rust",
+        "callout": "1.5× faster than C · 2.5× faster than Rust",
         "rows": [
-            ("Jolt", 20530, "20,530 /s", True),
-            ("C (gcc -O3)", 13492, "13,492 /s", False),
-            ("Rust (Tokio)", 8416, "8,416 /s", False),
-            ("Go 1.24", 2058, "2,058 /s", False),
+            ("Jolt", 19639, "19,639 /s", True),
+            ("C (gcc -O3)", 13433, "13,433 /s", False),
+            ("Rust (Tokio)", 7795, "7,795 /s", False),
+            ("Go 1.24", 2002, "2,002 /s", False),
         ],
     },
 ]
@@ -955,7 +955,7 @@ def build_homepage(version: str) -> str:
               </div>
               <div class="mini-term" id="cli-out">$ jolt build --release
 ✓ compiled 14 modules in 0.42s
-✓ dist/app (230 KB · stripped)</div>
+✓ dist/app (102 KB · stripped)</div>
             </div>
           </div>
 
@@ -966,8 +966,8 @@ def build_homepage(version: str) -> str:
             </div>
             <div class="ram-list">
               <div class="ram-item jolt">
-                <div class="ram-row"><span>Jolt</span><span>1.2 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:13%"></div></div>
+                <div class="ram-row"><span>Jolt</span><span>1.3 MB</span></div>
+                <div class="ram-bar"><div class="ram-fill" style="width:14%"></div></div>
               </div>
               <div class="ram-item">
                 <div class="ram-row"><span>Rust</span><span>1.9 MB</span></div>
@@ -1146,10 +1146,54 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         f'<td class="num">{p["w3"]}</td>'
         f'<td class="num">{p["w4"]}</td>'
         f'<td class="num">{html.escape(str(p["top3"]))}</td>'
+        f'<td class="num">{html.escape(str(p.get("geomean", "-")))}</td>'
         f'<td class="num">{html.escape(str(p["lowest_rss"]))}</td>'
         f"</tr>"
         for p in bench_data["podium"]
     )
+
+    tier_podiums = bench_data.get("tier_podiums", {})
+    tier_tables_html = ""
+    for t_key, t_title in [
+        ("simple", "Simple Tier (12 Workloads)"),
+        ("advanced", "Advanced Tier (5 Workloads)"),
+        ("stress", "Stress Tier (4 Workloads)"),
+    ]:
+        rows = tier_podiums.get(t_key, [])
+        if not rows:
+            continue
+        t_rows_html = "".join(
+            f'<tr class="{"is-jolt" if _is_jolt_lang(p["lang"]) else ""}">'
+            f'<td class="num">#{p["rank"]}</td>'
+            f'<td>{html.escape(p["lang"])}</td>'
+            f'<td class="num">{p["w1"]}</td>'
+            f'<td class="num">{p["w2"]}</td>'
+            f'<td class="num">{p["w3"]}</td>'
+            f'<td class="num">{p["w4"]}</td>'
+            f'<td class="num">{html.escape(str(p["geomean"]))}</td>'
+            f"</tr>"
+            for p in rows
+        )
+        tier_tables_html += f"""
+      <h3 class="bench-section-title" style="font-size:1.1rem;margin-top:24px;">{t_title}</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="num">Rank</th>
+              <th>Language</th>
+              <th class="num">#1</th>
+              <th class="num">#2</th>
+              <th class="num">#3</th>
+              <th class="num">#4</th>
+              <th class="num">Geo-Mean (% of #1)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {t_rows_html}
+          </tbody>
+        </table>
+      </div>"""
 
     binary_rows_html = "".join(
         f'<tr class="{"is-jolt" if _is_jolt_lang(b["lang"]) else ""}">'
@@ -1242,6 +1286,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
               <th class="num">#3</th>
               <th class="num">#4</th>
               <th class="num">Top-3</th>
+              <th class="num">Geo-Mean</th>
               <th class="num">Lowest RSS</th>
             </tr>
           </thead>
@@ -1250,6 +1295,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
           </tbody>
         </table>
       </div>
+      {tier_tables_html}
 
       <h2 class="bench-section-title">Binary Size &amp; Memory Model</h2>
       <div class="table-wrap">

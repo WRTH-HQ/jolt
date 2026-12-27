@@ -247,7 +247,7 @@
 
   /* Interactive CLI & Stdlib chips */
   const cliMap = {
-    build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (230 KB · stripped)",
+    build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (102 KB · stripped)",
     test: "$ jolt test\n✓ 48 passed in 118ms",
     fmt: "$ jolt fmt\n✓ formatted 14 files in 9ms",
     init: "$ jolt init my-api\n✓ created my-api/jolt.json\n✓ created my-api/src/main.jt",
