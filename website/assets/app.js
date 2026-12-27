@@ -433,24 +433,56 @@
     { capture: true },
   );
 
-  /* Docs TOC scroll-spy */
+  /* Docs scroll shell & TOC scroll-spy */
+  const docsScroll = document.getElementById("docs-scroll");
+  if (docsScroll) {
+    if (!document.activeElement || document.activeElement === document.body) {
+      docsScroll.focus({ preventScroll: true });
+    }
+    const activeSidebarLink = document.querySelector(".docs-sidebar a.active");
+    if (activeSidebarLink) {
+      activeSidebarLink.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   const tocLinks = Array.from(document.querySelectorAll(".toc-list a"));
-  if (tocLinks.length > 0 && "IntersectionObserver" in window) {
+  if (tocLinks.length > 0) {
     const headings = tocLinks
       .map((a) => document.getElementById(a.getAttribute("href").slice(1)))
       .filter(Boolean);
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const id = entry.target.id;
-            tocLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + id));
-          }
-        }
-      },
-      { rootMargin: "-72px 0px -70% 0px" },
-    );
-    headings.forEach((h) => observer.observe(h));
+    const setActiveToc = (id) => {
+      tocLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + id));
+    };
+    const updateActiveToc = () => {
+      if (headings.length === 0) return;
+      const topEdge = docsScroll ? docsScroll.getBoundingClientRect().top : 56;
+      const atBottom = docsScroll
+        ? docsScroll.scrollTop + docsScroll.clientHeight >= docsScroll.scrollHeight - 8
+        : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 8;
+      if (atBottom) {
+        setActiveToc(headings[headings.length - 1].id);
+        return;
+      }
+      let current = headings[0].id;
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top <= topEdge + 96) current = h.id;
+        else break;
+      }
+      setActiveToc(current);
+    };
+    let tocRaf = 0;
+    const onTocScroll = () => {
+      if (tocRaf) return;
+      tocRaf = requestAnimationFrame(() => {
+        tocRaf = 0;
+        updateActiveToc();
+      });
+    };
+    (docsScroll || window).addEventListener("scroll", onTocScroll, { passive: true });
+    tocLinks.forEach((a) => {
+      a.addEventListener("click", () => setActiveToc(a.getAttribute("href").slice(1)));
+    });
+    updateActiveToc();
   }
 
   /* Workload Explorer */

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -18,6 +19,14 @@ DATA_DIR = WEBSITE_DIR / "data"
 DIST_DIR = WEBSITE_DIR / "dist"
 DOCS_DIR = ROOT / "docs"
 REPO_URL = "https://github.com/WRTH-HQ/jolt"
+_ASSET_HASHES: dict[str, str] = {}
+
+
+def _asset_ver(filename: str) -> str:
+    if filename not in _ASSET_HASHES:
+        data = (ASSETS_DIR / filename).read_bytes()
+        _ASSET_HASHES[filename] = hashlib.sha256(data).hexdigest()[:8]
+    return _ASSET_HASHES[filename]
 
 def _extract_doc_title(md_path: Path, folder_name: str) -> str:
     for line in md_path.read_text(encoding="utf-8").splitlines():
@@ -896,6 +905,27 @@ def brand_svg() -> str:
     )
 
 
+def render_footer(base: str, version: str, *, docs: bool = False) -> str:
+    links = f"""      <div class="footer-links">
+        <a href="{base}docs/overview/getting-started/">Docs</a>
+        <a href="{base}docs/std/">Stdlib</a>
+        <a href="{base}benchmarks/">Benchmarks</a>
+        <a href="{base}changelog/">Changelog</a>
+        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>"""
+    if docs:
+        return f"""<footer class="docs-footer">
+        <div class="footer-meta">Jolt v{html.escape(version)} · MIT License</div>
+{links}
+      </footer>"""
+    return f"""  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">Jolt v{html.escape(version)} · MIT License</div>
+{links}
+    </div>
+  </footer>"""
+
+
 def render_shell(
     *,
     title: str,
@@ -905,6 +935,8 @@ def render_shell(
     active_nav: str,
     body_html: str,
     has_sidebar: bool = False,
+    page_class: str = "",
+    include_footer: bool = True,
     extra_scripts: str = "",
 ) -> str:
     def nav_cls(key: str) -> str:
@@ -917,9 +949,11 @@ def render_shell(
         if has_sidebar
         else ""
     )
+    cls_attr = f' class="{html.escape(page_class, quote=True)}"' if page_class else ""
+    footer_html = f"\n{render_footer(base, version)}\n" if include_footer else ""
 
     return f"""<!DOCTYPE html>
-<html lang="en" data-theme="dark" data-base="{base}">
+<html lang="en" data-theme="dark" data-base="{base}"{cls_attr}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -929,9 +963,9 @@ def render_shell(
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{base}assets/styles.css">
+  <link rel="stylesheet" href="{base}assets/styles.css?v={_asset_ver("styles.css")}">
 </head>
-<body>
+<body{cls_attr}>
   <header class="site-header">
     <div class="container nav-inner">
       <div class="nav-left">
@@ -970,20 +1004,7 @@ def render_shell(
   </header>
 
   {body_html}
-
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <div class="footer-meta">Jolt v{html.escape(version)} · MIT License</div>
-      <div class="footer-links">
-        <a href="{base}docs/overview/getting-started/">Docs</a>
-        <a href="{base}docs/std/">Stdlib</a>
-        <a href="{base}benchmarks/">Benchmarks</a>
-        <a href="{base}changelog/">Changelog</a>
-        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-      </div>
-    </div>
-  </footer>
-
+{footer_html}
   <div id="search-backdrop" class="search-backdrop" role="dialog" aria-modal="true" aria-label="Search documentation">
     <div class="search-dialog">
       <div class="search-input-wrap">
@@ -998,7 +1019,7 @@ def render_shell(
   </div>
 
   <script defer src="{base}assets/search-index.js"></script>
-  {extra_scripts}<script defer src="{base}assets/app.js"></script>
+  {extra_scripts}<script defer src="{base}assets/app.js?v={_asset_ver("app.js")}"></script>
 </body>
 </html>
 """
@@ -1691,15 +1712,27 @@ def build_changelog_page(version: str) -> str:
         f'<li><a href="#{slug}" class="depth-{depth}">{html.escape(text)}</a></li>'
         for depth, slug, text in toc[:40]
     )
+    footer_html = render_footer("../", version, docs=True)
     body = f"""
-  <div class="docs-layout" style="grid-template-columns: minmax(0, 1fr) 230px; max-width: 1100px;">
-    <main class="docs-main prose" style="max-width: 82ch;">
-      {body_md}
-    </main>
-    <aside class="docs-toc" aria-label="Releases">
-      <p class="toc-title">Releases</p>
-      <ul class="toc-list">{toc_items}</ul>
-    </aside>
+  <div class="docs-shell">
+    <div class="docs-scroll" id="docs-scroll" tabindex="-1">
+      <div class="docs-layout docs-layout-changelog">
+        <main class="docs-main prose" style="max-width: 82ch;">
+          {body_md}
+          {footer_html}
+        </main>
+        <div class="docs-spacer-right" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="docs-overlay">
+      <div class="docs-layout docs-layout-changelog">
+        <div class="docs-overlay-hole" aria-hidden="true"></div>
+        <aside class="docs-toc" aria-label="Releases">
+          <p class="toc-title">Releases</p>
+          <ul class="toc-list">{toc_items}</ul>
+        </aside>
+      </div>
+    </div>
   </div>
 """
     return render_shell(
@@ -1709,6 +1742,8 @@ def build_changelog_page(version: str) -> str:
         version=version,
         active_nav="changelog",
         body_html=body,
+        page_class="page-docs",
+        include_footer=False,
     )
 
 
@@ -1792,22 +1827,35 @@ def build_docs(version: str) -> list[dict[str, str]]:
             if toc_html
             else '<aside class="docs-toc"></aside>'
         )
+        footer_html = render_footer(base, version, docs=True)
 
         body = f"""
-  <div class="docs-layout">
-    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation">
-      {build_sidebar(url, base)}
-    </aside>
-    <main class="docs-main">
-      <article class="prose">
-        {content_html}
-      </article>
-      <nav class="docs-pager" aria-label="Pagination">
-        {prev_html}
-        {next_html}
-      </nav>
-    </main>
-    {toc_aside}
+  <div class="docs-shell">
+    <div class="docs-scroll" id="docs-scroll" tabindex="-1">
+      <div class="docs-layout">
+        <div class="docs-spacer-left" aria-hidden="true"></div>
+        <main class="docs-main">
+          <article class="prose">
+            {content_html}
+          </article>
+          <nav class="docs-pager" aria-label="Pagination">
+            {prev_html}
+            {next_html}
+          </nav>
+          {footer_html}
+        </main>
+        <div class="docs-spacer-right" aria-hidden="true"></div>
+      </div>
+    </div>
+    <div class="docs-overlay">
+      <div class="docs-layout">
+        <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation">
+          {build_sidebar(url, base)}
+        </aside>
+        <div class="docs-overlay-hole" aria-hidden="true"></div>
+        {toc_aside}
+      </div>
+    </div>
   </div>
 """
         full_html = render_shell(
@@ -1818,6 +1866,8 @@ def build_docs(version: str) -> list[dict[str, str]]:
             active_nav=nav_key,
             body_html=body,
             has_sidebar=True,
+            page_class="page-docs",
+            include_footer=False,
         )
         out_path.write_text(full_html, encoding="utf-8")
 
