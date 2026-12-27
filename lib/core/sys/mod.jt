@@ -690,7 +690,7 @@ export function sysPollerWait(
   maxEvents: i32,
   timeoutMs: i32,
 ): i32 {
-  const cap: i32 = maxEvents > 64 ? 64 : maxEvents;
+  const cap: i32 = maxEvents > 256 ? 256 : maxEvents;
   if (
     unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
     unsafe jolt_target_os_id() === TARGET_OS_ANDROID

@@ -1,9 +1,9 @@
 import { gunzip, inflate, unzlib } from "std/compress";
-import { isValidUtf8Bytes } from "std/io/utf8";
+import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
 import { TlsStream } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
-import { bytesAppendPtr, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAppendPtr, bytesAppendString, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
 import {
@@ -16,7 +16,7 @@ import {
   consumeBytes,
   decodeUtf8OrEmpty,
   findHeaderEnd,
-  parseHeaders,
+  parseHeaderBlockPtr,
   parseHttpUrl,
   sliceBytes,
   tryDecodeChunkedBytes,
@@ -813,7 +813,11 @@ function buildKeepAliveRequestBytes(
   headers: Map<string, string>?,
   bodyBytes: Bytes,
 ): Bytes {
-  let head = method + " " + target + " HTTP/1.1\r\n";
+  const out: Bytes = [];
+  bytesAppendString(out, method);
+  bytesAppendString(out, " ");
+  bytesAppendString(out, target);
+  bytesAppendString(out, " HTTP/1.1\r\n");
   let hasHost = false;
   let hasConnection = false;
   let hasContentLength = false;
@@ -833,25 +837,33 @@ function buildKeepAliveRequestBytes(
     }
   }
   if (!hasHost) {
-    head = head + "Host: " + hostHeader + "\r\n";
+    bytesAppendString(out, "Host: ");
+    bytesAppendString(out, hostHeader);
+    bytesAppendString(out, "\r\n");
   }
   if (!hasConnection) {
-    head = head + "Connection: keep-alive\r\n";
+    bytesAppendString(out, "Connection: keep-alive\r\n");
   }
   if (!hasAcceptEncoding) {
-    head = head + "Accept-Encoding: gzip, deflate\r\n";
+    bytesAppendString(out, "Accept-Encoding: gzip, deflate\r\n");
   }
   if (!hasContentLength && bodyBytes.length > 0) {
-    head = head + "Content-Length: " + `${bodyBytes.length}` + "\r\n";
+    bytesAppendString(out, "Content-Length: ");
+    bytesAppendString(out, `${bodyBytes.length}`);
+    bytesAppendString(out, "\r\n");
   }
   if (headers !== null) {
     for (const [k, v] of headers) {
-      head = head + k + ": " + v + "\r\n";
+      bytesAppendString(out, k);
+      bytesAppendString(out, ": ");
+      bytesAppendString(out, v);
+      bytesAppendString(out, "\r\n");
     }
   }
-  head = head + "\r\n";
-  const out = stringToBytes(head);
-  appendBytes(out, bodyBytes);
+  bytesAppendString(out, "\r\n");
+  if (bodyBytes.length > 0) {
+    appendBytes(out, bodyBytes);
+  }
   return out;
 }
 
@@ -869,14 +881,14 @@ async function readHttp1ClientResponse(
   while (sep < 0) {
     let chunk: Bytes = [];
     if (tls !== null) {
-      const r = await tls.readBytes(8192);
+      const r = await tls.readBytes(16384);
       if (!r.ok) {
         return Err(new HttpError("network", r.error.message));
       }
       chunk = r.value;
     } else if (tcp !== null) {
       while (true) {
-        const fast = tcpReadNow(tcp.fd, buf, 16384);
+        const fast = tcpReadNow(tcp.fd, buf, 65536);
         if (!fast.ok) {
           return Err(new HttpError("network", fast.error.message));
         }
@@ -901,29 +913,52 @@ async function readHttp1ClientResponse(
     sep = findHeaderEnd(buf);
   }
 
-  const headBytes = sliceBytes(buf, 0, sep as usize);
-  if (!isValidUtf8Bytes(headBytes)) {
+  const sepLen = sep as usize;
+  const basePtr = buf.pointer();
+  if (!isValidUtf8Ptr(basePtr, sepLen)) {
     return Err(new HttpError("protocol", "HTTP response headers are not valid UTF-8"));
   }
-  const head = stringFromBytes(headBytes);
-  let bodyBuf = sliceBytes(buf, (sep as usize) + 4, buf.length as usize);
-  consumeBytes(buf, buf.length as usize);
-
-  const lines = head.split("\r\n");
-  if (lines.length === 0) {
+  const block = parseHeaderBlockPtr(basePtr, sepLen);
+  if (block.firstEnd <= block.firstStart) {
     return Err(new HttpError("protocol", "empty HTTP response"));
   }
-  const statusParts = lines[0].split(" ");
-  if (statusParts.length < 2) {
+  let sp1 = block.firstStart;
+  while (sp1 < block.firstEnd && (unsafe basePtr[sp1]) !== 32) {
+    sp1 += 1;
+  }
+  if (sp1 >= block.firstEnd) {
     return Err(new HttpError("protocol", "malformed HTTP status line"));
   }
-  const parsedStatus = u32.parse(statusParts[1], 10);
-  if (parsedStatus === null) {
+  const isHttp10 =
+    sp1 - block.firstStart >= 8 &&
+    (unsafe basePtr[block.firstStart + 5]) === 49 &&
+    (unsafe basePtr[block.firstStart + 6]) === 46 &&
+    (unsafe basePtr[block.firstStart + 7]) === 48;
+  let stStart = sp1 + 1;
+  while (stStart < block.firstEnd && (unsafe basePtr[stStart]) === 32) {
+    stStart += 1;
+  }
+  let stEnd = stStart;
+  while (stEnd < block.firstEnd && (unsafe basePtr[stEnd]) !== 32) {
+    stEnd += 1;
+  }
+  if (stEnd <= stStart) {
     return Err(new HttpError("protocol", "invalid HTTP status code"));
   }
-  const resHeaders = parseHeaders(lines, 1);
+  let parsedStatus: u32 = 0;
+  for (let si = stStart; si < stEnd; si += 1) {
+    const d = unsafe basePtr[si];
+    if (d < 48 || d > 57) {
+      return Err(new HttpError("protocol", "invalid HTTP status code"));
+    }
+    parsedStatus = parsedStatus * 10 + ((d - 48) as u32);
+  }
+  const resHeaders = block.headers;
+  let bodyBuf = sliceBytes(buf, sepLen + 4, buf.length as usize);
+  consumeBytes(buf, buf.length as usize);
+
   const connHdr = resHeaders.get("connection");
-  let keepAlive = !lines[0].startsWith("HTTP/1.0");
+  let keepAlive = !isHttp10;
   if (connHdr !== null) {
     const lower = connHdr.toLowerCase();
     if (lower.includes("close")) {
@@ -942,25 +977,38 @@ async function readHttp1ClientResponse(
     if (expected !== null) {
       const want = expected as usize;
       while ((bodyBuf.length as usize) < want) {
-        let chunk: Bytes = [];
         if (tls !== null) {
-          const r = await tls.readBytes(8192);
+          const r = await tls.readBytes(16384);
           if (!r.ok) {
             return Err(new HttpError("network", r.error.message));
           }
-          chunk = r.value;
+          if (r.value.length === 0) {
+            keepAlive = false;
+            break;
+          }
+          appendBytes(bodyBuf, r.value);
         } else if (tcp !== null) {
-          const r = await tcp.readBytes(8192);
-          if (!r.ok) {
-            return Err(new HttpError("network", r.error.message));
+          const rem = want - (bodyBuf.length as usize);
+          const ask: usize = rem > 65536 ? 65536 : rem < 4096 ? 4096 : rem;
+          const fast = tcpReadNow(tcp.fd, bodyBuf, ask);
+          if (!fast.ok) {
+            return Err(new HttpError("network", fast.error.message));
           }
-          chunk = r.value;
-        }
-        if (chunk.length === 0) {
+          if (fast.value > 0) {
+            continue;
+          }
+          if (fast.value === 0) {
+            keepAlive = false;
+            break;
+          }
+          const ready = await tcpWaitReadable(tcp.fd, tcp.readTimeoutMs);
+          if (ready === 0) {
+            return Err(new HttpError("timeout", "read timed out"));
+          }
+        } else {
           keepAlive = false;
           break;
         }
-        appendBytes(bodyBuf, chunk);
       }
       if ((bodyBuf.length as usize) > want) {
         const extra = sliceBytes(bodyBuf, want, bodyBuf.length as usize);
@@ -973,25 +1021,36 @@ async function readHttp1ClientResponse(
   } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
     let decoded = tryDecodeChunkedBytes(bodyBuf);
     while (!decoded.done) {
-      let chunk: Bytes = [];
       if (tls !== null) {
-        const r = await tls.readBytes(8192);
+        const r = await tls.readBytes(16384);
         if (!r.ok) {
           return Err(new HttpError("network", r.error.message));
         }
-        chunk = r.value;
+        if (r.value.length === 0) {
+          keepAlive = false;
+          break;
+        }
+        appendBytes(bodyBuf, r.value);
       } else if (tcp !== null) {
-        const r = await tcp.readBytes(8192);
-        if (!r.ok) {
-          return Err(new HttpError("network", r.error.message));
+        const fast = tcpReadNow(tcp.fd, bodyBuf, 65536);
+        if (!fast.ok) {
+          return Err(new HttpError("network", fast.error.message));
         }
-        chunk = r.value;
-      }
-      if (chunk.length === 0) {
+        if (fast.value === 0) {
+          keepAlive = false;
+          break;
+        }
+        if (fast.value < 0) {
+          const ready = await tcpWaitReadable(tcp.fd, tcp.readTimeoutMs);
+          if (ready === 0) {
+            return Err(new HttpError("timeout", "read timed out"));
+          }
+          continue;
+        }
+      } else {
         keepAlive = false;
         break;
       }
-      appendBytes(bodyBuf, chunk);
       decoded = tryDecodeChunkedBytes(bodyBuf);
     }
     if (decoded.consumed > 0 && decoded.consumed < (bodyBuf.length as usize)) {
@@ -1001,24 +1060,26 @@ async function readHttp1ClientResponse(
   } else {
     keepAlive = false;
     while (true) {
-      let chunk: Bytes = [];
       if (tls !== null) {
-        const r = await tls.readBytes(8192);
-        if (!r.ok) {
+        const r = await tls.readBytes(16384);
+        if (!r.ok || r.value.length === 0) {
           break;
         }
-        chunk = r.value;
+        appendBytes(bodyBuf, r.value);
       } else if (tcp !== null) {
-        const r = await tcp.readBytes(8192);
-        if (!r.ok) {
+        const fast = tcpReadNow(tcp.fd, bodyBuf, 65536);
+        if (!fast.ok || fast.value === 0) {
           break;
         }
-        chunk = r.value;
-      }
-      if (chunk.length === 0) {
+        if (fast.value < 0) {
+          const ready = await tcpWaitReadable(tcp.fd, tcp.readTimeoutMs);
+          if (ready === 0) {
+            break;
+          }
+        }
+      } else {
         break;
       }
-      appendBytes(bodyBuf, chunk);
     }
     bodyBytes = bodyBuf;
   }
@@ -1028,7 +1089,7 @@ async function readHttp1ClientResponse(
     response: new Response(
       parsedStatus as number,
       resHeaders,
-      decodeUtf8OrEmpty(finalBody),
+      "",
       finalBody,
     ),
     keepAlive,
@@ -1568,16 +1629,139 @@ async function httpClientPing(
   return res;
 }
 
+class Http1ConnState {
+  public parsed: ParsedUrl;
+  public authority: string;
+  public insecure: boolean;
+  public tcp: TcpConn?;
+  public tls: TlsStream?;
+  public buf: Bytes = [];
+  public connected: boolean = true;
+
+  constructor(
+    own parsed: ParsedUrl,
+    authority: string,
+    insecure: boolean,
+    own tcp: TcpConn?,
+    own tls: TlsStream?,
+  ) {
+    this.parsed = parsed;
+    this.authority = authority;
+    this.insecure = insecure;
+    this.tcp = tcp;
+    this.tls = tls;
+  }
+}
+
+async function http1ClientFetch(
+  connCh: Channel<Http1ConnState>,
+  closed: boolean,
+  path: string,
+  options: FetchOptions?,
+): Promise<Result<Response, HttpError>> {
+  if (closed) {
+    return Err(new HttpError("other", "HTTP client is closed"));
+  }
+  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+  let bodyBytes: Bytes = [];
+  if (options !== null && options.bodyBytes !== null) {
+    bodyBytes = options.bodyBytes.clone();
+  } else if (options !== null && options.body !== null) {
+    bodyBytes = stringToBytes(options.body);
+  }
+  let headers: Map<string, string>? = null;
+  if (options !== null && options.headers !== null) {
+    headers = options.headers.clone();
+  }
+  const target = path.startsWith("/") ? path : `/${path}`;
+  let conn = await connCh.receive();
+  if (conn === null) {
+    return Err(new HttpError("other", "HTTP client is closed"));
+  }
+  if (!conn.connected) {
+    consumeBytes(conn.buf, conn.buf.length as usize);
+    if (conn.parsed.tls) {
+      const s = await TlsStream.connectAlpn(
+        conn.parsed.host,
+        conn.parsed.port,
+        ["http/1.1"],
+        !conn.insecure,
+      ) catch (err) {
+        const _put = connCh.sendNow(conn);
+        return Err(new HttpError("network", err.message));
+      };
+      conn.tls = s;
+    } else {
+      const s = await TcpConn.connect(conn.parsed.host, conn.parsed.port) catch (err) {
+        const _put = connCh.sendNow(conn);
+        return Err(new HttpError("network", err.message));
+      };
+      conn.tcp = s;
+    }
+    conn.connected = true;
+  }
+  const reqWire = buildKeepAliveRequestBytes(method, conn.authority, target, headers, bodyBytes);
+  let wrote: Result<void, HttpError> = Ok();
+  if (conn.tls !== null) {
+    wrote = await writeH2RawTls(conn.tls, reqWire);
+  } else if (conn.tcp !== null) {
+    wrote = await writeH2RawTcp(conn.tcp, reqWire);
+  }
+  if (!wrote.ok) {
+    conn.connected = false;
+    const _put = connCh.sendNow(conn);
+    return Err(wrote.error);
+  }
+  const respRes = await readHttp1ClientResponse(conn.tcp, conn.tls, conn.buf);
+  if (!respRes.ok) {
+    conn.connected = false;
+    const _put = connCh.sendNow(conn);
+    return Err(respRes.error);
+  }
+  conn.connected = respRes.value.keepAlive;
+  const _put = connCh.sendNow(conn);
+  return Ok(respRes.value.response);
+}
+
+async function http1ClientPing(
+  connCh: Channel<Http1ConnState>,
+  closed: boolean,
+): Promise<Result<void, HttpError>> {
+  if (closed) {
+    return Err(new HttpError("other", "HTTP client is closed"));
+  }
+  const conn = await connCh.receive();
+  if (conn === null) {
+    return Err(new HttpError("network", "HTTP/1.1 connection is closed"));
+  }
+  const ok = conn.connected;
+  const _put = connCh.sendNow(conn);
+  if (ok) {
+    return Ok();
+  }
+  return Err(new HttpError("network", "HTTP/1.1 connection is closed"));
+}
+
 export class HttpClient {
-  private cmds: Channel<H2ClientReqCmd>;
+  private cmds: Channel<H2ClientReqCmd>?;
   private driverTask: Promise<void>?;
+  private http1Ch: Channel<Http1ConnState>?;
   private proto: string;
   private closed: boolean = false;
 
-  constructor(own cmds: Channel<H2ClientReqCmd>, own driverTask: Promise<void>, proto: string) {
+  constructor(
+    own cmds: Channel<H2ClientReqCmd>?,
+    own http1Ch: Channel<Http1ConnState>?,
+    proto: string,
+  ) {
     this.cmds = cmds;
-    this.driverTask = driverTask;
+    this.driverTask = null;
+    this.http1Ch = http1Ch;
     this.proto = proto;
+  }
+
+  private attachDriver(own task: Promise<void>): void {
+    this.driverTask = task;
   }
 
   static async connect(
@@ -1588,6 +1772,29 @@ export class HttpClient {
     const insecure = options !== null && options.insecure === true;
     const mode: "auto" | "http1" | "http2" =
       options !== null && options.protocol !== null ? options.protocol : "auto";
+    if (!parsed.tls && mode !== "http2") {
+      const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const authority = parsed.hostHeader.clone();
+      const ch = new Channel<Http1ConnState>(1);
+      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, s, null));
+      return Ok(new HttpClient(null, ch, "http/1.1"));
+    }
+    if (parsed.tls && mode === "http1") {
+      const s = await TlsStream.connectAlpn(
+        parsed.host,
+        parsed.port,
+        ["http/1.1"],
+        !insecure,
+      ) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const authority = parsed.hostHeader.clone();
+      const ch = new Channel<Http1ConnState>(1);
+      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, null, s));
+      return Ok(new HttpClient(null, ch, "http/1.1"));
+    }
     const cmds = new Channel<H2ClientReqCmd>(64);
     const readyCh = new Channel<Result<string, HttpError>>(1);
     const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
@@ -1602,7 +1809,9 @@ export class HttpClient {
       await driverTask;
       return Err(ready.error);
     }
-    return Ok(new HttpClient(cmds, driverTask, ready.value));
+    const client = new HttpClient(cmds, null, ready.value);
+    client.attachDriver(driverTask);
+    return Ok(client);
   }
 
   protocol(): string {
@@ -1613,19 +1822,45 @@ export class HttpClient {
     path: string,
     options: FetchOptions? = null,
   ): Promise<Result<Response, HttpError>> {
-    return httpClientFetch(this.cmds.clone(), this.closed, path, options);
+    if (this.http1Ch !== null) {
+      return http1ClientFetch(this.http1Ch.clone(), this.closed, path, options);
+    }
+    if (this.cmds !== null) {
+      return httpClientFetch(this.cmds.clone(), this.closed, path, options);
+    }
+    return httpClientFetch(new Channel<H2ClientReqCmd>(1), true, path, options);
   }
 
   ping(): Promise<Result<void, HttpError>> {
-    return httpClientPing(this.cmds.clone(), this.closed);
+    if (this.http1Ch !== null) {
+      return http1ClientPing(this.http1Ch.clone(), this.closed);
+    }
+    if (this.cmds !== null) {
+      return httpClientPing(this.cmds.clone(), this.closed);
+    }
+    return httpClientPing(new Channel<H2ClientReqCmd>(1), true);
   }
 
   async close(): Promise<void> {
     if (!this.closed) {
       this.closed = true;
-      const cmd = new H2ClientReqCmd("close", "", "", null, [], null, null);
-      const _s = this.cmds.sendNow(cmd);
-      this.cmds.close();
+      if (this.http1Ch !== null) {
+        this.http1Ch.close();
+        const drained = this.http1Ch.receiveNow();
+        if (drained.ok) {
+          if (drained.value.tcp !== null) {
+            drained.value.tcp.close();
+          }
+          if (drained.value.tls !== null) {
+            drained.value.tls.close();
+          }
+        }
+      }
+      if (this.cmds !== null) {
+        const cmd = new H2ClientReqCmd("close", "", "", null, [], null, null);
+        const _s = this.cmds.sendNow(cmd);
+        this.cmds.close();
+      }
     }
     const task = this.driverTask.take();
     if (task !== null) {
@@ -1635,7 +1870,12 @@ export class HttpClient {
 
   [Symbol.dispose](): void {
     this.closed = true;
-    this.cmds.close();
+    if (this.http1Ch !== null) {
+      this.http1Ch.close();
+    }
+    if (this.cmds !== null) {
+      this.cmds.close();
+    }
   }
 }
 

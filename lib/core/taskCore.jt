@@ -270,6 +270,46 @@ export function workerPushLocal(wid: usize, task: Pointer<u8>): void {
   }
 }
 
+export function workerLocalEmpty(wid: usize): boolean {
+  if (WORKERS_TABLE_PTR.load() === 0) {
+    return true;
+  }
+  const slot = workerSlot(wid);
+  const runnextPtr = unsafe slot.add(WORKER_RUNNEXT_OFF).cast<Atomic<usize>>();
+  if ((unsafe runnextPtr[0].load()) !== 0) {
+    return false;
+  }
+  const topPtr = unsafe slot.add(WORKER_TOP_OFF).cast<Atomic<isize>>();
+  const botPtr = unsafe slot.add(WORKER_BOTTOM_OFF).cast<Atomic<isize>>();
+  return (unsafe botPtr[0].load()) <= (unsafe topPtr[0].load());
+}
+
+export function workerWakeBatch(count: usize): void {
+  if (count === 0) {
+    return;
+  }
+  const waiters = SCHED_WORK_WAITERS.load();
+  if (waiters > 0) {
+    schedulerLock();
+    const liveWaiters = SCHED_WORK_WAITERS.load();
+    if (liveWaiters > 0) {
+      const base = getSchedBase();
+      const cond = unsafe base.add(SCHED_WORK_COND_OFF);
+      if (count >= liveWaiters && liveWaiters > 1) {
+        sysCondBroadcast(cond);
+      } else {
+        const wakes = count < liveWaiters ? count : liveWaiters;
+        for (let i: usize = 0; i < wakes; i += 1) {
+          sysCondSignal(cond);
+        }
+      }
+    }
+    schedulerUnlock();
+  } else {
+    wakeIoDriverIfNeeded();
+  }
+}
+
 function popRunnext(slot: Pointer<u8>): Pointer<u8> {
   const runnextPtr = unsafe slot.add(WORKER_RUNNEXT_OFF).cast<Atomic<usize>>();
   if ((unsafe runnextPtr[0].load()) === 0) {

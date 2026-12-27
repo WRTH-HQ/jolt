@@ -102,12 +102,33 @@ export class Request {
 }
 
 export class Response {
+  public status: number;
+  public headers: Map<string, string>;
+  private rawBody: string;
+  public bodyBytes: Bytes;
+
   constructor(
-    public status: number,
-    public headers: Map<string, string>,
-    public body: string,
-    public bodyBytes: Bytes = [],
-  ) {}
+    status: number,
+    headers: Map<string, string>,
+    body: string,
+    bodyBytes: Bytes = [],
+  ) {
+    this.status = status;
+    this.headers = headers;
+    this.rawBody = body;
+    this.bodyBytes = bodyBytes;
+  }
+
+  get body(): string {
+    if (this.rawBody.byteLength > 0 || this.bodyBytes.length === 0) {
+      return this.rawBody.clone();
+    }
+    return decodeUtf8OrEmpty(this.bodyBytes);
+  }
+
+  set body(value: string) {
+    this.rawBody = value;
+  }
 
   header(name: string): string? {
     return this.headers.get(name.toLowerCase());
@@ -117,7 +138,7 @@ export class Response {
     if (this.bodyBytes.length > 0) {
       return this.bodyBytes.clone();
     }
-    return stringToBytes(this.body);
+    return stringToBytes(this.rawBody);
   }
 
   static text(body: string, status: number = 200): Response {
@@ -651,7 +672,7 @@ export async function readIntoBuf(
   }
 }
 
-type HeaderBlock = {
+export type HeaderBlock = {
   firstStart: usize;
   firstEnd: usize;
   headers: Map<string, string>;
@@ -663,7 +684,7 @@ export type ParsedRawResponse = {
   bodyBytes: Bytes;
 };
 
-function parseHeaderBlockPtr(basePtr: Pointer<u8>, sepLen: usize): HeaderBlock {
+export function parseHeaderBlockPtr(basePtr: Pointer<u8>, sepLen: usize): HeaderBlock {
   const headers = new Map<string, string>();
   let lineStart: usize = 0;
   let firstStart: usize = 0;

@@ -174,10 +174,11 @@ export function epollPollerWait(
     unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
     unsafe jolt_target_os_id() === TARGET_OS_ANDROID
   ) {
-    // 64 * 16 bytes fits both 12-byte packed x86_64 and 16-byte aligned aarch64 epoll_event structs.
-    let buf: Array<u8, 1024> = Array.fill(0);
+    // 256 * 16 bytes fits both 12-byte packed x86_64 and 16-byte aligned aarch64 epoll_event structs.
+    let buf: Array<u8, 4096> = Array.fill(0);
     const base = Pointer.of(buf[0]);
-    const n = unsafe epoll_wait(pollerFd, base, cap, timeoutMs);
+    const effCap = cap > 256 ? 256 : cap;
+    const n = unsafe epoll_wait(pollerFd, base, effCap, timeoutMs);
     if (n <= 0) {
       return n;
     }
