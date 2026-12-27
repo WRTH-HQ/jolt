@@ -80,7 +80,7 @@
   const installCmds = {
     unix: "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash",
     windows: 'powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"',
-    agent: "Install Jolt from https://github.com/WRTH-HQ/jolt and read docs/overview/getting-started.md.",
+    agent: "Install Jolt from https://github.com/WRTH-HQ/jolt and read docs/overview/getting-started.md and docs/overview/gotchas.md.",
   };
   const installTabs = document.querySelectorAll("[data-install-tab]");
   const installEl = document.getElementById("install-command");
