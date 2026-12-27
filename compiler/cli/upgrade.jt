@@ -17,7 +17,7 @@ import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import { removeDirTree } from "./package.jt";
 
-const UPGRADE_REPO = "rink3y/jolt";
+const UPGRADE_REPO = "WRTH-HQ/jolt";
 
 function useAnsiColor(): boolean {
   const noColor = env("NO_COLOR");

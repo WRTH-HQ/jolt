@@ -3,7 +3,7 @@
   Install Jolt (compiler, bundled LLVM, core runtime, and standard library) on Windows.
 
 .EXAMPLE
-  powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
+  powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"
 #>
 param(
   [string]$Version = $env:JOLT_VERSION,
@@ -13,7 +13,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Repo = "rink3y/jolt"
+$Repo = "WRTH-HQ/jolt"
 $Target = "windows-x86_64"
 $UseColor = -not [bool]$env:NO_COLOR
 

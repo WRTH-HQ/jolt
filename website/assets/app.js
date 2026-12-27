@@ -78,8 +78,8 @@
 
   /* Install OS switcher */
   const installCmds = {
-    unix: "curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash",
-    windows: 'powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"',
+    unix: "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash",
+    windows: 'powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"',
   };
   const installTabs = document.querySelectorAll("[data-install-tab]");
   const installEl = document.getElementById("install-command");

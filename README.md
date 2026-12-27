@@ -23,13 +23,13 @@ Jolt is a self-hosted compiled language with TypeScript syntax, LLVM 21 native c
 Linux / macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
+powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"
 ```
 
 Linux and Windows releases bundle LLVM and LLD. macOS uses Xcode Command Line Tools (`xcode-select --install`).

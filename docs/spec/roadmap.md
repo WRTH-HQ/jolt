@@ -219,7 +219,7 @@ generic class methods, generic arrow functions, generic interfaces with
 methods, compile-time `const` objects/tuples/fixed-size arrays in `.rodata`,
 functions and `Promise<T>` in fields and arrays, `[Symbol.dispose]()` cleanups
 in containers, `isolate` crash containment with `CrashError`, `std/time` clocks
-(`nowMs`, `monotonicMs`), `std/json` (`parse<T>`, `stringify`, `parseValue`,
+(`Time.nowMs`, `Time.monotonicMs`), `std/json` (`Json.parse<T>`, `Json.stringify`, `Json.parseValue`,
 `JsonValue`, `JsonError`), and `std/net` (`TcpListener`, `TcpStream`, `NetError`) are all implemented.
 
 Step 7, self-hosting, is built (`v0.7.5`). The compiler (`compiler/`), the
@@ -244,15 +244,17 @@ generic methods on generic classes, generic interfaces with methods in generic
 functions, `std/time` calendar arithmetic plus `TimeZone` (UTC, fixed offsets,
 local, IANA TZif v2/v3, POSIX TZ rules) and `ZonedDateTime`, `std/http`
 WebSocket client/server and HTTP/2 client/server, content-addressed frontend
-check caching (`jolt check`) and incremental CGU caching, a semver package
-registry client with SHA-256 verification and `jolt publish`, and zero-dependency
-VS Code `.vsix` packaging (`make vsix`).
+check caching (`jolt check`) and incremental CGU caching, whole-program LTO on
+`--release` builds, consistent `Noun.verb` APIs across all `std/*` modules, the
+built-in prelude `Error` interface implemented by all stdlib errors, a semver
+package registry client with SHA-256 verification and `jolt publish`, and
+zero-dependency VS Code `.vsix` packaging (`make vsix`).
 
 The first version of the library followed Node where it should have been
 Jolt's own. [The correction](decisions.md#the-library-corrected) is
 applied, every row of it: program arguments, text to
 number, no `process`, `console` with its levels and Jolt's own format
-for values, `NaN` and `Infinity` under `Number` alone, `random` from
+for values, `NaN` and `Infinity` under `Number` alone, `Random.float` from
 `std/random`, `std/fs` with names of its own and a `kind` in its
 errors, one text for a number wherever it is written, counts that
 have to be whole numbers from zero up, the rule of `Math.round`
@@ -288,11 +290,11 @@ passed to a function, and one gone through in a closure. Strings are built with 
 `StringPos`, `indexOf`, `lastIndexOf`, `slice`, `charAt`, `start`, `end`,
 `next` and `prev`. A number comes from text with `parse` on its type, as
 in `number.parse(text)`, and text from a value with `String`, `toString` and
-`toFixed`, and `Math` has its functions and numbers. `args()` and
-`program()` from `std/os` give what the program was started with, `env`
-reads the environment and `exit` ends the program. The modules
-of the library are written in Jolt, in `library/`, and `std/fs` is the
-first: `readText`, `writeText`, `exists` and `IoError`, reached with
+`toFixed`, and `Math` has its functions and numbers. `Os.args()` and
+`Os.program()` from `std/os` give what the program was started with, `Env.get`
+reads the environment and `Os.exit` ends the program. The modules
+of the library are written in Jolt, in `lib/std/`, including `std/fs`
+(`Fs.readText`, `Fs.writeText`, `Fs.exists`, and `IoError`), reached with
 `import`. Arrays are compared with `===`, element by element at any
 depth. `sort` and `reverse` give an array with no name on. Arrays of
 objects with a cleanup are not built. A program is made of files that

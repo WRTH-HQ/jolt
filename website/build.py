@@ -17,7 +17,7 @@ ASSETS_DIR = WEBSITE_DIR / "assets"
 DATA_DIR = WEBSITE_DIR / "data"
 DIST_DIR = WEBSITE_DIR / "dist"
 DOCS_DIR = ROOT / "docs"
-REPO_URL = "https://github.com/rink3y/jolt"
+REPO_URL = "https://github.com/WRTH-HQ/jolt"
 
 def _extract_doc_title(md_path: Path, folder_name: str) -> str:
     for line in md_path.read_text(encoding="utf-8").splitlines():
@@ -794,7 +794,7 @@ def render_kinetic_bench(entry: dict[str, Any], active: bool) -> str:
 
 
 def build_homepage(version: str) -> str:
-    install_unix = "curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash"
+    install_unix = "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash"
 
     file_tabs_html = "".join(
         f'<button type="button" class="file-tab" role="tab" data-file-tab="{f["id"]}" '

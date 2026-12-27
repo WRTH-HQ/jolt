@@ -11,7 +11,7 @@ jolt run src/main.jt arg1 arg2
 jolt run
 ```
 
-Any arguments after the `.jt` file are forwarded to the program and readable via `args()` from `std/os`. Passing `--no-cache` forces a fresh compilation instead of reusing cached objects in `.jolt/cache/`.
+Any arguments after the `.jt` file are forwarded to the program and readable via `Os.args()` from `std/os`. Passing `--no-cache` forces a fresh compilation instead of reusing cached objects in `.jolt/cache/`.
 
 To compile a standalone binary without running it, use `jolt build`:
 
@@ -20,7 +20,7 @@ jolt build src/main.jt -o app
 jolt build --release src/main.jt -o app
 ```
 
-Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). By default, binaries target a portable baseline CPU so they run across machines of the same architecture; pass `--cpu native` (or a specific LLVM CPU name such as `--cpu x86-64-v3`) to opt into host or microarchitecture-specific instructions. For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
+Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, whole-program LTO, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). By default, binaries target a portable baseline CPU so they run across machines of the same architecture; pass `--cpu native` (or a specific LLVM CPU name such as `--cpu x86-64-v3`) to opt into host or microarchitecture-specific instructions. For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
 
 During development, `jolt check` runs the lexer, parser, name resolver, type checker, ownership checker, and dependency permission checks without generating code or invoking the linker:
 

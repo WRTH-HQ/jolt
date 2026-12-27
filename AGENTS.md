@@ -55,7 +55,7 @@ and follow its message rules. In this repository:
      - Every commit since the last release, one line each in the same
        style, grouped by type, with a clickable GitHub commit link at the
        end:
-       `- add jolt fmt ([`ec60822`](https://github.com/rink3y/jolt/commit/ec60822))`.
+       `- add jolt fmt ([`ec60822`](https://github.com/WRTH-HQ/jolt/commit/ec60822))`.
        Include a trailing `**Full Changelog**` compare link. No commit is left out.
   3. Commit as `chore(release): v0.M.R`.
   4. Push to `main`. The `Build and publish release artifacts` workflow

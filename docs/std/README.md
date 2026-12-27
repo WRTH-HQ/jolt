@@ -23,8 +23,8 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 - [`std/fs`](fs.md) provides `Fs` file and directory operations (`Fs.readText`, `Fs.writeText`, `Fs.walk`, `Fs.createTempDir`), streaming RAII `File` handles (`File.open`, `File.chmod`), `Symlink`, and metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
 - [`std/io`](io.md) covers `Stdin`, `Stdout`, and `Stderr` streams, composable `Reader`/`Writer` interfaces (`Io`, `ByteBuffer`), and `Utf8` for UTF-8 conversion.
 - [`std/path`](path.md) provides `Path` for cross-platform lexical path joining, normalization, and extension/directory splitting.
-- [`std/os`](os.md) provides `Os` (arguments, host info, directories, exit, target introspection), `Env` (`Env.get`, `Env.set`, `Env.remove`; `env` permission for dependencies), and `Signal` (`Signal.listen`, `Signal.onShutdown`).
-- [`std/process`](process.md) provides `Command` and `Process` (`Process.run`, `Process.cwd`, `Process.setCwd`, `Process.pid`), streaming piped stdio through `Child`, and captured `Output` (`process` permission for dependencies).
+- [`std/os`](os.md) provides `Os` (arguments, host info, directories, exit, target introspection), `Env` (`Env.get`, `Env.set`, `Env.remove`), and `Signal` (`Signal.listen`, `Signal.onShutdown`) (`os` permission for dependencies).
+- [`std/process`](process.md) provides `Command` and `Process` (`Process.run`, `Process.cwd`, `Process.setCwd`, `Process.pid`), streaming piped stdio through `Child`, and captured `Output` (`os` permission for dependencies).
 
 ### Networking and time
 

@@ -4,7 +4,7 @@
 import { Child, Command, Output, Process, ProcessError } from "std/process";
 ```
 
-`std/process` spawns external executables across POSIX and Windows, captures or streams their standard I/O pipes, and queries or updates the current working directory and process ID. Third-party dependencies require the `process` permission in `jolt.json`.
+`std/process` spawns external executables across POSIX and Windows, captures or streams their standard I/O pipes, and queries or updates the current working directory and process ID. Third-party dependencies require the `os` permission in `jolt.json`.
 
 Failures return `Result<T, ProcessError>`, where `ProcessError` carries `kind: "not-found" | "denied" | "other"` and `message: string`.
 

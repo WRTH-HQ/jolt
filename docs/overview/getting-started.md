@@ -9,13 +9,13 @@ Jolt ships standalone toolchains for Linux (`x86_64` and `aarch64`), macOS (`aar
 On Linux or macOS:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash
 ```
 
 On Windows (PowerShell):
 
 ```powershell
-powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"
+powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"
 ```
 
 The installer verifies the archive SHA-256 checksum, unpacks it into `~/.jolt`, and adds `~/.jolt/bin` to your shell profile. Open a new terminal and check the installation:
@@ -51,7 +51,7 @@ jolt build --release hello.jt -o hello
 ./hello
 ```
 
-`jolt build --release` enables LLVM `-O3` optimizations, dead-code stripping, and cross-module bitcode inlining with `libjolt_core.bc`.
+`jolt build --release` enables LLVM `-O3` optimizations, whole-program LTO, dead-code stripping, and cross-module bitcode inlining with `libjolt_core.bc`.
 
 ## Creating a project
 

@@ -4,13 +4,13 @@
 import { Env, Os, OsSignal, Signal, SignalListener } from "std/os";
 ```
 
-`std/os` gives programs access to their command-line arguments, environment variables, standard user directories, CPU concurrency count, OS shutdown signals, exit status, and compile-time target platform identifiers. Reading or mutating environment variables requires the `env` permission for third-party dependencies.
+`std/os` gives programs access to their command-line arguments, environment variables, standard user directories, CPU concurrency count, OS shutdown signals, exit status, and compile-time target platform identifiers. Third-party dependencies require the `os` permission in `jolt.json` to import this module.
 
 ## Process arguments, environment, and exit
 
 `Os.args(): string[]` returns the arguments passed after the executable name (for `jolt run app.jt foo bar`, `Os.args()` returns `["foo", "bar"]`). `Os.program(): string` returns the executable path or invocation name (`argv[0]`).
 
-`Env.get(name: string): string?` looks up an environment variable and returns `null` when it is not defined. Update or remove variables in the current process environment using `Env.set(name: string, value: string): boolean` and `Env.remove(name: string): boolean`; both return `false` if the name is empty or contains `=` or a NUL byte. `Os.exit(code: number): void` terminates the process immediately with the given integer exit code (0 indicates success).
+`Env.get(name: string): string?` looks up an environment variable and returns `null` when it is not defined. Update or remove variables in the current process environment using `Env.set(name: string, value: string): boolean` and `Env.remove(name: string): boolean`; both return `false` if the name is empty or contains `=` or a NUL byte. `Os.exit(code: number): never` terminates the process immediately with the given integer exit code (0 indicates success).
 
 ## Graceful shutdown and OS signals
 
@@ -41,4 +41,4 @@ async function main(): Promise<void> {
 }
 ```
 
-See [`std/process`](process.md) for spawning child processes, `cwd`, and `pid`, and [Cross-Compilation](../tooling/cross-compilation.md) for the full list of supported targets.
+See [`std/process`](process.md) for spawning child processes, `Process.cwd`, and `Process.pid`, and [Cross-Compilation](../tooling/cross-compilation.md) for the full list of supported targets.
