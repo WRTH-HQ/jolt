@@ -113,17 +113,17 @@ HOMEPAGE_FILES: list[dict[str, Any]] = [
         "code": """import { Http, Request, Response } from "std/http";
 import { Json } from "std/json";
 
-type Status = { ok: boolean; service: string };
-
 function handle(req: Request): Response {
   if (req.path === "/health") {
-    return Response.json(Json.stringify({ ok: true, service: "api" }));
+    const body = Json.stringify({ ok: true, service: "api" });
+    return Response.json(body);
   }
   return Response.text("Not found", 404);
 }
 
-async function main() {
-  await Http.serve({ port: 8080 }, handle);
+async function main(): Promise<Result<void, Error>> {
+  const _srv = try await Http.serve({ port: 8080 }, handle);
+  return Ok();
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
         "metrics": [("102 KB", "Binary"), ("1.53 MB", "Peak RAM"), ("41 ms", "Compile")],
@@ -144,9 +144,11 @@ async function main() {
 async function main() {
   const jobs = new Channel<number>(64);
   const out = new Channel<number>(64);
-  spawn(square(jobs, out));
+  const worker = spawn(square(jobs, out));
   await jobs.send(12);
   console.log(await out.receive());
+  jobs.close();
+  await worker;
 }""",
         "out": "compiled workers.jt in 34ms\n144",
         "metrics": [("0.88 MB", "Peak RAM"), ("994K/s", "Pipeline ops"), ("34 ms", "Compile")],
@@ -179,7 +181,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
     {
         "id": "http1",
         "label": "HTTP/1.1",
-        "title": "HTTP/1.1 Server (requests / sec)",
+        "title": "HTTP/1.1 Server (requests / sec, higher is better)",
         "callout": "2.7× faster than C · 5.7× faster than Rust",
         "rows": [
             ("Jolt", 32702, "32,702 /s", True),
@@ -191,7 +193,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
     {
         "id": "json",
         "label": "JSON",
-        "title": "1M-Record JSON Roundtrip (MB / sec)",
+        "title": "1M-Record JSON Roundtrip (MB / sec, higher is better)",
         "callout": "#1 overall · 1.5× faster than Rust · 7.4× faster than Go & C",
         "rows": [
             ("Jolt", 231.9, "232 MB/s", True),
@@ -203,7 +205,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
     {
         "id": "map",
         "label": "HashMap",
-        "title": "HashMap 100K Insert + Lookup + Delete (ops / sec)",
+        "title": "HashMap 100K Insert + Lookup + Delete (ops / sec, higher is better)",
         "callout": "#1 overall · 2.0× faster than Rust · 2.4× faster than C",
         "rows": [
             ("Jolt", 28.58, "28.6M /s", True),
@@ -215,7 +217,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
     {
         "id": "api",
         "label": "API Service",
-        "title": "Full API Service (JSON + HMAC + State, req / sec)",
+        "title": "Full API Service (JSON + HMAC + Gzip, req / sec, higher is better)",
         "callout": "1.5× faster than C · 2.5× faster than Rust",
         "rows": [
             ("Jolt", 19639, "19,639 /s", True),
@@ -223,6 +225,251 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
             ("Rust (Tokio)", 7795, "7,795 /s", False),
             ("Go 1.24", 2002, "2,002 /s", False),
         ],
+    },
+    {
+        "id": "memory",
+        "label": "Memory",
+        "title": "Peak Resident Memory under Concurrency (MB, lower is better)",
+        "callout": "Zero GC · 1.5× lower than Rust · 7.1× lower than Go",
+        "rows": [
+            ("Jolt", 1.3, "1.3 MB", True),
+            ("Rust", 1.9, "1.9 MB", False),
+            ("C (gcc -O3)", 3.0, "3.0 MB", False),
+            ("Go 1.24", 9.2, "9.2 MB", False),
+        ],
+    },
+]
+
+HOMEPAGE_OWNERSHIP: list[dict[str, Any]] = [
+    {
+        "id": "borrow",
+        "label": "Auto-borrow",
+        "status_kind": "ok",
+        "status_tag": "0 copies · 0 lifetime annotations",
+        "status_msg": "`printName` only reads `u.name`, so Jolt lends `user` and frees it once at `}`.",
+        "nodes": [
+            ("const user = { name: \"Ada\" }", "owner: main", "owner"),
+            ("printName(user)", "inferred borrow (read-only)", "borrow"),
+            ("console.log(user.name)", "still valid in main", "ok"),
+            ("}", "deterministic free · 0 GC pause", "free"),
+        ],
+        "code": """type User = { name: string };
+
+function printName(u: User): void {
+  console.log(u.name);
+}
+
+function main(): void {
+  const user: User = { name: "Ada" };
+  printName(user);
+  console.log(user.name);
+}""",
+    },
+    {
+        "id": "move",
+        "label": "Catch use-after-move",
+        "status_kind": "err",
+        "status_tag": "DOES NOT COMPILE",
+        "status_msg": "`archive` stores `u` in a channel, so ownership moves on line 9 and line 10 is rejected at compile time.",
+        "nodes": [
+            ("const user = { name: \"Ada\" }", "owner: main", "owner"),
+            ("archive(jobs, user)", "ownership moves into jobs", "move"),
+            ("console.log(user.name)", "error: `user` was moved", "err"),
+        ],
+        "code": """function archive(jobs: Channel<User>, u: User): void {
+  const _ = jobs.sendNow(u);
+}
+
+function main(): void {
+  const jobs = new Channel<User>(4);
+  const user: User = { name: "Ada" };
+  archive(jobs, user);
+  console.log(user.name); // error: `user` moved into `archive`
+}""",
+    },
+    {
+        "id": "rust",
+        "label": "Compare Rust",
+        "status_kind": "ok",
+        "status_tag": "Same safety · cleaner signatures",
+        "status_msg": "Views borrow without `<'a>` lifetime parameters — the compiler tracks the origin automatically.",
+        "nodes": [
+            ("Jolt", "function longest(a: string, b: string): string", "owner"),
+            ("Rust", "fn longest<'a>(a: &'a str, b: &'a str) -> &'a str", "borrow"),
+        ],
+        "code": """// Jolt — zero lifetime annotations
+function firstToken(line: string): string {
+  const space = line.indexOf(" ");
+  return space === null ? line : line.slice(line.start, space);
+}
+
+// Rust equivalent needs explicit lifetime wiring
+// fn first_token<'a>(line: &'a str) -> &'a str { ... }""",
+    },
+]
+
+HOMEPAGE_ERRORS: list[dict[str, Any]] = [
+    {
+        "id": "builtin",
+        "label": "Built-in Error",
+        "status_kind": "ok",
+        "status_tag": "0 error imports",
+        "status_msg": "Every stdlib error (`IoError`, `JsonError`, `HttpError`, ...) implements the built-in `Error` interface.",
+        "code": """import { Fs } from "std/fs";
+import { Json } from "std/json";
+
+type Config = { host: string; port: u16 };
+
+function loadConfig(path: string): Result<Config, Error> {
+  const raw = try Fs.readText(path);
+  const cfg = try Json.parse<Config>(raw);
+  return Ok(cfg);
+}""",
+    },
+    {
+        "id": "catch",
+        "label": "Fallback catch",
+        "status_kind": "ok",
+        "status_tag": "Unchecked errors rejected at compile time",
+        "status_msg": "Handle failures inline with a fallback value, early-exit block, or arrow — no try/catch stack unwinding.",
+        "code": """import { Fs } from "std/fs";
+
+function main(): void {
+  const raw = Fs.readText("app.conf") catch "port=8080";
+  console.log(raw);
+
+  Fs.remove("/tmp/stale.lock") catch {};
+}""",
+    },
+    {
+        "id": "isolate",
+        "label": "Isolate crashes",
+        "status_kind": "ok",
+        "status_tag": "1 task crashes · server stays up",
+        "status_msg": "`isolate` catches runtime bugs (overflow, panic, out-of-bounds) as `Err(CrashError)` and frees the task's memory.",
+        "code": """async function handleRequest(id: number): Promise<void> {
+  const res = await isolate(() => runHandler(id));
+  if (!res.ok) {
+    console.error(`request ${id} crashed: ${res.error.message}`);
+  }
+}""",
+    },
+]
+
+HOMEPAGE_ASYNC: list[dict[str, Any]] = [
+    {
+        "id": "race",
+        "label": "Race & cancel",
+        "summary": "eu finished first at 28 ms · west & asia cancelled and cleaned up by 31 ms",
+        "lanes": [
+            ("east", "err", 42, "failed 18ms"),
+            ("eu", "win", 56, "first · 28ms"),
+            ("west", "cancel", 62, "cancelled · socket closed"),
+            ("asia", "cancel", 62, "cancelled · socket closed"),
+        ],
+        "code": """import { Http } from "std/http";
+
+async function fastestMirror(): Promise<Result<Response, Error>> {
+  const res = try await Promise.race([
+    Http.fetch("https://eu.example.com/data"),
+    Http.fetch("https://west.example.com/data"),
+    Http.fetch("https://asia.example.com/data"),
+  ]);
+  return Ok(res);
+}""",
+    },
+    {
+        "id": "timeout",
+        "label": "Time.timeout",
+        "summary": "deadline expired at 50 ms · slow task cancelled and resources disposed",
+        "lanes": [
+            ("deadline", "win", 50, "50ms limit"),
+            ("query", "cancel", 52, "cancelled · conn closed"),
+        ],
+        "code": """import { Http } from "std/http";
+import { Time } from "std/time";
+
+async function fetchOrFallback(url: string): Promise<string> {
+  const res = await Time.timeout(50, Http.fetch(url));
+  if (!res.ok || !res.value.ok) return "cached";
+  return res.value.value.body;
+}""",
+    },
+    {
+        "id": "channel",
+        "label": "Channel pipeline",
+        "summary": "bounded backpressure · ownership moves across cores with zero data races",
+        "lanes": [
+            ("producer", "win", 82, "moves jobs into Channel"),
+            ("worker 1", "ok", 76, "core 1 · owns item"),
+            ("worker 2", "ok", 78, "core 2 · owns item"),
+        ],
+        "code": """async function pipeline(items: string[]): Promise<void> {
+  const jobs = new Channel<string>(64);
+  const worker = spawn(async () => {
+    for await (const item of jobs) processItem(item);
+  });
+  for (const item of items) await jobs.send(item);
+  jobs.close();
+  await worker;
+}""",
+    },
+]
+
+HOMEPAGE_STDLIB: list[dict[str, Any]] = [
+    {
+        "id": "http",
+        "label": "std/http",
+        "code": """import { Http, Response } from "std/http";
+
+async function main(): Promise<Result<void, Error>> {
+  const _srv = try await Http.serve({ port: 8080 }, () => Response.text("hello"));
+  return Ok();
+}""",
+    },
+    {
+        "id": "json",
+        "label": "std/json",
+        "code": """import { Json } from "std/json";
+
+type User = { id: u64; name: string };
+const user = try Json.parse<User>(raw);
+const encoded = Json.stringify(user);""",
+    },
+    {
+        "id": "fs",
+        "label": "std/fs",
+        "code": """import { Fs } from "std/fs";
+import { Path } from "std/path";
+
+const file = Path.join("config", "app.json");
+const text = try Fs.readText(file);""",
+    },
+    {
+        "id": "crypto",
+        "label": "std/crypto",
+        "code": """import { Crypto, HmacSha256, Hex } from "std/crypto";
+import { Utf8 } from "std/io";
+
+const token = Crypto.uuid();
+const mac = Hex.encode(HmacSha256.bytes(key, Utf8.encode(payload)));""",
+    },
+    {
+        "id": "time",
+        "label": "std/time",
+        "code": """import { Time } from "std/time";
+
+const start = Time.monotonicMs();
+await Time.sleep(25);
+console.log(`${Time.monotonicMs() - start}ms`);""",
+    },
+    {
+        "id": "regex",
+        "label": "std/regex",
+        "code": """import { RegExp } from "std/regex";
+
+const re = try RegExp.compile("([a-z]+)=([0-9]+)");
+const hit = re.match("port=8080");""",
     },
 ]
 
@@ -238,7 +485,7 @@ JOLT_KEYWORDS = {
 JOLT_TYPES = {
     "string", "number", "boolean", "i8", "i16", "i32", "i64", "isize",
     "u8", "u16", "u32", "u64", "usize", "f32", "f64", "char", "Bytes",
-    "Result", "Ok", "Err", "Promise", "Channel", "Shared", "Map", "Set",
+    "Result", "Ok", "Err", "Error", "Promise", "Channel", "Shared", "Map", "Set",
     "View", "Array", "Pointer", "Atomic", "Arena", "Copy", "TaskGroup",
 }
 
@@ -681,7 +928,7 @@ def render_shell(
   <link rel="icon" type="image/svg+xml" href="{base}assets/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{base}assets/styles.css">
 </head>
 <body>
@@ -705,7 +952,7 @@ def render_shell(
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
           </svg>
-          <span>Search docs</span>
+          <span>Search</span>
           <kbd id="search-kbd">⌘K</kbd>
         </button>
         <a class="icon-btn" href="{REPO_URL}" target="_blank" rel="noopener noreferrer" aria-label="Jolt on GitHub">
@@ -726,7 +973,14 @@ def render_shell(
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>Jolt v{html.escape(version)} · MIT License</div>
+      <div class="footer-meta">Jolt v{html.escape(version)} · MIT License</div>
+      <div class="footer-links">
+        <a href="{base}docs/overview/getting-started/">Docs</a>
+        <a href="{base}docs/std/">Stdlib</a>
+        <a href="{base}benchmarks/">Benchmarks</a>
+        <a href="{base}changelog/">Changelog</a>
+        <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
     </div>
   </footer>
 
@@ -776,7 +1030,7 @@ def render_kinetic_bench(entry: dict[str, Any], active: bool) -> str:
     bars_html = "".join(
         f'<div class="k-row{" jolt" if is_jolt else ""}">'
         f'<div class="k-lang">{html.escape(lang)}</div>'
-        f'<div class="k-track"><div class="k-fill" style="width:{max(5.0, (val / max_val) * 100.0):.1f}%"></div></div>'
+        f'<div class="k-track"><div class="k-fill" style="width:{max(6.0, (val / max_val) * 100.0):.1f}%"></div></div>'
         f'<div class="k-val">{html.escape(label)}</div>'
         f"</div>"
         for lang, val, label, is_jolt in rows
@@ -793,11 +1047,93 @@ def render_kinetic_bench(entry: dict[str, Any], active: bool) -> str:
     )
 
 
+def render_demo_msg(text: str) -> str:
+    parts = re.split(r"`([^`]+)`", text)
+    out: list[str] = []
+    for i, part in enumerate(parts):
+        if i % 2 == 1:
+            out.append(f"<code>{html.escape(part)}</code>")
+        else:
+            out.append(html.escape(part))
+    return "".join(out)
+
+
+def render_ownership_view(entry: dict[str, Any], active: bool) -> str:
+    nodes_html = "".join(
+        f'<div class="trace-step is-{kind}">'
+        f'<code class="trace-code">{html.escape(code_txt)}</code>'
+        f'<span class="trace-note">{html.escape(note_txt)}</span>'
+        f"</div>"
+        for code_txt, note_txt, kind in entry["nodes"]
+    )
+    code_html = highlight_code(entry["code"], "jolt")
+    display = "block" if active else "none"
+    return (
+        f'<div data-own-view="{entry["id"]}" style="display:{display}">'
+        f'<div class="demo-bar">'
+        f'<span class="demo-tag is-{entry["status_kind"]}">{html.escape(entry["status_tag"])}</span>'
+        f'<span class="demo-msg">{render_demo_msg(entry["status_msg"])}</span>'
+        f"</div>"
+        f'<div class="trace-list">{nodes_html}</div>'
+        f'<pre class="flat-code"><code>{code_html}</code></pre>'
+        f"</div>"
+    )
+
+
+def render_error_view(entry: dict[str, Any], active: bool) -> str:
+    code_html = highlight_code(entry["code"], "jolt")
+    display = "block" if active else "none"
+    return (
+        f'<div data-err-view="{entry["id"]}" style="display:{display}">'
+        f'<div class="demo-bar">'
+        f'<span class="demo-tag is-{entry["status_kind"]}">{html.escape(entry["status_tag"])}</span>'
+        f'<span class="demo-msg">{render_demo_msg(entry["status_msg"])}</span>'
+        f"</div>"
+        f'<pre class="flat-code"><code>{code_html}</code></pre>'
+        f"</div>"
+    )
+
+
+def render_async_view(entry: dict[str, Any], active: bool) -> str:
+    lanes_html = "".join(
+        f'<div class="lane-row">'
+        f'<span class="lane-name">{html.escape(name)}</span>'
+        f'<div class="lane-track"><div class="lane-bar is-{state}" style="--w:{pct}%"></div></div>'
+        f'<span class="lane-status is-{state}">{html.escape(status)}</span>'
+        f"</div>"
+        for name, state, pct, status in entry["lanes"]
+    )
+    code_html = highlight_code(entry["code"], "jolt")
+    display = "block" if active else "none"
+    return (
+        f'<div data-async-view="{entry["id"]}" style="display:{display}">'
+        f'<div class="timeline-box">'
+        f'<div class="timeline-head">'
+        f'<span class="timeline-summary">{html.escape(entry["summary"])}</span>'
+        f'<button type="button" class="replay-btn" data-replay-async>Replay</button>'
+        f"</div>"
+        f'<div class="lane-list">{lanes_html}</div>'
+        f"</div>"
+        f'<pre class="flat-code"><code>{code_html}</code></pre>'
+        f"</div>"
+    )
+
+
+def render_stdlib_view(entry: dict[str, Any], active: bool) -> str:
+    code_html = highlight_code(entry["code"], "jolt")
+    display = "block" if active else "none"
+    return (
+        f'<div data-std-view="{entry["id"]}" style="display:{display}">'
+        f'<pre class="flat-code"><code>{code_html}</code></pre>'
+        f"</div>"
+    )
+
+
 def build_homepage(version: str) -> str:
     install_unix = "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash"
 
     file_tabs_html = "".join(
-        f'<button type="button" class="file-tab" role="tab" data-file-tab="{f["id"]}" '
+        f'<button type="button" class="line-tab" role="tab" data-file-tab="{f["id"]}" '
         f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(f["file"])}</button>'
         for i, f in enumerate(HOMEPAGE_FILES)
     )
@@ -811,7 +1147,7 @@ def build_homepage(version: str) -> str:
     )
 
     bench_tabs_html = "".join(
-        f'<button type="button" class="seg-btn" role="tab" data-bench-tab="{b["id"]}" '
+        f'<button type="button" class="line-tab" role="tab" data-bench-tab="{b["id"]}" '
         f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(b["label"])}</button>'
         for i, b in enumerate(HOMEPAGE_BENCHES)
     )
@@ -819,202 +1155,229 @@ def build_homepage(version: str) -> str:
         render_kinetic_bench(b, active=(i == 0)) for i, b in enumerate(HOMEPAGE_BENCHES)
     )
 
+    own_tabs_html = "".join(
+        f'<button type="button" class="line-tab" role="tab" data-own-tab="{o["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(o["label"])}</button>'
+        for i, o in enumerate(HOMEPAGE_OWNERSHIP)
+    )
+    own_views_html = "".join(
+        render_ownership_view(o, active=(i == 0)) for i, o in enumerate(HOMEPAGE_OWNERSHIP)
+    )
+
+    err_tabs_html = "".join(
+        f'<button type="button" class="line-tab" role="tab" data-err-tab="{e["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(e["label"])}</button>'
+        for i, e in enumerate(HOMEPAGE_ERRORS)
+    )
+    err_views_html = "".join(
+        render_error_view(e, active=(i == 0)) for i, e in enumerate(HOMEPAGE_ERRORS)
+    )
+
+    async_tabs_html = "".join(
+        f'<button type="button" class="line-tab" role="tab" data-async-tab="{a["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(a["label"])}</button>'
+        for i, a in enumerate(HOMEPAGE_ASYNC)
+    )
+    async_views_html = "".join(
+        render_async_view(a, active=(i == 0)) for i, a in enumerate(HOMEPAGE_ASYNC)
+    )
+
+    std_tabs_html = "".join(
+        f'<button type="button" class="line-tab" role="tab" data-std-tab="{s["id"]}" '
+        f'aria-selected="{"true" if i == 0 else "false"}">{html.escape(s["label"])}</button>'
+        for i, s in enumerate(HOMEPAGE_STDLIB)
+    )
+    std_views_html = "".join(
+        render_stdlib_view(s, active=(i == 0)) for i, s in enumerate(HOMEPAGE_STDLIB)
+    )
+
     body = f"""
-  <main>
-    <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <h1 class="hero-h1">TypeScript syntax.<br>Native speed.</h1>
-          <p class="hero-sub">Write familiar code. Ship tiny, fast native binaries with zero garbage collection.</p>
+  <main class="home-main">
+    <section class="hero" id="top">
+      <div class="container hero-minimal">
+        <h1 class="hero-h1">TypeScript syntax.<br>Native speed.</h1>
+        <p class="hero-lead">
+          A compiled systems language built on LLVM 21.
+          <a class="jump-link" href="#speed">C-class speed</a>,
+          <a class="jump-link" href="#ownership">zero GC</a>,
+          <a class="jump-link" href="#errors">explicit errors</a>, and
+          <a class="jump-link" href="#async">multi-core async</a>
+          in <a class="jump-link" href="#toolchain">one self-hosted binary</a>.
+        </p>
 
-          <div class="install-dock">
-            <div class="install-top">
-              <div class="tab-group" role="tablist" aria-label="Install platform">
-                <button type="button" class="tab-btn" role="tab" data-install-tab="unix" aria-selected="true">macOS / Linux</button>
-                <button type="button" class="tab-btn" role="tab" data-install-tab="windows" aria-selected="false">Windows</button>
-              </div>
-              <span class="install-meta">Standalone install</span>
-            </div>
-            <div class="install-body">
-              <p class="install-line"><span id="install-prompt" class="prompt">$</span><code id="install-command" data-raw="{html.escape(install_unix, quote=True)}">{html.escape(install_unix)}</code></p>
-              <button type="button" class="copy-pill" data-copy-target="install-command">Copy</button>
-            </div>
+        <div class="install-flat">
+          <div class="line-tabs" role="tablist" aria-label="Install method">
+            <button type="button" class="line-tab" role="tab" data-install-tab="unix" aria-selected="true">macOS / Linux</button>
+            <button type="button" class="line-tab" role="tab" data-install-tab="windows" aria-selected="false">Windows</button>
+            <button type="button" class="line-tab" role="tab" data-install-tab="agent" aria-selected="false">Agent</button>
           </div>
-
-          <div class="hero-cta">
-            <a class="cta-primary" href="docs/overview/getting-started/">Get Started →</a>
-            <a class="cta-ghost" href="benchmarks/">See Benchmarks</a>
+          <div class="install-bar">
+            <p class="install-line"><span id="install-prompt" class="prompt">$</span><code id="install-command" data-raw="{html.escape(install_unix, quote=True)}">{html.escape(install_unix)}</code></p>
+            <button type="button" class="copy-ghost" data-copy-target="install-command">Copy</button>
           </div>
         </div>
 
-        <div class="hero-visual" aria-hidden="true">
-          <svg class="hero-art" viewBox="0 0 240 240" fill="none">
-            <defs>
-              <linearGradient id="jHeroTop" x1="40" y1="28" x2="196" y2="208" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="var(--accent)"/>
-                <stop offset="100%" stop-color="var(--accent-2)"/>
-              </linearGradient>
-              <linearGradient id="jHeroBot" x1="46" y1="124" x2="188" y2="210" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#f05336"/>
-                <stop offset="100%" stop-color="var(--accent)"/>
-              </linearGradient>
-              <linearGradient id="frameStroke" x1="24" y1="24" x2="216" y2="216" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="rgba(255,255,255,0.22)"/>
-                <stop offset="100%" stop-color="rgba(255,255,255,0.03)"/>
-              </linearGradient>
-              <linearGradient id="frameFill" x1="120" y1="18" x2="120" y2="222" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="rgba(255,255,255,0.06)"/>
-                <stop offset="100%" stop-color="rgba(255,255,255,0.01)"/>
-              </linearGradient>
-            </defs>
-            <rect x="20" y="20" width="200" height="200" rx="44" fill="url(#frameFill)" stroke="url(#frameStroke)" stroke-width="1.5"/>
-            <rect x="34" y="34" width="172" height="172" rx="34" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
-            <g transform="translate(36 36) scale(1.3125)">
-              <path d="M52 22h48l-10 22H74v26L52 84V22z" fill="url(#jHeroTop)"/>
-              <path d="M96 58v26c0 15.5-12.5 28-28 28H48c-13.5 0-24-10.5-24-24v-4h24v2c0 3.3 2.7 6 6 6h12c4.4 0 8-3.6 8-8V72l22-14z" fill="url(#jHeroBot)"/>
-            </g>
-          </svg>
+        <div class="hero-actions">
+          <a class="cta-primary" href="docs/overview/getting-started/">Get Started →</a>
+          <a class="cta-link" href="benchmarks/">Benchmarks</a>
+          <a class="cta-link" href="changelog/">Changelog</a>
+          <a class="cta-link" href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </div>
       </div>
     </section>
 
-    <section class="stage-section" id="code">
-      <div class="container">
-        <div class="editor-frame">
-          <div class="editor-chrome">
-            <div class="chrome-left">
-              <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <div class="file-tabs" role="tablist" aria-label="Example files">
-                {file_tabs_html}
-              </div>
+    <section class="band" id="speed">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">01 / SPEED</div>
+          <h2 class="band-h2">Fast out of the box.</h2>
+          <p class="band-copy">Release builds run LLVM -O3, whole-program LTO, and core bitcode inlining with a zero-GC slab allocator.</p>
+          <a class="band-link" href="benchmarks/">Full 21-workload report →</a>
+        </div>
+        <div class="band-right">
+          <div class="line-tabs" role="tablist" aria-label="Benchmark workloads">
+            {bench_tabs_html}
+          </div>
+          <div class="band-surface">
+            {bench_views_html}
+            <div class="band-note">3-run medians across 21 workloads · Jolt vs C, Rust, and Go</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="code">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">02 / SYNTAX</div>
+          <h2 class="band-h2">Reads like TypeScript. Ships native.</h2>
+          <p class="band-copy">No virtual machine, no bundler, no runtime download. Write familiar code and compile straight to machine code.</p>
+          <a class="band-link" href="docs/guide/basics/">Language guide →</a>
+        </div>
+        <div class="band-right">
+          <div class="line-tabs-row">
+            <div class="line-tabs" role="tablist" aria-label="Example files">
+              {file_tabs_html}
             </div>
             <button type="button" class="run-btn" id="run-btn">▶ Run</button>
           </div>
-
-          <div class="editor-split">
-            <div class="code-area">{file_panels_html}</div>
-            <div class="term-area">
-              <div>
-                <div class="term-head">
-                  <span id="term-cmd">{html.escape(first_file["cmd"])}</span>
-                  <span class="term-status" id="term-status" data-state="idle">idle</span>
+          <div class="editor-flat">
+            <div class="editor-split">
+              <div class="code-area">{file_panels_html}</div>
+              <div class="term-area">
+                <div>
+                  <div class="term-head">
+                    <span id="term-cmd">{html.escape(first_file["cmd"])}</span>
+                    <span class="term-status" id="term-status" data-state="idle">idle</span>
+                  </div>
+                  <div class="term-out is-idle" id="term-out">Press Run to execute {html.escape(first_file["file"])}<span class="term-cursor" aria-hidden="true"></span></div>
                 </div>
-                <div class="term-out is-idle" id="term-out">Press Run to execute {html.escape(first_file["file"])}<span class="term-cursor" aria-hidden="true"></span></div>
+                <div class="term-metrics is-hidden" id="term-metrics">{first_metrics_html}</div>
               </div>
-              <div class="term-metrics is-hidden" id="term-metrics">{first_metrics_html}</div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="speed">
-      <div class="container">
-        <div class="sec-head">
-          <div>
-            <h2 class="sec-h2">Fast out of the box.</h2>
-            <p class="sec-sub">Head-to-head against C, Rust, and Go.</p>
-          </div>
-          <div class="seg-control" role="tablist" aria-label="Benchmark workloads">
-            {bench_tabs_html}
-          </div>
+    <section class="band" id="ownership">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">03 / OWNERSHIP</div>
+          <h2 class="band-h2">No lifetime annotations.</h2>
+          <p class="band-copy">Every value has one owner and frees deterministically when its scope ends. Borrows are inferred automatically—no <code>&lt;'a&gt;</code> wiring and no GC pauses.</p>
+          <a class="band-link" href="docs/guide/ownership/">Ownership rules →</a>
         </div>
-
-        <div class="bench-stage">
-          {bench_views_html}
-          <div class="bench-foot-row">
-            <span>3-run medians across 21 workloads</span>
-            <a class="text-link" href="benchmarks/">Full 21-workload report →</a>
+        <div class="band-right">
+          <div class="line-tabs" role="tablist" aria-label="Ownership examples">
+            {own_tabs_html}
+          </div>
+          <div class="band-surface is-tight">
+            {own_views_html}
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="toolkit">
-      <div class="container">
-        <div class="sec-head">
-          <div>
-            <h2 class="sec-h2">Everything in one binary.</h2>
-            <p class="sec-sub">Compiler, formatter, test runner, and LSP included.</p>
-          </div>
-          <a class="text-link" href="docs/tooling/cli/">CLI manual →</a>
+    <section class="band" id="errors">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">04 / ERRORS</div>
+          <h2 class="band-h2">Errors are values.</h2>
+          <p class="band-copy">No hidden exceptions. Compose fallible calls across modules with <code>Result&lt;T, Error&gt;</code>, handle failures inline with <code>catch</code>, and isolate bugs per task.</p>
+          <a class="band-link" href="docs/guide/errors/">Error handling →</a>
         </div>
+        <div class="band-right">
+          <div class="line-tabs" role="tablist" aria-label="Error handling examples">
+            {err_tabs_html}
+          </div>
+          <div class="band-surface is-tight">
+            {err_views_html}
+          </div>
+        </div>
+      </div>
+    </section>
 
-        <div class="bento">
-          <div class="tile tile-7">
-            <div>
-              <h3>Built-in toolchain</h3>
-              <p>Build, test, format, and run LSP from a single self-hosted binary.</p>
+    <section class="band" id="async">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">05 / CONCURRENCY</div>
+          <h2 class="band-h2">Multi-core async with cleanup.</h2>
+          <p class="band-copy">Stackless tasks run across all CPU cores with compile-time data-race checks. Dropping a race or timeout cancels losers and runs cleanup before returning.</p>
+          <a class="band-link" href="docs/guide/concurrency/">Concurrency guide →</a>
+        </div>
+        <div class="band-right">
+          <div class="line-tabs" role="tablist" aria-label="Concurrency examples">
+            {async_tabs_html}
+          </div>
+          <div class="band-surface is-tight">
+            {async_views_html}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="toolchain">
+      <div class="container band-grid">
+        <div class="band-left">
+          <div class="band-kicker">06 / TOOLCHAIN</div>
+          <h2 class="band-h2">One binary. 19 modules.</h2>
+          <p class="band-copy">Compiler, package manager, formatter, test runner, and LSP ship in one self-hosted executable—alongside a consistent <code>Noun.verb</code> standard library.</p>
+          <div class="band-links-col">
+            <a class="band-link" href="docs/std/">Standard library →</a>
+            <a class="band-link" href="docs/tooling/cli/">CLI manual →</a>
+            <a class="band-link" href="docs/tooling/cross-compilation/">Cross-compilation →</a>
+          </div>
+        </div>
+        <div class="band-right">
+          <div class="line-tabs" role="tablist" aria-label="Standard library modules">
+            {std_tabs_html}
+          </div>
+          <div class="band-surface is-tight">
+            {std_views_html}
+          </div>
+
+          <div class="sub-block">
+            <div class="line-tabs" role="tablist" aria-label="CLI commands">
+              <button type="button" class="line-tab" role="tab" data-cli="build" aria-selected="true">jolt build</button>
+              <button type="button" class="line-tab" role="tab" data-cli="test" aria-selected="false">jolt test</button>
+              <button type="button" class="line-tab" role="tab" data-cli="fmt" aria-selected="false">jolt fmt</button>
+              <button type="button" class="line-tab" role="tab" data-cli="init" aria-selected="false">jolt init</button>
+              <button type="button" class="line-tab" role="tab" data-cli="check" aria-selected="false">jolt check</button>
             </div>
-            <div>
-              <div class="chip-row" role="tablist" aria-label="CLI commands">
-                <button type="button" class="chip-btn" role="tab" data-cli="build" aria-selected="true">jolt build</button>
-                <button type="button" class="chip-btn" role="tab" data-cli="test" aria-selected="false">jolt test</button>
-                <button type="button" class="chip-btn" role="tab" data-cli="fmt" aria-selected="false">jolt fmt</button>
-                <button type="button" class="chip-btn" role="tab" data-cli="init" aria-selected="false">jolt init</button>
-              </div>
-              <div class="mini-term" id="cli-out">$ jolt build --release
+            <div class="mini-term" id="cli-out">$ jolt build --release
 ✓ compiled 14 modules in 0.42s
 ✓ dist/app (102 KB · stripped)</div>
-            </div>
           </div>
 
-          <div class="tile tile-5">
-            <div>
-              <h3>Zero GC. Tiny RAM.</h3>
-              <p>Memory frees when scopes end. No pauses, no lifetime annotations.</p>
-            </div>
-            <div class="ram-list">
-              <div class="ram-item jolt">
-                <div class="ram-row"><span>Jolt</span><span>1.3 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:14%"></div></div>
-              </div>
-              <div class="ram-item">
-                <div class="ram-row"><span>Rust</span><span>1.9 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:21%"></div></div>
-              </div>
-              <div class="ram-item">
-                <div class="ram-row"><span>C</span><span>3.0 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:33%"></div></div>
-              </div>
-              <div class="ram-item">
-                <div class="ram-row"><span>Go</span><span>9.2 MB</span></div>
-                <div class="ram-bar"><div class="ram-fill" style="width:100%"></div></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="tile tile-6">
-            <div>
-              <h3>Cross-compile anywhere</h3>
-              <p>Pass <code>--target</code> to build native binaries for desktop and mobile.</p>
-            </div>
-            <div class="targets-grid">
-              <div class="target-chip"><span>linux-x64</span><em>✓</em></div>
-              <div class="target-chip"><span>linux-arm64</span><em>✓</em></div>
-              <div class="target-chip"><span>macos-arm64</span><em>✓</em></div>
-              <div class="target-chip"><span>windows-x64</span><em>✓</em></div>
-              <div class="target-chip"><span>android</span><em>✓</em></div>
-              <div class="target-chip"><span>ios</span><em>✓</em></div>
-            </div>
-          </div>
-
-          <div class="tile tile-6" id="stdlib">
-            <div>
-              <h3>Batteries included</h3>
-              <p>19 built-in standard modules. <a class="text-link" href="docs/std/">Browse all →</a></p>
-            </div>
-            <div>
-              <div class="chip-row" role="tablist" aria-label="Standard library modules">
-                <button type="button" class="chip-btn" role="tab" data-std="http" aria-selected="true">std/http</button>
-                <button type="button" class="chip-btn" role="tab" data-std="json" aria-selected="false">std/json</button>
-                <button type="button" class="chip-btn" role="tab" data-std="crypto" aria-selected="false">std/crypto</button>
-                <button type="button" class="chip-btn" role="tab" data-std="regex" aria-selected="false">std/regex</button>
-                <button type="button" class="chip-btn" role="tab" data-std="fs" aria-selected="false">std/fs</button>
-              </div>
-              <div class="mini-term" id="std-out">import {{ serve, Response }} from "std/http";
-await serve(":8080", () =&gt; Response.text("hello"));</div>
-            </div>
+          <div class="targets-strip" aria-label="Cross-compilation targets">
+            <span class="targets-label">--target</span>
+            <span>linux-x64</span>
+            <span>linux-arm64</span>
+            <span>macos-arm64</span>
+            <span>windows-x64</span>
+            <span>android</span>
+            <span>ios</span>
           </div>
         </div>
       </div>

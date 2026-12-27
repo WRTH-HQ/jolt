@@ -80,6 +80,7 @@
   const installCmds = {
     unix: "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash",
     windows: 'powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"',
+    agent: "Install Jolt from https://github.com/WRTH-HQ/jolt and read docs/overview/getting-started.md.",
   };
   const installTabs = document.querySelectorAll("[data-install-tab]");
   const installEl = document.getElementById("install-command");
@@ -92,7 +93,9 @@
         installEl.setAttribute("data-raw", installCmds[key]);
         installEl.textContent = installCmds[key];
       }
-      if (installPrompt) installPrompt.textContent = key === "windows" ? "PS>" : "$";
+      if (installPrompt) {
+        installPrompt.textContent = key === "windows" ? "PS>" : key === "agent" ? ">" : "$";
+      }
     });
   });
 
@@ -232,25 +235,51 @@
     }
   }
 
-  /* Kinetic Benchmarks switcher */
-  const benchTabs = document.querySelectorAll("[data-bench-tab]");
-  const benchViews = document.querySelectorAll("[data-bench-view]");
-  benchTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const key = tab.getAttribute("data-bench-tab");
-      benchTabs.forEach((t) => t.setAttribute("aria-selected", t === tab ? "true" : "false"));
-      benchViews.forEach((v) => {
-        v.style.display = v.getAttribute("data-bench-view") === key ? "block" : "none";
+  /* Generic editorial tab switchers */
+  function wireTabs(tabAttr, viewAttr, onSwitch) {
+    const tabs = document.querySelectorAll("[" + tabAttr + "]");
+    const views = document.querySelectorAll("[" + viewAttr + "]");
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const key = tab.getAttribute(tabAttr);
+        tabs.forEach((t) => t.setAttribute("aria-selected", t === tab ? "true" : "false"));
+        views.forEach((v) => {
+          const active = v.getAttribute(viewAttr) === key;
+          v.style.display = active ? "block" : "none";
+          if (active && onSwitch) onSwitch(v);
+        });
       });
+    });
+  }
+
+  function replayLanes(container) {
+    container.querySelectorAll(".lane-bar").forEach((bar) => {
+      bar.style.animation = "none";
+      void bar.offsetWidth;
+      bar.style.animation = "";
+    });
+  }
+
+  wireTabs("data-bench-tab", "data-bench-view");
+  wireTabs("data-own-tab", "data-own-view");
+  wireTabs("data-err-tab", "data-err-view");
+  wireTabs("data-async-tab", "data-async-view", replayLanes);
+  wireTabs("data-std-tab", "data-std-view");
+
+  document.querySelectorAll("[data-replay-async]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const box = btn.closest("[data-async-view]");
+      if (box) replayLanes(box);
     });
   });
 
-  /* Interactive CLI & Stdlib chips */
+  /* Interactive CLI commands */
   const cliMap = {
     build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (102 KB · stripped)",
-    test: "$ jolt test\n✓ 48 passed in 118ms",
+    test: "$ jolt test --check-memory\n✓ 48 passed in 118ms (0 leaks)",
     fmt: "$ jolt fmt\n✓ formatted 14 files in 9ms",
     init: "$ jolt init my-api\n✓ created my-api/jolt.json\n✓ created my-api/src/main.jt",
+    check: "$ jolt check\n✓ checked 14 modules in 18ms (0 errors)",
   };
   const cliOut = document.getElementById("cli-out");
   document.querySelectorAll("[data-cli]").forEach((btn) => {
@@ -258,22 +287,6 @@
       const k = btn.getAttribute("data-cli");
       document.querySelectorAll("[data-cli]").forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
       if (cliOut && cliMap[k]) cliOut.textContent = cliMap[k];
-    });
-  });
-
-  const stdMap = {
-    http: 'import { serve, Response } from "std/http";\nawait serve(":8080", () => Response.text("hello"));',
-    json: 'import { parse, stringify } from "std/json";\nconst user = try parse<User>(raw);',
-    crypto: 'import { Sha256 } from "std/crypto";\nconst sig = Sha256.hmac(secret, payload);',
-    regex: 'import { Regex } from "std/regex";\nconst re = try Regex.compile("^[a-z0-9_]+$");',
-    fs: 'import { readText } from "std/fs";\nconst text = try readText("config.json");',
-  };
-  const stdOut = document.getElementById("std-out");
-  document.querySelectorAll("[data-std]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const k = btn.getAttribute("data-std");
-      document.querySelectorAll("[data-std]").forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
-      if (stdOut && stdMap[k]) stdOut.textContent = stdMap[k];
     });
   });
 
