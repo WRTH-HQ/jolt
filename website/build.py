@@ -1196,7 +1196,7 @@ def build_homepage(version: str) -> str:
     <section class="hero" id="top">
       <div class="container hero-minimal">
         <h1 class="hero-h1"><span class="hero-line">TypeScript syntax.</span><span class="hero-line">Native speed.</span></h1>
-        <p class="hero-lead">Write familiar code. Ship tiny, fast native binaries with zero garbage collection.</p>
+        <p class="hero-lead">A fast native language you already know how to read. Beats Rust and Go on benchmarks. No garbage collector, no lifetime annotations, one binary.</p>
 
         <div class="install-flat">
           <div class="line-tabs" role="tablist" aria-label="Install method">
@@ -1379,7 +1379,7 @@ def build_homepage(version: str) -> str:
 """
     return render_shell(
         title="Jolt | TypeScript syntax. Native speed.",
-        description="Write familiar TypeScript syntax and ship tiny, fast native binaries with zero garbage collection.",
+        description="A fast native language you already know how to read. Beats Rust and Go on benchmarks. No garbage collector, no lifetime annotations, one binary.",
         base="./",
         version=version,
         active_nav="home",
