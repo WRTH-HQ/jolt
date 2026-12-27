@@ -15,21 +15,10 @@ import { Command, pid } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
 import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
+import { stdoutColor } from "../syntax/term.jt";
 import { removeDirTree } from "./package.jt";
 
 const UPGRADE_REPO = "WRTH-HQ/jolt";
-
-function useAnsiColor(): boolean {
-  const noColor = env("NO_COLOR");
-  if (noColor !== null && noColor.byteLength > 0) {
-    return false;
-  }
-  const term = env("TERM");
-  if (term !== null && term === "dumb") {
-    return false;
-  }
-  return true;
-}
 
 function resolveInstallPrefix(): string {
   const exe = resolveExecutablePath();
@@ -375,7 +364,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
     return 1;
   }
 
-  const color = useAnsiColor();
+  const color = stdoutColor();
   const cReset = color ? "\x1b[0m" : "";
   const cBold = color ? "\x1b[1m" : "";
   const cDim = color ? "\x1b[2m" : "";

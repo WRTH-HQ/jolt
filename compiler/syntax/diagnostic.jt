@@ -1,4 +1,11 @@
 import { SourceFile, Span, makeSpan } from "./source.jt";
+import {
+  styleBold,
+  styleBoldBlue,
+  styleBoldCyan,
+  styleBoldRed,
+  styleGreen,
+} from "./term.jt";
 
 export enum ErrorName {
   AssignToConst,
@@ -293,10 +300,14 @@ export class Diagnostic {
   }
 
   render(fallbackSource: SourceFile): string {
+    return this.renderStyled(fallbackSource, false);
+  }
+
+  renderStyled(fallbackSource: SourceFile, color: boolean): string {
     if (this.file !== null) {
-      return renderDiagnosticWithSource(this, this.file);
+      return renderDiagnosticWithSource(this, this.file, color);
     }
-    return renderDiagnosticWithSource(this, fallbackSource);
+    return renderDiagnosticWithSource(this, fallbackSource, color);
   }
 }
 
@@ -427,7 +438,7 @@ function applyEdits(source: SourceFile, edits: Edit[]): AppliedEditLine? {
   return { line, text: result };
 }
 
-function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile): string {
+function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile, color: boolean): string {
   const start = source.position(diag.primary.span.start);
   const labels: MarkedLabel[] = [
     { span: diag.primary.span.clone(), text: diag.primary.text.clone(), mark: "^" },
@@ -450,33 +461,44 @@ function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile): strin
   }
   const width = charCount(`${lastLine}`);
   const gutter = " ".repeat(width as number);
+  const bar = styleBoldBlue("|", color);
+  const arrow = styleBoldBlue("-->", color);
 
-  let out = `error[${errorNameText(diag.name)}]: ${diag.message}\n`;
-  out += `${gutter}--> ${source.path}:${start.line}:${start.column}\n`;
-  out += `${gutter} |\n`;
+  const head = styleBoldRed(`error[${errorNameText(diag.name)}]`, color);
+  const msg = styleBold(`: ${diag.message}`, color);
+  let out = `${head}${msg}\n`;
+  out += `${gutter}${arrow} ${source.path}:${start.line}:${start.column}\n`;
+  out += `${gutter} ${bar}\n`;
 
   let shownLine: usize = 0;
   for (let i: usize = 0; i < (labels.length as usize); i += 1) {
     const pos = source.position(labels[i].span.start);
     if (pos.line !== shownLine) {
       if (shownLine !== 0 && pos.line > shownLine + 1) {
-        out += `${gutter}...\n`;
+        out += `${gutter}${styleBoldBlue("...", color)}\n`;
       }
       const text = expandTabs(source.lineText(pos.line));
-      out += `${padLeft(`${pos.line}`, width)} | ${text}\n`;
+      const lineNum = styleBoldBlue(padLeft(`${pos.line}`, width), color);
+      out += `${lineNum} ${bar} ${text}\n`;
       shownLine = pos.line;
     }
-    const line = renderUnderline(source, labels[i].span, pos.line, labels[i].mark);
-    out += `${gutter} | ${line} ${labels[i].text}\n`;
+    const rawLine = renderUnderline(source, labels[i].span, pos.line, labels[i].mark);
+    const isPrimary = labels[i].mark === "^";
+    const styledMark = isPrimary
+      ? styleBoldRed(`${rawLine} ${labels[i].text}`, color)
+      : styleBoldBlue(`${rawLine} ${labels[i].text}`, color);
+    out += `${gutter} ${bar} ${styledMark}\n`;
   }
 
   if (diag.help !== null) {
-    out += `${gutter} |\n`;
-    out += `help: ${diag.help.text}\n`;
+    out += `${gutter} ${bar}\n`;
+    out += `${styleBoldCyan("help:", color)} ${diag.help.text}\n`;
     const edited = applyEdits(source, diag.help.edits);
     if (edited !== null) {
-      out += `${gutter} |\n`;
-      out += `${padLeft(`${edited.line}`, width)} | ${expandTabs(edited.text)}\n`;
+      out += `${gutter} ${bar}\n`;
+      const editNum = styleBoldBlue(padLeft(`${edited.line}`, width), color);
+      const editText = styleGreen(expandTabs(edited.text), color);
+      out += `${editNum} ${bar} ${editText}\n`;
     }
   }
   return out;
