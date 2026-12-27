@@ -8,6 +8,7 @@ import {
   ExprId,
   ExprKind,
   FunctionId,
+  NO_ID,
   Name,
   PatternId,
   StmtId,
@@ -126,7 +127,13 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { isSideEffectFreeExpr } from "./opt.jt";
+import {
+  isArithProvenNoOverflow,
+  isDivisorProvenNonZero,
+  isShiftProvenSafe,
+  isSignedDivProvenNoOverflow,
+  isSideEffectFreeExpr,
+} from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -702,16 +709,21 @@ export function integerOperator(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
   const signed = integerIsSigned(intTy);
   if (op === BinaryOp.Add) {
-    return checked(g, prog, "add", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "add", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.Subtract) {
-    return checked(g, prog, "sub", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "sub", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.Multiply) {
-    return checked(g, prog, "mul", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "mul", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.BitAnd) {
     return llvmBuildAnd(g.builder, left, right, "and");
@@ -723,7 +735,7 @@ export function integerOperator(
     return llvmBuildXor(g.builder, left, right, "xor");
   }
   if (op === BinaryOp.Remainder) {
-    return integerRemainder(g, prog, written, intTy, left, right, span);
+    return integerRemainder(g, prog, written, intTy, left, right, span, leftExpr, rightExpr);
   }
   if (op === BinaryOp.Power) {
     return integerPower(g, prog, written, intTy, left, right, span);
@@ -751,11 +763,14 @@ export function shift(
   amount: LlvmValue,
   amountTy: Integer,
   span: Span,
+  amountExpr: ExprId = NO_ID,
 ): LlvmValue {
-  const width = g.integerConstant(amountTy, integerBits(intTy) as u64);
-  const fine = llvmBuildICmp(g.builder, IntPredicate.Ult, amount, width, "fine");
-  const what = `\`${written}\` was asked to move the bits of ${integerDescribed(intTy)} by ${integerBits(intTy)} places or more`;
-  guard(g, prog, fine, Bug.ShiftTooFar, span, what);
+  if (!isShiftProvenSafe(prog, g.rangeFacts, intTy, amountExpr)) {
+    const width = g.integerConstant(amountTy, integerBits(intTy) as u64);
+    const fine = llvmBuildICmp(g.builder, IntPredicate.Ult, amount, width, "fine");
+    const what = `\`${written}\` was asked to move the bits of ${integerDescribed(intTy)} by ${integerBits(intTy)} places or more`;
+    guard(g, prog, fine, Bug.ShiftTooFar, span, what);
+  }
   const resized = resizeInteger(g, amount, amountTy, intTy);
   if (op === BinaryOp.ShiftLeft) {
     return llvmBuildShl(g.builder, left, resized, "shifted");
@@ -804,8 +819,9 @@ export function checked(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  provenSafe: boolean = false,
 ): LlvmValue {
-  if (g.optimize) {
+  if (g.optimize || provenSafe) {
     if (instruction === "add") {
       return llvmBuildAdd(g.builder, left, right, "added");
     }
@@ -905,10 +921,17 @@ function integerRemainder(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
-  guardDivisor(g, prog, written, right, span);
+  if (!isDivisorProvenNonZero(prog, g.rangeFacts, rightExpr)) {
+    guardDivisor(g, prog, written, right, span);
+  }
   if (!integerIsSigned(intTy)) {
     return llvmBuildURem(g.builder, left, right, "remainder");
+  }
+  if (isSignedDivProvenNoOverflow(prog, g.rangeFacts, intTy, leftExpr, rightExpr)) {
+    return llvmBuildSRem(g.builder, left, right, "remainder");
   }
   // Signed MIN % -1 traps on x86, though its mathematical remainder is 0.
   const ty = g.integerType(intTy);
@@ -926,17 +949,23 @@ export function divide(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
-  guardDivisor(g, prog, "div", right, span.clone());
+  if (!isDivisorProvenNonZero(prog, g.rangeFacts, rightExpr)) {
+    guardDivisor(g, prog, "div", right, span.clone());
+  }
   if (!integerIsSigned(intTy)) {
     return llvmBuildUDiv(g.builder, left, right, "quotient");
   }
-  const lowest = integerMinConstant(g, intTy, intTy);
-  const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
-  const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
-  const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
-  const fine = llvmBuildOr(g.builder, notLowest, notByMinusOne, "fine");
-  guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage("div", intTy));
+  if (!isSignedDivProvenNoOverflow(prog, g.rangeFacts, intTy, leftExpr, rightExpr)) {
+    const lowest = integerMinConstant(g, intTy, intTy);
+    const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
+    const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
+    const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
+    const fine = llvmBuildOr(g.builder, notLowest, notByMinusOne, "fine");
+    guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage("div", intTy));
+  }
   return llvmBuildSDiv(g.builder, left, right, "quotient");
 }
 

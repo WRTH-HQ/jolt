@@ -85,7 +85,7 @@ import {
   llvmVoidType,
 } from "./llvm.jt";
 import { ActiveScope, DebugInfo } from "./debug.jt";
-import { FunctionOptInfo, LoopBceEntry, emptyFunctionOptInfo } from "./opt.jt";
+import { FunctionOptInfo, LoopBceEntry, RangeFact, emptyFunctionOptInfo } from "./opt.jt";
 import { TargetSpec } from "./target.jt";
 
 export enum Bug {
@@ -1016,6 +1016,7 @@ export class CodegenState {
   traceFrame: LlvmValue;
   optInfo: FunctionOptInfo;
   loopBce: LoopBceEntry[];
+  rangeFacts: RangeFact[];
 
   constructor(
     ctx: LlvmContext,
@@ -1174,6 +1175,7 @@ export class CodegenState {
     this.traceFrame = Pointer.null<u8>();
     this.optInfo = emptyFunctionOptInfo();
     this.loopBce = [];
+    this.rangeFacts = [];
   }
 
   disposeBuilder(): void {

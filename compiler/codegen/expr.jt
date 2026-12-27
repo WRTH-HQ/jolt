@@ -120,6 +120,7 @@ import {
   LoopAffineBceEntry,
   VersionedForInfo,
   VersionedWhileInfo,
+  extractCondFacts,
   isSideEffectFreeExpr,
   matchCanonicalForLoop,
   matchVersionedForLoop,
@@ -672,6 +673,8 @@ export function ownValueOpt(
         leftVal,
         rightVal,
         span,
+        left,
+        right,
       );
       release(g, prog, eng, leftVal, opTy.clone());
       release(g, prog, eng, rightVal, opTy);
@@ -1210,6 +1213,8 @@ function operator(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
   if (op === BinaryOp.Equal) {
     return equalOp(g, prog, eng, ty, left, right, true);
@@ -1218,7 +1223,7 @@ function operator(
     return equalOp(g, prog, eng, ty, left, right, false);
   }
   if (ty.kind === TypeKind.Integer) {
-    return integerOperator(g, prog, op, written, integerFromId(ty.id), left, right, span);
+    return integerOperator(g, prog, op, written, integerFromId(ty.id), left, right, span, leftExpr, rightExpr);
   }
   if (ty.kind === TypeKind.StringPos) {
     let pred = IntPredicate.Ult;
@@ -1280,7 +1285,7 @@ function shifted(
   const intTy = integerFromId(ty.id);
   const amountTy = integerFromId(prog.types.usedAs(amount).id);
   const amountVal = eng.value(g, prog, amount);
-  return shift(g, prog, op, written, intTy, left, amountVal, amountTy, span);
+  return shift(g, prog, op, written, intTy, left, amountVal, amountTy, span, amount);
 }
 
 function enumMember(g: CodegenState, prog: Program, id: ExprId): LlvmValue {
@@ -1822,7 +1827,7 @@ function call(
     const intTy = integerFromId(resTy.id);
     const leftVal = eng.value(g, prog, obj);
     const rightVal = eng.value(g, prog, args[0].value);
-    return someResult(divide(g, prog, intTy, leftVal, rightVal, prog.tree.exprSpan(id)));
+    return someResult(divide(g, prog, intTy, leftVal, rightVal, prog.tree.exprSpan(id), obj, args[0].value));
   }
 
   const isCallableExpr =
@@ -2808,14 +2813,30 @@ function ifStatement(
   llvmBuildCondBr(g.builder, condVal, thenBlock, hasElse ? elseBlock : after);
 
   llvmPositionAtEnd(g.builder, thenBlock);
+  const thenSaved = g.rangeFacts.length as usize;
+  const thenFacts = extractCondFacts(prog, g.optInfo, g.rangeFacts, condition, false, thenStmt);
+  for (let i: usize = 0; i < (thenFacts.length as usize); i += 1) {
+    g.rangeFacts.push(thenFacts[i].clone());
+  }
   scoped(g, prog, eng, thenStmt);
+  while ((g.rangeFacts.length as usize) > thenSaved) {
+    g.rangeFacts.pop();
+  }
   if (!g.ended()) {
     llvmBuildBr(g.builder, after);
   }
 
   if (hasElse) {
     llvmPositionAtEnd(g.builder, elseBlock);
+    const elseSaved = g.rangeFacts.length as usize;
+    const elseFacts = extractCondFacts(prog, g.optInfo, g.rangeFacts, condition, true, otherwiseStmt);
+    for (let i: usize = 0; i < (elseFacts.length as usize); i += 1) {
+      g.rangeFacts.push(elseFacts[i].clone());
+    }
     scoped(g, prog, eng, otherwiseStmt);
+    while ((g.rangeFacts.length as usize) > elseSaved) {
+      g.rangeFacts.pop();
+    }
     if (!g.ended()) {
       llvmBuildBr(g.builder, after);
     }

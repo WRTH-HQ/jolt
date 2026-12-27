@@ -86,7 +86,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { matchBceIndex } from "./opt.jt";
+import { isFixedIndexSafe, isRangeBceSafe, matchBceIndex, wholeIndexLiteralOf } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -696,6 +696,24 @@ export function checkedIndex(
   return whole;
 }
 
+function uncheckedIntIndex(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  indexExpr: ExprId,
+): LlvmValue {
+  const ty = prog.types.usedAs(indexExpr);
+  if (ty.kind === TypeKind.Number) {
+    const w = wholeIndexLiteralOf(prog, indexExpr);
+    return llvmConstInt(g.sizeType, w !== null ? w : 0, false);
+  }
+  const val = eng.value(g, prog, indexExpr);
+  const intTy = integerFromId(ty.id);
+  return integerIsSigned(intTy)
+    ? llvmBuildSExtOrBitCast(g.builder, val, g.sizeType, "index")
+    : llvmBuildZExtOrBitCast(g.builder, val, g.sizeType, "index");
+}
+
 export function elementPlace(
   mut g: CodegenState,
   prog: Program,
@@ -745,6 +763,8 @@ export function elementPlace(
     idx = bceMatch.hasBase
       ? llvmBuildNUWAdd(g.builder, bceMatch.baseVal, shadow, "bce_affine")
       : shadow;
+  } else if (isRangeBceSafe(prog, g.optInfo, g.rangeFacts, objExpr, indexExpr)) {
+    idx = uncheckedIntIndex(g, prog, eng, indexExpr);
   } else {
     const len = arrayLengthVal(g, prog, block);
     idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
@@ -2419,12 +2439,18 @@ export function fixedArrayPlace(
   const fixedId = prog.types.of(objExpr).id;
   const elemTy = prog.types.fixedArrays.element(fixedId);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-  const len = llvmConstInt(g.sizeType, prog.types.fixedArrays.length(fixedId) as u64, false);
+  const fixedLen = prog.types.fixedArrays.length(fixedId);
   const obj = objectPlace(g, prog, eng, objExpr);
   if (obj.temp.present) {
     eng.ownOnceMade(g, prog, obj.temp.place, obj.temp.ty);
   }
-  const idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  let idx = Pointer.null<u8>();
+  if (isFixedIndexSafe(prog, g.rangeFacts, fixedLen, indexExpr)) {
+    idx = uncheckedIntIndex(g, prog, eng, indexExpr);
+  } else {
+    const len = llvmConstInt(g.sizeType, fixedLen as u64, false);
+    idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  }
   const elemPtr = llvmBuildGEP2(g.builder, elemLlvm, obj.place, [idx], "element");
   return { place: elemPtr, ty: elemTy };
 }
