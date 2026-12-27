@@ -1,6 +1,6 @@
-import { File, removeFile } from "std/fs";
+import { File, Fs } from "std/fs";
 import { ByteBuffer, Io, Utf8 } from "std/io";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -34,15 +34,15 @@ function benchIo(): void {
   const path = "/tmp/jolt-bench-io-jolt.bin";
   const iters = 100;
   let errors = 0;
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   for (let i = 0; i < iters; i += 1) {
     const r = ioRoundtrip(path, payload);
     if (!r.ok || !r.value) {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - t0;
-  const _rm = removeFile(path);
+  const elapsedMs = Time.monotonicMs() - t0;
+  const _rm = Fs.remove(path);
   const totalMb = ((payload.length as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
   const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
   console.log(

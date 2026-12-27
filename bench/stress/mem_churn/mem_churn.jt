@@ -1,5 +1,5 @@
 import { Utf8 } from "std/io";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -28,7 +28,7 @@ function benchStressMemChurn(): void {
   const total = waves * perWave;
   let checksum = 0;
 
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   for (let w = 0; w < waves; w += 1) {
     const records: ChurnRecord[] = [];
     const lookup = new Map<string, number>();
@@ -52,7 +52,7 @@ function benchStressMemChurn(): void {
     }
     checksum = (checksum + records.length) % 1000000007;
   }
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
 
   const errors = checksum > 0 ? 0 : 1;
   const opsSec = elapsedMs > 0 ? (total * 1000.0) / elapsedMs : 0;

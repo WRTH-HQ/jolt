@@ -1,5 +1,5 @@
-import { parse, stringify } from "std/json";
-import { monotonicMs } from "std/time";
+import { Json } from "std/json";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -31,9 +31,9 @@ function benchJson(): void {
   const count = 1000000;
   const iters = 1;
   let errors = 0;
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   for (let it = 0; it < iters; it += 1) {
-    const parsed = parse<BenchUser[]>(raw);
+    const parsed = Json.parse<BenchUser[]>(raw);
     if (!parsed.ok || parsed.value.length !== count) {
       errors += 1;
       continue;
@@ -42,12 +42,12 @@ function benchJson(): void {
     for (let i: usize = 0; i < (parsed.value.length as usize); i += 1) {
       idSum += parsed.value[i].id;
     }
-    const out = stringify(parsed.value);
+    const out = Json.stringify(parsed.value);
     if (idSum !== 499999500000 || out.byteLength < 100000000) {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
   const totalMb = ((raw.byteLength as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
   const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
   const rtSec = elapsedMs > 0 ? ((iters as number) * 1000.0) / elapsedMs : 0;

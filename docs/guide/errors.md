@@ -50,7 +50,7 @@ Placing `try` in front of a `Result` expression unwraps `Ok(value)` or returns `
 
 ```ts
 function readConfig(path: string): Result<Config, IoError | ParseError> {
-  const text = try fs.readText(path);
+  const text = try Fs.readText(path);
   const config = try parseConfig(text);
   return Ok(config);
 }
@@ -106,7 +106,7 @@ function main(): void {
 When the fallible call returns `Result<void, E>`, no value needs to be supplied, so the block may finish without exiting early. An empty block ignores a void failure explicitly:
 
 ```ts
-removeFile(tempPath) catch {};
+Fs.remove(tempPath) catch {};
 ```
 
 ### Fallback arrow
@@ -157,9 +157,9 @@ const user = lookup(42) catch (e) {
 Calling a function that returns `Result` and discarding it is a compile error. Always handle it with `try` or `catch`:
 
 ```ts
-fs.remove(path);              // error: this can fail; add `try` or `catch`
-try fs.remove(path);
-fs.remove(path) catch {};
+Fs.remove(path);              // error: this can fail; add `try` or `catch`
+try Fs.remove(path);
+Fs.remove(path) catch {};
 ```
 
 ## `main`, callbacks, and cleanup

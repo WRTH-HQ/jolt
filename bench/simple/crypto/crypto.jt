@@ -1,6 +1,6 @@
-import { Sha256, uuid } from "std/crypto";
+import { Crypto, Sha256 } from "std/crypto";
 import { Utf8 } from "std/io";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -13,28 +13,28 @@ function benchCrypto(): void {
   const key = Utf8.encode("super-secret-benchmark-key-32byt");
   let errors = 0;
 
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   for (let i = 0; i < 5000; i += 1) {
     const h = Sha256.bytes(buf4k);
     if (h.length !== 32) {
       errors += 1;
     }
   }
-  const t1 = monotonicMs();
+  const t1 = Time.monotonicMs();
   for (let i = 0; i < 5000; i += 1) {
     const m = Sha256.hmacBytes(key, msg256);
     if (m.length !== 32) {
       errors += 1;
     }
   }
-  const t2 = monotonicMs();
+  const t2 = Time.monotonicMs();
   for (let i = 0; i < 10000; i += 1) {
-    const u = uuid();
+    const u = Crypto.uuid();
     if (u.byteLength !== 36) {
       errors += 1;
     }
   }
-  const t3 = monotonicMs();
+  const t3 = Time.monotonicMs();
 
   const shaMs = t1 - t0;
   const hmacMs = t2 - t1;

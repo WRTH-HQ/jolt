@@ -4,8 +4,8 @@ import {
   HttpListener,
   WebSocket,
 } from "std/http";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -121,7 +121,7 @@ async function wsStormClient(
   const lats: number[] = [];
   const payload = `fanout-client-${cid}-payload-0123456789abcdef`;
   for (let i = 0; i < msgs; i += 1) {
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const sRes = await ws.sendText(payload);
     if (!sRes.ok) {
       dropped += 1;
@@ -129,7 +129,7 @@ async function wsStormClient(
       break;
     }
     const rRes = await ws.receive();
-    lats.push((monotonicMs() - t0) * 1000.0);
+    lats.push((Time.monotonicMs() - t0) * 1000.0);
     if (!rRes.ok || rRes.value === null) {
       dropped += 1;
       errors += msgs - i;
@@ -161,12 +161,12 @@ async function benchStressWsFanout(): Promise<Result<void, HttpError>> {
   for (let c = 0; c < clients; c += 1) {
     const _r = await readyCh.receive();
   }
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   for (let c = 0; c < clients; c += 1) {
     await goCh.send(1);
   }
   const results = await Promise.all(tasks);
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   await listener.close();
   await serverTask;
   readyCh.close();
@@ -192,6 +192,6 @@ async function main(): Promise<void> {
   const r = await benchStressWsFanout();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

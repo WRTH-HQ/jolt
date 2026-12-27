@@ -35,13 +35,13 @@ For richer assertions, use `Assert`:
 
 ```ts
 import { Assert, describe, expect, test } from "std/test";
-import { ext, join } from "std/path";
+import { Path } from "std/path";
 
 describe("path helpers", () => {
   test("normalize segments", () => {
-    expect(join("src", "main.jt")).toBe("src/main.jt");
-    expect(ext("src/main.jt")).toNotBe(".rs");
-    Assert.contains(join("src", "main.jt"), "main.jt");
+    expect(Path.join("src", "main.jt")).toBe("src/main.jt");
+    expect(Path.ext("src/main.jt")).toNotBe(".rs");
+    Assert.contains(Path.join("src", "main.jt"), "main.jt");
   });
 
   test("catches panics inside isolate", () => {

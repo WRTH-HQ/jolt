@@ -1,7 +1,7 @@
 import { Utf8 } from "std/io";
 import { UdpSocket } from "std/net";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -78,7 +78,7 @@ async function udpEchoLoop(sock: UdpSocket, expected: number): Promise<void> {
 async function runUdpClient(port: number, warmup: number, total: number): Promise<void> {
   const cli = await UdpSocket.bind("127.0.0.1", 0) catch (_err) {
     console.log("udp client bind err");
-    exit(1);
+    Os.exit(1);
     return;
   };
   const payload = Utf8.encode("0123456789abcdef".repeat(4));
@@ -91,9 +91,9 @@ async function runUdpClient(port: number, warmup: number, total: number): Promis
   let errors = 0;
   let dropped = 0;
   const lats: number[] = [];
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   for (let i = 0; i < total; i += 1) {
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const s = await cli.sendBytes(payload, "127.0.0.1", port);
     if (!s.ok) {
       dropped += 1;
@@ -101,7 +101,7 @@ async function runUdpClient(port: number, warmup: number, total: number): Promis
       continue;
     }
     const r = await cli.recv(1024);
-    const dtUs = (monotonicMs() - t0) * 1000.0;
+    const dtUs = (Time.monotonicMs() - t0) * 1000.0;
     lats.push(dtUs);
     if (!r.ok) {
       dropped += 1;
@@ -110,7 +110,7 @@ async function runUdpClient(port: number, warmup: number, total: number): Promis
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   cli.close();
   printLatencyJson("udp", total, errors, dropped, elapsedMs, lats);
 }
@@ -118,7 +118,7 @@ async function runUdpClient(port: number, warmup: number, total: number): Promis
 async function benchUdp(): Promise<void> {
   const srv = await UdpSocket.bind("127.0.0.1", 0) catch (_err) {
     console.log("udp server bind err");
-    exit(1);
+    Os.exit(1);
     return;
   };
   const port = srv.localPort();

@@ -1,4 +1,4 @@
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -88,7 +88,7 @@ async function benchStressPipeline(): Promise<void> {
   const ch2 = new Channel<u64>(64);
   const ch3 = new Channel<u64>(32);
 
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   const s1 = runStageProducers(ch1, nProducers, perProducer);
   const s2 = runStageWorkers(ch1, ch2);
   const s3 = runStageAggs(ch2, ch3);
@@ -106,7 +106,7 @@ async function benchStressPipeline(): Promise<void> {
   await s1;
   await s2;
   await s3;
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
 
   const errors = totalSum === expectedSum && batches >= 16000 ? 0 : 1;
   const opsSec = elapsedMs > 0 ? (totalMsgs * 1000.0) / elapsedMs : 0;

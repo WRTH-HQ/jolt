@@ -1,5 +1,5 @@
 import { RegExp } from "std/regex";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -26,14 +26,14 @@ function benchRegex(): void {
   const re = reRes.value;
   const iters = 50;
   let errors = 0;
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   for (let i = 0; i < iters; i += 1) {
     const matches = re.findAll(corpus);
     if (matches.length !== 400) {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
   const ops = iters * 400;
   const opsSec = elapsedMs > 0 ? ((ops as number) * 1000.0) / elapsedMs : 0;
   console.log(

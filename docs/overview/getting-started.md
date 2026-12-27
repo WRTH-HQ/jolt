@@ -97,10 +97,10 @@ Five rules shape every Jolt program:
 Jolt has no exceptions and no `throw` statement. A function that can fail returns `Result<T, E>`, constructed with `Ok(value)` or `Err(error)`. Callers pass errors up with `try` or handle them in place with `catch`:
 
 ```ts
-import { readText, IoError } from "std/fs";
+import { Fs } from "std/fs";
 
-function loadConfig(path: string): Result<string, IoError> {
-  const text = try readText(path);
+function loadConfig(path: string): Result<string, Error> {
+  const text = try Fs.readText(path);
   return Ok(text.trim());
 }
 
@@ -110,7 +110,7 @@ function main(): void {
 }
 ```
 
-In `loadConfig`, `try readText(path)` returns `Err(e)` early if reading fails, and otherwise binds the file contents to `text`. In `main`, `catch "default"` supplies a fallback value so `cfg` has type `string`.
+In `loadConfig`, `try Fs.readText(path)` returns `Err(e)` early if reading fails, and otherwise binds the file contents to `text`. In `main`, `catch "default"` supplies a fallback value so `cfg` has type `string`.
 
 ### 2. One absent value: `null`
 
