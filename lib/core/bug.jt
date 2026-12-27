@@ -3,6 +3,8 @@ import { consoleStopping } from "./console.jt";
 import {
   exit,
   free,
+  getenv,
+  litPtr,
   memcpy,
   rawAlloc,
   rawAllocZeroed,
@@ -23,13 +25,25 @@ const JMP_BUF_BYTES: usize = 512;
 type IsolateFrame = {
   jmpBuf: Array<u8, 512>;
   prev: Pointer<u8>;
+  traceHead: Pointer<u8>;
   sharedDepth: usize;
   msgPtr: Pointer<u8>;
   msgLen: usize;
 };
 
+@layout("C")
+type TraceFrame = {
+  prev: Pointer<u8>;
+  namePtr: Pointer<u8>;
+  nameLen: usize;
+  placePtr: Pointer<u8>;
+  placeLen: usize;
+};
+
 const ISO_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
 const ISO_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
+const TRACE_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
+const TRACE_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
 
 // Hook registered by shared.jt so isolate can poison write-locks without a circular import.
 const SHARED_DEPTH_HOOK: Atomic<usize> = new Atomic<usize>(0);
@@ -53,6 +67,128 @@ function getIsoKey(): usize {
   }
   while (ISO_KEY_STATE.load() !== 2) {}
   return ISO_KEY_VAL.load();
+}
+
+function getTraceKey(): usize {
+  const st = TRACE_KEY_STATE.load();
+  if (st === 2) {
+    return TRACE_KEY_VAL.load();
+  }
+  if (TRACE_KEY_STATE.compareExchange(0, 1)) {
+    const key = sysTlsCreate();
+    TRACE_KEY_VAL.store(key);
+    TRACE_KEY_STATE.store(2);
+    return key;
+  }
+  while (TRACE_KEY_STATE.load() !== 2) {}
+  return TRACE_KEY_VAL.load();
+}
+
+function getTraceHead(): Pointer<u8> {
+  const key = getTraceKey();
+  const existing = sysTlsGet(key);
+  if (existing === null) {
+    return Pointer.null<u8>();
+  }
+  return existing;
+}
+
+function setTraceHead(frame: Pointer<u8>): void {
+  const key = getTraceKey();
+  sysTlsSet(key, frame);
+}
+
+@extern("C")
+export function jolt_trace_push(
+  frameRaw: Pointer<u8>,
+  namePtr: Pointer<u8>,
+  nameLen: usize,
+  placePtr: Pointer<u8>,
+  placeLen: usize,
+): void {
+  const prev = getTraceHead();
+  unsafe {
+    const frame = frameRaw.cast<TraceFrame>();
+    frame.write({ prev, namePtr, nameLen, placePtr, placeLen });
+  }
+  setTraceHead(frameRaw);
+}
+
+@extern("C")
+export function jolt_trace_pop(frameRaw: Pointer<u8>): void {
+  const prev = unsafe frameRaw.cast<TraceFrame>().read().prev;
+  setTraceHead(prev);
+}
+
+function writeUsizeFd(fd: i32, value: usize): void {
+  let digits = Array.fill<u8, 24>(0);
+  let n = value;
+  let count: usize = 0;
+  if (n === 0) {
+    digits[0] = 48;
+    count = 1;
+  } else {
+    while (n > 0 && count < 24) {
+      const q = (Math.floor((n as number) / 10.0)) as usize;
+      const r = n - q * 10;
+      digits[count] = (48 + (r as u8)) as u8;
+      n = q;
+      count += 1;
+    }
+    let lo: usize = 0;
+    let hi = count - 1;
+    while (lo < hi) {
+      const tmp = digits[lo];
+      digits[lo] = digits[hi];
+      digits[hi] = tmp;
+      lo += 1;
+      hi -= 1;
+    }
+  }
+  const _w = writeAllFd(fd, Pointer.of(digits[0]), count);
+}
+
+function backtraceDisabled(): boolean {
+  const val = unsafe getenv(litPtr("JOLT_BACKTRACE"));
+  if (val === null) {
+    return false;
+  }
+  const first = unsafe val.read();
+  return first === 48;
+}
+
+function printStackTrace(): void {
+  if (backtraceDisabled()) {
+    return;
+  }
+  let cur = getTraceHead();
+  if (cur.isNull()) {
+    return;
+  }
+  writeLit(2, "stack backtrace:\n");
+  let depth: usize = 0;
+  while (!cur.isNull() && depth < 64) {
+    const f = unsafe cur.cast<TraceFrame>().read();
+    writeLit(2, "  ");
+    writeUsizeFd(2, depth);
+    writeLit(2, ": ");
+    if (!f.namePtr.isNull() && f.nameLen > 0) {
+      const _a = writeAllFd(2, f.namePtr, f.nameLen);
+    } else {
+      writeLit(2, "<anonymous>");
+    }
+    if (!f.placePtr.isNull() && f.placeLen > 0) {
+      writeLit(2, " (");
+      const _b = writeAllFd(2, f.placePtr, f.placeLen);
+      writeLit(2, ")");
+    }
+    writeLit(2, "\n");
+    cur = f.prev;
+    depth += 1;
+  }
+  if (!cur.isNull()) {
+    writeLit(2, "  ... (more frames omitted)\n");
+  }
 }
 
 function getTopFrame(): Pointer<u8> {
@@ -124,6 +260,7 @@ export function jolt_bug(message: Pointer<u8>, length: usize): void {
   }
   consoleStopping();
   const _ok = writeAllFd(2, message, length);
+  printStackTrace();
   unsafe exit(BUG_EXIT_CODE);
 }
 
@@ -143,6 +280,7 @@ export function jolt_panic(
   writeLit(2, "\n --> ");
   const _b = writeAllFd(2, place, placeLen);
   writeLit(2, "\n");
+  printStackTrace();
   unsafe exit(BUG_EXIT_CODE);
 }
 
@@ -161,6 +299,7 @@ export function runGuardedCall(
   const frameRaw = rawAllocZeroed(sizeOf<IsolateFrame>());
   const frame = unsafe frameRaw.cast<IsolateFrame>();
   const prev = getTopFrame();
+  const savedTrace = getTraceHead();
   let sharedDepth: usize = 0;
   const depthAddr = SHARED_DEPTH_HOOK.load();
   if (depthAddr !== 0) {
@@ -169,6 +308,7 @@ export function runGuardedCall(
   unsafe {
     let f = frame.read();
     f.prev = prev;
+    f.traceHead = savedTrace;
     f.sharedDepth = sharedDepth;
     frame.write(f);
   }
@@ -179,16 +319,18 @@ export function runGuardedCall(
   if (jumped === 0) {
     unsafe func.call<void>(env, out);
     setTopFrame(prev);
+    setTraceHead(savedTrace);
     unsafe free(frameRaw);
     return 1;
   }
   setTopFrame(prev);
+  const f = unsafe frame.read();
+  setTraceHead(f.traceHead);
   const poisonAddr = SHARED_POISON_HOOK.load();
   if (poisonAddr !== 0) {
     unsafe Pointer.fromAddress<u8>(poisonAddr).call<void>(sharedDepth);
   }
   memoryNoteCrash();
-  const f = unsafe frame.read();
   const text = joltStringNew(f.msgPtr, f.msgLen);
   if (!f.msgPtr.isNull()) {
     unsafe free(f.msgPtr);
@@ -206,6 +348,7 @@ export function runGuardedResume(
   const frameRaw = rawAllocZeroed(sizeOf<IsolateFrame>());
   const frame = unsafe frameRaw.cast<IsolateFrame>();
   const prev = getTopFrame();
+  const savedTrace = getTraceHead();
   let sharedDepth: usize = 0;
   const depthAddr = SHARED_DEPTH_HOOK.load();
   if (depthAddr !== 0) {
@@ -214,6 +357,7 @@ export function runGuardedResume(
   unsafe {
     let f = frame.read();
     f.prev = prev;
+    f.traceHead = savedTrace;
     f.sharedDepth = sharedDepth;
     frame.write(f);
   }
@@ -224,16 +368,18 @@ export function runGuardedResume(
   if (jumped === 0) {
     unsafe resumeFn.call<void>(task);
     setTopFrame(prev);
+    setTraceHead(savedTrace);
     unsafe free(frameRaw);
     return 1;
   }
   setTopFrame(prev);
+  const f = unsafe frame.read();
+  setTraceHead(f.traceHead);
   const poisonAddr = SHARED_POISON_HOOK.load();
   if (poisonAddr !== 0) {
     unsafe Pointer.fromAddress<u8>(poisonAddr).call<void>(sharedDepth);
   }
   memoryNoteCrash();
-  const f = unsafe frame.read();
   const text = joltStringNew(f.msgPtr, f.msgLen);
   if (!f.msgPtr.isNull()) {
     unsafe free(f.msgPtr);

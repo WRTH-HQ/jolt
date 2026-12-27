@@ -68,6 +68,7 @@ import {
   llvmAddFunctionAttribute,
   llvmAddIncoming,
   llvmAppendBasicBlock,
+  llvmArrayType,
   llvmAssignFunctionSections,
   llvmBuildBr,
   llvmBuildCondBr,
@@ -227,6 +228,7 @@ import {
   replacePlace,
   retain,
   stringBuffer,
+  stringConstant,
   stringEqualInline,
   stringLength,
   stringLiteral,
@@ -1153,6 +1155,33 @@ function parameterOrDefault(
   g.variables.set(variable, keptPlace);
 }
 
+function tracePlaceOf(prog: Program, offset: u32): string {
+  if (offset < prog.parts.fileEnd) {
+    const pos = prog.source.position(offset);
+    return `${prog.source.path}:${pos.line}:${pos.column}`;
+  }
+  const libStart = prog.parts.libraryStart();
+  const count = prog.parts.files.length as usize;
+  for (let i: usize = 0; i < count; i += 1) {
+    const start = prog.parts.files[i].offset;
+    const end = i + 1 < count ? prog.parts.files[i + 1].offset : libStart;
+    if (offset >= start && offset < end) {
+      const pos = prog.parts.files[i].source.position(offset - start);
+      return `${prog.parts.files[i].source.path}:${pos.line}:${pos.column}`;
+    }
+  }
+  const modCount = prog.parts.modules.length as usize;
+  for (let i: usize = 0; i < modCount; i += 1) {
+    const start = prog.parts.modules[i].offset;
+    const end = i + 1 < modCount ? prog.parts.modules[i + 1].offset : (prog.source.text.byteLength as u32);
+    if (offset >= start && offset < end) {
+      return prog.parts.modules[i].name.clone();
+    }
+  }
+  const pos = prog.source.position(offset);
+  return `${prog.source.path}:${pos.line}:${pos.column}`;
+}
+
 function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: FunctionId): void {
   const fnNode = prog.tree.fnNode(id);
   const fnValOpt = g.functions.get(id);
@@ -1172,10 +1201,23 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   g.hasBorrowedResult = returnsPlace;
   g.borrowedResult = returnsPlace ? prog.types.resultOf(id) : tyVoid();
   g.hasTask = false;
+  g.hasTraceFrame = false;
+  g.traceFrame = Pointer.null<u8>();
   g.held = [];
   const isAsync = fnNode.isAsync;
   if (isAsync) {
     taskBegin(g, prog, returnedBy(g, prog, id));
+  } else if (!g.optimize && !g.noRuntime && fnNode.hasName) {
+    const fnName = prog.tree.text(fnNode.name.symbol);
+    const fnPlace = tracePlaceOf(prog, fnNode.name.span.start);
+    const nameStr = stringConstant(g, fnName);
+    const placeStr = stringConstant(g, fnPlace);
+    const nameParts = stringParts(g, prog, nameStr);
+    const placeParts = stringParts(g, prog, placeStr);
+    const frame = g.roomOf(llvmArrayType(g.sizeType, 5));
+    g.call(g.runtime.tracePush, [frame, nameParts.bytes, nameParts.length, placeParts.bytes, placeParts.length], "");
+    g.hasTraceFrame = true;
+    g.traceFrame = frame;
   }
   enterScope(g);
   const pTypes = g.paramTypes(prog.tree, prog.names, prog.types, id);
@@ -1273,6 +1315,9 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
     return;
   }
   if (!g.ended()) {
+    if (g.hasTraceFrame) {
+      g.call(g.runtime.tracePop, [g.traceFrame], "");
+    }
     if (g.hasMaking) {
       const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, g.makingTy), g.makingPlace, "made");
       llvmBuildRet(g.builder, val);
@@ -1282,6 +1327,8 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
       llvmBuildUnreachable(g.builder);
     }
   }
+  g.hasTraceFrame = false;
+  g.traceFrame = Pointer.null<u8>();
 }
 
 function hasTasks(g: CodegenState, prog: Program): boolean {

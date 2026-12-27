@@ -284,6 +284,8 @@ export type Runtime = {
   textFinish: LlvmValue;
   bug: LlvmValue;
   panic: LlvmValue;
+  tracePush: LlvmValue;
+  tracePop: LlvmValue;
   isolateRun: LlvmValue;
   taskIsolate: LlvmValue;
   argsInit: LlvmValue;
@@ -669,6 +671,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     textFinish: declareFn(mod, "jolt_text_finish_inline", nothing, [ptr, ptr]),
     bug: declareFn(mod, "jolt_bug", nothing, [ptr, sizeTy]),
     panic: declareFn(mod, "jolt_panic", nothing, [ptr, sizeTy, ptr, sizeTy]),
+    tracePush: declareFn(mod, "jolt_trace_push", nothing, [ptr, ptr, sizeTy, ptr, sizeTy]),
+    tracePop: declareFn(mod, "jolt_trace_pop", nothing, [ptr]),
     isolateRun: declareFn(mod, "jolt_isolate_run", byte, [ptr, ptr, ptr, ptr]),
     taskIsolate: declareFn(mod, "jolt_task_isolate", nothing, [ptr, ptr]),
     argsInit: declareFn(mod, "jolt_args_init", nothing, [i32Ty, ptr]),
@@ -1008,6 +1012,8 @@ export class CodegenState {
   hasMaking: boolean;
   makingPlace: LlvmValue;
   makingTy: Ty;
+  hasTraceFrame: boolean;
+  traceFrame: LlvmValue;
   optInfo: FunctionOptInfo;
   loopBce: LoopBceEntry[];
 
@@ -1164,6 +1170,8 @@ export class CodegenState {
     this.hasMaking = false;
     this.makingPlace = Pointer.null<u8>();
     this.makingTy = tyVoid();
+    this.hasTraceFrame = false;
+    this.traceFrame = Pointer.null<u8>();
     this.optInfo = emptyFunctionOptInfo();
     this.loopBce = [];
   }

@@ -372,6 +372,9 @@ export function giveBack(
   val: LlvmValue,
 ): void {
   if (!g.hasTask) {
+    if (g.hasTraceFrame) {
+      g.call(g.runtime.tracePop, [g.traceFrame], "");
+    }
     if (hasVal) {
       llvmBuildRet(g.builder, val);
     } else {
