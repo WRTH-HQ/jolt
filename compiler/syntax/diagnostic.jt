@@ -309,6 +309,13 @@ export class Diagnostic {
     }
     return renderDiagnosticWithSource(this, fallbackSource, color);
   }
+
+  renderJson(fallbackSource: SourceFile): string {
+    if (this.file !== null) {
+      return renderDiagnosticJsonWithSource(this, this.file);
+    }
+    return renderDiagnosticJsonWithSource(this, fallbackSource);
+  }
 }
 
 export function cloneDiagnostic(d: Diagnostic): Diagnostic {
@@ -502,6 +509,130 @@ function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile, color:
     }
   }
   return out;
+}
+
+export function jsonEscape(text: string): string {
+  let out = "";
+  let pos = text.start;
+  while (pos !== text.end) {
+    const next = text.next(pos);
+    const ch = text.slice(pos, next);
+    if (ch === "\"") {
+      out += "\\\"";
+    } else if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\r") {
+      out += "\\r";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else {
+      out += ch;
+    }
+    pos = next;
+  }
+  return out;
+}
+
+export function renderCliErrorJson(message: string): string {
+  return `{"severity":"error","code":"cli-error","message":"${jsonEscape(message)}","file":null,"line":0,"column":0,"span":null,"labels":[],"help":null,"edits":[]}`;
+}
+
+function renderDiagnosticJsonWithSource(diag: Diagnostic, source: SourceFile): string {
+  const start = source.position(diag.primary.span.start);
+  let labelsJson = "[";
+  for (let i: usize = 0; i < (diag.secondary.length as usize); i += 1) {
+    if (i > 0) {
+      labelsJson += ",";
+    }
+    const sec = diag.secondary[i];
+    const sp = source.position(sec.span.start);
+    labelsJson +=
+      `{"line":${sp.line},"column":${sp.column},"start":${sec.span.start},"end":${sec.span.end},"text":"${jsonEscape(sec.text)}"}`;
+  }
+  labelsJson += "]";
+
+  let helpJson = "null";
+  let editsJson = "[]";
+  if (diag.help !== null) {
+    helpJson = `"${jsonEscape(diag.help.text)}"`;
+    editsJson = "[";
+    for (let i: usize = 0; i < (diag.help.edits.length as usize); i += 1) {
+      if (i > 0) {
+        editsJson += ",";
+      }
+      const ed = diag.help.edits[i];
+      editsJson +=
+        `{"start":${ed.span.start},"end":${ed.span.end},"replacement":"${jsonEscape(ed.replacement)}"}`;
+    }
+    editsJson += "]";
+  }
+
+  return (
+    `{"severity":"error","code":"${errorNameText(diag.name)}","message":"${jsonEscape(diag.message)}",` +
+    `"file":"${jsonEscape(source.path)}","line":${start.line},"column":${start.column},` +
+    `"span":{"start":${diag.primary.span.start},"end":${diag.primary.span.end}},` +
+    `"primary":{"line":${start.line},"column":${start.column},"start":${diag.primary.span.start},"end":${diag.primary.span.end},"text":"${jsonEscape(diag.primary.text)}"},` +
+    `"labels":${labelsJson},"help":${helpJson},"edits":${editsJson}}`
+  );
+}
+
+export type AppliedEditsResult = {
+  text: string;
+  appliedCount: usize;
+};
+
+export function applyNonOverlappingEdits(source: SourceFile, edits: Edit[]): AppliedEditsResult {
+  const totalBytes = source.text.byteLength as u32;
+  const valid: Edit[] = [];
+  for (let i: usize = 0; i < (edits.length as usize); i += 1) {
+    const e = edits[i];
+    if (e.span.start <= e.span.end && e.span.end <= totalBytes) {
+      valid.push({ span: e.span.clone(), replacement: e.replacement.clone() });
+    }
+  }
+  valid.sort((a, b) => {
+    const diff = (a.span.start as number) - (b.span.start as number);
+    if (diff !== 0) {
+      return diff;
+    }
+    return (a.span.end as number) - (b.span.end as number);
+  });
+
+  const nonOverlapping: Edit[] = [];
+  let lastEnd: u32 = 0;
+  for (let i: usize = 0; i < (valid.length as usize); i += 1) {
+    const start = valid[i].span.start;
+    const end = valid[i].span.end;
+    if (nonOverlapping.length > 0 && start < lastEnd) {
+      continue;
+    }
+    nonOverlapping.push({
+      span: valid[i].span.clone(),
+      replacement: valid[i].replacement.clone(),
+    });
+    lastEnd = end;
+  }
+
+  if (nonOverlapping.length === 0) {
+    return { text: source.text.clone(), appliedCount: 0 };
+  }
+
+  let out = "";
+  let cursor: u32 = 0;
+  for (let i: usize = 0; i < (nonOverlapping.length as usize); i += 1) {
+    const e = nonOverlapping[i];
+    if (e.span.start > cursor) {
+      out += source.sliceBytes(cursor, e.span.start);
+    }
+    out += e.replacement;
+    cursor = e.span.end;
+  }
+  if (cursor < totalBytes) {
+    out += source.sliceBytes(cursor, totalBytes);
+  }
+  return { text: out, appliedCount: nonOverlapping.length as usize };
 }
 
 export function sortDiagnosticsByStart(mut diagnostics: Diagnostic[]): void {

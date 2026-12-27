@@ -36,6 +36,12 @@ import { FormatErrorKind, formatSource } from "../fmt/format.jt";
 import { runLsp } from "../lsp/server.jt";
 import { isTestFile } from "../sema/pipeline.jt";
 import {
+  Diagnostic,
+  Edit,
+  applyNonOverlappingEdits,
+  renderCliErrorJson,
+} from "../syntax/diagnostic.jt";
+import {
   RuntimeMode,
   WorkspaceMember,
   findProject,
@@ -86,12 +92,14 @@ const USAGE =
   "       jolt tree                              display the resolved dependency tree\n" +
   "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
   "       jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
-  "       jolt check [--runtime none] [--target <triple>] [--no-cache] [-p <pkg>] [<file>...]\n" +
+  "       jolt check [--runtime none] [--target <triple>] [--no-cache] [--json] [-p <pkg>] [<file>...]\n" +
   "                                              report the errors in each file\n" +
+  "       jolt fix [--dry-run] [--runtime none] [--target <triple>] [-p <pkg>] [<file>...]\n" +
+  "                                              apply automatic compiler fix suggestions\n" +
   "       jolt watch <check|test|run> [args...]  re-run on `.jt` file changes\n" +
   "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
   "       jolt fmt --check <file>...             list the files that `jolt fmt` would change\n" +
@@ -262,24 +270,62 @@ function readSource(path: string): SourceFile? {
   return src;
 }
 
-function buildTo(path: string, programPath: string, options: BuildOptions): i32 {
+function emitJsonReport(items: string[], errorCount: usize, warningCount: usize): i32 {
+  const okStr = errorCount === 0 ? "true" : "false";
+  let out = `{"ok":${okStr},"errorCount":${errorCount},"warningCount":${warningCount},"diagnostics":[`;
+  for (let i: usize = 0; i < (items.length as usize); i += 1) {
+    if (i > 0) {
+      out += ",";
+    }
+    out += items[i];
+  }
+  out += "]}";
+  console.log(out);
+  return errorCount === 0 ? 0 : 1;
+}
+
+function reportRejected(diags: Diagnostic[], source: SourceFile, jsonOut: boolean): i32 {
+  if (jsonOut) {
+    const items: string[] = [];
+    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
+      items.push(diags[i].renderJson(source));
+    }
+    return emitJsonReport(items, diags.length as usize, 0);
+  }
+  for (let i: usize = 0; i < (diags.length as usize); i += 1) {
+    console.error(diags[i].renderStyled(source, stderrColor()));
+  }
+  return finish(diags.length as usize);
+}
+
+function reportBuildFailure(path: string, message: string, jsonOut: boolean): i32 {
+  const full = `\`${path}\` could not be built: ${message}`;
+  if (jsonOut) {
+    return emitJsonReport([renderCliErrorJson(full)], 1, 0);
+  }
+  printCliError(full);
+  return 1;
+}
+
+function buildTo(path: string, programPath: string, options: BuildOptions, jsonOut: boolean = false): i32 {
   const source = readSource(path);
   if (source === null) {
+    if (jsonOut) {
+      return emitJsonReport([renderCliErrorJson(`cannot read \`${path}\``)], 1, 0);
+    }
     return finish(1);
   }
   const res = buildProgram(source, programPath, options);
   if (res.ok) {
+    if (jsonOut) {
+      return emitJsonReport([], 0, 0);
+    }
     return 0;
   }
   if (res.error.kind === BuildErrorKind.Rejected) {
-    const diags = res.error.diagnostics;
-    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
-      console.error(diags[i].renderStyled(source, stderrColor()));
-    }
-    return finish(diags.length as usize);
+    return reportRejected(res.error.diagnostics, source, jsonOut);
   }
-  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
-  return 1;
+  return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
 function execInherited(programPath: string, arguments: string[]): i32 {
@@ -441,51 +487,46 @@ function runCommand(rest: string[]): i32 {
   return runProgram(path, progArgs, options);
 }
 
-function buildObjectCommand(path: string, objectOpt: string?, options: BuildOptions): i32 {
+function buildObjectCommand(path: string, objectOpt: string?, options: BuildOptions, jsonOut: boolean = false): i32 {
   const objPath = objectOpt !== null ? objectOpt : `${fileStem(path)}.o`;
   const source = readSource(path);
   if (source === null) {
+    if (jsonOut) { return emitJsonReport([renderCliErrorJson(`cannot read \`${path}\``)], 1, 0); }
     return finish(1);
   }
   const res = buildObject(source, objPath, options);
   if (res.ok) {
+    if (jsonOut) { return emitJsonReport([], 0, 0); }
     return 0;
   }
   if (res.error.kind === BuildErrorKind.Rejected) {
-    const diags = res.error.diagnostics;
-    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
-      console.error(diags[i].renderStyled(source, stderrColor()));
-    }
-    return finish(diags.length as usize);
+    return reportRejected(res.error.diagnostics, source, jsonOut);
   }
-  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
-  return 1;
+  return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
-function buildBitcodeCommand(path: string, bitcodeOpt: string?, options: BuildOptions): i32 {
+function buildBitcodeCommand(path: string, bitcodeOpt: string?, options: BuildOptions, jsonOut: boolean = false): i32 {
   const bcPath = bitcodeOpt !== null ? bitcodeOpt : `${fileStem(path)}.bc`;
   const source = readSource(path);
   if (source === null) {
+    if (jsonOut) { return emitJsonReport([renderCliErrorJson(`cannot read \`${path}\``)], 1, 0); }
     return finish(1);
   }
   const res = buildBitcode(source, bcPath, options);
   if (res.ok) {
+    if (jsonOut) { return emitJsonReport([], 0, 0); }
     return 0;
   }
   if (res.error.kind === BuildErrorKind.Rejected) {
-    const diags = res.error.diagnostics;
-    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
-      console.error(diags[i].renderStyled(source, stderrColor()));
-    }
-    return finish(diags.length as usize);
+    return reportRejected(res.error.diagnostics, source, jsonOut);
   }
-  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
-  return 1;
+  return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
-function buildSharedCommand(path: string, outOpt: string?, options: BuildOptions): i32 {
+function buildSharedCommand(path: string, outOpt: string?, options: BuildOptions, jsonOut: boolean = false): i32 {
   const source = readSource(path);
   if (source === null) {
+    if (jsonOut) { return emitJsonReport([renderCliErrorJson(`cannot read \`${path}\``)], 1, 0); }
     return finish(1);
   }
   let outPath = "";
@@ -494,8 +535,7 @@ function buildSharedCommand(path: string, outOpt: string?, options: BuildOptions
   } else {
     const targetRes = resolveTarget(options.target);
     if (!targetRes.ok) {
-      console.error(`error: \`${path}\` could not be built: ${targetRes.error}`);
-      return 1;
+      return reportBuildFailure(path, targetRes.error, jsonOut);
     }
     const suffix = defaultSharedSuffix(targetRes.value);
     const prefix = targetRes.value.osId === TARGET_OS_WINDOWS ? "" : "lib";
@@ -503,38 +543,31 @@ function buildSharedCommand(path: string, outOpt: string?, options: BuildOptions
   }
   const res = buildShared(source, outPath, options);
   if (res.ok) {
+    if (jsonOut) { return emitJsonReport([], 0, 0); }
     return 0;
   }
   if (res.error.kind === BuildErrorKind.Rejected) {
-    const diags = res.error.diagnostics;
-    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
-      console.error(diags[i].renderStyled(source, stderrColor()));
-    }
-    return finish(diags.length as usize);
+    return reportRejected(res.error.diagnostics, source, jsonOut);
   }
-  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
-  return 1;
+  return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
-function buildStaticCommand(path: string, outOpt: string?, options: BuildOptions): i32 {
+function buildStaticCommand(path: string, outOpt: string?, options: BuildOptions, jsonOut: boolean = false): i32 {
   const outPath = outOpt !== null ? outOpt : `lib${fileStem(path)}.a`;
   const source = readSource(path);
   if (source === null) {
+    if (jsonOut) { return emitJsonReport([renderCliErrorJson(`cannot read \`${path}\``)], 1, 0); }
     return finish(1);
   }
   const res = buildStatic(source, outPath, options);
   if (res.ok) {
+    if (jsonOut) { return emitJsonReport([], 0, 0); }
     return 0;
   }
   if (res.error.kind === BuildErrorKind.Rejected) {
-    const diags = res.error.diagnostics;
-    for (let i: usize = 0; i < (diags.length as usize); i += 1) {
-      console.error(diags[i].renderStyled(source, stderrColor()));
-    }
-    return finish(diags.length as usize);
+    return reportRejected(res.error.diagnostics, source, jsonOut);
   }
-  console.error(`error: \`${path}\` could not be built: ${res.error.message}`);
-  return 1;
+  return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
 function findWorkspaceMember(pkgName: string): Result<WorkspaceMember, string> {
@@ -588,6 +621,7 @@ function buildCommand(rest: string[]): i32 {
   let optimize = false;
   let emitKind = "";
   let noCache = false;
+  let jsonOut = false;
   let jobs: u32 = 0;
   let runtime: RuntimeMode? = null;
   let output: string? = null;
@@ -607,6 +641,9 @@ function buildCommand(rest: string[]): i32 {
     } else if (arg === "--no-cache") {
       noCache = true;
       idx += 1;
+    } else if (arg === "--json") {
+      jsonOut = true;
+      idx += 1;
     } else if (arg === "-p" || arg === "--package") {
       if (idx + 1 >= len) { return usage(); }
       pkgOpt = rest[idx + 1].clone();
@@ -615,7 +652,7 @@ function buildCommand(rest: string[]): i32 {
       if (idx + 1 >= len) { return usage(); }
       const parsed = u32.parse(rest[idx + 1]);
       if (parsed === null || parsed < 1 || parsed > 16) {
-        console.error(`error: \`${arg}\` must be an integer between 1 and 16`);
+        printCliError(`\`${arg}\` must be an integer between 1 and 16`);
         return 2;
       }
       jobs = parsed;
@@ -626,7 +663,7 @@ function buildCommand(rest: string[]): i32 {
       if (kind === "obj" || kind === "bc" || kind === "shared" || kind === "static") {
         emitKind = kind.clone();
       } else {
-        console.error(`error: \`--emit\` must be \`obj\`, \`bc\`, \`shared\`, or \`static\`, not \`${kind}\``);
+        printCliError(`\`--emit\` must be \`obj\`, \`bc\`, \`shared\`, or \`static\`, not \`${kind}\``);
         return 2;
       }
       idx += 2;
@@ -677,12 +714,15 @@ function buildCommand(rest: string[]): i32 {
   if (pkgOpt !== null) {
     const memRes = findWorkspaceMember(pkgOpt);
     if (!memRes.ok) {
-      console.error(`error: ${memRes.error}`);
+      if (jsonOut) { return emitJsonReport([renderCliErrorJson(memRes.error)], 1, 0); }
+      printCliError(memRes.error);
       return 1;
     }
     const entry = memberEntryPath(memRes.value);
     if (entry === null) {
-      console.error(`error: workspace member \`${pkgOpt}\` has no entry file`);
+      const msg = `workspace member \`${pkgOpt}\` has no entry file`;
+      if (jsonOut) { return emitJsonReport([renderCliErrorJson(msg)], 1, 0); }
+      printCliError(msg);
       return 1;
     }
     path = entry;
@@ -715,16 +755,16 @@ function buildCommand(rest: string[]): i32 {
     jobs,
   };
   if (emitKind === "obj") {
-    return buildObjectCommand(path, output, options);
+    return buildObjectCommand(path, output, options, jsonOut);
   }
   if (emitKind === "bc") {
-    return buildBitcodeCommand(path, output, options);
+    return buildBitcodeCommand(path, output, options, jsonOut);
   }
   if (emitKind === "shared") {
-    return buildSharedCommand(path, output, options);
+    return buildSharedCommand(path, output, options, jsonOut);
   }
   if (emitKind === "static") {
-    return buildStaticCommand(path, output, options);
+    return buildStaticCommand(path, output, options, jsonOut);
   }
   let progPath = "";
   if (output !== null) {
@@ -732,12 +772,11 @@ function buildCommand(rest: string[]): i32 {
   } else {
     const targetRes = resolveTarget(options.target);
     if (!targetRes.ok) {
-      console.error(`error: \`${path}\` could not be built: ${targetRes.error}`);
-      return 1;
+      return reportBuildFailure(path, targetRes.error, jsonOut);
     }
     progPath = `${fileStem(path)}${defaultExeSuffix(targetRes.value)}`;
   }
-  return buildTo(path, progPath, options);
+  return buildTo(path, progPath, options, jsonOut);
 }
 
 function checkPaths(
@@ -745,8 +784,10 @@ function checkPaths(
   runtimeOverride: RuntimeMode?,
   noCache: boolean,
   target: TargetFilter,
+  jsonOut: boolean = false,
 ): i32 {
   let errorCount: usize = 0;
+  const jsonItems: string[] = [];
   for (let i: usize = 0; i < (paths.length as usize); i += 1) {
     const path = paths[i];
     const ps = resolveProjectSettings(path, runtimeOverride);
@@ -755,14 +796,24 @@ function checkPaths(
     }
     const source = readSource(path);
     if (source === null) {
+      if (jsonOut) {
+        jsonItems.push(renderCliErrorJson(`cannot read \`${path}\``));
+      }
       errorCount += 1;
       continue;
     }
     const diags = checkSourceWith(source, ps.runtime, noCache, target.clone());
     for (let j: usize = 0; j < (diags.length as usize); j += 1) {
-      console.error(diags[j].renderStyled(source, stderrColor()));
+      if (jsonOut) {
+        jsonItems.push(diags[j].renderJson(source));
+      } else {
+        console.error(diags[j].renderStyled(source, stderrColor()));
+      }
       errorCount += 1;
     }
+  }
+  if (jsonOut) {
+    return emitJsonReport(jsonItems, errorCount, 0);
   }
   return finish(errorCount);
 }
@@ -772,6 +823,7 @@ function checkCommand(rest: string[]): i32 {
   let targetOpt: string? = null;
   let pkgOpt: string? = null;
   let noCache = false;
+  let jsonOut = false;
   let idx: usize = 0;
   const len = rest.length as usize;
   while (idx < len) {
@@ -789,6 +841,9 @@ function checkCommand(rest: string[]): i32 {
     } else if (first === "--no-cache") {
       noCache = true;
       idx += 1;
+    } else if (first === "--json") {
+      jsonOut = true;
+      idx += 1;
     } else if (first === "-p" || first === "--package") {
       if (idx + 1 >= len) { return usage(); }
       pkgOpt = rest[idx + 1].clone();
@@ -803,7 +858,8 @@ function checkCommand(rest: string[]): i32 {
   if (targetOpt !== null) {
     const targetRes = resolveTarget(targetOpt);
     if (!targetRes.ok) {
-      console.error(`error: ${targetRes.error}`);
+      if (jsonOut) { return emitJsonReport([renderCliErrorJson(targetRes.error)], 1, 0); }
+      printCliError(targetRes.error);
       return 1;
     }
     targetFilter = { os: targetRes.value.os, arch: targetRes.value.arch };
@@ -811,15 +867,18 @@ function checkCommand(rest: string[]): i32 {
   if (pkgOpt !== null) {
     const memRes = findWorkspaceMember(pkgOpt);
     if (!memRes.ok) {
-      console.error(`error: ${memRes.error}`);
+      if (jsonOut) { return emitJsonReport([renderCliErrorJson(memRes.error)], 1, 0); }
+      printCliError(memRes.error);
       return 1;
     }
     const entry = memberEntryPath(memRes.value);
     if (entry === null) {
-      console.error(`error: workspace member \`${pkgOpt}\` has no entry file`);
+      const msg = `workspace member \`${pkgOpt}\` has no entry file`;
+      if (jsonOut) { return emitJsonReport([renderCliErrorJson(msg)], 1, 0); }
+      printCliError(msg);
       return 1;
     }
-    return checkPaths([entry], runtime, noCache, targetFilter);
+    return checkPaths([entry], runtime, noCache, targetFilter, jsonOut);
   }
   if (idx >= len) {
     const found = findProject(".");
@@ -828,7 +887,8 @@ function checkCommand(rest: string[]): i32 {
       const rootDir = root.byteLength > 0 ? root : ".";
       const memRes = resolveWorkspaceMembers(rootDir, found.value.config.workspaces);
       if (!memRes.ok) {
-        console.error(`error: ${memRes.error}`);
+        if (jsonOut) { return emitJsonReport([renderCliErrorJson(memRes.error)], 1, 0); }
+        printCliError(memRes.error);
         return 1;
       }
       const entries: string[] = [];
@@ -839,17 +899,200 @@ function checkCommand(rest: string[]): i32 {
         }
       }
       if (entries.length === 0) {
-        console.error("error: no workspace member has an entry file");
+        const msg = "no workspace member has an entry file";
+        if (jsonOut) { return emitJsonReport([renderCliErrorJson(msg)], 1, 0); }
+        printCliError(msg);
         return 1;
       }
-      return checkPaths(entries, runtime, noCache, targetFilter);
+      return checkPaths(entries, runtime, noCache, targetFilter, jsonOut);
     }
     const pe = projectEntryFull();
     if (!pe.ok) { return pe.code; }
     const rt = runtime !== null ? runtime : pe.runtime;
-    return checkPaths([pe.entry], rt, noCache, targetFilter);
+    return checkPaths([pe.entry], rt, noCache, targetFilter, jsonOut);
   }
-  return checkPaths(sliceStrings(rest, idx), runtime, noCache, targetFilter);
+  return checkPaths(sliceStrings(rest, idx), runtime, noCache, targetFilter, jsonOut);
+}
+
+type FileEditBatch = {
+  path: string;
+  source: SourceFile;
+  edits: Edit[];
+};
+
+function findOrAddBatch(mut batches: FileEditBatch[], source: SourceFile): usize {
+  for (let i: usize = 0; i < (batches.length as usize); i += 1) {
+    if (batches[i].path === source.path) {
+      return i;
+    }
+  }
+  batches.push({ path: source.path.clone(), source: source.clone(), edits: [] });
+  return (batches.length as usize) - 1;
+}
+
+function fixPaths(
+  paths: string[],
+  runtimeOverride: RuntimeMode?,
+  target: TargetFilter,
+  dryRun: boolean,
+): i32 {
+  const outColor = stdoutColor();
+  let totalFixes: usize = 0;
+  const touchedFiles: string[] = [];
+  let remainingErrors: usize = 0;
+
+  for (let i: usize = 0; i < (paths.length as usize); i += 1) {
+    const path = paths[i];
+    const ps = resolveProjectSettings(path, runtimeOverride);
+    if (!ps.ok) {
+      return ps.code;
+    }
+    const maxPasses: usize = dryRun ? 1 : 4;
+    let pass: usize = 0;
+    while (pass < maxPasses) {
+      const source = readSource(path);
+      if (source === null) {
+        remainingErrors += 1;
+        break;
+      }
+      const diags = checkSourceWith(source, ps.runtime, true, target.clone());
+      const batches: FileEditBatch[] = [];
+      for (let j: usize = 0; j < (diags.length as usize); j += 1) {
+        if (diags[j].help === null || diags[j].help.edits.length === 0) {
+          continue;
+        }
+        const bIdx = diags[j].file !== null
+          ? findOrAddBatch(batches, diags[j].file)
+          : findOrAddBatch(batches, source);
+        for (let k: usize = 0; k < (diags[j].help.edits.length as usize); k += 1) {
+          const ed = diags[j].help.edits[k];
+          batches[bIdx].edits.push({ span: ed.span.clone(), replacement: ed.replacement.clone() });
+        }
+      }
+      if (batches.length === 0) {
+        for (let j: usize = 0; j < (diags.length as usize); j += 1) {
+          console.error(diags[j].renderStyled(source, stderrColor()));
+          remainingErrors += 1;
+        }
+        break;
+      }
+
+      let passApplied: usize = 0;
+      for (let b: usize = 0; b < (batches.length as usize); b += 1) {
+        const res = applyNonOverlappingEdits(batches[b].source, batches[b].edits);
+        if (res.appliedCount === 0 || res.text === batches[b].source.text) {
+          continue;
+        }
+        passApplied += res.appliedCount;
+        totalFixes += res.appliedCount;
+        let seen = false;
+        for (let t: usize = 0; t < (touchedFiles.length as usize); t += 1) {
+          if (touchedFiles[t] === batches[b].path) {
+            seen = true;
+            break;
+          }
+        }
+        if (!seen) {
+          touchedFiles.push(batches[b].path.clone());
+        }
+        if (dryRun) {
+          console.log(`${styleBoldGreen("would fix", outColor)} ${batches[b].path} (${res.appliedCount} edit${res.appliedCount === 1 ? "" : "s"})`);
+        } else {
+          const wr = writeText(batches[b].path, res.text);
+          if (!wr.ok) {
+            printCliError(`cannot write \`${batches[b].path}\`: ${wr.error.message}`);
+            return 1;
+          }
+        }
+      }
+      if (passApplied === 0 || dryRun) {
+        break;
+      }
+      pass += 1;
+      if (pass === maxPasses) {
+        const finalSrc = readSource(path);
+        if (finalSrc !== null) {
+          const left = checkSourceWith(finalSrc, ps.runtime, true, target.clone());
+          for (let j: usize = 0; j < (left.length as usize); j += 1) {
+            console.error(left[j].renderStyled(finalSrc, stderrColor()));
+            remainingErrors += 1;
+          }
+        }
+      }
+    }
+  }
+
+  if (totalFixes > 0 && !dryRun) {
+    const verb = styleBoldGreen("fixed", outColor);
+    const fCount = touchedFiles.length as usize;
+    console.log(
+      `${verb} ${totalFixes} issue${totalFixes === 1 ? "" : "s"} in ${fCount} file${fCount === 1 ? "" : "s"}`,
+    );
+  }
+  return finish(remainingErrors);
+}
+
+function fixCommand(rest: string[]): i32 {
+  let runtime: RuntimeMode? = null;
+  let targetOpt: string? = null;
+  let pkgOpt: string? = null;
+  let dryRun = false;
+  let idx: usize = 0;
+  const len = rest.length as usize;
+  while (idx < len) {
+    const first = rest[idx];
+    if (first === "--dry-run") {
+      dryRun = true;
+      idx += 1;
+    } else if (first === "--runtime") {
+      if (idx + 1 >= len) { return usage(); }
+      const parsed = parseRuntimeFlag(rest[idx + 1]);
+      if (parsed === null) { return 2; }
+      runtime = parsed;
+      idx += 2;
+    } else if (first === "--target") {
+      if (idx + 1 >= len) { return usage(); }
+      targetOpt = rest[idx + 1].clone();
+      idx += 2;
+    } else if (first === "-p" || first === "--package") {
+      if (idx + 1 >= len) { return usage(); }
+      pkgOpt = rest[idx + 1].clone();
+      idx += 2;
+    } else if (first.startsWith("-")) {
+      return usage();
+    } else {
+      break;
+    }
+  }
+  let targetFilter = hostTargetFilter();
+  if (targetOpt !== null) {
+    const targetRes = resolveTarget(targetOpt);
+    if (!targetRes.ok) {
+      printCliError(targetRes.error);
+      return 1;
+    }
+    targetFilter = { os: targetRes.value.os, arch: targetRes.value.arch };
+  }
+  if (pkgOpt !== null) {
+    const memRes = findWorkspaceMember(pkgOpt);
+    if (!memRes.ok) {
+      printCliError(memRes.error);
+      return 1;
+    }
+    const entry = memberEntryPath(memRes.value);
+    if (entry === null) {
+      printCliError(`workspace member \`${pkgOpt}\` has no entry file`);
+      return 1;
+    }
+    return fixPaths([entry], runtime, targetFilter, dryRun);
+  }
+  if (idx >= len) {
+    const pe = projectEntryFull();
+    if (!pe.ok) { return pe.code; }
+    const rt = runtime !== null ? runtime : pe.runtime;
+    return fixPaths([pe.entry], rt, targetFilter, dryRun);
+  }
+  return fixPaths(sliceStrings(rest, idx), runtime, targetFilter, dryRun);
 }
 
 function collectTestFiles(folder: string, mut files: string[]): void {
@@ -1213,6 +1456,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "check") {
     return checkCommand(sliceStrings(rest, 1));
+  }
+  if (cmd === "fix") {
+    return fixCommand(sliceStrings(rest, 1));
   }
   if (cmd === "watch") {
     return watchCommand(sliceStrings(rest, 1));
