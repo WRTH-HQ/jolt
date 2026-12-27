@@ -1,7 +1,6 @@
 import {
   Http,
   HttpContext,
-  HttpError,
   HttpListener,
   Response,
 } from "std/http";
@@ -63,7 +62,7 @@ async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> 
 }
 
 
-async function runSseClient(port: number): Promise<Result<void, HttpError>> {
+async function runSseClient(port: number): Promise<Result<void, Error>> {
   const tStart = Time.monotonicMs();
   const stream = try await Http.fetchStream(`http://127.0.0.1:${port}/sse`);
   let count = 0;
@@ -99,7 +98,7 @@ async function runSseClient(port: number): Promise<Result<void, HttpError>> {
   return Ok();
 }
 
-async function benchSse(): Promise<Result<void, HttpError>> {
+async function benchSse(): Promise<Result<void, Error>> {
   const listener = try await HttpListener.bind({ port: 0 });
   const port = listener.port;
   const serverTask = serveIncomingLoop(listener.incoming());

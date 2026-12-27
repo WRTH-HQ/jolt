@@ -1,7 +1,6 @@
 import {
   Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
 } from "std/http";
@@ -82,19 +81,18 @@ function handleHttpBench(req: Request): Response {
 }
 
 
-async function benchHttp2(batches: number, concurrency: number): Promise<Result<void, HttpError>> {
+async function benchHttp2(batches: number, concurrency: number): Promise<Result<void, Error>> {
   const server = try await Http.serve({ port: 0 }, handleHttpBench);
   const base = `http://127.0.0.1:${server.port}`;
   const client = try await HttpClient.connect(base, { protocol: "http2" });
 
-  try await client.ping();
-  {
-    const warm: Promise<Result<Response, HttpError>>[] = [];
-    for (let c = 0; c < concurrency; c += 1) {
-      warm.push(client.fetch(`/item?i=${c}`));
-    }
-    const _wr = try await Promise.all(warm);
+  const slots: number[] = [];
+  for (let c = 0; c < concurrency; c += 1) {
+    slots.push(c);
   }
+
+  try await client.ping();
+  const _wr = try await Promise.all(slots.map((c) => client.fetch(`/item?i=${c}`)));
 
   const total = batches * concurrency;
   let errors = 0;
@@ -103,11 +101,9 @@ async function benchHttp2(batches: number, concurrency: number): Promise<Result<
   const tStart = Time.monotonicMs();
   for (let b = 0; b < batches; b += 1) {
     const t0 = Time.monotonicMs();
-    const reqs: Promise<Result<Response, HttpError>>[] = [];
-    for (let c = 0; c < concurrency; c += 1) {
-      reqs.push(client.fetch(`/item?i=${b * concurrency + c}`));
-    }
-    const batchRes = await Promise.all(reqs);
+    const batchRes = await Promise.all(
+      slots.map((c) => client.fetch(`/item?i=${b * concurrency + c}`)),
+    );
     const dtUs = (Time.monotonicMs() - t0) * 1000.0;
     if (!batchRes.ok) {
       dropped += 1;

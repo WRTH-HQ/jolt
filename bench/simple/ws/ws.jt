@@ -1,6 +1,5 @@
 import {
   HttpContext,
-  HttpError,
   HttpListener,
   Response,
   WebSocket,
@@ -118,7 +117,7 @@ async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> 
 }
 
 
-async function runWsClient(port: number): Promise<Result<void, HttpError>> {
+async function runWsClient(port: number): Promise<Result<void, Error>> {
   const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
   const payload = "0123456789abcdef".repeat(16);
 
@@ -158,7 +157,7 @@ async function runWsClient(port: number): Promise<Result<void, HttpError>> {
   return Ok();
 }
 
-async function benchWs(): Promise<Result<void, HttpError>> {
+async function benchWs(): Promise<Result<void, Error>> {
   const listener = try await HttpListener.bind({ port: 0 });
   const port = listener.port;
   const serverTask = serveIncomingLoop(listener.incoming());

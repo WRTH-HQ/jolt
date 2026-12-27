@@ -3,7 +3,6 @@ import { Sha256 } from "std/crypto";
 import {
   Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
 } from "std/http";
@@ -135,7 +134,7 @@ async function apiClientWorker(
   return { errors, dropped, lats };
 }
 
-async function benchApiService(): Promise<Result<void, HttpError>> {
+async function benchApiService(): Promise<Result<void, Error>> {
   const seed = new Map<string, string>();
   for (let i = 0; i < 256; i += 1) {
     seed.set(`u${i}`, `tier-${i % 4}`);

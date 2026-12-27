@@ -1,7 +1,6 @@
 import {
   Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
 } from "std/http";
@@ -98,7 +97,7 @@ async function httpStormClient(
   return { errors, dropped, lats };
 }
 
-async function benchStressHttpStorm(): Promise<Result<void, HttpError>> {
+async function benchStressHttpStorm(): Promise<Result<void, Error>> {
   const p64 = "a".repeat(64);
   const p1k = "b".repeat(1024);
   const p4k = "c".repeat(4096);

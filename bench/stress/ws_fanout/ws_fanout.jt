@@ -1,6 +1,5 @@
 import {
   HttpContext,
-  HttpError,
   HttpListener,
   WebSocket,
 } from "std/http";
@@ -143,7 +142,7 @@ async function wsStormClient(
   return { errors, dropped, lats };
 }
 
-async function benchStressWsFanout(): Promise<Result<void, HttpError>> {
+async function benchStressWsFanout(): Promise<Result<void, Error>> {
   const clients = 100;
   const msgsPerClient = 80;
   const total = clients * msgsPerClient;
