@@ -627,3 +627,33 @@ export async function serveAsync(
   const loopTask = runServerAsync(listener, stopper.retain(), handler);
   return Ok(new HttpServer(boundPort, stopper, loopTask));
 }
+
+export class Http {
+  static async fetch(
+    url: string,
+    options: FetchOptions? = null,
+  ): Promise<Result<Response, HttpError>> {
+    return await fetch(url, options);
+  }
+
+  static async fetchStream(
+    url: string,
+    options: FetchOptions? = null,
+  ): Promise<Result<ResponseStream, HttpError>> {
+    return await fetchStream(url, options);
+  }
+
+  static async serve(
+    options: ServeOptions,
+    handler: (req: Request) => Response,
+  ): Promise<Result<HttpServer, HttpError>> {
+    return await serve(options, handler);
+  }
+
+  static async serveAsync(
+    options: ServeOptions,
+    handler: (req: Request) => Promise<Response>,
+  ): Promise<Result<HttpServer, HttpError>> {
+    return await serveAsync(options, handler);
+  }
+}

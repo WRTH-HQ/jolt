@@ -225,3 +225,13 @@ export class Logger {
     this.log(LogLevel.Error, message, fields);
   }
 }
+
+export class Log {
+  static field(key: string, value: string): LogField {
+    return field(key, value);
+  }
+
+  static parseLevel(raw: string): LogLevel? {
+    return parseLogLevel(raw);
+  }
+}

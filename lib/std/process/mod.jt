@@ -1,1 +1,20 @@
+import { Output, ProcessError, cwd, pid, run, setCwd } from "std/process/command";
 export { Child, Command, Output, ProcessError, cwd, pid, run, setCwd } from "std/process/command";
+
+export class Process {
+  static cwd(): Result<string, ProcessError> {
+    return cwd();
+  }
+
+  static setCwd(dir: string): Result<void, ProcessError> {
+    return setCwd(dir);
+  }
+
+  static pid(): number {
+    return pid();
+  }
+
+  static run(program: string, args: string[]): Result<Output, ProcessError> {
+    return run(program, args);
+  }
+}

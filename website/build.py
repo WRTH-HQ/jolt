@@ -110,20 +110,20 @@ HOMEPAGE_FILES: list[dict[str, Any]] = [
         "file": "server.jt",
         "cmd": "$ jolt run server.jt",
         "hi": 6,
-        "code": """import { Request, Response, serve } from "std/http";
-import { stringify } from "std/json";
+        "code": """import { Http, Request, Response } from "std/http";
+import { Json } from "std/json";
 
 type Status = { ok: boolean; service: string };
 
 function handle(req: Request): Response {
   if (req.path === "/health") {
-    return Response.json(stringify({ ok: true, service: "api" }));
+    return Response.json(Json.stringify({ ok: true, service: "api" }));
   }
   return Response.text("Not found", 404);
 }
 
 async function main() {
-  await serve("127.0.0.1:8080", handle);
+  await Http.serve({ port: 8080 }, handle);
 }""",
         "out": 'compiled server.jt in 41ms\nlistening on http://127.0.0.1:8080\nGET /health 200 {"ok":true,"service":"api"}',
         "metrics": [("102 KB", "Binary"), ("1.53 MB", "Peak RAM"), ("41 ms", "Compile")],
@@ -156,7 +156,7 @@ async function main() {
         "file": "config.jt",
         "cmd": "$ jolt run config.jt",
         "hi": 10,
-        "code": """import { JsonError, parse, stringify } from "std/json";
+        "code": """import { Json, JsonError } from "std/json";
 
 type Config = {
   name: string;
@@ -165,8 +165,8 @@ type Config = {
 };
 
 function main(): Result<void, JsonError> {
-  const raw = stringify({ name: "api", port: 8080, tls: true });
-  const cfg = try parse<Config>(raw);
+  const raw = Json.stringify({ name: "api", port: 8080, tls: true });
+  const cfg = try Json.parse<Config>(raw);
   console.log(`${cfg.name}:${cfg.port}`);
   return Ok();
 }""",

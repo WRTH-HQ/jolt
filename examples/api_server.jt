@@ -1,6 +1,6 @@
-import { Hex, Sha256, randomBytes } from "std/crypto";
-import { fetch, HttpError, Request, Response, serve } from "std/http";
-import { parse, stringify } from "std/json";
+import { Crypto, Hex, Sha256 } from "std/crypto";
+import { Http, HttpError, Request, Response } from "std/http";
+import { Json } from "std/json";
 
 type CreateItem = {
   title: string;
@@ -38,7 +38,7 @@ function handleApi(
     if (sig !== expected) {
       return Response.json(`{"error":"unauthorized"}`, 401);
     }
-    const parsed = parse<CreateItem>(req.body);
+    const parsed = Json.parse<CreateItem>(req.body);
     if (!parsed.ok) {
       return Response.json(`{"error":"invalid-json"}`, 400);
     }
@@ -50,13 +50,13 @@ function handleApi(
       s.items.push(item.clone());
       return item;
     });
-    return Response.json(stringify(created), 201);
+    return Response.json(Json.stringify(created), 201);
   }
 
   if (req.path === "/items" && req.method === "GET") {
     const snapshot = store.read((s) => {
       const list: ItemList = { count: s.items.length, items: s.items.clone() };
-      return stringify(list);
+      return Json.stringify(list);
     });
     return Response.json(snapshot);
   }
@@ -70,11 +70,11 @@ async function createItem(
   title: string,
   priority: number,
 ): Promise<Result<number, HttpError>> {
-  const payload = stringify({ title, priority });
+  const payload = Json.stringify({ title, priority });
   const headers = new Map<string, string>();
   headers.set("Content-Type", "application/json");
   headers.set("X-Signature", Sha256.hmac(secret, payload));
-  const res = try await fetch(
+  const res = try await Http.fetch(
     `${base}/items`,
     {
       method: "POST",
@@ -86,20 +86,20 @@ async function createItem(
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const secret = Hex.encode(randomBytes(16));
+  const secret = Hex.encode(Crypto.randomBytes(16));
   const store = new Shared(new Store());
   const serverStore = store.clone();
   const serverSecret = secret.clone();
 
-  const server = try await serve(
+  const server = try await Http.serve(
     { port: 0 },
     (req) => handleApi(req, serverStore, serverSecret),
   );
   const base = `http://127.0.0.1:${server.port}`;
 
-  const health = try await fetch(`${base}/health`);
+  const health = try await Http.fetch(`${base}/health`);
 
-  const unauth = try await fetch(
+  const unauth = try await Http.fetch(
     `${base}/items`,
     {
       method: "POST",
@@ -113,11 +113,11 @@ async function main(): Promise<Result<void, HttpError>> {
     createItem(base, secret, "ship-release", 3),
   ]);
 
-  const listRes = try await fetch(`${base}/items`);
-  const parsedList = parse<ItemList>(listRes.body);
+  const listRes = try await Http.fetch(`${base}/items`);
+  const parsedList = Json.parse<ItemList>(listRes.body);
   const count = parsedList.ok ? parsedList.value.count : -1;
 
-  const missing = try await fetch(`${base}/missing`);
+  const missing = try await Http.fetch(`${base}/missing`);
 
   await server.close();
   console.log("health:", health.status, health.body);

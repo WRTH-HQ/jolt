@@ -5,6 +5,7 @@ import {
   Cookie,
   CookieOptions,
   FetchOptions,
+  Http,
   HttpClient,
   HttpClientOptions,
   HttpContext,
@@ -26,10 +27,6 @@ import {
   WebSocket,
   WsMessage,
   WsOptions,
-  fetch,
-  fetchStream,
-  serve,
-  serveAsync,
 } from "std/http";
 ```
 
@@ -37,25 +34,13 @@ import {
 
 All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
-## Making requests with `fetch` and `fetchStream`
+## Making requests with `Http.fetch` and `Http.fetchStream`
 
-```ts
-declare function fetch(
-  url: string,
-  options: FetchOptions? = null,
-): Promise<Result<Response, HttpError>>;
-
-declare function fetchStream(
-  url: string,
-  options: FetchOptions? = null,
-): Promise<Result<ResponseStream, HttpError>>;
-```
-
-`fetch` parses `url`, opens a TCP or TLS connection asynchronously, negotiates HTTP/2 automatically via TLS ALPN (`"h2"`, falling back to HTTP/1.1 when the server prefers it), advertises `Accept-Encoding: gzip, deflate` unless overridden in `headers`, transparently decompresses `gzip` and `deflate` response bodies via [`std/compress`](compress.md), and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, `bodyBytes: Bytes?` (for binary uploads), `insecure: boolean?`, `timeoutMs: number?`, and `maxRedirects: number?` (defaults to `10`; set `0` to return `3xx` responses directly). TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
+`Http.fetch(url: string, options: FetchOptions? = null): Promise<Result<Response, HttpError>>` parses `url`, opens a TCP or TLS connection asynchronously, negotiates HTTP/2 automatically via TLS ALPN (`"h2"`, falling back to HTTP/1.1 when the server prefers it), advertises `Accept-Encoding: gzip, deflate` unless overridden in `headers`, transparently decompresses `gzip` and `deflate` response bodies via [`std/compress`](compress.md), and resolves to a `Response`. The optional `FetchOptions` object accepts `method: string?` (defaults to `"GET"`), `headers: Map<string, string>?`, `body: string?`, `bodyBytes: Bytes?` (for binary uploads), `insecure: boolean?`, `timeoutMs: number?`, and `maxRedirects: number?` (defaults to `10`; set `0` to return `3xx` responses directly). TLS certificate verification is enabled by default; set `insecure: true` only when testing against local self-signed certificates.
 
 A `Response` holds `status: number`, `headers: Map<string, string>`, `body: string`, and `bodyBytes: Bytes`, plus `header(name: string): string?` for case-insensitive lookup and `bytes(): Bytes` for raw binary payloads. On the server side, construct responses with `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, `Response.html(body, status = 200)`, `Response.bytes(body, contentType = "application/octet-stream", status = 200)`, or `Response.redirect(location, status = 302)`.
 
-When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `fetchStream`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, and automatic RAII cleanup via `[Symbol.dispose]()`.
+When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `Http.fetchStream(url: string, options: FetchOptions? = null): Promise<Result<ResponseStream, HttpError>>`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, and automatic RAII cleanup via `[Symbol.dispose]()`.
 
 ## Persistent HTTP/1.1 and HTTP/2 with `HttpClient`
 
@@ -75,26 +60,14 @@ Use `Multipart.parse(req): Result<MultipartPart[], HttpError>` (or `Multipart.pa
 
 Use `Static.file(filePath, req)` or `Static.dir(rootDir, req, stripPrefix?)` to serve static files with automatic MIME-type detection, `ETag` / `If-None-Match` (`304 Not Modified`), byte `Range` (`206 Partial Content` / `416`), `HEAD` support, `index.html` fallback, and path-traversal protection (`403 Forbidden`).
 
-## Serving HTTP and HTTPS with `serve` and `serveAsync`
+## Serving HTTP and HTTPS with `Http.serve` and `Http.serveAsync`
 
-```ts
-declare function serve(
-  options: ServeOptions,
-  handler: (req: Request) => Response,
-): Promise<Result<HttpServer, HttpError>>;
-
-declare function serveAsync(
-  options: ServeOptions,
-  handler: (req: Request) => Promise<Response>,
-): Promise<Result<HttpServer, HttpError>>;
-```
-
-Both `serve` and `serveAsync` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, `port: number`, and optional `tls: TlsConfig?` with PEM `{ cert, key }` file paths; pass `port: 0` to let the OS choose an ephemeral port). Without `tls`, the server accepts HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) on the same port. With `tls`, it terminates TLS via `TlsListener` and negotiates `"h2"` or `"http/1.1"` automatically via ALPN. Use `serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels; on HTTP/2 connections, `serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
+Both `Http.serve(options, handler)` and `Http.serveAsync(options, handler)` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, `port: number`, and optional `tls: TlsConfig?` with PEM `{ cert, key }` file paths; pass `port: 0` to let the OS choose an ephemeral port). Without `tls`, the server accepts HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) on the same port. With `tls`, it terminates TLS via `TlsListener` and negotiates `"h2"` or `"http/1.1"` automatically via ALPN. Use `Http.serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels; on HTTP/2 connections, `Http.serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
 
 The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
-import { HttpClient, HttpError, Request, Response, fetch, serveAsync } from "std/http";
+import { Http, HttpClient, HttpError, Request, Response } from "std/http";
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === "GET" && req.path === "/ping") {
@@ -105,10 +78,10 @@ async function handle(req: Request): Promise<Response> {
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const server = try await serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
+  const server = try await Http.serveAsync({ host: "127.0.0.1", port: 0 }, (req) => handle(req.clone()));
   const base = `http://127.0.0.1:${server.port}`;
 
-  const res = try await fetch(`${base}/ping?name=world`, { timeoutMs: 5000 });
+  const res = try await Http.fetch(`${base}/ping?name=world`, { timeoutMs: 5000 });
   console.log(`${res.status} ${res.body}`);
 
   const client = try await HttpClient.connect(base, { protocol: "http2" });
@@ -126,7 +99,7 @@ async function main(): Promise<Result<void, HttpError>> {
 
 ## Streaming responses, SSE, and WebSockets
 
-For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpContext` over `listener.incoming()` (a `Channel<HttpContext>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
+For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `Http.serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpContext` over `listener.incoming()` (a `Channel<HttpContext>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
 
 Each `HttpContext` owns its incoming `req: Request` and the live client connection, offering four response styles on the same port:
 
@@ -139,12 +112,12 @@ On the client side, `WebSocket.connect(url, options)` connects to `ws://` and `w
 
 ```ts
 import {
+  Http,
   HttpContext,
   HttpError,
   HttpListener,
   Response,
   WebSocket,
-  fetchStream,
 } from "std/http";
 
 async function handleContext(ctx: HttpContext): Promise<void> {
@@ -183,7 +156,7 @@ async function serveIncoming(incoming: Channel<HttpContext>): Promise<void> {
 }
 
 async function runClient(port: number): Promise<Result<void, HttpError>> {
-  const sse = try await fetchStream(`http://127.0.0.1:${port}/events`);
+  const sse = try await Http.fetchStream(`http://127.0.0.1:${port}/events`);
   const ev = try await sse.readEvent();
   if (ev !== null) {
     console.log(`${ev.event ?? "message"}: ${ev.data}`);

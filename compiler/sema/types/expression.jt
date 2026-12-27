@@ -1931,6 +1931,9 @@ function callExpr(
   }
   const calledFn = names.functionCalled(callee);
   if (calleeExpr.kind === ExprKind.Member && calledFn !== null) {
+    if (names.isTimeout(callee)) {
+      return timeoutCalled(c, tree, names, flows, eng, body, id, calledFn, args);
+    }
     if (c.externFunctions.has(calledFn)) {
       requireUnsafe(c, body, span.clone(), "calling an `@extern(\"C\")` function");
     }

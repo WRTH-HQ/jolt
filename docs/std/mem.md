@@ -2,28 +2,26 @@
 
 ```ts
 import {
-  Pointer,
-  Atomic,
   Arena,
-  volatile,
+  Atomic,
+  Mem,
+  Pointer,
+  alignOf,
   alloc,
+  asm,
   free,
   sizeOf,
-  alignOf,
-  alignUp,
-  alignDown,
-  isAligned,
-  asm,
+  volatile,
 } from "std/mem";
 ```
 
-`std/mem` exposes Jolt's low-level memory layout queries, alignment utilities, bump arenas, lock-free atomics, raw pointers, volatile hardware I/O, and inline assembly. Safe layout and synchronization primitives (`sizeOf`, `alignOf`, `alignUp`, `alignDown`, `isAligned`, `Atomic<T>`, and `Arena`) require no `unsafe` block. Raw pointer dereferencing, manual heap allocation (`alloc` and `free`), `volatile` loads and stores, and `asm` require `"unsafe": true` in `jolt.json` and an explicit `unsafe` block at the call site.
+`std/mem` exposes Jolt's low-level memory layout queries, alignment utilities (`Mem`), bump arenas, lock-free atomics, raw pointers, volatile hardware I/O, and inline assembly. Safe layout and synchronization primitives (`sizeOf`, `alignOf`, `Mem.alignUp`, `Mem.alignDown`, `Mem.isAligned`, `Atomic<T>`, and `Arena`) require no `unsafe` block. Raw pointer dereferencing, manual heap allocation (`alloc` and `free`), `volatile` loads and stores, and `asm` require `"unsafe": true` in `jolt.json` and an explicit `unsafe` block at the call site.
 
 ## Layout and alignment
 
 `sizeOf<T>(): usize` and `alignOf<T>(): usize` evaluate at compile time to the byte size and alignment of type `T`. Combine them with `@layout("C")`, `@packed`, and `@align(N)` when matching binary wire formats or C structs.
 
-For address arithmetic, `isAligned(address: usize, align: usize): boolean` checks whether `address` lies on an `align`-byte boundary, while `alignDown(address, align)` and `alignUp(address, align)` round addresses down or up to the nearest multiple of `align`.
+For address arithmetic, `Mem.isAligned(address: usize, align: usize): boolean` checks whether `address` lies on an `align`-byte boundary, while `Mem.alignDown(address, align)` and `Mem.alignUp(address, align)` round addresses down or up to the nearest multiple of `align`.
 
 ## Atomics and arenas
 
@@ -36,7 +34,7 @@ For address arithmetic, `isAligned(address: usize, align: usize): boolean` check
 `Pointer<T>` represents a raw typed memory address (`Pointer.null<T>()`, `Pointer.fromAddress<T>(addr)`, `.address()`, `.isNull()`, and `.cast<U>()`). Indexing or dereferencing a pointer and calling `alloc<T>(count)` or `free<T>(ptr)` must occur inside an `unsafe` block. For memory-mapped hardware registers that the optimizer must not elide or reorder, use `volatile.read<T>(ptr)` and `volatile.write<T>(ptr, value)`. For target-specific instructions, `unsafe asm(...)` supports named input and output operands.
 
 ```ts
-import { Atomic, sizeOf, alignOf, alignUp } from "std/mem";
+import { Atomic, Mem, alignOf, sizeOf } from "std/mem";
 
 @layout("C")
 type PacketHeader = {
@@ -49,7 +47,7 @@ type PacketHeader = {
 function main(): void {
   const bytes = sizeOf<PacketHeader>();
   const align = alignOf<PacketHeader>();
-  const aligned = alignUp(13, 8);
+  const aligned = Mem.alignUp(13, 8);
 
   const counter = new Atomic<u32>(0);
   counter.add(1);

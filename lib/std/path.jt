@@ -156,3 +156,29 @@ export function ext(path: string): string {
   }
   return suffix;
 }
+
+export class Path {
+  static join(base: string, part: string): string {
+    return join(base, part);
+  }
+
+  static dirname(path: string): string {
+    return dirname(path);
+  }
+
+  static basename(path: string): string {
+    return basename(path);
+  }
+
+  static ext(path: string): string {
+    return ext(path);
+  }
+
+  static normalize(path: string): string {
+    return normalize(path);
+  }
+
+  static isAbsolute(path: string): boolean {
+    return isAbsolute(path);
+  }
+}

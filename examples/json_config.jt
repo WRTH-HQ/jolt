@@ -1,5 +1,5 @@
-import { JsonError, parse, stringify } from "std/json";
-import { monotonicMs } from "std/time";
+import { Json, JsonError } from "std/json";
+import { Time } from "std/time";
 
 type Mode = "dev" | "prod";
 
@@ -26,16 +26,16 @@ class Config {
 }
 
 function main(): Result<void, JsonError> {
-  const start = monotonicMs();
+  const start = Time.monotonicMs();
 
   const initial = new Config("api", 8080, "prod", ["json", "tcp"], null);
-  const raw = stringify(initial);
+  const raw = Json.stringify(initial);
   console.log("encoded:", raw);
 
-  const decoded = try parse<Config>(raw);
+  const decoded = try Json.parse<Config>(raw);
   console.log(
     `service=${decoded.name} port=${decoded.port} mode=${decoded.mode} owner=${decoded.owner ?? "none"}`,
   );
-  console.log(`elapsed: ${monotonicMs() - start} ms`);
+  console.log(`elapsed: ${Time.monotonicMs() - start} ms`);
   return Ok();
 }

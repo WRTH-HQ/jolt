@@ -447,3 +447,65 @@ export function onSignal(signals: OsSignal[]): SignalListener {
 export function onShutdown(): SignalListener {
   return onSignal(["SIGINT", "SIGTERM"]);
 }
+
+export class Os {
+  static name(): string {
+    return os();
+  }
+
+  static arch(): string {
+    return arch();
+  }
+
+  static target(): string {
+    return target();
+  }
+
+  static args(): string[] {
+    return args();
+  }
+
+  static program(): string {
+    return program();
+  }
+
+  static homeDir(): string? {
+    return homeDir();
+  }
+
+  static tempDir(): string {
+    return tempDir();
+  }
+
+  static cpuCount(): number {
+    return cpuCount();
+  }
+
+  static exit(code: number): void {
+    exit(code);
+  }
+}
+
+export class Env {
+  static get(name: string): string? {
+    return env(name);
+  }
+
+  static set(name: string, value: string): boolean {
+    return setEnv(name, value);
+  }
+
+  static remove(name: string): boolean {
+    return removeEnv(name);
+  }
+}
+
+export class Signal {
+  static listen(signals: OsSignal[]): SignalListener {
+    return onSignal(signals);
+  }
+
+  static onShutdown(): SignalListener {
+    return onShutdown();
+  }
+}

@@ -6,14 +6,12 @@ import {
   Io,
   IoError,
   Reader,
+  Stderr,
+  Stdin,
+  Stdout,
   Utf8,
   Utf8Error,
   Writer,
-  readAll,
-  readAllBytes,
-  readLine,
-  writeStderr,
-  writeStdout,
 } from "std/io";
 ```
 
@@ -21,9 +19,9 @@ import {
 
 ## Standard streams
 
-Use `readLine(): Result<string?, IoError>` to read a single line from standard input with trailing `\n` or `\r\n` stripped; it returns `Ok(null)` once standard input reaches end-of-file. When piping entire inputs into a CLI tool, `readAll(): Result<string, IoError>` reads standard input to EOF as validated UTF-8 text, while `readAllBytes(): Result<Bytes, IoError>` preserves raw binary bytes.
+Use `Stdin.readLine(): Result<string?, IoError>` to read a single line from standard input with trailing `\n` or `\r\n` stripped; it returns `Ok(null)` once standard input reaches end-of-file. When piping entire inputs into a CLI tool, `Stdin.readAll(): Result<string, IoError>` reads standard input to EOF as validated UTF-8 text, while `Stdin.readAllBytes(): Result<Bytes, IoError>` preserves raw binary bytes.
 
-Unlike `console.log`, which appends a newline and formats values, `writeStdout(text: string): Result<void, IoError>` and `writeStderr(text: string): Result<void, IoError>` write UTF-8 text verbatim to stdout and stderr.
+Unlike `console.log`, which appends a newline and formats values, `Stdout.write(text: string): Result<void, IoError>` and `Stderr.write(text: string): Result<void, IoError>` write UTF-8 text verbatim to stdout and stderr.
 
 ## Composable I/O (`Reader`, `Writer`, `Io`, `ByteBuffer`)
 
@@ -36,7 +34,7 @@ Use `Io.copy(dst, src, chunkSize = 16384): Result<number, IoError>` to stream by
 Because Jolt strings are guaranteed valid UTF-8 and are not indexed by raw byte offsets, converting to `Bytes` is the standard way to inspect or transform raw bytes. `Utf8.encode(text: string): Bytes` copies a string's UTF-8 bytes into a mutable `Bytes` buffer, and `Utf8.decode(bytes: Bytes): Result<string, Utf8Error>` validates UTF-8 and constructs a `string` from raw bytes.
 
 ```ts
-import { ByteBuffer, Io, IoError, Utf8, Utf8Error, writeStdout } from "std/io";
+import { ByteBuffer, Io, IoError, Stdout, Utf8, Utf8Error } from "std/io";
 
 function main(): Result<void, IoError | Utf8Error> {
   const src = ByteBuffer.fromText("alpha\nbeta\n");
@@ -46,7 +44,7 @@ function main(): Result<void, IoError | Utf8Error> {
 
   const bytes = Utf8.encode(`${lines.join(", ")}\n`);
   const text = try Utf8.decode(bytes);
-  try writeStdout(text);
+  try Stdout.write(text);
   return Ok();
 }
 ```

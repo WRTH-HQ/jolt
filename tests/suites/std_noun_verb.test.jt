@@ -1,0 +1,207 @@
+import { Checksum, Deflate, Gzip, Zlib } from "std/compress";
+import { Crypto } from "std/crypto";
+import { Fs } from "std/fs";
+import { Http, Request, Response } from "std/http";
+import { Stderr, Stdin, Stdout, Utf8 } from "std/io";
+import { Json } from "std/json";
+import { Log, LogLevel } from "std/log";
+import { Float, Int } from "std/math";
+import { Mem } from "std/mem";
+import { Env, Os, Signal } from "std/os";
+import { Path } from "std/path";
+import { Process } from "std/process";
+import { Random } from "std/random";
+import { Assert, describe, test, testAsync } from "std/test";
+import { Time } from "std/time";
+
+type Item = {
+  id: i32;
+  name: string;
+};
+
+describe("Noun.verb standard library APIs", () => {
+  test("Fs and Path", () => {
+    const dirRes = Fs.createTempDir("jolt-nv-");
+    Assert.isOk(dirRes);
+    if (dirRes.ok) {
+      const dir = dirRes.value;
+      const file = Path.join(dir, "hello.txt");
+      Assert.eq(Path.basename(file), "hello.txt");
+      Assert.eq(Path.ext(file), ".txt");
+      Assert.eq(Path.dirname(file), dir);
+      Assert.eq(Path.normalize("/a/b/../c"), "/a/c");
+      Assert.ok(Path.isAbsolute("/a/b"));
+
+      Assert.isOk(Fs.writeText(file, "hello"));
+      Assert.isOk(Fs.appendText(file, " world"));
+      Assert.ok(Fs.exists(file));
+      Assert.ok(Fs.isFile(file));
+      Assert.ok(Fs.isDir(dir));
+
+      const txt = Fs.readText(file);
+      Assert.isOk(txt);
+      if (txt.ok) {
+        Assert.eq(txt.value, "hello world");
+      }
+
+      const copied = Path.join(dir, "copy.txt");
+      Assert.isOk(Fs.copy(file, copied));
+      Assert.ok(Fs.exists(copied));
+      const renamed = Path.join(dir, "moved.txt");
+      Assert.isOk(Fs.rename(copied, renamed));
+      Assert.ok(Fs.exists(renamed));
+      Assert.isOk(Fs.remove(renamed));
+      Assert.ok(!Fs.exists(renamed));
+
+      const entries = Fs.readDir(dir);
+      Assert.isOk(entries);
+      if (entries.ok) {
+        Assert.ok(entries.value.includes("hello.txt"));
+      }
+      Assert.isOk(Fs.removeDir(dir));
+    }
+  });
+
+  test("Os, Env, and Process", () => {
+    Assert.ok(Os.name().byteLength > 0);
+    Assert.ok(Os.arch().byteLength > 0);
+    Assert.ok(Os.target().byteLength > 0);
+    Assert.ok(Os.cpuCount() >= 1);
+    Assert.ok(Os.tempDir().byteLength > 0);
+    Assert.ok(Os.program().byteLength > 0);
+    Assert.ok(Os.args().length >= 0);
+
+    Assert.ok(Env.set("JOLT_NV_TEST_VAR", "ok-123"));
+    Assert.eq(Env.get("JOLT_NV_TEST_VAR"), "ok-123");
+    Assert.ok(Env.remove("JOLT_NV_TEST_VAR"));
+    Assert.eq(Env.get("JOLT_NV_TEST_VAR"), null);
+
+    Assert.ok(Process.pid() > 0);
+    const cwdRes = Process.cwd();
+    Assert.isOk(cwdRes);
+    if (cwdRes.ok) {
+      Assert.ok(cwdRes.value.byteLength > 0);
+    }
+  });
+
+  test("Json.parse, Json.stringify, and Json.parseValue", () => {
+    const raw = Json.stringify({ id: 7, name: "jolt" });
+    const parsed = Json.parse<Item>(raw);
+    Assert.isOk(parsed);
+    if (parsed.ok) {
+      Assert.eq(parsed.value.id, 7);
+      Assert.eq(parsed.value.name, "jolt");
+    }
+    const val = Json.parseValue(raw);
+    Assert.isOk(val);
+    if (val.ok) {
+      const idVal = val.value.get("id");
+      Assert.ok(idVal !== null);
+    }
+  });
+
+  test("Gzip, Zlib, Deflate, and Checksum", () => {
+    const data = Utf8.encode("jolt noun verb compression test payload");
+    const gz = Gzip.compress(data);
+    const gzOut = Gzip.decompress(gz);
+    Assert.isOk(gzOut);
+    if (gzOut.ok) {
+      Assert.eq(gzOut.value.length, data.length);
+    }
+
+    const zl = Zlib.compress(data);
+    const zlOut = Zlib.decompress(zl);
+    Assert.isOk(zlOut);
+    if (zlOut.ok) {
+      Assert.eq(zlOut.value.length, data.length);
+    }
+
+    const df = Deflate.compress(data);
+    const dfOut = Deflate.decompress(df);
+    Assert.isOk(dfOut);
+    if (dfOut.ok) {
+      Assert.eq(dfOut.value.length, data.length);
+    }
+
+    Assert.ok(Checksum.crc32(data) !== 0);
+    Assert.ok(Checksum.adler32(data) !== 0);
+  });
+
+  test("Crypto, Random, Log, Float, Int, and Mem", () => {
+    const rand = Crypto.randomBytes(16);
+    Assert.eq(rand.length, 16);
+    Assert.ok(Crypto.secureEqual(rand, rand));
+    Assert.ok(Crypto.secureEqualText("abc", "abc"));
+    Assert.ok(!Crypto.secureEqualText("abc", "abd"));
+    Assert.eq(Crypto.uuid().byteLength, 36);
+
+    const f = Random.float();
+    Assert.ok(f >= 0.0 && f < 1.0);
+    const r = Random.int(10, 20);
+    Assert.ok(r >= 10 && r < 20);
+    const _b = Random.bool();
+
+    const lf = Log.field("req", "42");
+    Assert.eq(lf.key, "req");
+    Assert.eq(Log.parseLevel("warn"), LogLevel.Warn);
+
+    Assert.eq(Float.clamp(15.0, 0.0, 10.0), 10.0);
+    Assert.eq(Float.lerp(0.0, 10.0, 0.5), 5.0);
+    Assert.eq(Int.gcd(48, 18), 6);
+    Assert.eq(Int.lcm(6, 8), 24);
+    Assert.ok(Int.isPowerOfTwo(64));
+    Assert.eq(Int.nextPowerOfTwo(33), 64);
+
+    Assert.ok(Mem.isAligned(64, 16));
+    Assert.eq(Mem.alignDown(67, 16), 64);
+    Assert.eq(Mem.alignUp(65, 16), 80);
+
+    const _w = Stdout.write("");
+    const _e = Stderr.write("");
+    const _refStdin = Stdin.readLine;
+    const _refSig = Signal.onShutdown;
+    Assert.eq(mustBePositive(5), 5);
+  });
+});
+
+function mustBePositive(n: i32): i32 {
+  if (n > 0) {
+    return n;
+  }
+  Os.exit(1);
+}
+
+testAsync("Time and Http Noun.verb APIs", async () => {
+  const t0 = Time.monotonicMs();
+  Assert.ok(Time.nowMs() > 0);
+  await Time.sleep(1);
+  Assert.ok(Time.monotonicMs() >= t0);
+
+  const okTimed = await Time.timeout(5000, spawn(async () => 99));
+  Assert.isOk(okTimed);
+  if (okTimed.ok) {
+    Assert.eq(okTimed.value, 99);
+  }
+
+  const srvRes = await Http.serve({ host: "127.0.0.1", port: 0, tls: null }, (req: Request) => {
+    return Response.text(`nv:${req.path}`);
+  });
+  Assert.ok(srvRes.ok);
+  if (srvRes.ok) {
+    const server = srvRes.value;
+    const res = await Http.fetch(`http://127.0.0.1:${server.port}/ping`);
+    Assert.isOk(res);
+    if (res.ok) {
+      Assert.eq(res.value.status, 200);
+      Assert.eq(res.value.body, "nv:/ping");
+    }
+    const streamRes = await Http.fetchStream(`http://127.0.0.1:${server.port}/stream`);
+    Assert.isOk(streamRes);
+    if (streamRes.ok) {
+      const stream = streamRes.value;
+      Assert.eq(stream.status, 200);
+      stream.close();
+    }
+    await server.close();
+  }
+});

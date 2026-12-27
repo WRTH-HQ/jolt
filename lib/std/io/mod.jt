@@ -1,3 +1,30 @@
+import { IoError, readAll, readAllBytes, readLine, writeStderr, writeStdout } from "std/io/streams";
 export { BufReader, ByteBuffer, Io, Reader, Writer } from "std/io/buffer";
 export { IoError, readAll, readAllBytes, readLine, writeStderr, writeStdout } from "std/io/streams";
 export { Utf8, Utf8Error } from "std/io/utf8";
+
+export class Stdin {
+  static readLine(): Result<string?, IoError> {
+    return readLine();
+  }
+
+  static readAll(): Result<string, IoError> {
+    return readAll();
+  }
+
+  static readAllBytes(): Result<Bytes, IoError> {
+    return readAllBytes();
+  }
+}
+
+export class Stdout {
+  static write(text: string): Result<void, IoError> {
+    return writeStdout(text);
+  }
+}
+
+export class Stderr {
+  static write(text: string): Result<void, IoError> {
+    return writeStderr(text);
+  }
+}

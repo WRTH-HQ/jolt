@@ -1,3 +1,53 @@
+import {
+  abs,
+  cbrtValue,
+  ceilValue,
+  clampValue,
+  copySign,
+  exp2Value,
+  expValue,
+  expm1Value,
+  floorValue,
+  fract,
+  inverseLerp,
+  isFinite,
+  isInfinite,
+  isNaN,
+  lerp,
+  log10Value,
+  log1pValue,
+  log2Value,
+  logValue,
+  max,
+  min,
+  mulAdd,
+  powValue,
+  round,
+  sign,
+  smoothstep,
+  sqrtValue,
+  truncValue,
+} from "std/math/float";
+import { gcd, isPowerOfTwo, lcm, nextPowerOfTwo } from "std/math/int";
+import {
+  acosValue,
+  acoshValue,
+  asinValue,
+  asinhValue,
+  atan2Value,
+  atanValue,
+  atanhValue,
+  cosValue,
+  coshValue,
+  degToRad,
+  hypotValue,
+  radToDeg,
+  sinValue,
+  sinhValue,
+  tanValue,
+  tanhValue,
+} from "std/math/trig";
+
 export {
   E,
   EPSILON,
@@ -63,3 +113,57 @@ export {
   tanhValue as tanh,
 } from "std/math/trig";
 export { BigInt, BigIntDivRem, BigIntError } from "std/math/bigint";
+
+export class Float {
+  static isNaN(x: number): boolean { return isNaN(x); }
+  static isFinite(x: number): boolean { return isFinite(x); }
+  static isInfinite(x: number): boolean { return isInfinite(x); }
+  static abs(x: number): number { return abs(x); }
+  static floor(x: number): number { return floorValue(x); }
+  static ceil(x: number): number { return ceilValue(x); }
+  static trunc(x: number): number { return truncValue(x); }
+  static round(x: number): number { return round(x); }
+  static fract(x: number): number { return fract(x); }
+  static sign(x: number): number { return sign(x); }
+  static copysign(magnitude: number, signSource: number): number { return copySign(magnitude, signSource); }
+  static sqrt(x: number): number { return sqrtValue(x); }
+  static cbrt(x: number): number { return cbrtValue(x); }
+  static pow(base: number, exponent: number): number { return powValue(base, exponent); }
+  static exp(x: number): number { return expValue(x); }
+  static exp2(x: number): number { return exp2Value(x); }
+  static expm1(x: number): number { return expm1Value(x); }
+  static log(x: number): number { return logValue(x); }
+  static log2(x: number): number { return log2Value(x); }
+  static log10(x: number): number { return log10Value(x); }
+  static log1p(x: number): number { return log1pValue(x); }
+  static mulAdd(x: number, y: number, z: number): number { return mulAdd(x, y, z); }
+  static min(a: number, b: number): number { return min(a, b); }
+  static max(a: number, b: number): number { return max(a, b); }
+  static clamp(x: number, low: number, high: number): number { return clampValue(x, low, high); }
+  static lerp(a: number, b: number, t: number): number { return lerp(a, b, t); }
+  static inverseLerp(a: number, b: number, value: number): number { return inverseLerp(a, b, value); }
+  static smoothstep(edge0: number, edge1: number, x: number): number { return smoothstep(edge0, edge1, x); }
+  static sin(x: number): number { return sinValue(x); }
+  static cos(x: number): number { return cosValue(x); }
+  static tan(x: number): number { return tanValue(x); }
+  static asin(x: number): number { return asinValue(x); }
+  static acos(x: number): number { return acosValue(x); }
+  static atan(x: number): number { return atanValue(x); }
+  static atan2(y: number, x: number): number { return atan2Value(y, x); }
+  static sinh(x: number): number { return sinhValue(x); }
+  static cosh(x: number): number { return coshValue(x); }
+  static tanh(x: number): number { return tanhValue(x); }
+  static asinh(x: number): number { return asinhValue(x); }
+  static acosh(x: number): number { return acoshValue(x); }
+  static atanh(x: number): number { return atanhValue(x); }
+  static hypot(x: number, y: number): number { return hypotValue(x, y); }
+  static degToRad(degrees: number): number { return degToRad(degrees); }
+  static radToDeg(radians: number): number { return radToDeg(radians); }
+}
+
+export class Int {
+  static gcd(a: u64, b: u64): u64 { return gcd(a, b); }
+  static lcm(a: u64, b: u64): u64 { return lcm(a, b); }
+  static isPowerOfTwo(n: u64): boolean { return isPowerOfTwo(n); }
+  static nextPowerOfTwo(n: u64): u64 { return nextPowerOfTwo(n); }
+}

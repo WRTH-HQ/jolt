@@ -31,3 +31,17 @@ export function alignUp(address: usize, align: usize): usize {
   const mask: usize = align - 1;
   return (address + mask) & ~mask;
 }
+
+export class Mem {
+  static isAligned(address: usize, align: usize): boolean {
+    return isAligned(address, align);
+  }
+
+  static alignDown(address: usize, align: usize): usize {
+    return alignDown(address, align);
+  }
+
+  static alignUp(address: usize, align: usize): usize {
+    return alignUp(address, align);
+  }
+}

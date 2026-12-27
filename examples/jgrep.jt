@@ -1,6 +1,6 @@
-import { isDir, isFile, readDir, readText } from "std/fs";
-import { args, exit } from "std/os";
-import { join } from "std/path";
+import { Fs } from "std/fs";
+import { Os } from "std/os";
+import { Path } from "std/path";
 import { RegExp } from "std/regex";
 
 class Options {
@@ -18,7 +18,7 @@ function searchFile(
   opts: Options,
   stats: Stats,
 ): void {
-  const read = readText(filePath);
+  const read = Fs.readText(filePath);
   if (!read.ok) {
     return;
   }
@@ -50,14 +50,14 @@ function walkPath(
   opts: Options,
   stats: Stats,
 ): void {
-  if (isFile(target)) {
+  if (Fs.isFile(target)) {
     searchFile(target, re, opts, stats);
     return;
   }
-  if (!isDir(target)) {
+  if (!Fs.isDir(target)) {
     return;
   }
-  const entries = readDir(target);
+  const entries = Fs.readDir(target);
   if (!entries.ok) {
     return;
   }
@@ -67,17 +67,17 @@ function walkPath(
     if (name.startsWith(".")) {
       continue;
     }
-    const full = join(target, name);
-    if (isDir(full)) {
+    const full = Path.join(target, name);
+    if (Fs.isDir(full)) {
       walkPath(full, re, opts, stats);
-    } else if (isFile(full)) {
+    } else if (Fs.isFile(full)) {
       searchFile(full, re, opts, stats);
     }
   }
 }
 
 function main() {
-  const cli = args();
+  const cli = Os.args();
   let countOnly = false;
   let filesOnly = false;
   const positional: string[] = [];
@@ -95,13 +95,13 @@ function main() {
 
   if (positional.length < 2) {
     console.error("usage: jgrep [-c | -l] <pattern> <path>");
-    exit(2);
+    Os.exit(2);
   }
 
   const compiled = RegExp.compile(positional[0]);
   if (!compiled.ok) {
     console.error("invalid regex:", compiled.error.message);
-    exit(2);
+    Os.exit(2);
   }
 
   const opts = new Options(countOnly, filesOnly);

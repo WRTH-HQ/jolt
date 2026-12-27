@@ -4,6 +4,7 @@
 import {
   AesGcm,
   Base64,
+  Crypto,
   CryptoError,
   Ed25519,
   Ed25519KeyPair,
@@ -14,10 +15,6 @@ import {
   Sha512,
   X25519,
   X25519KeyPair,
-  randomBytes,
-  secureEqual,
-  secureEqualText,
-  uuid,
 } from "std/crypto";
 ```
 
@@ -29,11 +26,11 @@ Use `Sha256.hash(text: string): string` (64 hex chars) or `Sha512.hash(text: str
 
 For keyed message authentication codes, `Sha256.hmac(key: string, data: string): string` and `Sha512.hmac(key: string, data: string): string` return lowercase hex digests, with `Sha256.hmacBytes(key: Bytes, data: Bytes): Bytes` and `Sha512.hmacBytes(key: Bytes, data: Bytes): Bytes` operating on raw `Bytes`.
 
-When verifying signatures, API tokens, or webhook digests, compare them with `secureEqual(a: Bytes, b: Bytes): boolean` or `secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
+When verifying signatures, API tokens, or webhook digests, compare them with `Crypto.secureEqual(a: Bytes, b: Bytes): boolean` or `Crypto.secureEqualText(a: string, b: string): boolean` rather than `===` to avoid leaking prefix matches through timing side channels.
 
 ## Key derivation (`Pbkdf2` and `Hkdf`)
 
-Derive password keys with `Pbkdf2.sha256(password: Bytes, salt: Bytes, iterations: number, length: number): Result<Bytes, CryptoError>` or `Pbkdf2.sha512(password, salt, iterations, length)`. Use a random 16-byte salt from `randomBytes` and a high iteration count (such as `600000` for PBKDF2-HMAC-SHA256) when hashing passwords.
+Derive password keys with `Pbkdf2.sha256(password: Bytes, salt: Bytes, iterations: number, length: number): Result<Bytes, CryptoError>` or `Pbkdf2.sha512(password, salt, iterations, length)`. Use a random 16-byte salt from `Crypto.randomBytes` and a high iteration count (such as `600000` for PBKDF2-HMAC-SHA256) when hashing passwords.
 
 Expand high-entropy secrets (such as an X25519 shared secret) into subkeys with RFC 5869 HKDF: `Hkdf.sha256(ikm: Bytes, salt: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError>` and `Hkdf.sha512(ikm, salt, info, length)`. The separate `extractSha256`/`expandSha256` and `extractSha512`/`expandSha512` steps are also exposed when deriving multiple keys from one PRK.
 
@@ -51,9 +48,9 @@ For Diffie-Hellman key agreement over Curve25519, generate a key pair with `X255
 
 ## Cryptographic randomness and UUIDs
 
-`randomBytes(count: number): Bytes` fills and returns a `Bytes` buffer of length `count` sourced directly from the host OS CSPRNG: `getrandom` on Linux and Android, `arc4random_buf` on macOS and iOS, and `BCryptGenRandom` on Windows. Always use `randomBytes` rather than [`std/random`](random.md) for session tokens, API keys, salts, or nonces.
+`Crypto.randomBytes(count: number): Bytes` fills and returns a `Bytes` buffer of length `count` sourced directly from the host OS CSPRNG: `getrandom` on Linux and Android, `arc4random_buf` on macOS and iOS, and `BCryptGenRandom` on Windows. Always use `Crypto.randomBytes` rather than [`std/random`](random.md) for session tokens, API keys, salts, or nonces.
 
-`uuid(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) sourced from the OS CSPRNG.
+`Crypto.uuid(): string` generates a random RFC 4122 version 4 UUID (`xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`) sourced from the OS CSPRNG.
 
 ## Hex, Base64, and Base64URL encoding
 
@@ -65,18 +62,16 @@ For Diffie-Hellman key agreement over Curve25519, generate a key pair with `X255
 import {
   AesGcm,
   Base64,
+  Crypto,
   CryptoError,
   Ed25519,
   Sha256,
   Sha512,
-  randomBytes,
-  secureEqualText,
-  uuid,
 } from "std/crypto";
 import { Utf8 } from "std/io";
 
 function verifySignature(secret: string, payload: string, expected: string): boolean {
-  return secureEqualText(Sha256.hmac(secret, payload), expected);
+  return Crypto.secureEqualText(Sha256.hmac(secret, payload), expected);
 }
 
 function main(): Result<void, CryptoError> {
@@ -84,8 +79,8 @@ function main(): Result<void, CryptoError> {
   const sig = Sha256.hmac("top-secret", "payload");
   const valid = verifySignature("top-secret", "payload", sig);
 
-  const key = randomBytes(32);
-  const nonce = randomBytes(12);
+  const key = Crypto.randomBytes(32);
+  const nonce = Crypto.randomBytes(12);
   const sealed = try AesGcm.encrypt(key, nonce, Utf8.encode("secret"), null);
   const opened = try AesGcm.decrypt(key, nonce, sealed, null);
 
@@ -93,9 +88,9 @@ function main(): Result<void, CryptoError> {
   const edSig = try Ed25519.sign(kp.privateKey, opened);
   const edOk = try Ed25519.verify(kp.publicKey, opened, edSig);
 
-  const encoded = Base64.encodeUrl(randomBytes(24));
+  const encoded = Base64.encodeUrl(Crypto.randomBytes(24));
   const decoded = try Base64.decodeUrl(encoded);
-  const id = uuid();
+  const id = Crypto.uuid();
 
   console.log(`${id} hashLen=${hash.byteLength} valid=${valid} edOk=${edOk} tokenBytes=${decoded.length}`);
   return Ok();

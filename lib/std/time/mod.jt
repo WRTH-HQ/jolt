@@ -1,3 +1,4 @@
+import { monotonicMs, nowMs } from "std/time/clock";
 export { AbortController, AbortSignal } from "std/time/abort";
 export { monotonicMs, nowMs } from "std/time/clock";
 export { DateTime, DateTimeError, ZonedDateTime } from "std/time/datetime";
@@ -15,3 +16,24 @@ export declare function timeout<T>(
   milliseconds: number,
   task: Promise<T>,
 ): Promise<Result<T, TimeoutError>>;
+
+export class Time {
+  static nowMs(): number {
+    return nowMs();
+  }
+
+  static monotonicMs(): number {
+    return monotonicMs();
+  }
+
+  static sleep(milliseconds: number): Promise<void> {
+    return jolt_time_sleep(milliseconds);
+  }
+
+  static timeout<T>(
+    milliseconds: number,
+    own task: Promise<T>,
+  ): Promise<Result<T, TimeoutError>> {
+    return timeout<T>(milliseconds, task);
+  }
+}
