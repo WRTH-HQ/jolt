@@ -31,7 +31,7 @@ import {
   platformTarget,
   platformUnsetEnv,
 } from "std/sys/platform";
-import { AbortController, AbortSignal, sleep } from "std/time";
+import { AbortController, AbortSignal, Time } from "std/time";
 
 declare function jolt_console_stopping(): void;
 declare function jolt_args_count(): i32;
@@ -102,125 +102,129 @@ function isValidEnvName(raw: Bytes): boolean {
   return true;
 }
 
-export function os(): string {
-  return platformOs();
-}
-
-export function arch(): string {
-  return platformArch();
-}
-
-export function target(): string {
-  return platformTarget();
-}
-
-export function args(): string[] {
-  const all = readCmdline();
-  const given: string[] = [];
-  for (let i: usize = 1; i < (all.length as usize); i += 1) {
-    given.push(all[i].clone());
+export class Env {
+  static get(name: string): string? {
+    const raw = stringToBytes(name);
+    if (!isValidEnvName(raw)) {
+      return null;
+    }
+    raw.push(0);
+    const val = unsafe getenv(raw.pointer());
+    if (val === null) {
+      return null;
+    }
+    const len = unsafe strlen(val);
+    return stringFromPtr(val, len);
   }
-  return given;
-}
 
-export function program(): string {
-  const all = readCmdline();
-  if (all.length === 0) {
-    return "";
-  }
-  return all[0].clone();
-}
-
-export function env(name: string): string? {
-  const raw = stringToBytes(name);
-  if (!isValidEnvName(raw)) {
-    return null;
-  }
-  raw.push(0);
-  const val = unsafe getenv(raw.pointer());
-  if (val === null) {
-    return null;
-  }
-  const len = unsafe strlen(val);
-  return stringFromPtr(val, len);
-}
-
-export function setEnv(name: string, value: string): boolean {
-  const rawName = stringToBytes(name);
-  if (!isValidEnvName(rawName)) {
-    return false;
-  }
-  const rawVal = stringToBytes(value);
-  for (let i: usize = 0; i < (rawVal.length as usize); i += 1) {
-    if (rawVal[i] === 0) {
+  static set(name: string, value: string): boolean {
+    const rawName = stringToBytes(name);
+    if (!isValidEnvName(rawName)) {
       return false;
     }
+    const rawVal = stringToBytes(value);
+    for (let i: usize = 0; i < (rawVal.length as usize); i += 1) {
+      if (rawVal[i] === 0) {
+        return false;
+      }
+    }
+    rawName.push(0);
+    rawVal.push(0);
+    return platformSetEnv(rawName.pointer(), rawVal.pointer()) === 0;
   }
-  rawName.push(0);
-  rawVal.push(0);
-  return platformSetEnv(rawName.pointer(), rawVal.pointer()) === 0;
+
+  static remove(name: string): boolean {
+    const rawName = stringToBytes(name);
+    if (!isValidEnvName(rawName)) {
+      return false;
+    }
+    rawName.push(0);
+    return platformUnsetEnv(rawName.pointer()) === 0;
+  }
 }
 
-export function removeEnv(name: string): boolean {
-  const rawName = stringToBytes(name);
-  if (!isValidEnvName(rawName)) {
-    return false;
+export class Os {
+  static name(): string {
+    return platformOs();
   }
-  rawName.push(0);
-  return platformUnsetEnv(rawName.pointer()) === 0;
-}
 
-export function homeDir(): string? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const profile = env("USERPROFILE");
-    if (profile !== null && profile.byteLength > 0) {
-      return profile;
-    }
-    const drive = env("HOMEDRIVE");
-    const homePath = env("HOMEPATH");
-    if (drive !== null && homePath !== null) {
-      return drive + homePath;
-    }
-    return env("HOME");
+  static arch(): string {
+    return platformArch();
   }
-  const home = env("HOME");
-  if (home !== null && home.byteLength > 0) {
-    return home;
-  }
-  return null;
-}
 
-export function tempDir(): string {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const t1 = env("TEMP");
-    if (t1 !== null && t1.byteLength > 0) {
-      return t1;
-    }
-    const t2 = env("TMP");
-    if (t2 !== null && t2.byteLength > 0) {
-      return t2;
-    }
-    const prof = env("USERPROFILE");
-    if (prof !== null && prof.byteLength > 0) {
-      return prof;
-    }
-    return "C:\\Windows\\Temp";
+  static target(): string {
+    return platformTarget();
   }
-  const t = env("TMPDIR");
-  if (t !== null && t.byteLength > 0) {
-    return t;
+
+  static args(): string[] {
+    const all = readCmdline();
+    const given: string[] = [];
+    for (let i: usize = 1; i < (all.length as usize); i += 1) {
+      given.push(all[i].clone());
+    }
+    return given;
   }
-  return "/tmp";
-}
 
-export function cpuCount(): number {
-  return platformCpuCount() as number;
-}
+  static program(): string {
+    const all = readCmdline();
+    if (all.length === 0) {
+      return "";
+    }
+    return all[0].clone();
+  }
 
-export function exit(code: number): void {
-  jolt_console_stopping();
-  const exitCode: i32 = code !== code ? 0 : (code as i32);
-  unsafe libcExit(exitCode);
+  static homeDir(): string? {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      const profile = Env.get("USERPROFILE");
+      if (profile !== null && profile.byteLength > 0) {
+        return profile;
+      }
+      const drive = Env.get("HOMEDRIVE");
+      const homePath = Env.get("HOMEPATH");
+      if (drive !== null && homePath !== null) {
+        return drive + homePath;
+      }
+      return Env.get("HOME");
+    }
+    const home = Env.get("HOME");
+    if (home !== null && home.byteLength > 0) {
+      return home;
+    }
+    return null;
+  }
+
+  static tempDir(): string {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      const t1 = Env.get("TEMP");
+      if (t1 !== null && t1.byteLength > 0) {
+        return t1;
+      }
+      const t2 = Env.get("TMP");
+      if (t2 !== null && t2.byteLength > 0) {
+        return t2;
+      }
+      const prof = Env.get("USERPROFILE");
+      if (prof !== null && prof.byteLength > 0) {
+        return prof;
+      }
+      return "C:\\Windows\\Temp";
+    }
+    const t = Env.get("TMPDIR");
+    if (t !== null && t.byteLength > 0) {
+      return t;
+    }
+    return "/tmp";
+  }
+
+  static cpuCount(): number {
+    return platformCpuCount() as number;
+  }
+
+  static exit(code: number): void {
+    jolt_console_stopping();
+    const exitCode: i32 = code !== code ? 0 : (code as i32);
+    unsafe libcExit(exitCode);
+  }
 }
 
 export type OsSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
@@ -250,7 +254,7 @@ async function waitSignalPipe(fd: i32): Promise<boolean> {
 }
 
 async function waitSignalPoll(): Promise<boolean> {
-  await sleep(10);
+  await Time.sleep(10);
   return true;
 }
 
@@ -399,113 +403,68 @@ export class SignalListener {
   }
 }
 
-export function onSignal(signals: OsSignal[]): SignalListener {
-  let watchInt = false;
-  let watchTerm = false;
-  let watchHup = false;
-  for (let i: usize = 0; i < (signals.length as usize); i += 1) {
-    const s = signals[i];
-    if (s === "SIGINT") {
-      watchInt = true;
-    } else if (s === "SIGTERM") {
-      watchTerm = true;
-    } else if (s === "SIGHUP") {
-      watchHup = true;
-    }
-  }
-  const baseInt = platformSignalGen(0);
-  const baseTerm = platformSignalGen(1);
-  const baseHup = platformSignalGen(2);
-  const pipe = platformSignalPipeOpen();
-  if (watchInt) {
-    platformSignalSubscribe(0);
-  }
-  if (watchTerm) {
-    platformSignalSubscribe(1);
-  }
-  if (watchHup) {
-    platformSignalSubscribe(2);
-  }
-  const outCtrl = new AbortController();
-  const publicSig = outCtrl.signal;
-  const stopCtrl = new AbortController();
-  const loopStopSig = stopCtrl.signal;
-  const loopTask = watchSignals(
-    watchInt,
-    watchTerm,
-    watchHup,
-    baseInt,
-    baseTerm,
-    baseHup,
-    pipe,
-    outCtrl,
-    loopStopSig,
-  );
-  return new SignalListener(watchInt, watchTerm, watchHup, publicSig, stopCtrl, loopTask);
-}
-
-export function onShutdown(): SignalListener {
-  return onSignal(["SIGINT", "SIGTERM"]);
-}
-
-export class Os {
-  static name(): string {
-    return os();
-  }
-
-  static arch(): string {
-    return arch();
-  }
-
-  static target(): string {
-    return target();
-  }
-
-  static args(): string[] {
-    return args();
-  }
-
-  static program(): string {
-    return program();
-  }
-
-  static homeDir(): string? {
-    return homeDir();
-  }
-
-  static tempDir(): string {
-    return tempDir();
-  }
-
-  static cpuCount(): number {
-    return cpuCount();
-  }
-
-  static exit(code: number): void {
-    exit(code);
-  }
-}
-
-export class Env {
-  static get(name: string): string? {
-    return env(name);
-  }
-
-  static set(name: string, value: string): boolean {
-    return setEnv(name, value);
-  }
-
-  static remove(name: string): boolean {
-    return removeEnv(name);
-  }
-}
-
 export class Signal {
   static listen(signals: OsSignal[]): SignalListener {
-    return onSignal(signals);
+    let watchInt = false;
+    let watchTerm = false;
+    let watchHup = false;
+    for (let i: usize = 0; i < (signals.length as usize); i += 1) {
+      const s = signals[i];
+      if (s === "SIGINT") {
+        watchInt = true;
+      } else if (s === "SIGTERM") {
+        watchTerm = true;
+      } else if (s === "SIGHUP") {
+        watchHup = true;
+      }
+    }
+    const baseInt = platformSignalGen(0);
+    const baseTerm = platformSignalGen(1);
+    const baseHup = platformSignalGen(2);
+    const pipe = platformSignalPipeOpen();
+    if (watchInt) {
+      platformSignalSubscribe(0);
+    }
+    if (watchTerm) {
+      platformSignalSubscribe(1);
+    }
+    if (watchHup) {
+      platformSignalSubscribe(2);
+    }
+    const outCtrl = new AbortController();
+    const publicSig = outCtrl.signal;
+    const stopCtrl = new AbortController();
+    const loopStopSig = stopCtrl.signal;
+    const loopTask = watchSignals(
+      watchInt,
+      watchTerm,
+      watchHup,
+      baseInt,
+      baseTerm,
+      baseHup,
+      pipe,
+      outCtrl,
+      loopStopSig,
+    );
+    return new SignalListener(watchInt, watchTerm, watchHup, publicSig, stopCtrl, loopTask);
   }
 
   static onShutdown(): SignalListener {
-    return onShutdown();
+    return Signal.listen(["SIGINT", "SIGTERM"]);
   }
 }
+
+export function os(): string { return Os.name(); }
+export function arch(): string { return Os.arch(); }
+export function target(): string { return Os.target(); }
+export function args(): string[] { return Os.args(); }
+export function program(): string { return Os.program(); }
+export function env(name: string): string? { return Env.get(name); }
+export function setEnv(name: string, value: string): boolean { return Env.set(name, value); }
+export function removeEnv(name: string): boolean { return Env.remove(name); }
+export function homeDir(): string? { return Os.homeDir(); }
+export function tempDir(): string { return Os.tempDir(); }
+export function cpuCount(): number { return Os.cpuCount(); }
+export function exit(code: number): void { Os.exit(code); }
+export function onSignal(signals: OsSignal[]): SignalListener { return Signal.listen(signals); }
+export function onShutdown(): SignalListener { return Signal.onShutdown(); }

@@ -20,165 +20,148 @@ function toPosixSlashes(path: string): string {
   return path;
 }
 
-export function isAbsolute(path: string): boolean {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const clean = path.replaceAll("\\", "/");
-    if (clean.startsWith("/")) {
-      return true;
-    }
-    if (hasDrivePrefix(clean) && clean.byteLength >= 3) {
-      const p2 = clean.next(clean.next(clean.start));
-      return clean.slice(p2, clean.next(p2)) === "/";
-    }
-    return false;
-  }
-  return path.startsWith("/");
-}
-
-export function normalize(path: string): string {
-  if (path === "") {
-    return ".";
-  }
-  const raw = toPosixSlashes(path);
-  let drivePrefix = "";
-  let rest = raw;
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    if (hasDrivePrefix(raw)) {
-      const p2 = raw.next(raw.next(raw.start));
-      drivePrefix = raw.slice(raw.start, p2);
-      rest = raw.slice(p2, raw.end);
-    }
-  }
-  const absolute = rest.startsWith("/");
-  const parts = rest.split("/");
-  const stack: string[] = [];
-  for (const part of parts) {
-    if (part === "" || part === ".") {
-      continue;
-    }
-    if (part === "..") {
-      if (stack.length > 0 && stack[stack.length - 1] !== "..") {
-        stack.pop();
-      } else if (!absolute) {
-        stack.push("..");
-      }
-    } else {
-      stack.push(part);
-    }
-  }
-  let joined = "";
-  for (let i = 0; i < stack.length; i += 1) {
-    if (i > 0) {
-      joined += "/";
-    }
-    joined += stack[i];
-  }
-  if (absolute) {
-    return drivePrefix + "/" + joined;
-  }
-  if (joined === "") {
-    return drivePrefix !== "" ? drivePrefix + "." : ".";
-  }
-  return drivePrefix + joined;
-}
-
-export function join(base: string, part: string): string {
-  if (part === "") {
-    return normalize(base);
-  }
-  if (isAbsolute(part) || base === "") {
-    return normalize(part);
-  }
-  return normalize(base + "/" + part);
-}
-
-export function basename(path: string): string {
-  const clean = normalize(path);
-  if (clean === "/" || clean === ".") {
-    return clean;
-  }
-  const parts = clean.split("/");
-  return parts[parts.length - 1].clone();
-}
-
-export function dirname(path: string): string {
-  const clean = normalize(path);
-  if (clean === "/") {
-    return "/";
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    if (hasDrivePrefix(clean) && clean.byteLength === 3 && clean.endsWith("/")) {
-      return clean;
-    }
-  }
-  const parts = clean.split("/");
-  if (parts.length <= 1) {
-    return ".";
-  }
-  const absolute = clean.startsWith("/");
-  let out = "";
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const seg = parts[i];
-    if (seg === "") {
-      continue;
-    }
-    if (out !== "") {
-      out += "/";
-    }
-    out += seg;
-  }
-  if (absolute) {
-    return "/" + out;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    if (hasDrivePrefix(out) && out.byteLength === 2) {
-      return out + "/";
-    }
-  }
-  if (out === "") {
-    return ".";
-  }
-  return out;
-}
-
-export function ext(path: string): string {
-  const name = basename(path);
-  if (name === "." || name === ".." || name === "/") {
-    return "";
-  }
-  const dot = name.lastIndexOf(".");
-  if (dot === null) {
-    return "";
-  }
-  const suffix = name.slice(dot);
-  if (suffix === name) {
-    return "";
-  }
-  return suffix;
-}
-
 export class Path {
-  static join(base: string, part: string): string {
-    return join(base, part);
-  }
-
-  static dirname(path: string): string {
-    return dirname(path);
-  }
-
-  static basename(path: string): string {
-    return basename(path);
-  }
-
-  static ext(path: string): string {
-    return ext(path);
+  static isAbsolute(path: string): boolean {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      const clean = path.replaceAll("\\", "/");
+      if (clean.startsWith("/")) {
+        return true;
+      }
+      if (hasDrivePrefix(clean) && clean.byteLength >= 3) {
+        const p2 = clean.next(clean.next(clean.start));
+        return clean.slice(p2, clean.next(p2)) === "/";
+      }
+      return false;
+    }
+    return path.startsWith("/");
   }
 
   static normalize(path: string): string {
-    return normalize(path);
+    if (path === "") {
+      return ".";
+    }
+    const raw = toPosixSlashes(path);
+    let drivePrefix = "";
+    let rest = raw;
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      if (hasDrivePrefix(raw)) {
+        const p2 = raw.next(raw.next(raw.start));
+        drivePrefix = raw.slice(raw.start, p2);
+        rest = raw.slice(p2, raw.end);
+      }
+    }
+    const absolute = rest.startsWith("/");
+    const parts = rest.split("/");
+    const stack: string[] = [];
+    for (const part of parts) {
+      if (part === "" || part === ".") {
+        continue;
+      }
+      if (part === "..") {
+        if (stack.length > 0 && stack[stack.length - 1] !== "..") {
+          stack.pop();
+        } else if (!absolute) {
+          stack.push("..");
+        }
+      } else {
+        stack.push(part);
+      }
+    }
+    let joined = "";
+    for (let i = 0; i < stack.length; i += 1) {
+      if (i > 0) {
+        joined += "/";
+      }
+      joined += stack[i];
+    }
+    if (absolute) {
+      return drivePrefix + "/" + joined;
+    }
+    if (joined === "") {
+      return drivePrefix !== "" ? drivePrefix + "." : ".";
+    }
+    return drivePrefix + joined;
   }
 
-  static isAbsolute(path: string): boolean {
-    return isAbsolute(path);
+  static join(base: string, part: string): string {
+    if (part === "") {
+      return Path.normalize(base);
+    }
+    if (Path.isAbsolute(part) || base === "") {
+      return Path.normalize(part);
+    }
+    return Path.normalize(base + "/" + part);
+  }
+
+  static basename(path: string): string {
+    const clean = Path.normalize(path);
+    if (clean === "/" || clean === ".") {
+      return clean;
+    }
+    const parts = clean.split("/");
+    return parts[parts.length - 1].clone();
+  }
+
+  static dirname(path: string): string {
+    const clean = Path.normalize(path);
+    if (clean === "/") {
+      return "/";
+    }
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      if (hasDrivePrefix(clean) && clean.byteLength === 3 && clean.endsWith("/")) {
+        return clean;
+      }
+    }
+    const parts = clean.split("/");
+    if (parts.length <= 1) {
+      return ".";
+    }
+    const absolute = clean.startsWith("/");
+    let out = "";
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const seg = parts[i];
+      if (seg === "") {
+        continue;
+      }
+      if (out !== "") {
+        out += "/";
+      }
+      out += seg;
+    }
+    if (absolute) {
+      return "/" + out;
+    }
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      if (hasDrivePrefix(out) && out.byteLength === 2) {
+        return out + "/";
+      }
+    }
+    if (out === "") {
+      return ".";
+    }
+    return out;
+  }
+
+  static ext(path: string): string {
+    const name = Path.basename(path);
+    if (name === "." || name === ".." || name === "/") {
+      return "";
+    }
+    const dot = name.lastIndexOf(".");
+    if (dot === null) {
+      return "";
+    }
+    const suffix = name.slice(dot);
+    if (suffix === name) {
+      return "";
+    }
+    return suffix;
   }
 }
+
+export function isAbsolute(path: string): boolean { return Path.isAbsolute(path); }
+export function normalize(path: string): string { return Path.normalize(path); }
+export function join(base: string, part: string): string { return Path.join(base, part); }
+export function basename(path: string): string { return Path.basename(path); }
+export function dirname(path: string): string { return Path.dirname(path); }
+export function ext(path: string): string { return Path.ext(path); }

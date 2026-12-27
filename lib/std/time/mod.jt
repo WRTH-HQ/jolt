@@ -1,14 +1,10 @@
-import { monotonicMs, nowMs } from "std/time/clock";
+import { platformMonotonicMs, platformNowMs } from "std/sys/platform";
 export { AbortController, AbortSignal } from "std/time/abort";
 export { monotonicMs, nowMs } from "std/time/clock";
 export { DateTime, DateTimeError, ZonedDateTime } from "std/time/datetime";
 export { TimeZone, ZoneOffset } from "std/time/timezone";
 
 declare function jolt_time_sleep(milliseconds: number): Promise<void>;
-
-export function sleep(milliseconds: number): Promise<void> {
-  return jolt_time_sleep(milliseconds);
-}
 
 export class TimeoutError implements Error {
   public message: string = "timed out";
@@ -21,11 +17,11 @@ export declare function timeout<T>(
 
 export class Time {
   static nowMs(): number {
-    return nowMs();
+    return platformNowMs();
   }
 
   static monotonicMs(): number {
-    return monotonicMs();
+    return platformMonotonicMs();
   }
 
   static sleep(milliseconds: number): Promise<void> {
@@ -39,3 +35,5 @@ export class Time {
     return timeout<T>(milliseconds, task);
   }
 }
+
+export function sleep(milliseconds: number): Promise<void> { return Time.sleep(milliseconds); }

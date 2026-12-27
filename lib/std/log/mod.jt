@@ -1,5 +1,5 @@
-import { writeStderr } from "std/io";
-import { env } from "std/os";
+import { Stderr } from "std/io";
+import { Env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { DateTime } from "std/time";
 
@@ -22,28 +22,30 @@ export type LogOptions = {
   name: string?;
 };
 
-export function field(key: string, value: string): LogField {
-  return { key, value };
-}
+export class Log {
+  static field(key: string, value: string): LogField {
+    return { key, value };
+  }
 
-export function parseLogLevel(raw: string): LogLevel? {
-  const lower = raw.trim().toLowerCase();
-  if (lower === "debug") {
-    return LogLevel.Debug;
+  static parseLevel(raw: string): LogLevel? {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "debug") {
+      return LogLevel.Debug;
+    }
+    if (lower === "info") {
+      return LogLevel.Info;
+    }
+    if (lower === "warn" || lower === "warning") {
+      return LogLevel.Warn;
+    }
+    if (lower === "error") {
+      return LogLevel.Error;
+    }
+    if (lower === "off" || lower === "none") {
+      return LogLevel.Off;
+    }
+    return null;
   }
-  if (lower === "info") {
-    return LogLevel.Info;
-  }
-  if (lower === "warn" || lower === "warning") {
-    return LogLevel.Warn;
-  }
-  if (lower === "error") {
-    return LogLevel.Error;
-  }
-  if (lower === "off" || lower === "none") {
-    return LogLevel.Off;
-  }
-  return null;
 }
 
 function levelRank(level: LogLevel): u8 {
@@ -111,9 +113,9 @@ export class Logger {
     if (options.level !== null) {
       resolved = options.level;
     } else {
-      const envLevel = env("JOLT_LOG");
+      const envLevel = Env.get("JOLT_LOG");
       if (envLevel !== null) {
-        const parsed = parseLogLevel(envLevel);
+        const parsed = Log.parseLevel(envLevel);
         if (parsed !== null) {
           resolved = parsed;
         }
@@ -206,7 +208,7 @@ export class Logger {
       return;
     }
     const line = `${this.formatEntry(level, message, fields)}\n`;
-    writeStderr(line) catch {};
+    Stderr.write(line) catch {};
   }
 
   debug(message: string, fields: LogField[] = []): void {
@@ -226,12 +228,5 @@ export class Logger {
   }
 }
 
-export class Log {
-  static field(key: string, value: string): LogField {
-    return field(key, value);
-  }
-
-  static parseLevel(raw: string): LogLevel? {
-    return parseLogLevel(raw);
-  }
-}
+export function field(key: string, value: string): LogField { return Log.field(key, value); }
+export function parseLogLevel(raw: string): LogLevel? { return Log.parseLevel(raw); }

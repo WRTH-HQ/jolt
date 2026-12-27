@@ -1,9 +1,9 @@
-import { gunzip, inflate, unzlib } from "std/compress";
+import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { TlsListener, TlsStream } from "std/net/tls";
 import { NetError, TcpBind, TcpConn, tcpAcceptConnAbortable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
-import { AbortController, AbortSignal, timeout } from "std/time";
+import { AbortController, AbortSignal, Time } from "std/time";
 import {
   HttpClient,
   HttpClientOptions,
@@ -103,18 +103,18 @@ function decodeContentEncoding(
     return Ok(bodyBytes);
   }
   if (lower === "gzip" || lower === "x-gzip") {
-    const out = gunzip(bodyBytes);
+    const out = Gzip.decompress(bodyBytes);
     if (!out.ok) {
       return Err(new HttpError("protocol", `failed to decode gzip response: ${out.error.message}`));
     }
     return Ok(out.value);
   }
   if (lower === "deflate") {
-    const zOut = unzlib(bodyBytes);
+    const zOut = Zlib.decompress(bodyBytes);
     if (zOut.ok) {
       return Ok(zOut.value);
     }
-    const rawOut = inflate(bodyBytes);
+    const rawOut = Deflate.decompress(bodyBytes);
     if (rawOut.ok) {
       return Ok(rawOut.value);
     }
@@ -247,38 +247,6 @@ async function fetchWithRedirects(
     }
     hops += 1;
   }
-}
-
-export async function fetch(
-  url: string,
-  options: FetchOptions? = null,
-): Promise<Result<Response, HttpError>> {
-  const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
-  let bodyBytes: Bytes = [];
-  if (options !== null && options.bodyBytes !== null) {
-    bodyBytes = options.bodyBytes.clone();
-  } else if (options !== null && options.body !== null) {
-    bodyBytes = stringToBytes(options.body);
-  }
-  const verifyCert = !(options !== null && options.insecure === true);
-  let headers: Map<string, string>? = null;
-  if (options !== null && options.headers !== null) {
-    headers = options.headers.clone();
-  }
-  const maxRedirects = options !== null && options.maxRedirects !== null ? options.maxRedirects : 10;
-  const timeoutMs = options !== null ? options.timeoutMs : null;
-
-  if (timeoutMs !== null && timeoutMs > 0) {
-    const raced = await timeout(
-      timeoutMs,
-      fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects),
-    );
-    if (!raced.ok) {
-      return Err(new HttpError("timeout", `request timed out after ${timeoutMs}ms`));
-    }
-    return raced.value;
-  }
-  return await fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
 }
 
 async function peekConnectionStart(
@@ -568,72 +536,37 @@ export class HttpServer {
   }
 }
 
-export async function serve(
-  options: ServeOptions,
-  handler: (req: Request) => Response,
-): Promise<Result<HttpServer, HttpError>> {
-  const host = options.host ?? "127.0.0.1";
-  if (options.tls !== null) {
-    const listener = await TlsListener.bind(
-      host,
-      options.port,
-      options.tls.cert,
-      options.tls.key,
-      ["h2", "http/1.1"],
-    ) catch (err) {
-      return Err(new HttpError("network", err.message));
-    };
-    const boundPort = listener.localPort();
-    const stopper = AbortHandle.create();
-    const signal = stopper.toSignal();
-    const loopTask = runTlsServer(listener, signal, handler);
-    return Ok(new HttpServer(boundPort, stopper, loopTask));
-  }
-  const listener = await TcpBind.bind(host, options.port) catch (err) {
-    return Err(new HttpError("network", err.message));
-  };
-  const boundPort = listener.localPort();
-  const stopper = AbortHandle.create();
-  const loopTask = runServer(listener, stopper.retain(), handler);
-  return Ok(new HttpServer(boundPort, stopper, loopTask));
-}
-
-export async function serveAsync(
-  options: ServeOptions,
-  handler: (req: Request) => Promise<Response>,
-): Promise<Result<HttpServer, HttpError>> {
-  const host = options.host ?? "127.0.0.1";
-  if (options.tls !== null) {
-    const listener = await TlsListener.bind(
-      host,
-      options.port,
-      options.tls.cert,
-      options.tls.key,
-      ["h2", "http/1.1"],
-    ) catch (err) {
-      return Err(new HttpError("network", err.message));
-    };
-    const boundPort = listener.localPort();
-    const stopper = AbortHandle.create();
-    const signal = stopper.toSignal();
-    const loopTask = runTlsServerAsync(listener, signal, handler);
-    return Ok(new HttpServer(boundPort, stopper, loopTask));
-  }
-  const listener = await TcpBind.bind(host, options.port) catch (err) {
-    return Err(new HttpError("network", err.message));
-  };
-  const boundPort = listener.localPort();
-  const stopper = AbortHandle.create();
-  const loopTask = runServerAsync(listener, stopper.retain(), handler);
-  return Ok(new HttpServer(boundPort, stopper, loopTask));
-}
-
 export class Http {
   static async fetch(
     url: string,
     options: FetchOptions? = null,
   ): Promise<Result<Response, HttpError>> {
-    return await fetch(url, options);
+    const method = (options !== null && options.method !== null ? options.method : "GET").toUpperCase();
+    let bodyBytes: Bytes = [];
+    if (options !== null && options.bodyBytes !== null) {
+      bodyBytes = options.bodyBytes.clone();
+    } else if (options !== null && options.body !== null) {
+      bodyBytes = stringToBytes(options.body);
+    }
+    const verifyCert = !(options !== null && options.insecure === true);
+    let headers: Map<string, string>? = null;
+    if (options !== null && options.headers !== null) {
+      headers = options.headers.clone();
+    }
+    const maxRedirects = options !== null && options.maxRedirects !== null ? options.maxRedirects : 10;
+    const timeoutMs = options !== null ? options.timeoutMs : null;
+
+    if (timeoutMs !== null && timeoutMs > 0) {
+      const raced = await Time.timeout(
+        timeoutMs,
+        fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects),
+      );
+      if (!raced.ok) {
+        return Err(new HttpError("timeout", `request timed out after ${timeoutMs}ms`));
+      }
+      return raced.value;
+    }
+    return await fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
   }
 
   static async fetchStream(
@@ -647,13 +580,80 @@ export class Http {
     options: ServeOptions,
     handler: (req: Request) => Response,
   ): Promise<Result<HttpServer, HttpError>> {
-    return await serve(options, handler);
+    const host = options.host ?? "127.0.0.1";
+    if (options.tls !== null) {
+      const listener = await TlsListener.bind(
+        host,
+        options.port,
+        options.tls.cert,
+        options.tls.key,
+        ["h2", "http/1.1"],
+      ) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const boundPort = listener.localPort();
+      const stopper = AbortHandle.create();
+      const signal = stopper.toSignal();
+      const loopTask = runTlsServer(listener, signal, handler);
+      return Ok(new HttpServer(boundPort, stopper, loopTask));
+    }
+    const listener = await TcpBind.bind(host, options.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const boundPort = listener.localPort();
+    const stopper = AbortHandle.create();
+    const loopTask = runServer(listener, stopper.retain(), handler);
+    return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
 
   static async serveAsync(
     options: ServeOptions,
     handler: (req: Request) => Promise<Response>,
   ): Promise<Result<HttpServer, HttpError>> {
-    return await serveAsync(options, handler);
+    const host = options.host ?? "127.0.0.1";
+    if (options.tls !== null) {
+      const listener = await TlsListener.bind(
+        host,
+        options.port,
+        options.tls.cert,
+        options.tls.key,
+        ["h2", "http/1.1"],
+      ) catch (err) {
+        return Err(new HttpError("network", err.message));
+      };
+      const boundPort = listener.localPort();
+      const stopper = AbortHandle.create();
+      const signal = stopper.toSignal();
+      const loopTask = runTlsServerAsync(listener, signal, handler);
+      return Ok(new HttpServer(boundPort, stopper, loopTask));
+    }
+    const listener = await TcpBind.bind(host, options.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const boundPort = listener.localPort();
+    const stopper = AbortHandle.create();
+    const loopTask = runServerAsync(listener, stopper.retain(), handler);
+    return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
+}
+
+export async function fetch(
+  url: string,
+  options: FetchOptions? = null,
+): Promise<Result<Response, HttpError>> {
+  return await Http.fetch(url, options);
+}
+
+export async function serve(
+  options: ServeOptions,
+  handler: (req: Request) => Response,
+): Promise<Result<HttpServer, HttpError>> {
+  return await Http.serve(options, handler);
+}
+
+export async function serveAsync(
+  options: ServeOptions,
+  handler: (req: Request) => Promise<Response>,
+): Promise<Result<HttpServer, HttpError>> {
+  return await Http.serveAsync(options, handler);
 }

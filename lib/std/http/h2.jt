@@ -1,4 +1,4 @@
-import { gunzip, inflate, unzlib } from "std/compress";
+import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
 import { TlsStream } from "std/net/tls";
@@ -311,18 +311,18 @@ function decodeResponseBody(
     return Ok(rawBody);
   }
   if (lower === "gzip" || lower === "x-gzip") {
-    const out = gunzip(rawBody);
+    const out = Gzip.decompress(rawBody);
     if (!out.ok) {
       return Err(new HttpError("protocol", `failed to decode gzip response: ${out.error.message}`));
     }
     return Ok(out.value);
   }
   if (lower === "deflate") {
-    const zOut = unzlib(rawBody);
+    const zOut = Zlib.decompress(rawBody);
     if (zOut.ok) {
       return Ok(zOut.value);
     }
-    const rawOut = inflate(rawBody);
+    const rawOut = Deflate.decompress(rawBody);
     if (rawOut.ok) {
       return Ok(rawOut.value);
     }

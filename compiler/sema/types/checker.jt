@@ -98,6 +98,7 @@ import {
   constructorEnds,
   constructorStarts,
   declaredType,
+  boxFitsInterface,
   duplicateField,
   extendsInterface,
   fieldOf,
@@ -904,6 +905,9 @@ class Engine implements TypeEngine {
   }
   fitsInterface(mut c: TypeState, tree: Tree, names: Names, flows: Flows, found: u32, expected: u32): boolean {
     return fitsInterface(c, tree, names, flows, this, found, expected);
+  }
+  boxFitsInterface(mut c: TypeState, tree: Tree, names: Names, flows: Flows, found: Ty, expected: Ty): boolean {
+    return boxFitsInterface(c, tree, names, flows, this, found, expected);
   }
   implementedBy(mut c: TypeState, _tree: Tree, _names: Names, _flows: Flows, cls: u32, iface: u32): void {
     implementedBy(c, cls, iface);

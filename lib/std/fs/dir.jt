@@ -1,7 +1,7 @@
 import { Atomic, Pointer } from "std/mem";
 import { IoError, exists, fsErrorFromErrno, isDir, removeFile } from "std/fs/file";
-import { tempDir } from "std/os";
-import { pid } from "std/process";
+import { Os } from "std/os";
+import { Process } from "std/process";
 import { ERR_EEXIST, ERR_ENOENT, cstrBytes, errnoValue } from "std/sys/libc";
 import {
   platformLstatInfo,
@@ -113,8 +113,8 @@ export function walk(path: string): Result<string[], IoError> {
 }
 
 export function createTempDir(prefix: string = "jolt-"): Result<string, IoError> {
-  const base = tempDir();
-  const proc = pid() as i64;
+  const base = Os.tempDir();
+  const proc = Process.pid() as i64;
   for (let attempt: u32 = 0; attempt < 64; attempt += 1) {
     const seq = TEMP_DIR_SEQ.add(1);
     const name = `${prefix}${proc}-${seq}`;

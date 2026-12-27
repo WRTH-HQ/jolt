@@ -54,126 +54,138 @@ function getStdinState(): Pointer<u8> {
   return unsafe Pointer.fromAddress<u8>(STDIN_STATE_PTR.load());
 }
 
-export function readLine(): Result<string?, IoError> {
-  const st = getStdinState();
-  if (st.isNull()) {
-    return Err(new IoError("other", "out of memory"));
-  }
-  const posPtr = unsafe st.add(STDIN_POS_OFF).cast<usize>();
-  const lenPtr = unsafe st.add(STDIN_LEN_OFF).cast<usize>();
-  const dataPtr = unsafe st.add(STDIN_DATA_OFF);
-  const out: Bytes = [];
-  let sawAny = false;
-  while (true) {
-    const pos = unsafe posPtr.read();
-    const len = unsafe lenPtr.read();
-    if (pos < len) {
-      sawAny = true;
-      const base = unsafe dataPtr.add(pos);
-      const avail = len - pos;
-      const nl = unsafe memchr(base, 10, avail);
-      if (!nl.isNull()) {
-        const take = nl.address() - base.address();
-        if (take > 0) {
-          bytesAppendPtr(out, base, take);
-        }
-        unsafe posPtr.write(pos + take + 1);
-        break;
-      }
-      bytesAppendPtr(out, base, avail);
-      unsafe posPtr.write(len);
+export class Stdin {
+  static readLine(): Result<string?, IoError> {
+    const st = getStdinState();
+    if (st.isNull()) {
+      return Err(new IoError("other", "out of memory"));
     }
-    const n = platformReadFd(0, dataPtr, STDIN_BUF_CAP);
-    if (n < 0) {
-      const err = errnoValue();
-      if (err === ERR_EINTR) {
-        continue;
-      }
-      return Err(errnoToIoError(err));
-    }
-    if (n === 0) {
-      break;
-    }
-    unsafe {
-      posPtr.write(0);
-      lenPtr.write(n as usize);
-    }
-  }
-  if (!sawAny) {
-    return Ok(null);
-  }
-  if (out.length > 0 && out[out.length - 1] === 13) {
-    const _dropped = out.pop();
-  }
-  if (!isValidUtf8Bytes(out)) {
-    return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
-  }
-  return Ok(stringFromBytes(out));
-}
-
-export function readAllBytes(): Result<Bytes, IoError> {
-  const out: Bytes = [];
-  const cur = STDIN_STATE_PTR.load();
-  if (cur !== 0) {
-    const st = unsafe Pointer.fromAddress<u8>(cur);
     const posPtr = unsafe st.add(STDIN_POS_OFF).cast<usize>();
     const lenPtr = unsafe st.add(STDIN_LEN_OFF).cast<usize>();
-    const pos = unsafe posPtr.read();
-    const len = unsafe lenPtr.read();
-    if (pos < len) {
-      bytesAppendPtr(out, unsafe st.add(STDIN_DATA_OFF + pos), len - pos);
+    const dataPtr = unsafe st.add(STDIN_DATA_OFF);
+    const out: Bytes = [];
+    let sawAny = false;
+    while (true) {
+      const pos = unsafe posPtr.read();
+      const len = unsafe lenPtr.read();
+      if (pos < len) {
+        sawAny = true;
+        const base = unsafe dataPtr.add(pos);
+        const avail = len - pos;
+        const nl = unsafe memchr(base, 10, avail);
+        if (!nl.isNull()) {
+          const take = nl.address() - base.address();
+          if (take > 0) {
+            bytesAppendPtr(out, base, take);
+          }
+          unsafe posPtr.write(pos + take + 1);
+          break;
+        }
+        bytesAppendPtr(out, base, avail);
+        unsafe posPtr.write(len);
+      }
+      const n = platformReadFd(0, dataPtr, STDIN_BUF_CAP);
+      if (n < 0) {
+        const err = errnoValue();
+        if (err === ERR_EINTR) {
+          continue;
+        }
+        return Err(errnoToIoError(err));
+      }
+      if (n === 0) {
+        break;
+      }
       unsafe {
         posPtr.write(0);
-        lenPtr.write(0);
+        lenPtr.write(n as usize);
       }
     }
+    if (!sawAny) {
+      return Ok(null);
+    }
+    if (out.length > 0 && out[out.length - 1] === 13) {
+      const _dropped = out.pop();
+    }
+    if (!isValidUtf8Bytes(out)) {
+      return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
+    }
+    return Ok(stringFromBytes(out));
   }
-  while (true) {
-    const dst = bytesReserveTail(out, 65536);
-    const n = platformReadFd(0, dst, 65536);
-    if (n < 0) {
-      const err = errnoValue();
-      if (err === ERR_EINTR) {
-        continue;
+
+  static readAllBytes(): Result<Bytes, IoError> {
+    const out: Bytes = [];
+    const cur = STDIN_STATE_PTR.load();
+    if (cur !== 0) {
+      const st = unsafe Pointer.fromAddress<u8>(cur);
+      const posPtr = unsafe st.add(STDIN_POS_OFF).cast<usize>();
+      const lenPtr = unsafe st.add(STDIN_LEN_OFF).cast<usize>();
+      const pos = unsafe posPtr.read();
+      const len = unsafe lenPtr.read();
+      if (pos < len) {
+        bytesAppendPtr(out, unsafe st.add(STDIN_DATA_OFF + pos), len - pos);
+        unsafe {
+          posPtr.write(0);
+          lenPtr.write(0);
+        }
       }
-      return Err(errnoToIoError(err));
     }
-    if (n === 0) {
-      break;
+    while (true) {
+      const dst = bytesReserveTail(out, 65536);
+      const n = platformReadFd(0, dst, 65536);
+      if (n < 0) {
+        const err = errnoValue();
+        if (err === ERR_EINTR) {
+          continue;
+        }
+        return Err(errnoToIoError(err));
+      }
+      if (n === 0) {
+        break;
+      }
+      bytesAdvance(out, n as usize);
     }
-    bytesAdvance(out, n as usize);
+    return Ok(out);
   }
-  return Ok(out);
+
+  static readAll(): Result<string, IoError> {
+    const bytes = try Stdin.readAllBytes();
+    if (!isValidUtf8Bytes(bytes)) {
+      return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
+    }
+    return Ok(stringFromBytes(bytes));
+  }
 }
 
-export function readAll(): Result<string, IoError> {
-  const bytes = try readAllBytes();
-  if (!isValidUtf8Bytes(bytes)) {
-    return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
-  }
-  return Ok(stringFromBytes(bytes));
-}
-
-export function writeStdout(text: string): Result<void, IoError> {
-  const slot = unsafe Pointer.of(text).cast<u8>();
-  const len = stringViewLen(slot);
-  if (len === 0) {
+export class Stdout {
+  static write(text: string): Result<void, IoError> {
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    if (len === 0) {
+      return Ok();
+    }
+    if (!writeAllFd(1, stringViewPtr(slot), len)) {
+      return Err(errnoToIoError(errnoValue()));
+    }
     return Ok();
   }
-  if (!writeAllFd(1, stringViewPtr(slot), len)) {
-    return Err(errnoToIoError(errnoValue()));
-  }
-  return Ok();
 }
 
-export function writeStderr(text: string): Result<void, IoError> {
-  const slot = unsafe Pointer.of(text).cast<u8>();
-  const len = stringViewLen(slot);
-  if (len === 0) {
+export class Stderr {
+  static write(text: string): Result<void, IoError> {
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    if (len === 0) {
+      return Ok();
+    }
+    if (!writeAllFd(2, stringViewPtr(slot), len)) {
+      return Err(errnoToIoError(errnoValue()));
+    }
     return Ok();
   }
-  if (!writeAllFd(2, stringViewPtr(slot), len)) {
-    return Err(errnoToIoError(errnoValue()));
-  }
-  return Ok();
 }
+
+export function readLine(): Result<string?, IoError> { return Stdin.readLine(); }
+export function readAllBytes(): Result<Bytes, IoError> { return Stdin.readAllBytes(); }
+export function readAll(): Result<string, IoError> { return Stdin.readAll(); }
+export function writeStdout(text: string): Result<void, IoError> { return Stdout.write(text); }
+export function writeStderr(text: string): Result<void, IoError> { return Stderr.write(text); }

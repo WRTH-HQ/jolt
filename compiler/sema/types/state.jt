@@ -776,7 +776,6 @@ export class TypeState {
   sharedCalls: SharedCall[];
   hasCrashError: boolean;
   crashError: u32;
-  hasErrorInterface: boolean;
   errorInterface: u32;
   promiseArraysUsed: Set<ExprId>;
   taskGroupsUsed: Set<ExprId>;
@@ -892,8 +891,7 @@ export class TypeState {
     this.sharedCalls = [];
     this.hasCrashError = false;
     this.crashError = 0;
-    this.hasErrorInterface = false;
-    this.errorInterface = 0;
+    this.errorInterface = NO_ID;
     this.promiseArraysUsed = new Set<ExprId>();
     this.taskGroupsUsed = new Set<ExprId>();
     this.awaitedCalls = new Set<ExprId>();
@@ -2271,6 +2269,7 @@ export interface TypeEngine {
   extendsInterface(mut c: TypeState, tree: Tree, names: Names, flows: Flows, parameter: u32, asked: u32): void;
   lacks(mut c: TypeState, tree: Tree, names: Names, flows: Flows, cls: u32, iface: u32): string?;
   fitsInterface(mut c: TypeState, tree: Tree, names: Names, flows: Flows, found: u32, expected: u32): boolean;
+  boxFitsInterface(mut c: TypeState, tree: Tree, names: Names, flows: Flows, found: Ty, expected: Ty): boolean;
   implementedBy(mut c: TypeState, tree: Tree, names: Names, flows: Flows, cls: u32, iface: u32): void;
   takes(mut c: TypeState, tree: Tree, names: Names, flows: Flows, id: ExprId, ty: Ty, taker: Taker): void;
   field(mut c: TypeState, tree: Tree, names: Names, flows: Flows, object: ExprId, ty: Ty, name: Name): Field?;

@@ -3336,7 +3336,7 @@ export function lacks(
 }
 
 export function errorInterfaceType(mut c: TypeState, tree: Tree): Ty {
-  if (c.hasErrorInterface) { return tyObject(c.errorInterface); }
+  if (c.errorInterface !== NO_ID) { return tyObject(c.errorInterface); }
   const field = {
     name: tree.resultField("message"),
     ty: tyString(),
@@ -3345,9 +3345,15 @@ export function errorInterfaceType(mut c: TypeState, tree: Tree): Ty {
   };
   const obj = c.objects.declare([field], tree.resultField("Error"));
   c.interfaces.setMethods(obj, []);
-  c.hasErrorInterface = true;
   c.errorInterface = obj;
   return tyObject(obj);
+}
+
+function canBoxForInterface(c: TypeState, found: u32, expected: u32): boolean {
+  return (
+    c.classes.of(found) !== null ||
+    (c.errorInterface !== NO_ID && expected === c.errorInterface && !c.interfaces.hasMethods(found))
+  );
 }
 
 export function fitsInterface(
@@ -3359,14 +3365,53 @@ export function fitsInterface(
   found: u32,
   expected: u32,
 ): boolean {
-  const canBox =
-    c.classes.of(found) !== null ||
-    (c.hasErrorInterface && expected === c.errorInterface && !c.interfaces.hasMethods(found));
   return (
     c.interfaces.hasMethods(expected) &&
-    canBox &&
+    canBoxForInterface(c, found, expected) &&
     lacks(c, tree, names, flows, eng, found, expected) === null
   );
+}
+
+export function boxFitsInterface(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  found: Ty,
+  expected: Ty,
+): boolean {
+  if (expected.kind !== TypeKind.Object || !c.interfaces.hasMethods(expected.id)) {
+    return false;
+  }
+  if (found.kind === TypeKind.Object) {
+    if (!fitsInterface(c, tree, names, flows, eng, found.id, expected.id)) {
+      return false;
+    }
+    implementedBy(c, found.id, expected.id);
+    c.recordBoxedInterface(found.id, expected.id);
+    return true;
+  }
+  if (found.kind === TypeKind.Union) {
+    const members = c.unions.members(found.id);
+    if (members.length === 0) { return false; }
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = c.resolve(members[i].clone());
+      if (tyEquals(m, expected)) { continue; }
+      if (m.kind !== TypeKind.Object || !fitsInterface(c, tree, names, flows, eng, m.id, expected.id)) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = c.resolve(members[i].clone());
+      if (!tyEquals(m, expected)) {
+        implementedBy(c, m.id, expected.id);
+        c.recordBoxedInterface(m.id, expected.id);
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 export function withWhatLacks(
@@ -3382,10 +3427,7 @@ export function withWhatLacks(
   if (found.kind !== TypeKind.Object || expected.kind !== TypeKind.Object) {
     return diagnostic;
   }
-  const canBox =
-    c.classes.of(found.id) !== null ||
-    (c.hasErrorInterface && expected.id === c.errorInterface && !c.interfaces.hasMethods(found.id));
-  if (!c.interfaces.hasMethods(expected.id) || !canBox) {
+  if (!c.interfaces.hasMethods(expected.id) || !canBoxForInterface(c, found.id, expected.id)) {
     return diagnostic;
   }
   const missing = lacks(c, tree, names, flows, eng, found.id, expected.id);
