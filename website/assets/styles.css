@@ -299,41 +299,28 @@ input:focus-visible {
 }
 
 .hero-h1 {
-  margin: 0 0 22px;
-  max-width: 14ch;
+  margin: 0 0 20px;
   font-family: var(--font-display);
-  font-size: clamp(2.85rem, 6.2vw, 4.75rem);
-  line-height: 0.98;
+  font-size: clamp(1.75rem, 6.2vw, 4.75rem);
+  line-height: 1.02;
   font-weight: 700;
   letter-spacing: -0.045em;
   color: var(--text);
+  text-wrap: normal;
+}
+
+.hero-line {
+  display: block;
+  white-space: nowrap;
 }
 
 .hero-lead {
-  margin: 0 0 38px;
-  max-width: 60ch;
-  font-family: var(--font-mono);
-  font-size: 0.96rem;
-  line-height: 1.85;
-  color: var(--text-muted);
-}
-
-.jump-link {
-  display: inline-block;
-  white-space: nowrap;
-  color: var(--text);
-  background: var(--bg-subtle);
-  padding: 0 7px;
+  margin: 0 0 36px;
+  max-width: 52ch;
+  font-family: var(--font-sans);
+  font-size: 1.12rem;
   line-height: 1.55;
-  border-radius: 3px;
-  border-bottom: 1px solid var(--border-strong);
-  transition: background 0.14s var(--ease), color 0.14s var(--ease), border-color 0.14s var(--ease);
-}
-
-.jump-link:hover {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-bottom-color: var(--accent);
+  color: var(--text-muted);
 }
 
 /* Hairline Underline Tabs */

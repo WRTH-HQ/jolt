@@ -1195,15 +1195,8 @@ def build_homepage(version: str) -> str:
   <main class="home-main">
     <section class="hero" id="top">
       <div class="container hero-minimal">
-        <h1 class="hero-h1">TypeScript syntax.<br>Native speed.</h1>
-        <p class="hero-lead">
-          A compiled systems language built on LLVM 21.
-          <a class="jump-link" href="#speed">C-class speed</a>,
-          <a class="jump-link" href="#ownership">zero GC</a>,
-          <a class="jump-link" href="#errors">explicit errors</a>, and
-          <a class="jump-link" href="#async">multi-core async</a>
-          in <a class="jump-link" href="#toolchain">one self-hosted binary</a>.
-        </p>
+        <h1 class="hero-h1"><span class="hero-line">TypeScript syntax.</span><span class="hero-line">Native speed.</span></h1>
+        <p class="hero-lead">Write familiar code. Ship tiny, fast native binaries with zero garbage collection.</p>
 
         <div class="install-flat">
           <div class="line-tabs" role="tablist" aria-label="Install method">
@@ -1231,7 +1224,7 @@ def build_homepage(version: str) -> str:
         <div class="band-left">
           <div class="band-kicker">01 / SPEED</div>
           <h2 class="band-h2">Fast out of the box.</h2>
-          <p class="band-copy">Release builds run LLVM -O3, whole-program LTO, and core bitcode inlining with a zero-GC slab allocator.</p>
+          <p class="band-copy">Compiles straight to native machine code with zero garbage collection and a tiny memory footprint.</p>
           <a class="band-link" href="benchmarks/">Full 21-workload report →</a>
         </div>
         <div class="band-right">
