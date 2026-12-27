@@ -1,5 +1,5 @@
 import { Crypto, Hex, Sha256 } from "std/crypto";
-import { Http, HttpError, Request, Response } from "std/http";
+import { Http, Request, Response } from "std/http";
 import { Json } from "std/json";
 
 type CreateItem = {
@@ -69,7 +69,7 @@ async function createItem(
   secret: string,
   title: string,
   priority: number,
-): Promise<Result<number, HttpError>> {
+): Promise<Result<number, Error>> {
   const payload = Json.stringify({ title, priority });
   const headers = new Map<string, string>();
   headers.set("Content-Type", "application/json");
@@ -85,7 +85,7 @@ async function createItem(
   return Ok(res.status);
 }
 
-async function main(): Promise<Result<void, HttpError>> {
+async function main(): Promise<Result<void, Error>> {
   const secret = Hex.encode(Crypto.randomBytes(16));
   const store = new Shared(new Store());
   const serverStore = store.clone();

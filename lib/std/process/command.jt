@@ -28,7 +28,7 @@ import {
   platformSpawnCommand,
 } from "std/sys/platform";
 
-export class ProcessError {
+export class ProcessError implements Error {
   constructor(
     public kind: "not-found" | "denied" | "other",
     public message: string,

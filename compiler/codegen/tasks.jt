@@ -104,7 +104,7 @@ import {
   lentTemporary,
   spawnedKey,
 } from "./state.jt";
-import { isCount } from "./values.jt";
+import { isCount, stringConstant } from "./values.jt";
 import { outcomeObject } from "./objects.jt";
 
 const KEPT_AT: u64 = 16;
@@ -1408,7 +1408,20 @@ function givenInTime(
   llvmBuildCondBr(g.builder, isTask, inTime, late);
 
   llvmPositionAtEnd(g.builder, late);
-  const error = llvmConstNull(g.llvmType(prog.types, made.error.clone()));
+  const errTy = g.llvmType(prog.types, made.error.clone());
+  let error = llvmConstNull(errTy);
+  if (made.error.kind === TypeKind.Object) {
+    const errFields = prog.types.objects.fields(made.error.id);
+    if (errFields.length === 1 && errFields[0].ty.kind === TypeKind.String) {
+      error = llvmBuildInsertValue(
+        g.builder,
+        llvmGetUndef(errTy),
+        stringConstant(g, "timed out"),
+        0,
+        "timeout_err",
+      );
+    }
+  }
   const errObj = outcomeObject(g, prog, made.err.clone(), false, true, error);
   const errUnion = eng.widen(g, prog, errObj, made.err.clone(), gives.clone());
   const out = llvmGetParam(fn, 2);

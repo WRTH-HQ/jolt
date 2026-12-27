@@ -181,6 +181,29 @@ export function fit(
       return true;
     }
   }
+  if (found.kind === TypeKind.Union && expected.kind === TypeKind.Object && c.interfaces.hasMethods(expected.id)) {
+    const members = c.unions.members(found.id);
+    let allFit = members.length > 0;
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = c.resolve(members[i].clone());
+      if (tyEquals(m, expected)) { continue; }
+      if (m.kind !== TypeKind.Object || !eng.fitsInterface(c, tree, names, flows, m.id, expected.id)) {
+        allFit = false;
+        break;
+      }
+    }
+    if (allFit) {
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        const m = c.resolve(members[i].clone());
+        if (!tyEquals(m, expected)) {
+          eng.implementedBy(c, tree, names, flows, m.id, expected.id);
+          c.recordBoxedInterface(m.id, expected.id);
+        }
+      }
+      c.conversions.set(id, expected);
+      return true;
+    }
+  }
   if (found.kind === TypeKind.Undecided && expected.kind === TypeKind.Undecided) {
     c.decisions.join(found.id, expected.id);
     return true;

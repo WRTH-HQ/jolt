@@ -511,6 +511,13 @@ export function widen(
     return eng.someValue(g, prog, widened, to);
   }
   if (
+    from.kind === TypeKind.Union &&
+    to.kind === TypeKind.Object &&
+    prog.types.interfaces.hasMethods(to.id)
+  ) {
+    return eng.unionToInterface(g, prog, val, from, to);
+  }
+  if (
     from.kind === TypeKind.Object &&
     to.kind === TypeKind.Object &&
     prog.types.interfaces.hasMethods(to.id)

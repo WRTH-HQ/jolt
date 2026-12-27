@@ -53,7 +53,7 @@ import {
 } from "./generic.jt";
 import { atomicType, pointerType } from "./lowlevel.jt";
 import { resultType } from "./narrowing.jt";
-import { declaredType, objectType, tupleType } from "./object.jt";
+import { declaredType, errorInterfaceType, objectType, tupleType } from "./object.jt";
 import { optionalType, stringLiteralType, unionType } from "./variants.jt";
 
 export function takesNoTypeArguments(
@@ -181,6 +181,8 @@ export function writtenType(
           ty = tyTaskGroup();
         } else if (text === "CrashError") {
           ty = crashErrorType(c, tree);
+        } else if (text === "Error") {
+          ty = errorInterfaceType(c, tree);
         } else {
           return c.unbuilt(span, `\`${text}\``);
         }

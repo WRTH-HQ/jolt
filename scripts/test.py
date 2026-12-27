@@ -1238,7 +1238,7 @@ def test_anomaly_and_stress_suites():
     assert "4 files, 0 failed" in out, out
     assert "14 tests, 0 failed, 1 skipped" in out, out
     assert "5 tests, 0 failed" in out, out
-    assert "6 tests, 0 failed" in out, out
+    assert "8 tests, 0 failed" in out, out
     assert "7 tests, 0 failed" in out, out
 
     stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")

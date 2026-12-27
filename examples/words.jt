@@ -1,4 +1,4 @@
-import { Fs, IoError } from "std/fs";
+import { Fs } from "std/fs";
 import { Os } from "std/os";
 
 type Count = { word: string; times: number };
@@ -40,7 +40,7 @@ function usage(): number {
   Os.exit(2);
 }
 
-function main(): Result<void, IoError> {
+function main(): Result<void, Error> {
   const given = Os.args();
   const path = given.at(0);
   if (path === null) {

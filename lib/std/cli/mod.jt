@@ -1,6 +1,6 @@
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
-export class CliError {
+export class CliError implements Error {
   constructor(public message: string) {}
 }
 

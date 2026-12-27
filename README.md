@@ -37,7 +37,7 @@ Linux and Windows releases bundle LLVM and LLD. macOS uses Xcode Command Line To
 ## Example
 
 ```ts
-import { Fs, IoError } from "std/fs";
+import { Fs } from "std/fs";
 import { Os } from "std/os";
 
 type Entry = { word: string; count: number };
@@ -53,7 +53,7 @@ function countWords(text: string): Map<string, number> {
   return counts;
 }
 
-function main(): Result<void, IoError> {
+function main(): Result<void, Error> {
   const path = Os.args().at(0) ?? "README.md";
   const text = try Fs.readText(path);
 

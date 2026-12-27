@@ -2403,7 +2403,7 @@ export function triedExpr(
     c.diagnostics.push(d);
     return outcome.value.clone();
   }
-  if (!errorFits(c, outcome.error.clone(), returned.error.clone())) {
+  if (!errorFits(c, tree, names, flows, eng, outcome.error.clone(), returned.error.clone())) {
     const foundDesc = c.described(tree, outcome.error.clone());
     const takenDesc = c.described(tree, returned.error.clone());
     const d = new Diagnostic(
@@ -2499,10 +2499,44 @@ function optionalNotAwaited(
   c.diagnostics.push(d);
 }
 
-function errorFits(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
+function errorFits(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  foundIn: Ty,
+  expectedIn: Ty,
+): boolean {
   const found = c.resolve(foundIn);
   const expected = c.resolve(expectedIn);
   if (tyEquals(found, expected)) { return true; }
+  if (found.kind === TypeKind.Object && expected.kind === TypeKind.Object) {
+    if (eng.fitsInterface(c, tree, names, flows, found.id, expected.id)) {
+      eng.implementedBy(c, tree, names, flows, found.id, expected.id);
+      c.recordBoxedInterface(found.id, expected.id);
+      return true;
+    }
+  }
+  if (found.kind === TypeKind.Union && expected.kind === TypeKind.Object && c.interfaces.hasMethods(expected.id)) {
+    const members = c.unions.members(found.id);
+    if (members.length === 0) { return false; }
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = c.resolve(members[i].clone());
+      if (tyEquals(m, expected)) { continue; }
+      if (m.kind !== TypeKind.Object || !eng.fitsInterface(c, tree, names, flows, m.id, expected.id)) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      const m = c.resolve(members[i].clone());
+      if (!tyEquals(m, expected)) {
+        eng.implementedBy(c, tree, names, flows, m.id, expected.id);
+        c.recordBoxedInterface(m.id, expected.id);
+      }
+    }
+    return true;
+  }
   if (found.kind === TypeKind.Union && expected.kind === TypeKind.Union) {
     return c.isPartOfUnion(found.id, expected.id);
   }
@@ -2511,7 +2545,7 @@ function errorFits(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
   }
   if (expected.kind === TypeKind.Union) {
     const member = c.unions.memberFor(expected.id, found);
-    return member !== null && errorFits(c, found, member);
+    return member !== null && errorFits(c, tree, names, flows, eng, found, member);
   }
   return false;
 }

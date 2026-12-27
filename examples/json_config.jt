@@ -1,4 +1,4 @@
-import { Json, JsonError } from "std/json";
+import { Json } from "std/json";
 import { Time } from "std/time";
 
 type Mode = "dev" | "prod";
@@ -25,7 +25,7 @@ class Config {
   }
 }
 
-function main(): Result<void, JsonError> {
+function main(): Result<void, Error> {
   const start = Time.monotonicMs();
 
   const initial = new Config("api", 8080, "prod", ["json", "tcp"], null);

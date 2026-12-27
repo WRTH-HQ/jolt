@@ -293,7 +293,7 @@ function globalTypeFromText(text: string): GlobalType? {
   if (
     text === "Array" || text === "Box" || text === "Bytes" || text === "Channel" ||
     text === "Clone" || text === "Comparable" || text === "Copy" || text === "Equatable" ||
-    text === "Handle" || text === "Hashable" || text === "Map" || text === "Pool" ||
+    text === "Error" || text === "Handle" || text === "Hashable" || text === "Map" || text === "Pool" ||
     text === "Promise" || text === "Ptr" || text === "Result" || text === "Set" ||
     text === "Shared" || text === "StringPos" || text === "TaskGroup" || text === "CrashError" ||
     text === "View" || text === "Weak"
@@ -308,7 +308,7 @@ function allGlobalTypeNames(): string[] {
     "boolean", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
     "number", "string", "u128", "u16", "u32", "u64", "u8", "usize", "void",
     "Array", "Box", "Bytes", "Channel", "Clone", "Comparable", "Copy",
-    "Equatable", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
+    "Equatable", "Error", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
     "Result", "Set", "Shared", "StringPos", "TaskGroup", "CrashError", "View", "Weak",
   ];
 }

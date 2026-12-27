@@ -1,6 +1,6 @@
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
-export class CryptoError {
+export class CryptoError implements Error {
   constructor(public message: string) {}
 }
 

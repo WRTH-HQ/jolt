@@ -776,6 +776,8 @@ export class TypeState {
   sharedCalls: SharedCall[];
   hasCrashError: boolean;
   crashError: u32;
+  hasErrorInterface: boolean;
+  errorInterface: u32;
   promiseArraysUsed: Set<ExprId>;
   taskGroupsUsed: Set<ExprId>;
   awaitedCalls: Set<ExprId>;
@@ -890,6 +892,8 @@ export class TypeState {
     this.sharedCalls = [];
     this.hasCrashError = false;
     this.crashError = 0;
+    this.hasErrorInterface = false;
+    this.errorInterface = 0;
     this.promiseArraysUsed = new Set<ExprId>();
     this.taskGroupsUsed = new Set<ExprId>();
     this.awaitedCalls = new Set<ExprId>();

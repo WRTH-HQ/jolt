@@ -4,7 +4,7 @@ The Jolt standard library (`lib/std/`) ships with every toolchain and is written
 
 ## The prelude
 
-Core types and globals are always in scope without an import: dynamic arrays (`T[]`), zero-copy borrowed views (`View<T>`), insertion-ordered hash collections (`Map<K, V>` and `Set<T>`), byte buffers (`Bytes`, an alias for `u8[]`), explicit error results (`Result<T, E>`, `Ok`, `Err`), concurrency handles (`Promise<T>`, `Channel<T>`, `Shared<T>`, `Weak<T>`), `console`, `Math`, `Number`, and `panic`.
+Core types and globals are always in scope without an import: dynamic arrays (`T[]`), zero-copy borrowed views (`View<T>`), insertion-ordered hash collections (`Map<K, V>` and `Set<T>`), byte buffers (`Bytes`, an alias for `u8[]`), explicit error results (`Result<T, E>`, `Ok`, `Err`, and the built-in `Error` interface implemented by all stdlib errors), concurrency handles (`Promise<T>`, `Channel<T>`, `Shared<T>`, `Weak<T>`), `console`, `Math`, `Number`, and `panic`.
 
 ## Modules
 

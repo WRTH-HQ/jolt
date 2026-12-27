@@ -1,9 +1,9 @@
 import { Checksum, Deflate, Gzip, Zlib } from "std/compress";
 import { Crypto } from "std/crypto";
-import { Fs } from "std/fs";
+import { Fs, IoError } from "std/fs";
 import { Http, Request, Response } from "std/http";
 import { Stderr, Stdin, Stdout, Utf8 } from "std/io";
-import { Json } from "std/json";
+import { Json, JsonError } from "std/json";
 import { Log, LogLevel } from "std/log";
 import { Float, Int } from "std/math";
 import { Mem } from "std/mem";
@@ -203,5 +203,118 @@ testAsync("Time and Http Noun.verb APIs", async () => {
       stream.close();
     }
     await server.close();
+  }
+});
+
+class AppError implements Error {
+  constructor(public message: string, public code: i32) {}
+}
+
+function loadMissingFileThenJson(): Result<Item, Error> {
+  const raw = try Fs.readText("/nonexistent-jolt-error-test-file.json");
+  const item = try Json.parse<Item>(raw);
+  return Ok(item);
+}
+
+function parseBadJsonAsError(): Result<Item, Error> {
+  const item = try Json.parse<Item>("{bad");
+  return Ok(item);
+}
+
+function badGzipAsError(): Result<Bytes, Error> {
+  const out = try Gzip.decompress([1, 2, 3]);
+  return Ok(out);
+}
+
+function unionErrorHelper(failJson: boolean): Result<Item, IoError | JsonError> {
+  if (failJson) {
+    return Ok(try Json.parse<Item>("nope"));
+  }
+  const raw = try Fs.readText("/nonexistent-jolt-union-error.json");
+  return Ok(try Json.parse<Item>(raw));
+}
+
+function wrapUnionAsError(failJson: boolean): Result<Item, Error> {
+  return Ok(try unionErrorHelper(failJson));
+}
+
+function customAppFailure(): Result<void, Error> {
+  return Err(new AppError("custom failure", 42));
+}
+
+async function asyncMixedErrors(mode: i32): Promise<Result<void, Error>> {
+  if (mode === 0) {
+    const _v = try await Time.timeout(1, spawn(async () => {
+      await Time.sleep(200);
+      return 1;
+    }));
+    return Ok();
+  }
+  if (mode === 1) {
+    const _res = try await Http.fetch("http://127.0.0.1:1/nope");
+    return Ok();
+  }
+  try isolate(() => {
+    panic("isolated boom");
+  });
+  return Ok();
+}
+
+test("built-in Error interface unifies stdlib, structural, union, and custom errors", () => {
+  const ioRes = loadMissingFileThenJson();
+  Assert.ok(!ioRes.ok);
+  if (!ioRes.ok) {
+    Assert.ok(ioRes.error.message.byteLength > 0);
+  }
+
+  const jsonRes = parseBadJsonAsError();
+  Assert.ok(!jsonRes.ok);
+  if (!jsonRes.ok) {
+    Assert.ok(jsonRes.error.message.byteLength > 0);
+  }
+
+  const gzRes = badGzipAsError();
+  Assert.ok(!gzRes.ok);
+  if (!gzRes.ok) {
+    Assert.ok(gzRes.error.message.byteLength > 0);
+  }
+
+  const u1 = wrapUnionAsError(true);
+  Assert.ok(!u1.ok);
+  if (!u1.ok) {
+    Assert.ok(u1.error.message.byteLength > 0);
+  }
+  const u2 = wrapUnionAsError(false);
+  Assert.ok(!u2.ok);
+  if (!u2.ok) {
+    Assert.ok(u2.error.message.byteLength > 0);
+  }
+
+  const appRes = customAppFailure();
+  Assert.ok(!appRes.ok);
+  if (!appRes.ok) {
+    Assert.eq(appRes.error.message, "custom failure");
+    const list: Error[] = [appRes.error.clone()];
+    Assert.eq(list[0].message, "custom failure");
+  }
+});
+
+testAsync("built-in Error interface works with Time.timeout, Http.fetch, and isolate", async () => {
+  const t = await asyncMixedErrors(0);
+  Assert.ok(!t.ok);
+  if (!t.ok) {
+    Assert.eq(t.error.message, "timed out");
+  }
+
+  const h = await asyncMixedErrors(1);
+  Assert.ok(!h.ok);
+  if (!h.ok) {
+    Assert.ok(h.error.message.byteLength > 0);
+  }
+
+  const iso = await asyncMixedErrors(2);
+  Assert.ok(!iso.ok);
+  if (!iso.ok) {
+    Assert.ok(iso.error.message.includes("isolated boom"));
   }
 });

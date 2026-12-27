@@ -156,7 +156,7 @@ async function main() {
         "file": "config.jt",
         "cmd": "$ jolt run config.jt",
         "hi": 10,
-        "code": """import { Json, JsonError } from "std/json";
+        "code": """import { Json } from "std/json";
 
 type Config = {
   name: string;
@@ -164,7 +164,7 @@ type Config = {
   tls: boolean;
 };
 
-function main(): Result<void, JsonError> {
+function main(): Result<void, Error> {
   const raw = Json.stringify({ name: "api", port: 8080, tls: true });
   const cfg = try Json.parse<Config>(raw);
   console.log(`${cfg.name}:${cfg.port}`);

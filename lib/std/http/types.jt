@@ -63,7 +63,7 @@ export class AbortHandle {
   }
 }
 
-export class HttpError {
+export class HttpError implements Error {
   constructor(
     public kind: "invalid-url" | "network" | "protocol" | "timeout" | "other",
     public message: string,

@@ -11,7 +11,7 @@ function stringFromBytes(bytes: Bytes): string {
   return jolt_string_from_bytes(bytes);
 }
 
-export class BigIntError {
+export class BigIntError implements Error {
   constructor(public message: string) {}
 }
 

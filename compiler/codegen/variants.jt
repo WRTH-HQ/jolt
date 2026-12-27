@@ -1210,6 +1210,40 @@ export function inUnion(
   return llvmBuildLoad2(g.builder, ty, place, "union");
 }
 
+export function unionToInterface(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  from: Ty,
+  to: Ty,
+): LlvmValue {
+  const fn = g.currentFunction();
+  const members = prog.types.unions.members(from.id);
+  const after = llvmAppendBasicBlock(g.context, fn, "iface_after");
+  const tag = heldTag(g, prog, val);
+  const firstBb = llvmAppendBasicBlock(g.context, fn, "iface_0");
+  const sw = llvmBuildSwitch(g.builder, tag, firstBb, members.length as u32);
+  const incomingVals: LlvmValue[] = [];
+  const incomingBlocks: LlvmBlock[] = [];
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const bb = i === 0 ? firstBb : llvmAppendBasicBlock(g.context, fn, `iface_${i}`);
+    if (i > 0) {
+      llvmAddCase(sw, tagValue(g, prog, from.clone(), members[i].clone()), bb);
+    }
+    llvmPositionAtEnd(g.builder, bb);
+    const inner = outOfUnion(g, prog, val, members[i].clone());
+    const boxed = eng.widen(g, prog, inner, members[i].clone(), to.clone());
+    incomingVals.push(boxed);
+    incomingBlocks.push(llvmGetInsertBlock(g.builder));
+    llvmBuildBr(g.builder, after);
+  }
+  llvmPositionAtEnd(g.builder, after);
+  const phi = llvmBuildPhi(g.builder, g.interfaceFatType(), "iface");
+  llvmAddIncoming(phi, incomingVals, incomingBlocks);
+  return phi;
+}
+
 function setAsStringInUnion(
   mut g: CodegenState,
   prog: Program,

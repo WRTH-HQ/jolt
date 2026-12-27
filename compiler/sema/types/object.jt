@@ -37,6 +37,7 @@ import {
 } from "../../syntax/tree.jt";
 import {
   DefKind,
+  GlobalType,
   Names,
   TypeDefKind,
   VariableId,
@@ -3334,6 +3335,21 @@ export function lacks(
   return null;
 }
 
+export function errorInterfaceType(mut c: TypeState, tree: Tree): Ty {
+  if (c.hasErrorInterface) { return tyObject(c.errorInterface); }
+  const field = {
+    name: tree.resultField("message"),
+    ty: tyString(),
+    readonly: true,
+    always: alwaysNone(),
+  };
+  const obj = c.objects.declare([field], tree.resultField("Error"));
+  c.interfaces.setMethods(obj, []);
+  c.hasErrorInterface = true;
+  c.errorInterface = obj;
+  return tyObject(obj);
+}
+
 export function fitsInterface(
   mut c: TypeState,
   tree: Tree,
@@ -3343,9 +3359,12 @@ export function fitsInterface(
   found: u32,
   expected: u32,
 ): boolean {
+  const canBox =
+    c.classes.of(found) !== null ||
+    (c.hasErrorInterface && expected === c.errorInterface && !c.interfaces.hasMethods(found));
   return (
     c.interfaces.hasMethods(expected) &&
-    c.classes.of(found) !== null &&
+    canBox &&
     lacks(c, tree, names, flows, eng, found, expected) === null
   );
 }
@@ -3363,7 +3382,10 @@ export function withWhatLacks(
   if (found.kind !== TypeKind.Object || expected.kind !== TypeKind.Object) {
     return diagnostic;
   }
-  if (!c.interfaces.hasMethods(expected.id) || c.classes.of(found.id) === null) {
+  const canBox =
+    c.classes.of(found.id) !== null ||
+    (c.hasErrorInterface && expected.id === c.errorInterface && !c.interfaces.hasMethods(found.id));
+  if (!c.interfaces.hasMethods(expected.id) || !canBox) {
     return diagnostic;
   }
   const missing = lacks(c, tree, names, flows, eng, found.id, expected.id);
@@ -3537,7 +3559,15 @@ function implementsInterface(
 ): void {
   const span = tree.typeSpan(named);
   const td = names.typeDefinition(named);
-  if (td === null || td.kind !== TypeDefKind.Item) {
+  const tn = tree.ty(named);
+  const isBuiltinError =
+    td !== null &&
+    td.kind === TypeDefKind.Global &&
+    td.id === (GlobalType.Library as u32) &&
+    tn.kind === AstTypeKind.Name &&
+    tn.b === 1 &&
+    tree.text(tree.extraNames[tn.a as usize].symbol) === "Error";
+  if (td === null || (td.kind !== TypeDefKind.Item && !isBuiltinError)) {
     if (td !== null) {
       notAnInterface(c, span);
     }

@@ -10,7 +10,9 @@ export function sleep(milliseconds: number): Promise<void> {
   return jolt_time_sleep(milliseconds);
 }
 
-export class TimeoutError {}
+export class TimeoutError implements Error {
+  public message: string = "timed out";
+}
 
 export declare function timeout<T>(
   milliseconds: number,

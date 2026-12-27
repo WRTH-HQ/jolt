@@ -1652,6 +1652,7 @@ export interface CodegenEngine {
   fieldPlaceInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, name: Name): PlaceTy;
   heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue;
+  unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
   outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue;
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, retain: boolean): void;
   unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue;

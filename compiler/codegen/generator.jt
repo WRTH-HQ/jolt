@@ -248,6 +248,7 @@ import {
   fieldPlaceInUnion,
   heldTag,
   inUnion,
+  unionToInterface,
   inner,
   isPresent,
   narrowed,
@@ -730,6 +731,10 @@ class Engine implements CodegenEngine {
 
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue {
     return inUnion(g, prog, this, val, member.clone(), unionTy.clone());
+  }
+
+  unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue {
+    return unionToInterface(g, prog, this, val, from.clone(), to.clone());
   }
 
   outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue {
