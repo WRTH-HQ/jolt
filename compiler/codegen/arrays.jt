@@ -1815,6 +1815,16 @@ function elementsJoined(
     ? eng.value(g, prog, args[0].value)
     : stringConstant(g, ",");
   const betweenParts = eng.stringParts(g, prog, between);
+  if (elemTy.kind === TypeKind.String && !hasPicked) {
+    const out = g.room(prog.types, tyString());
+    g.call(
+      g.runtime.stringMethods.stringsJoin,
+      [parts.elements, parts.length, betweenParts.bytes, betweenParts.length, out],
+      "",
+    );
+    eng.release(g, prog, between, tyString());
+    return llvmBuildLoad2(g.builder, g.stringType, out, "joined");
+  }
   const text = eng.newText(g, prog);
   const lengthAdded = g.roomOf(g.sizeType);
   llvmBuildStore(g.builder, llvmConstNull(g.sizeType), lengthAdded);

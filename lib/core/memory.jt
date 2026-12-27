@@ -201,8 +201,11 @@ type BoxHeader = {
 const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
 const BOX_SLAB_BUCKETS: usize = 8;
 const BOX_SLAB_STRIDE: usize = 32;
-const BOX_SLAB_SMALL_CAP: usize = 4096;
-const BOX_SLAB_MED_CAP: usize = 1024;
+const BOX_SLAB_CHUNK_CACHE_OFF: usize = BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE;
+const BOX_SLAB_BYTES: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_SMALL_CAP: usize = 16384;
+const BOX_SLAB_MED_CAP: usize = 4096;
+const SLAB_CHUNK_CACHE_CAP: usize = 256;
 const SLAB_CHUNK_SIZE: usize = 16384;
 const SLAB_CHUNK_MASK: usize = 0xffff_ffff_ffff_c000;
 const SLAB_CHUNK_HEADER_SIZE: usize = 32;
@@ -217,7 +220,6 @@ type SlabChunkHeader = {
 
 const BOX_SLAB_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
 const BOX_SLAB_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
-const MAIN_BOX_SLAB: Atomic<usize> = new Atomic<usize>(0);
 
 function getBoxSlabKey(): usize {
   if (BOX_SLAB_KEY_STATE.load() === 2) {
@@ -234,23 +236,12 @@ function getBoxSlabKey(): usize {
 }
 
 function getBoxSlab(): Pointer<u8> {
-  if (!sysIsMultiThreaded()) {
-    const mainAddr = MAIN_BOX_SLAB.load();
-    if (mainAddr !== 0) {
-      return unsafe Pointer.fromAddress<u8>(mainAddr);
-    }
-    const key = getBoxSlabKey();
-    const slab = rawAllocZeroed(BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE);
-    sysTlsSet(key, slab);
-    MAIN_BOX_SLAB.store(slab.address());
-    return slab;
-  }
   const key = getBoxSlabKey();
   const existing = sysTlsGet(key);
   if (existing !== null) {
     return existing;
   }
-  const slab = rawAllocZeroed(BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE);
+  const slab = rawAllocZeroed(BOX_SLAB_BYTES);
   sysTlsSet(key, slab);
   return slab;
 }
@@ -283,6 +274,21 @@ function boxSlabCapForBucket(bucket: usize): usize {
 }
 
 function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usize): Pointer<u8> {
+  const cacheHeadPtr = unsafe ownerSlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
+  const cached = unsafe cacheHeadPtr.read();
+  if (!cached.isNull()) {
+    unsafe {
+      const next = cached.cast<Pointer<u8>>().read();
+      cacheHeadPtr.write(next);
+      const cntPtr = ownerSlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
+      cntPtr.write(cntPtr.read() - 1);
+      cached.cast<Pointer<u8>>().write(ownerSlab);
+      cached.add(8).cast<Pointer<u8>>().write(cached);
+      cached.add(16).cast<usize>().write(slots);
+      cached.add(24).cast<usize>().write(bucketSize);
+    }
+    return cached;
+  }
   let rawBase = Pointer.null<u8>();
   let chunk = Pointer.null<u8>();
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
@@ -309,7 +315,25 @@ function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usi
   return chunk;
 }
 
-function slabAllocBlock(total: usize, outStored: Pointer<usize>): Pointer<u8> {
+function releaseAlignedChunk(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
+  const rawBase = unsafe chunk.add(8).cast<Pointer<u8>>().read();
+  if (rawBase.address() === chunk.address()) {
+    const cntPtr = unsafe mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
+    const cnt = unsafe cntPtr.read();
+    if (cnt < SLAB_CHUNK_CACHE_CAP) {
+      unsafe {
+        const headPtr = mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
+        chunk.cast<Pointer<u8>>().write(headPtr.read());
+        headPtr.write(chunk);
+        cntPtr.write(cnt + 1);
+      }
+      return;
+    }
+  }
+  unsafe free(rawBase);
+}
+
+export function slabAllocBlock(total: usize, outStored: Pointer<usize>): Pointer<u8> {
   if (!isMemoryChecked()) {
     const bucket = boxSlabBucketForTotal(total);
     if (bucket >= 0) {
@@ -356,8 +380,8 @@ function slabAllocBlock(total: usize, outStored: Pointer<usize>): Pointer<u8> {
   return block;
 }
 
-function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
-  const bucket = boxSlabBucketForTotal(allocSize);
+export function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
+  const bucket = allocSize > 0 ? boxSlabBucketForTotal(allocSize) : -1;
   if (bucket >= 0) {
     const b = bucket as usize;
     const chunkAddr = block.address() & SLAB_CHUNK_MASK;
@@ -378,22 +402,10 @@ function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
         return;
       }
     }
-    if (!sysIsMultiThreaded()) {
-      const livePtr = unsafe chunk.add(16).cast<usize>();
-      const next = (unsafe livePtr.read()) - 1;
-      if (next === 0) {
-        const rawBase = unsafe chunk.add(8).cast<Pointer<u8>>().read();
-        unsafe free(rawBase);
-      } else {
-        unsafe livePtr.write(next);
-      }
-      return;
-    }
     const livePtr = unsafe chunk.add(16).cast<Atomic<usize>>();
     const prev = unsafe livePtr[0].sub(1);
     if (prev === 1) {
-      const rawBase = unsafe chunk.add(8).cast<Pointer<u8>>().read();
-      unsafe free(rawBase);
+      releaseAlignedChunk(mySlab, chunk);
     }
     return;
   }

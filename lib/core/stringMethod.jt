@@ -5,6 +5,7 @@ import { isNanF64, memchr, memcmp, memcpy } from "./libc.jt";
 import {
   JoltString,
   SSO_MAX,
+  isSsoBuffer,
   joltStringAllocData,
   joltStringCheckLive,
   joltStringNew,
@@ -729,6 +730,81 @@ function writeSplitPart(
 }
 
 @extern("C")
+export function jolt_strings_join(
+  elems: Pointer<JoltString>,
+  count: usize,
+  sepPtr: Pointer<u8>,
+  sepLen: usize,
+  result: Pointer<JoltString>,
+): void {
+  joltStringCheckLive(sepPtr, sepLen);
+  if (count === 0) {
+    unsafe result.write(joltStringNew(sepPtr, 0));
+    return;
+  }
+  let totalLen: usize = count > 1 ? (count - 1) * sepLen : 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    const sRaw = unsafe elems.add(i).cast<u8>();
+    const buf = unsafe sRaw.add(16).cast<Pointer<u8>>().read();
+    const len = isSsoBuffer(buf)
+      ? ((buf.address() >> 56) & 0x7f) as usize
+      : unsafe sRaw.add(8).cast<usize>().read();
+    totalLen += len;
+  }
+  if (totalLen <= SSO_MAX) {
+    let raw: Array<u8, 24> = Array.fill(0);
+    const dst = Pointer.of(raw[0]);
+    let off: usize = 0;
+    for (let i: usize = 0; i < count; i += 1) {
+      if (i > 0 && sepLen > 0) {
+        unsafe memcpy(dst.add(off), sepPtr, sepLen);
+        off += sepLen;
+      }
+      const sRaw = unsafe elems.add(i).cast<u8>();
+      const buf = unsafe sRaw.add(16).cast<Pointer<u8>>().read();
+      const sso = isSsoBuffer(buf);
+      const src = sso ? sRaw : unsafe sRaw.cast<Pointer<u8>>().read();
+      const len = sso
+        ? ((buf.address() >> 56) & 0x7f) as usize
+        : unsafe sRaw.add(8).cast<usize>().read();
+      joltStringCheckLive(src, len);
+      if (len > 0) {
+        unsafe memcpy(dst.add(off), src, len);
+        off += len;
+      }
+    }
+    if (totalLen === 0) {
+      unsafe result.write(joltStringNew(dst, 0));
+      return;
+    }
+    raw[SSO_MAX] = (0x80 | (totalLen as u8)) as u8;
+    unsafe result.write(dst.cast<JoltString>().read());
+    return;
+  }
+  const outData = joltStringAllocData(totalLen);
+  let off: usize = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    if (i > 0 && sepLen > 0) {
+      unsafe memcpy(outData.add(off), sepPtr, sepLen);
+      off += sepLen;
+    }
+    const sRaw = unsafe elems.add(i).cast<u8>();
+    const buf = unsafe sRaw.add(16).cast<Pointer<u8>>().read();
+    const sso = isSsoBuffer(buf);
+    const src = sso ? sRaw : unsafe sRaw.cast<Pointer<u8>>().read();
+    const len = sso
+      ? ((buf.address() >> 56) & 0x7f) as usize
+      : unsafe sRaw.add(8).cast<usize>().read();
+    joltStringCheckLive(src, len);
+    if (len > 0) {
+      unsafe memcpy(outData.add(off), src, len);
+      off += len;
+    }
+  }
+  unsafe result.write({ start: outData, length: totalLen, buffer: outData });
+}
+
+@extern("C")
 export function jolt_string_split(
   start: Pointer<u8>,
   length: usize,
@@ -761,11 +837,11 @@ export function jolt_string_split(
   if (separatorLen === 1) {
     const sepByte = unsafe separator[0];
     if (length < 64) {
-      let cuts: Array<usize, 64> = Array.fill(0);
+      let cuts: Array<u8, 64> = Array.fill(0);
       let cutCount: usize = 0;
       for (let i: usize = 0; i < length; i += 1) {
         if ((unsafe start[i]) === sepByte) {
-          cuts[cutCount] = i;
+          cuts[cutCount] = i as u8;
           cutCount += 1;
         }
       }
@@ -775,7 +851,7 @@ export function jolt_string_split(
       let from: usize = 0;
       let retained: usize = 0;
       for (let idx: usize = 0; idx < count; idx += 1) {
-        const end = idx < cutCount ? cuts[idx] : length;
+        const end = idx < cutCount ? (cuts[idx] as usize) : length;
         retained += writeSplitPart(unsafe out.add(idx), buffer, unsafe start.add(from), end - from);
         from = end + 1;
       }

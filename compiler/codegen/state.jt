@@ -161,6 +161,7 @@ export type StringMethods = {
   replace: LlvmValue;
   split: LlvmValue;
   splitNext: LlvmValue;
+  stringsJoin: LlvmValue;
   isPosition: LlvmValue;
   indexOf: LlvmValue;
   lastIndexOf: LlvmValue;
@@ -539,6 +540,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     step: declareFn(mod, "jolt_string_step", sizeTy, [ptr, sizeTy, sizeTy, byte]),
     split: declareFn(mod, "jolt_string_split", ptr, [ptr, sizeTy, ptr, ptr, sizeTy, ptr]),
     splitNext: declareFn(mod, "jolt_string_split_next", byte, [ptr, sizeTy, ptr, ptr, sizeTy, ptr, ptr]),
+    stringsJoin: declareFn(mod, "jolt_strings_join", nothing, [ptr, sizeTy, ptr, sizeTy, ptr]),
   };
 
   const math: MathFunctions = {
@@ -750,6 +752,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringMethods.step,
     rt.stringMethods.split,
     rt.stringMethods.splitNext,
+    rt.stringMethods.stringsJoin,
     rt.arrayWithCapacity,
     rt.arrayLength,
     rt.arrayElements,

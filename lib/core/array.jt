@@ -10,12 +10,20 @@ import {
   rawAllocAligned,
   rawRealloc,
 } from "./libc.jt";
-import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
+import {
+  isMemoryChecked,
+  memoryFreed,
+  memoryMade,
+  memoryUsedAfterFree,
+  slabAllocBlock,
+  slabFreeBlock,
+} from "./memory.jt";
 import { sysIsMultiThreaded } from "./sys/mod.jt";
 import { JoltString, isSsoBuffer, joltStringCheckLive, joltStringNew, jolt_string_compare } from "./string.jt";
 
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 export const ELEMENTS_OFFSET: usize = 48;
+const ARRAY_SLAB_MAX_BYTES: usize = 512;
 
 @layout("C")
 type ArrayHeader = {
@@ -24,17 +32,25 @@ type ArrayHeader = {
   capacity: usize;
   element: usize;
   dropFn: Pointer<u8>;
+  slabSize: usize;
 };
 
 export function allocateArray(element: usize, capacity: usize, dropFn: Pointer<u8>): Pointer<u8> {
   const total = ELEMENTS_OFFSET + element * capacity;
-  const block = rawAllocAligned(total, 16);
+  let slabSize: usize = 0;
+  let block = Pointer.null<u8>();
+  if (!isMemoryChecked() && total <= ARRAY_SLAB_MAX_BYTES) {
+    block = slabAllocBlock(total, Pointer.of(slabSize));
+  } else {
+    block = rawAllocAligned(total, 16);
+  }
   unsafe {
     block.cast<usize>().write(1);
     block.add(8).cast<usize>().write(0);
     block.add(16).cast<usize>().write(capacity);
     block.add(24).cast<usize>().write(element);
     block.add(32).cast<Pointer<u8>>().write(dropFn);
+    block.add(40).cast<usize>().write(slabSize);
   }
   memoryMade();
   return block;
@@ -58,6 +74,11 @@ function freeArrayBlock(block: Pointer<u8>): void {
   memoryFreed();
   if (isMemoryChecked()) {
     unsafe countPtr[0].store(FREED_MARK);
+    return;
+  }
+  const slabSize = unsafe block.add(40).cast<usize>().read();
+  if (slabSize !== 0) {
+    slabFreeBlock(block, slabSize);
     return;
   }
   unsafe free(block);
@@ -133,6 +154,18 @@ export function jolt_u32_array_alloc(length: usize): Pointer<u8> {
 }
 
 @extern("C")
+export function jolt_u32_array_uninit(length: usize): Pointer<u8> {
+  if (length === 0) {
+    return Pointer.null<u8>();
+  }
+  const block = allocateArray(4, length, Pointer.null<u8>());
+  unsafe {
+    block.add(8).cast<usize>().write(length);
+  }
+  return block;
+}
+
+@extern("C")
 export function jolt_bytes_append_ptr(
   place: Pointer<Pointer<u8>>,
   src: Pointer<u8>,
@@ -161,7 +194,12 @@ export function jolt_bytes_append_ptr(
     while (room < need) {
       room = room * 2;
     }
-    if (!shared && !block.isNull() && !isMemoryChecked()) {
+    if (
+      !shared &&
+      !block.isNull() &&
+      !isMemoryChecked() &&
+      (unsafe block.add(40).cast<usize>().read()) === 0
+    ) {
       const resized = rawRealloc(block, ELEMENTS_OFFSET + room);
       unsafe resized.add(16).cast<usize>().write(room);
       grown = resized;
@@ -222,7 +260,12 @@ export function jolt_bytes_reserve_tail(
     while (room < need) {
       room = room * 2;
     }
-    if (!shared && !block.isNull() && !isMemoryChecked()) {
+    if (
+      !shared &&
+      !block.isNull() &&
+      !isMemoryChecked() &&
+      (unsafe block.add(40).cast<usize>().read()) === 0
+    ) {
       const resized = rawRealloc(block, ELEMENTS_OFFSET + room);
       unsafe resized.add(16).cast<usize>().write(room);
       grown = resized;
@@ -391,7 +434,12 @@ export function jolt_array_grow(
         room = 4;
       }
     }
-    if (!shared && !block.isNull() && !isMemoryChecked()) {
+    if (
+      !shared &&
+      !block.isNull() &&
+      !isMemoryChecked() &&
+      (unsafe block.add(40).cast<usize>().read()) === 0
+    ) {
       const resized = rawRealloc(block, ELEMENTS_OFFSET + element * room);
       unsafe resized.add(16).cast<usize>().write(room);
       grown = resized;
@@ -530,6 +578,62 @@ export function jolt_array_remove_at(block: Pointer<u8>, index: usize): void {
     unsafe memmove(slot, slot.add(element), tail * element);
   }
   unsafe block.add(8).cast<usize>().write(length - 1);
+}
+
+@extern("C")
+export function jolt_array_compact_elems(elemsAddr: usize, aliveAddr: usize): void {
+  if (elemsAddr === 0 || aliveAddr === 0) {
+    return;
+  }
+  const elems = unsafe Pointer.fromAddress<u8>(elemsAddr);
+  const alive = unsafe Pointer.fromAddress<u8>(aliveAddr);
+  const block = unsafe elems.sub(ELEMENTS_OFFSET);
+  if (!checkLiveArray(block)) {
+    return;
+  }
+  const length = unsafe block.add(8).cast<usize>().read();
+  const element = unsafe block.add(24).cast<usize>().read();
+  const dropFn = unsafe block.add(32).cast<Pointer<u8>>().read();
+  let writeIdx: usize = 0;
+  for (let i: usize = 0; i < length; i += 1) {
+    const slot = unsafe elems.add(i * element);
+    if ((unsafe alive[i]) === 0) {
+      if (!dropFn.isNull()) {
+        unsafe dropFn.call<void>(slot, 1 as usize);
+      }
+    } else {
+      if (writeIdx !== i) {
+        unsafe memcpy(elems.add(writeIdx * element), slot, element);
+      }
+      writeIdx += 1;
+    }
+  }
+  unsafe block.add(8).cast<usize>().write(writeIdx);
+}
+
+@extern("C")
+export function jolt_array_clear_len(elemsAddr: usize): void {
+  if (elemsAddr === 0) {
+    return;
+  }
+  const block = unsafe Pointer.fromAddress<u8>(elemsAddr).sub(ELEMENTS_OFFSET);
+  if (!checkLiveArray(block)) {
+    return;
+  }
+  const lenPtr = unsafe block.add(8).cast<Atomic<usize>>();
+  unsafe lenPtr[0].store(0);
+}
+
+@extern("C")
+export function jolt_usize_lock(addr: usize): void {
+  const lockPtr = unsafe Pointer.fromAddress<Atomic<usize>>(addr);
+  while (!unsafe lockPtr[0].compareExchange(0, 1)) {}
+}
+
+@extern("C")
+export function jolt_usize_unlock(addr: usize): void {
+  const lockPtr = unsafe Pointer.fromAddress<Atomic<usize>>(addr);
+  unsafe lockPtr[0].store(0);
 }
 
 @extern("C")

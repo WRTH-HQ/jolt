@@ -55,6 +55,7 @@ export type CompiledProgram = {
   classes: CharClass[];
   groupCount: usize;
   prefix: Bytes;
+  prefixRareIdx: usize;
   anchoredStart: boolean;
   hasWordBound: boolean;
   dfa: DfaTable;
@@ -969,14 +970,45 @@ export function compileRegex(pattern: string): Result<CompiledProgram, RegexErro
   }
 
   const dfa = buildDfa(insts, classes, prefix, leadingStartPc);
+  const prefixRareIdx = selectRarePrefixIdx(prefix);
 
   return Ok({
     insts,
     classes,
     groupCount,
     prefix,
+    prefixRareIdx,
     anchoredStart,
     hasWordBound,
     dfa,
   });
+}
+
+function byteRarityRank(b: u8): u8 {
+  if (b === 32) { return 255; }
+  if (b === 101 || b === 69) { return 240; }
+  if (b === 116 || b === 84 || b === 97 || b === 65 || b === 111 || b === 79) { return 230; }
+  if (b === 105 || b === 73 || b === 110 || b === 78 || b === 115 || b === 83 || b === 114 || b === 82) { return 220; }
+  if (b >= 97 && b <= 122) { return 180; }
+  if (b >= 65 && b <= 90) { return 140; }
+  if (b >= 48 && b <= 57) { return 120; }
+  if (b === 45 || b === 46 || b === 44) { return 100; }
+  return 20;
+}
+
+function selectRarePrefixIdx(prefix: Bytes): usize {
+  const n = prefix.length as usize;
+  if (n <= 1) {
+    return 0;
+  }
+  let bestIdx: usize = 0;
+  let bestRank: u8 = byteRarityRank(prefix[0]);
+  for (let i: usize = 1; i < n; i += 1) {
+    const r = byteRarityRank(prefix[i]);
+    if (r < bestRank) {
+      bestRank = r;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }

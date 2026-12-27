@@ -1494,41 +1494,77 @@ function showCollection(
   const keyTy = prog.types.arrays.element(fields[0].ty.id);
   const keyLen = eng.arrayLengthVal(g, prog, held);
   const keyElems = eng.arrayElements(g, prog, held);
+  const aliveIdx: u32 = isMap ? 3 : 2;
+  const alive = llvmBuildExtractValue(g.builder, val, aliveIdx, "alive");
+  const aliveLen = eng.arrayLengthVal(g, prog, alive);
+  const aliveElems = eng.arrayElements(g, prog, alive);
+  const keyLlvm = g.llvmType(prog.types, keyTy.clone());
+  const byteTy = llvmInt8Type(g.context);
+  const noAlive = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    aliveLen,
+    llvmConstNull(g.sizeType),
+    "no_alive",
+  );
+  let keptTy = tyVoid();
+  let keptLlvm = byteTy;
+  let values = llvmConstPointerNull(g.ptrType());
   if (isMap) {
     const kept = llvmBuildExtractValue(g.builder, val, 1, "kept");
-    const keptTy = prog.types.arrays.element(fields[1].ty.id);
-    const keptLlvm = g.llvmType(prog.types, keptTy.clone());
-    const values = g.call(g.runtime.arrayElements, [kept], "array");
-    const keyLlvm = g.llvmType(prog.types, keyTy.clone());
-    const at = g.roomOf(g.sizeType);
-    llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
-    const fn = g.currentFunction();
-    const test = llvmAppendBasicBlock(g.context, fn, "test");
-    const body = llvmAppendBasicBlock(g.context, fn, "element");
-    const end = llvmAppendBasicBlock(g.context, fn, "end");
-    llvmBuildBr(g.builder, test);
+    keptTy = prog.types.arrays.element(fields[1].ty.id);
+    keptLlvm = g.llvmType(prog.types, keptTy.clone());
+    values = g.call(g.runtime.arrayElements, [kept], "array");
+  }
+  const at = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstNull(g.sizeType), at);
+  const fn = g.currentFunction();
+  const test = llvmAppendBasicBlock(g.context, fn, "test");
+  const checkAlive = llvmAppendBasicBlock(g.context, fn, "check_alive");
+  const readAlive = llvmAppendBasicBlock(g.context, fn, "read_alive");
+  const body = llvmAppendBasicBlock(g.context, fn, "element");
+  const step = llvmAppendBasicBlock(g.context, fn, "step");
+  const end = llvmAppendBasicBlock(g.context, fn, "end");
+  llvmBuildBr(g.builder, test);
 
-    llvmPositionAtEnd(g.builder, test);
-    const index = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
-    const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, keyLen, "more");
-    llvmBuildCondBr(g.builder, more, body, end);
+  llvmPositionAtEnd(g.builder, test);
+  const index = llvmBuildLoad2(g.builder, g.sizeType, at, "index");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, index, keyLen, "more");
+  llvmBuildCondBr(g.builder, more, checkAlive, end);
 
-    llvmPositionAtEnd(g.builder, body);
-    const keyPlace = llvmBuildGEP2(g.builder, keyLlvm, keyElems, [index], "element");
-    const keyVal = llvmBuildLoad2(g.builder, keyLlvm, keyPlace, "held");
-    showValue(g, prog, eng, shown, keyVal, keyTy.clone());
+  llvmPositionAtEnd(g.builder, checkAlive);
+  llvmBuildCondBr(g.builder, noAlive, body, readAlive);
+
+  llvmPositionAtEnd(g.builder, readAlive);
+  const alivePlace = llvmBuildGEP2(g.builder, byteTy, aliveElems, [index], "alive_at");
+  const aliveFlag = llvmBuildLoad2(g.builder, byteTy, alivePlace, "alive_flag");
+  const isLive = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    aliveFlag,
+    llvmConstNull(byteTy),
+    "is_live",
+  );
+  llvmBuildCondBr(g.builder, isLive, body, step);
+
+  llvmPositionAtEnd(g.builder, body);
+  const keyPlace = llvmBuildGEP2(g.builder, keyLlvm, keyElems, [index], "element");
+  const keyVal = llvmBuildLoad2(g.builder, keyLlvm, keyPlace, "held");
+  showValue(g, prog, eng, shown, keyVal, keyTy.clone());
+  if (isMap) {
     g.call(g.runtime.shownArrow, [shown], "");
     const valPlace = llvmBuildGEP2(g.builder, keptLlvm, values, [index], "place");
     const valHeld = llvmBuildLoad2(g.builder, keptLlvm, valPlace, "kept");
     showValue(g, prog, eng, shown, valHeld, keptTy.clone());
-    const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
-    llvmBuildStore(g.builder, next, at);
-    llvmBuildBr(g.builder, test);
-
-    llvmPositionAtEnd(g.builder, end);
-  } else {
-    eng.showElements(g, prog, shown, keyElems, keyLen, keyTy);
   }
+  llvmBuildBr(g.builder, step);
+
+  llvmPositionAtEnd(g.builder, step);
+  const next = llvmBuildAdd(g.builder, index, llvmConstInt(g.sizeType, 1, false), "next");
+  llvmBuildStore(g.builder, next, at);
+  llvmBuildBr(g.builder, test);
+
+  llvmPositionAtEnd(g.builder, end);
   g.call(g.runtime.shownClose, [shown], "");
 }
 

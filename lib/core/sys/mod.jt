@@ -538,6 +538,11 @@ export function sysIsMultiThreaded(): boolean {
   return SYS_MULTI_THREADED.load() !== 0;
 }
 
+@extern("C")
+export function jolt_sys_mark_multithreaded(): void {
+  SYS_MULTI_THREADED.store(1);
+}
+
 export function sysSpawnDetached(
   fnPtr: Pointer<u8>,
   arg: Pointer<u8>,

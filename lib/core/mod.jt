@@ -1,7 +1,9 @@
 import { Pointer } from "std/mem";
 import { jolt_args_count, jolt_args_get, jolt_args_init } from "./args.jt";
 import {
+  jolt_array_clear_len,
   jolt_array_clone_plain,
+  jolt_array_compact_elems,
   jolt_array_length,
   jolt_array_remove_at,
   jolt_bytes_advance,
@@ -12,6 +14,9 @@ import {
   jolt_bytes_fill,
   jolt_bytes_reserve_tail,
   jolt_u32_array_alloc,
+  jolt_u32_array_uninit,
+  jolt_usize_lock,
+  jolt_usize_unlock,
 } from "./array.jt";
 import { jolt_bug, jolt_isolate_run } from "./bug.jt";
 import {
@@ -38,7 +43,8 @@ import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
 import { JoltString, jolt_string_equal, jolt_string_from_owned_buf } from "./string.jt";
-import { jolt_string_includes, jolt_string_split } from "./stringMethod.jt";
+import { jolt_string_includes, jolt_string_split, jolt_strings_join } from "./stringMethod.jt";
+import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import {
@@ -61,6 +67,7 @@ function keepCoreModules(): usize {
   const _ac = jolt_args_count();
   if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99 && _ac === 99) {
     jolt_end();
+    jolt_sys_mark_multithreaded();
     jolt_console_begin(0);
     jolt_console_stopping();
     unsafe {
@@ -73,10 +80,15 @@ function keepCoreModules(): usize {
       jolt_args_get(0, s.cast<JoltString>());
       const _len = jolt_array_length(s);
       const _cp = jolt_array_clone_plain(s);
+      jolt_array_clear_len(0);
+      jolt_array_compact_elems(0, 0);
       jolt_array_remove_at(s, 0);
       const _ba = jolt_bytes_alloc(0);
       const _bf = jolt_bytes_fill(0, 0);
       const _u32a = jolt_u32_array_alloc(0);
+      const _u32u = jolt_u32_array_uninit(0);
+      jolt_usize_lock(0);
+      jolt_usize_unlock(0);
       jolt_bytes_append_ptr(s.cast<Pointer<u8>>(), s, 0);
       jolt_bytes_append_string(s.cast<Pointer<u8>>(), s, 0);
       const _br = jolt_bytes_reserve_tail(s.cast<Pointer<u8>>(), 0);
@@ -87,6 +99,7 @@ function keepCoreModules(): usize {
       jolt_string_from_owned_buf(s, 0, s.cast<JoltString>());
       const _inc = jolt_string_includes(s, 0, s, 0);
       const _sp = jolt_string_split(s, 0, s, s, 0, s);
+      jolt_strings_join(s.cast<JoltString>(), 0, s, 0, s.cast<JoltString>());
       const _ch = jolt_channel_closed(s);
       const _csf = jolt_channel_send_fast(s, s, s.cast<Pointer<u8>>());
       const _crf = jolt_channel_receive_fast(s, s, 0);
