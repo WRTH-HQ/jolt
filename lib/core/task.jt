@@ -42,6 +42,7 @@ import {
   hasStopWaiters,
   hasWorkWaiters,
   initWorkerDeques,
+  isolatedInheritIfNeeded,
   isolatedRemoveLocked,
   jolt_task_free,
   jolt_task_room,
@@ -63,6 +64,7 @@ import {
   schedulerUnlock,
   schedulerWaitLocked,
   schedulerWaitRelNsLocked,
+  setCurrentThreadTask,
   setCurrentWorkerId,
   setRootTask,
   taskHeaderPtr,
@@ -525,7 +527,9 @@ function runPickedTask(
   } else if (kind === KIND_SET) {
     setRun(next);
   } else if (hasIso) {
+    setCurrentThreadTask(next);
     const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
+    setCurrentThreadTask(Pointer.null<u8>());
     if (ok === 0) {
       crashed = true;
     }
@@ -772,6 +776,7 @@ function startWorkerThreads(): void {
 
 @extern("C")
 export function jolt_task_later(task: Pointer<u8>): void {
+  isolatedInheritIfNeeded(task);
   const wid = currentWorkerId();
   if (wid >= 0) {
     workerPushLocal(wid as usize, task);

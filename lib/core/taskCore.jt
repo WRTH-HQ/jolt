@@ -100,6 +100,7 @@ export type TaskHeader = {
 @layout("C")
 type IsolatedEntry = {
   addr: usize;
+  owner: Pointer<u8>;
   onCrash: Pointer<u8>;
 };
 
@@ -135,6 +136,8 @@ const SCHED_ROOT_TASK: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const JOLT_TLS_WORKER_ID: Atomic<usize> = new Atomic<usize>(0);
+const CUR_TASK_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
+const CUR_TASK_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKER_FL_PTR: Atomic<usize> = new Atomic<usize>(0);
 
@@ -808,6 +811,67 @@ export function timersPopFirstLocked(): Pointer<u8> {
   }
 }
 
+function curTaskTlsKey(): usize {
+  if (CUR_TASK_TLS_STATE.load() === 2) {
+    return CUR_TASK_TLS_KEY.load();
+  }
+  if (CUR_TASK_TLS_STATE.compareExchange(0, 1)) {
+    const key = sysTlsCreate();
+    CUR_TASK_TLS_KEY.store(key);
+    CUR_TASK_TLS_STATE.store(2);
+    return key;
+  }
+  while (CUR_TASK_TLS_STATE.load() !== 2) {}
+  return CUR_TASK_TLS_KEY.load();
+}
+
+export function setCurrentThreadTask(task: Pointer<u8>): void {
+  sysTlsSet(curTaskTlsKey(), task);
+}
+
+export function currentThreadTask(): Pointer<u8> {
+  if (CUR_TASK_TLS_STATE.load() !== 2) {
+    return Pointer.null<u8>();
+  }
+  return sysTlsGet(CUR_TASK_TLS_KEY.load()) ?? Pointer.null<u8>();
+}
+
+function isolatedAddEntryLocked(addr: usize, owner: Pointer<u8>, onCrash: Pointer<u8>): void {
+  const s = getSched();
+  unsafe {
+    let st = s.read();
+    if (st.isolatedLen >= st.isolatedCap) {
+      const nextCap: usize = st.isolatedCap === 0 ? 8 : st.isolatedCap * 2;
+      const bytes = nextCap * sizeOf<IsolatedEntry>();
+      st.isolatedItems = st.isolatedItems.isNull()
+        ? rawAlloc(bytes).cast<IsolatedEntry>()
+        : rawRealloc(st.isolatedItems.cast<u8>(), bytes).cast<IsolatedEntry>();
+      st.isolatedCap = nextCap;
+    }
+    st.isolatedItems.add(st.isolatedLen).write({ addr, owner, onCrash });
+    st.isolatedLen += 1;
+    SCHED_ISOLATED_LEN.store(st.isolatedLen);
+    s.write(st);
+  }
+}
+
+export function isolatedInheritIfNeeded(child: Pointer<u8>): void {
+  if (SCHED_ISOLATED_LEN.load() === 0) {
+    return;
+  }
+  const caller = currentThreadTask();
+  if (caller.isNull()) {
+    return;
+  }
+  let owner = Pointer.null<u8>();
+  let onCrash = Pointer.null<u8>();
+  schedulerLock();
+  if (findIsolatedLocked(caller, Pointer.of(owner), Pointer.of(onCrash))) {
+    isolatedAddEntryLocked(child.address(), owner, onCrash);
+  }
+  schedulerUnlock();
+}
+
 export function isolatedRemoveLocked(task: Pointer<u8>): void {
   if (SCHED_ISOLATED_LEN.load() === 0) {
     return;
@@ -819,7 +883,7 @@ export function isolatedRemoveLocked(task: Pointer<u8>): void {
     let w: usize = 0;
     for (let i: usize = 0; i < st.isolatedLen; i += 1) {
       const e = st.isolatedItems.add(i).read();
-      if (e.addr !== target) {
+      if (e.addr !== target && e.owner.address() !== target) {
         st.isolatedItems.add(w).write(e);
         w += 1;
       }
@@ -856,7 +920,7 @@ export function findIsolatedLocked(
       const e = unsafe st.isolatedItems.add(i).read();
       if (e.addr === addr) {
         unsafe {
-          outOwner.write(cur);
+          outOwner.write(e.owner);
           outOnCrash.write(e.onCrash);
         }
         return true;
@@ -1244,23 +1308,8 @@ export function jolt_tasks_code(resume: Pointer<u8>, destroy: Pointer<u8>): void
 
 @extern("C")
 export function jolt_task_isolate(task: Pointer<u8>, onCrash: Pointer<u8>): void {
-  const s = getSched();
   schedulerLock();
-  unsafe {
-    let st = s.read();
-    if (st.isolatedLen >= st.isolatedCap) {
-      const nextCap: usize = st.isolatedCap === 0 ? 8 : st.isolatedCap * 2;
-      const bytes = nextCap * sizeOf<IsolatedEntry>();
-      st.isolatedItems = st.isolatedItems.isNull()
-        ? rawAlloc(bytes).cast<IsolatedEntry>()
-        : rawRealloc(st.isolatedItems.cast<u8>(), bytes).cast<IsolatedEntry>();
-      st.isolatedCap = nextCap;
-    }
-    st.isolatedItems.add(st.isolatedLen).write({ addr: task.address(), onCrash });
-    st.isolatedLen += 1;
-    SCHED_ISOLATED_LEN.store(st.isolatedLen);
-    s.write(st);
-  }
+  isolatedAddEntryLocked(task.address(), task, onCrash);
   schedulerUnlock();
 }
 

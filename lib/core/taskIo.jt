@@ -40,6 +40,7 @@ import {
   sysWakeDrain,
   sysWakePairCreate,
   sysWakeSignal,
+  sysYield,
 } from "./sys/mod.jt";
 import {
   abortAttachIoTask,
@@ -67,6 +68,7 @@ import {
   hasIsolatedTasks,
   hasReadyWorkLocked,
   hasWorkWaiters,
+  isolatedInheritIfNeeded,
   isolatedRemoveLocked,
   jolt_task_free,
   jolt_task_room,
@@ -1593,28 +1595,41 @@ function runBlockingCoroutine(task: Pointer<u8>): void {
   if (ok !== 0) {
     return;
   }
-  unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
-  schedulerLock();
-  isolatedRemoveLocked(isoOwner);
-  unsafe {
-    const nh = taskHeaderPtr(task);
-    let nhv = nh.read();
-    nhv.kind = KIND_CRASHED;
-    nhv.run = RUN_WAITING;
-    if (task.address() !== isoOwner.address()) {
-      nhv.state = STATE_TAKEN;
+  if (task.address() !== isoOwner.address()) {
+    while ((unsafe taskRunAtom(isoOwner)[0].load()) === RUN_RUNNING) {
+      sysYield();
     }
-    nh.write(nhv);
-
-    const oh = taskHeaderPtr(isoOwner);
-    let ohv = oh.read();
-    ohv.kind = KIND_CRASHED;
-    ohv.run = RUN_WAITING;
-    oh.write(ohv);
-    finishedInLocked(isoOwner);
   }
-  schedulerNotifyStop();
-  schedulerUnlock();
+  schedulerLock();
+  const ownerStillGoing = (unsafe taskHeaderPtr(isoOwner).read()).state === STATE_GOING;
+  if (ownerStillGoing) {
+    isolatedRemoveLocked(isoOwner);
+    schedulerUnlock();
+    unsafe isoOnCrash.call<void>(isoOwner, Pointer.of(crashText).cast<u8>());
+    schedulerLock();
+    unsafe {
+      const nh = taskHeaderPtr(task);
+      let nhv = nh.read();
+      nhv.kind = KIND_CRASHED;
+      nhv.run = RUN_WAITING;
+      if (task.address() !== isoOwner.address()) {
+        nhv.state = STATE_TAKEN;
+      }
+      nh.write(nhv);
+
+      const oh = taskHeaderPtr(isoOwner);
+      let ohv = oh.read();
+      ohv.kind = KIND_CRASHED;
+      ohv.run = RUN_WAITING;
+      oh.write(ohv);
+      finishedInLocked(isoOwner);
+    }
+    schedulerNotifyStop();
+    schedulerUnlock();
+  } else {
+    schedulerUnlock();
+    jolt_string_release(crashText.buffer);
+  }
 }
 
 @extern("C")
@@ -1688,6 +1703,7 @@ export function blockingPoolWorkerMain(_arg: Pointer<u8>): Pointer<u8> {
 
 @extern("C")
 export function jolt_task_later_blocking(task: Pointer<u8>): void {
+  isolatedInheritIfNeeded(task);
   const pool = getBlockingPool();
   const base = blockingPoolBase(pool);
   schedIoPendingIncLocked();
