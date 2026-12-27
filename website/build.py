@@ -1278,7 +1278,7 @@ def build_homepage(version: str) -> str:
           <div class="editor-flat">
             <div class="editor-split">
               <div class="code-area">{file_panels_html}</div>
-              <div class="term-area">
+              <div class="term-area is-collapsed" id="term-area">
                 <div>
                   <div class="term-head">
                     <span id="term-cmd">{html.escape(first_file["cmd"])}</span>

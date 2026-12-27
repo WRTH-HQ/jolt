@@ -741,7 +741,6 @@ body.page-docs .site-header {
 .code-area {
   padding: 16px 12px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border);
   background: var(--bg-code);
 }
 
@@ -774,7 +773,12 @@ body.page-docs .site-header {
   flex-direction: column;
   justify-content: space-between;
   gap: 16px;
+  border-top: 1px solid var(--border);
   background: var(--bg-elevated);
+}
+
+.term-area.is-collapsed {
+  display: none;
 }
 
 .term-head {
@@ -843,13 +847,10 @@ body.page-docs .site-header {
   gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
-  transition: opacity 0.2s var(--ease);
 }
 
 .term-metrics.is-hidden {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
+  display: none;
 }
 
 .tm-v {
@@ -1945,7 +1946,6 @@ body.page-docs .site-header {
   .band { padding: 60px 0; }
   .band-grid { grid-template-columns: 1fr; gap: 28px; }
   .editor-split { grid-template-columns: 1fr; }
-  .code-area { border-right: none; border-bottom: 1px solid var(--border); }
   .proof-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .proof-cell { padding: 16px 14px 16px 0; border-bottom: 1px solid var(--border); }
   .proof-cell:nth-child(2n) { border-right: none; padding-left: 14px; padding-right: 0; }

@@ -102,6 +102,7 @@
   /* Zed-style editor tabs + live Run */
   const editorTabs = document.querySelectorAll("[data-file-tab]");
   const editorPanels = document.querySelectorAll("[data-file-panel]");
+  const termArea = document.getElementById("term-area");
   const termCmd = document.getElementById("term-cmd");
   const termStatus = document.getElementById("term-status");
   const termOut = document.getElementById("term-out");
@@ -142,6 +143,7 @@
     const panel = getActivePanel(key);
     if (!panel) return;
     const fileName = panel.getAttribute("data-file") || "main.jt";
+    if (termArea) termArea.classList.add("is-collapsed");
     if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
     if (termStatus) {
       termStatus.setAttribute("data-state", "idle");
@@ -168,6 +170,7 @@
     const fileName = panel.getAttribute("data-file") || "main.jt";
     const lines = (panel.getAttribute("data-out") || "").split("\n");
 
+    if (termArea) termArea.classList.remove("is-collapsed");
     if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
     if (termStatus) {
       termStatus.setAttribute("data-state", "running");
