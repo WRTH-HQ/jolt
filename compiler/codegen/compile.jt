@@ -8,6 +8,7 @@ import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
 import { TargetFilter, hostTargetFilter } from "../syntax/target.jt";
 import { NO_ID } from "../syntax/tree.jt";
+import { lintProgram } from "../sema/lint.jt";
 import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import {
   cacheDirectory,
@@ -186,6 +187,23 @@ export function checkSourceWith(
     return [];
   }
   return ofFiles(chk.error, wp.value.parts);
+}
+
+export function lintSourceWith(
+  source: SourceFile,
+  runtime: RuntimeMode,
+  target: TargetFilter = hostTargetFilter(),
+  deadOnly: boolean = false,
+): Diagnostic[] {
+  const wp = wholeProgram(source, target.clone());
+  if (!wp.ok) {
+    return wp.error;
+  }
+  const chk = checked(wp.value.whole, wp.value.parts, runtime, target);
+  if (!chk.ok) {
+    return ofFiles(chk.error, wp.value.parts);
+  }
+  return lintProgram(chk.value, { deadOnly });
 }
 
 export function buildProgram(

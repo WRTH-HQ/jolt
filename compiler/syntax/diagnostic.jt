@@ -4,6 +4,7 @@ import {
   styleBoldBlue,
   styleBoldCyan,
   styleBoldRed,
+  styleBoldYellow,
   styleGreen,
 } from "./term.jt";
 
@@ -95,6 +96,16 @@ export enum ErrorName {
   UsedWhileBorrowed,
   UsedBeforeDeclared,
   WrongArgumentCount,
+  UnusedImport,
+  UnusedVariable,
+  DeadFunction,
+  EmptyCatch,
+  UnnecessaryClone,
+}
+
+export enum Severity {
+  Error,
+  Warning,
 }
 
 export function errorNameText(name: ErrorName): string {
@@ -186,6 +197,11 @@ export function errorNameText(name: ErrorName): string {
     case ErrorName.UsedWhileBorrowed: return "used-while-borrowed";
     case ErrorName.UsedBeforeDeclared: return "used-before-declared";
     case ErrorName.WrongArgumentCount: return "wrong-argument-count";
+    case ErrorName.UnusedImport: return "unused-import";
+    case ErrorName.UnusedVariable: return "unused-variable";
+    case ErrorName.DeadFunction: return "dead-function";
+    case ErrorName.EmptyCatch: return "empty-catch";
+    case ErrorName.UnnecessaryClone: return "unnecessary-clone";
   }
 }
 
@@ -206,6 +222,7 @@ export type HelpInfo = {
 
 export class Diagnostic {
   name: ErrorName;
+  severity: Severity;
   message: string;
   primary: Label;
   secondary: Label[];
@@ -214,11 +231,20 @@ export class Diagnostic {
 
   constructor(name: ErrorName, message: string, span: Span, label: string) {
     this.name = name;
+    this.severity = Severity.Error;
     this.message = message;
     this.primary = { span, text: label };
     this.secondary = [];
     this.help = null;
     this.file = null;
+  }
+
+  setWarning(): void {
+    this.severity = Severity.Warning;
+  }
+
+  isWarning(): boolean {
+    return this.severity === Severity.Warning;
   }
 
   addSecondary(span: Span, text: string): void {
@@ -325,6 +351,7 @@ export function cloneDiagnostic(d: Diagnostic): Diagnostic {
     d.primary.span.clone(),
     d.primary.text.clone(),
   );
+  out.severity = d.severity;
   for (let i: usize = 0; i < (d.secondary.length as usize); i += 1) {
     out.secondary.push({
       span: d.secondary[i].span.clone(),
@@ -471,7 +498,10 @@ function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile, color:
   const bar = styleBoldBlue("|", color);
   const arrow = styleBoldBlue("-->", color);
 
-  const head = styleBoldRed(`error[${errorNameText(diag.name)}]`, color);
+  const isWarn = diag.severity === Severity.Warning;
+  const labelPrefix = isWarn ? "warning" : "error";
+  const headText = `${labelPrefix}[${errorNameText(diag.name)}]`;
+  const head = isWarn ? styleBoldYellow(headText, color) : styleBoldRed(headText, color);
   const msg = styleBold(`: ${diag.message}`, color);
   let out = `${head}${msg}\n`;
   out += `${gutter}${arrow} ${source.path}:${start.line}:${start.column}\n`;
@@ -491,9 +521,10 @@ function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile, color:
     }
     const rawLine = renderUnderline(source, labels[i].span, pos.line, labels[i].mark);
     const isPrimary = labels[i].mark === "^";
+    const markText = `${rawLine} ${labels[i].text}`;
     const styledMark = isPrimary
-      ? styleBoldRed(`${rawLine} ${labels[i].text}`, color)
-      : styleBoldBlue(`${rawLine} ${labels[i].text}`, color);
+      ? (isWarn ? styleBoldYellow(markText, color) : styleBoldRed(markText, color))
+      : styleBoldBlue(markText, color);
     out += `${gutter} ${bar} ${styledMark}\n`;
   }
 
@@ -541,6 +572,7 @@ export function renderCliErrorJson(message: string): string {
 
 function renderDiagnosticJsonWithSource(diag: Diagnostic, source: SourceFile): string {
   const start = source.position(diag.primary.span.start);
+  const sevStr = diag.severity === Severity.Warning ? "warning" : "error";
   let labelsJson = "[";
   for (let i: usize = 0; i < (diag.secondary.length as usize); i += 1) {
     if (i > 0) {
@@ -570,7 +602,7 @@ function renderDiagnosticJsonWithSource(diag: Diagnostic, source: SourceFile): s
   }
 
   return (
-    `{"severity":"error","code":"${errorNameText(diag.name)}","message":"${jsonEscape(diag.message)}",` +
+    `{"severity":"${sevStr}","code":"${errorNameText(diag.name)}","message":"${jsonEscape(diag.message)}",` +
     `"file":"${jsonEscape(source.path)}","line":${start.line},"column":${start.column},` +
     `"span":{"start":${diag.primary.span.start},"end":${diag.primary.span.end}},` +
     `"primary":{"line":${start.line},"column":${start.column},"start":${diag.primary.span.start},"end":${diag.primary.span.end},"text":"${jsonEscape(diag.primary.text)}"},` +
