@@ -2,6 +2,7 @@ import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
 import { deprecatedMessage } from "../syntax/target.jt";
 import {
+  BinaryOp,
   CatchKind,
   ExprKind,
   FunctionBodyKind,
@@ -723,6 +724,148 @@ function lintDeprecated(
   }
 }
 
+function lintSuspiciousPatterns(
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  types: Types,
+  mut out: Diagnostic[],
+): void {
+  const emitted = new Set<u64>();
+  for (let i: usize = 0; i < (tree.exprs.length as usize); i += 1) {
+    const e = tree.exprs[i];
+    const span = tree.exprSpans[i];
+    if (!isUserOffset(source, parts, span.start)) {
+      continue;
+    }
+    if (e.kind !== ExprKind.Binary) {
+      continue;
+    }
+    const op = e.op;
+    const isCmp =
+      op === (BinaryOp.Equal as u8) ||
+      op === (BinaryOp.NotEqual as u8) ||
+      op === (BinaryOp.Less as u8) ||
+      op === (BinaryOp.Greater as u8) ||
+      op === (BinaryOp.LessEqual as u8) ||
+      op === (BinaryOp.GreaterEqual as u8);
+    if (!isCmp) {
+      continue;
+    }
+    const lhs = tree.expr(e.a);
+    const rhs = tree.expr(e.b);
+    if (lhs.kind === ExprKind.Name && rhs.kind === ExprKind.Name && lhs.a === rhs.a) {
+      const lhsTy = types.of(e.a);
+      const isFloat = lhsTy.kind === TypeKind.Number || lhsTy.kind === TypeKind.F32;
+      if (!isFloat) {
+        const key = spanKey(span);
+        if (!emitted.has(key)) {
+          emitted.add(key);
+          const name = tree.text(lhs.a);
+          const diag = new Diagnostic(
+            ErrorName.SelfComparison,
+            `comparing \`${name}\` to itself is always constant`,
+            span.clone(),
+            "both sides refer to the same binding",
+          );
+          diag.setWarning();
+          diag.setHelp("compare against a different value or remove the redundant check");
+          out.push(diag);
+        }
+        continue;
+      }
+    }
+    if (op === (BinaryOp.Equal as u8) || op === (BinaryOp.NotEqual as u8)) {
+      let otherId: u32 = NO_ID;
+      let boolLit = false;
+      if (rhs.kind === ExprKind.Bool && types.of(e.a).kind === TypeKind.Boolean) {
+        otherId = e.a;
+        boolLit = source.slice(tree.exprSpan(e.b)) === "true";
+      } else if (lhs.kind === ExprKind.Bool && types.of(e.b).kind === TypeKind.Boolean) {
+        otherId = e.b;
+        boolLit = source.slice(tree.exprSpan(e.a)) === "true";
+      }
+      if (otherId !== NO_ID) {
+        const key = spanKey(span);
+        if (!emitted.has(key)) {
+          emitted.add(key);
+          const otherText = source.slice(tree.exprSpan(otherId));
+          const keepPositive = (op === (BinaryOp.Equal as u8)) === boolLit;
+          const otherNode = tree.expr(otherId);
+          const needsParens =
+            !keepPositive &&
+            otherNode.kind !== ExprKind.Name &&
+            otherNode.kind !== ExprKind.Call &&
+            otherNode.kind !== ExprKind.Member &&
+            otherNode.kind !== ExprKind.Index &&
+            otherNode.kind !== ExprKind.Bool;
+          const replacement = keepPositive
+            ? otherText
+            : needsParens
+            ? `!(${otherText})`
+            : `!${otherText}`;
+          const diag = new Diagnostic(
+            ErrorName.RedundantBoolean,
+            "redundant comparison with a boolean literal",
+            span.clone(),
+            "this expression is already a `boolean`",
+          );
+          diag.setWarning();
+          diag.setFix(`simplify to \`${replacement}\``, [{ span: span.clone(), replacement }]);
+          out.push(diag);
+        }
+      }
+    }
+  }
+
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.If) {
+      continue;
+    }
+    const stSpan = tree.stmtSpans[i];
+    if (!isUserOffset(source, parts, stSpan.start)) {
+      continue;
+    }
+    const thenBlk = tree.stmt(st.b);
+    if (thenBlk.kind === StmtKind.Block && thenBlk.b === 0) {
+      const blkSpan = tree.stmtSpan(st.b);
+      const key = spanKey(blkSpan);
+      if (!emitted.has(key) && !hasCommentInside(tree, blkSpan)) {
+        emitted.add(key);
+        const diag = new Diagnostic(
+          ErrorName.EmptyBranch,
+          "empty `if` block has no effect",
+          blkSpan,
+          "empty branch",
+        );
+        diag.setWarning();
+        diag.setHelp("add statements, remove the empty branch, or add a comment explaining why it is empty");
+        out.push(diag);
+      }
+    }
+    if (st.c !== NO_ID) {
+      const elseBlk = tree.stmt(st.c);
+      if (elseBlk.kind === StmtKind.Block && elseBlk.b === 0) {
+        const blkSpan = tree.stmtSpan(st.c);
+        const key = spanKey(blkSpan);
+        if (!emitted.has(key) && !hasCommentInside(tree, blkSpan)) {
+          emitted.add(key);
+          const diag = new Diagnostic(
+            ErrorName.EmptyBranch,
+            "empty `else` block has no effect",
+            blkSpan,
+            "empty branch",
+          );
+          diag.setWarning();
+          diag.setHelp("remove the empty `else` block or add a comment explaining why it is empty");
+          out.push(diag);
+        }
+      }
+    }
+  }
+}
+
 function lintAll(
   source: SourceFile,
   parts: Parts,
@@ -762,6 +905,7 @@ function lintAll(
   lintDeadFunctions(source, parts, tree, names, types, hasMain, mainFn, ranges, exportedPerFile, raw);
   if (!opts.deadOnly) {
     lintEmptyCatchAndClones(source, parts, tree, types, raw);
+    lintSuspiciousPatterns(source, parts, tree, types, raw);
     lintDeprecated(source, parts, tree, names, raw);
   }
   raw.sort((a: Diagnostic, b: Diagnostic): number => (

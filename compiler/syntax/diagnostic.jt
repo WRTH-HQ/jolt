@@ -102,6 +102,9 @@ export enum ErrorName {
   EmptyCatch,
   UnnecessaryClone,
   Deprecated,
+  SelfComparison,
+  RedundantBoolean,
+  EmptyBranch,
 }
 
 export enum Severity {
@@ -204,6 +207,9 @@ export function errorNameText(name: ErrorName): string {
     case ErrorName.EmptyCatch: return "empty-catch";
     case ErrorName.UnnecessaryClone: return "unnecessary-clone";
     case ErrorName.Deprecated: return "deprecated";
+    case ErrorName.SelfComparison: return "self-comparison";
+    case ErrorName.RedundantBoolean: return "redundant-boolean";
+    case ErrorName.EmptyBranch: return "empty-branch";
   }
 }
 
