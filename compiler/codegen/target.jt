@@ -33,8 +33,14 @@ function expandAlias(raw: string): string {
   if (lower === "linux-x64" || lower === "linux-x86_64" || lower === "linux-amd64") {
     return "x86_64-unknown-linux-gnu";
   }
+  if (lower === "linux-x64-musl" || lower === "linux-x86_64-musl" || lower === "linux-amd64-musl") {
+    return "x86_64-unknown-linux-musl";
+  }
   if (lower === "linux-arm64" || lower === "linux-aarch64") {
     return "aarch64-unknown-linux-gnu";
+  }
+  if (lower === "linux-arm64-musl" || lower === "linux-aarch64-musl") {
+    return "aarch64-unknown-linux-musl";
   }
   if (lower === "macos-arm64" || lower === "macos-aarch64" || lower === "darwin-arm64") {
     return "arm64-apple-macos12.0";
@@ -158,9 +164,11 @@ export function resolveTarget(requested: string?, cpuOverride: string? = null): 
   }
   const hostArch = parseArch(hostTriple);
   const hostOs = parseOs(hostTriple);
+  const sameAbi = hostTriple.toLowerCase().includes("-musl") === triple.toLowerCase().includes("-musl");
   const isNative =
     useHost ||
-    (hostArch !== null &&
+    (sameAbi &&
+      hostArch !== null &&
       hostOs !== null &&
       hostArch.archId === archInfo.archId &&
       hostOs.osId === osInfo.osId);

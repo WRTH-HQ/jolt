@@ -79,6 +79,7 @@ import {
 import { ExprKind, FunctionBodyKind, StmtKind, Tree } from "../syntax/tree.jt";
 import {
   addCommand,
+  auditCommand,
   initCommand,
   installCommand,
   publishCommand,
@@ -109,9 +110,10 @@ const USAGE =
   "       jolt publish [--registry <url>] [--dry-run]\n" +
   "                                              package and publish to a package registry\n" +
   "       jolt tree                              display the resolved dependency tree\n" +
+  "       jolt audit [--json] [--deny <perm>]    audit dependency capabilities and lockfile pinning\n" +
   "       jolt run [--runtime none] [--sanitize address|undefined] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--static] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
   "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
@@ -694,6 +696,9 @@ function buildCommand(rest: string[]): i32 {
     const arg = rest[idx];
     if (arg === "--release") {
       optimize = true;
+      idx += 1;
+    } else if (arg === "--static") {
+      linkArgs.push("-static");
       idx += 1;
     } else if (arg === "--pgo-gen") {
       pgoGen = true;
@@ -2524,6 +2529,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "tree") {
     return treeCommand(sliceStrings(rest, 1));
+  }
+  if (cmd === "audit") {
+    return auditCommand(sliceStrings(rest, 1));
   }
   if (cmd === "run") {
     return runCommand(sliceStrings(rest, 1));
