@@ -127,6 +127,17 @@ class JoltLspClient {
         const diag = new vscode.Diagnostic(range, d.message, severity);
         diag.source = d.source || "jolt";
         if (d.code) diag.code = d.code;
+        if (Array.isArray(d.tags) && d.tags.length > 0) {
+          diag.tags = d.tags
+            .map((t) =>
+              t === 1
+                ? vscode.DiagnosticTag.Unnecessary
+                : t === 2
+                ? vscode.DiagnosticTag.Deprecated
+                : null
+            )
+            .filter((t) => t !== null);
+        }
         return diag;
       });
       this.diagnostics.set(uri, diags);
@@ -509,6 +520,16 @@ async function activate(context) {
           return res.map((i) => {
             const item = new vscode.CompletionItem(i.label, toCompletionKind(i.kind));
             if (i.detail) item.detail = i.detail;
+            if (i.documentation) {
+              item.documentation = new vscode.MarkdownString(
+                typeof i.documentation === "string" ? i.documentation : i.documentation.value || ""
+              );
+            }
+            if (Array.isArray(i.additionalTextEdits) && i.additionalTextEdits.length > 0) {
+              item.additionalTextEdits = i.additionalTextEdits.map((e) =>
+                vscode.TextEdit.replace(toVscodeRange(e.range), e.newText)
+              );
+            }
             return item;
           });
         },
