@@ -42,6 +42,7 @@ import {
   resolveTarget,
 } from "../codegen/target.jt";
 import { toCString } from "../codegen/llvm.jt";
+import { generateDocs } from "../doc/doc.jt";
 import { FormatErrorKind, formatSource } from "../fmt/format.jt";
 import { runLsp } from "../lsp/server.jt";
 import { isTestFile, wholeProgram } from "../sema/pipeline.jt";
@@ -117,6 +118,8 @@ const USAGE =
   "                                              report compiler warnings and dead code\n" +
   "       jolt fix [--dry-run] [--runtime none] [--target <triple>] [-p <pkg>] [<file>...]\n" +
   "                                              apply automatic compiler fix suggestions\n" +
+  "       jolt doc [-o|--out <dir>] [--format html|md] [path]...\n" +
+  "                                              generate API documentation from `///` comments\n" +
   "       jolt watch <check|test|run> [args...]  re-run on `.jt` file changes\n" +
   "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
   "       jolt fmt --check <file>...             list the files that `jolt fmt` would change\n" +
@@ -1838,6 +1841,47 @@ function formatFiles(paths: string[], write: boolean): i32 {
   return finish(errorCount);
 }
 
+function docCommand(rest: string[]): i32 {
+  let outDir = "docs-api";
+  let format = "html";
+  const positional: string[] = [];
+  let idx: usize = 0;
+  const len = rest.length as usize;
+  while (idx < len) {
+    const arg = rest[idx];
+    if (arg === "-o" || arg === "--out") {
+      if (idx + 1 >= len) { return usage(); }
+      outDir = rest[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "--format") {
+      if (idx + 1 >= len) { return usage(); }
+      format = rest[idx + 1].clone();
+      if (format !== "html" && format !== "md") {
+        printCliError(`\`--format\` must be \`html\` or \`md\`, not \`${format}\``);
+        return 2;
+      }
+      idx += 2;
+    } else if (arg.startsWith("-")) {
+      return usage();
+    } else {
+      positional.push(arg.clone());
+      idx += 1;
+    }
+  }
+  const res = generateDocs(positional, outDir, format);
+  if (!res.ok) {
+    printCliError(res.error);
+    return 1;
+  }
+  const color = stdoutColor();
+  const sLabel = res.value.symbols === 1 ? "1 symbol" : `${res.value.symbols} symbols`;
+  const mLabel = res.value.modules === 1 ? "1 module" : `${res.value.modules} modules`;
+  console.log(
+    `${styleBoldGreen("documented", color)} ${sLabel} across ${mLabel} -> ${styleBold(res.value.outDir, color)}`,
+  );
+  return 0;
+}
+
 function dispatch(argv: string[]): i32 {
   let startIdx: usize = 0;
   const argc = argv.length as usize;
@@ -1911,6 +1955,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "fix") {
     return fixCommand(sliceStrings(rest, 1));
+  }
+  if (cmd === "doc") {
+    return docCommand(sliceStrings(rest, 1));
   }
   if (cmd === "watch") {
     return watchCommand(sliceStrings(rest, 1));
