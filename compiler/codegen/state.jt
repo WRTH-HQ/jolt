@@ -1031,6 +1031,7 @@ export class CodegenState {
   rangeFacts: RangeFact[];
   covEnabled: boolean;
   covPoints: CovPoint[];
+  sanitizeUndefined: boolean;
 
   constructor(
     ctx: LlvmContext,
@@ -1192,6 +1193,7 @@ export class CodegenState {
     this.rangeFacts = [];
     this.covEnabled = false;
     this.covPoints = [];
+    this.sanitizeUndefined = false;
   }
 
   emitCovHit(prog: Program, offset: u32, kind: string, name: string): void {

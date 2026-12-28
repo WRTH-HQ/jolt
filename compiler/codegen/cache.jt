@@ -99,6 +99,7 @@ export function computeBuildCacheKey(
   coreBcPath: string?,
   pgoGen: boolean = false,
   pgoUse: string? = null,
+  sanitize: string? = null,
 ): string {
   let coreSig = "none";
   if (coreBcPath !== null) {
@@ -116,6 +117,7 @@ export function computeBuildCacheKey(
       pgoSig = `use:${pgoUse}`;
     }
   }
+  const sanSig = sanitize !== null ? sanitize : "none";
   const srcHash = Sha256.hash(wholeText);
   const embHash = computeEmbeddedFingerprint(embedded);
   const header =
@@ -129,6 +131,7 @@ export function computeBuildCacheKey(
     `${jobs}\n` +
     `${coreSig}\n` +
     `${pgoSig}\n` +
+    `${sanSig}\n` +
     `${embHash}\n` +
     `${srcHash}`;
   return Sha256.hash(header);

@@ -746,6 +746,15 @@ function linkWasm(
   return Err(`the WebAssembly linker \`${linker.program}\` failed:\n${out.value.stderr}`);
 }
 
+function hasSanitizerArg(extraArgs: string[]): boolean {
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i].startsWith("-fsanitize=")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasPgoGenArg(extraArgs: string[]): boolean {
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     if (extraArgs[i] === "-fprofile-instr-generate") {
@@ -769,7 +778,8 @@ function runLinker(
     return linkWasm(objectPaths, runtimePath, outputPath, optimize, extraArgs, targetSpec);
   }
   const pgoGen = hasPgoGenArg(extraArgs);
-  if (!pgoGen) {
+  const sanitized = hasSanitizerArg(extraArgs);
+  if (!pgoGen && !sanitized) {
     const setup = findBundledLldSetup(targetSpec, shared);
     if (setup !== null) {
       return linkWithBundledLld(
@@ -802,7 +812,7 @@ function runLinker(
   addTargetLinkerArgs(
     cmd,
     targetSpec,
-    optimize,
+    optimize && !sanitized,
     withRuntime,
     shared,
     chosen.needsTargetFlag,

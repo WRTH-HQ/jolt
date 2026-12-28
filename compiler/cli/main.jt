@@ -36,6 +36,7 @@ import {
   checkSourceWith,
   defaultBuildOptions,
   lintSourceWith,
+  normalizeSanitizeFlag,
 } from "../codegen/compile.jt";
 import {
   TARGET_OS_WINDOWS,
@@ -108,11 +109,11 @@ const USAGE =
   "       jolt publish [--registry <url>] [--dry-run]\n" +
   "                                              package and publish to a package registry\n" +
   "       jolt tree                              display the resolved dependency tree\n" +
-  "       jolt run [--runtime none] [--no-cache] [<file>] [argument]...\n" +
+  "       jolt run [--runtime none] [--sanitize address|undefined] [--no-cache] [<file>] [argument]...\n" +
   "                                              build the program and run it\n" +
-  "       jolt build [--release] [--pgo-gen | --pgo-use <profdata>] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
+  "       jolt build [--release] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
-  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--list] [--failed] [--slowest <n>] [--coverage] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
+  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
   "       jolt bench [-p <pkg>] [-k|--filter <pat>] [--save <file>] [--compare <file>] [path]...\n" +
   "                                              run release benchmarks and compare baselines\n" +
@@ -440,9 +441,18 @@ function runProgram(path: string, arguments: string[], options: BuildOptions): i
   return exitCode;
 }
 
+function flagEqValue(arg: string): string {
+  const eq = arg.indexOf("=");
+  if (eq === null) {
+    return "";
+  }
+  return arg.slice(arg.next(eq), arg.end);
+}
+
 function runCommand(rest: string[]): i32 {
   let runtime: RuntimeMode? = null;
   let noCache = false;
+  let sanitize: string? = null;
   const linkArgs: string[] = [];
   let runtimeLib: string? = null;
   let idx: usize = 0;
@@ -455,6 +465,22 @@ function runCommand(rest: string[]): i32 {
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
+    } else if (first === "--sanitize" || first.startsWith("--sanitize=")) {
+      let rawSan = "";
+      if (first === "--sanitize") {
+        if (idx + 1 >= len) { return usage(); }
+        rawSan = rest[idx + 1].clone();
+        idx += 2;
+      } else {
+        rawSan = flagEqValue(first);
+        idx += 1;
+      }
+      const sanRes = normalizeSanitizeFlag(rawSan);
+      if (!sanRes.ok) {
+        printCliError(sanRes.error);
+        return 2;
+      }
+      sanitize = sanRes.value;
     } else if (first === "--no-cache") {
       noCache = true;
       idx += 1;
@@ -510,6 +536,7 @@ function runCommand(rest: string[]): i32 {
     pgoGen: false,
     pgoUse: null,
     coverage: false,
+    sanitize,
   };
   return runProgram(path, progArgs, options);
 }
@@ -648,6 +675,7 @@ function buildCommand(rest: string[]): i32 {
   let optimize = false;
   let pgoGen = false;
   let pgoUse: string? = null;
+  let sanitize: string? = null;
   let emitKind = "";
   let noCache = false;
   let jsonOut = false;
@@ -676,6 +704,23 @@ function buildCommand(rest: string[]): i32 {
       pgoUse = rest[idx + 1].clone();
       optimize = true;
       idx += 2;
+    } else if (arg === "--sanitize" || arg.startsWith("--sanitize=")) {
+      let rawSan = "";
+      if (arg === "--sanitize") {
+        if (idx + 1 >= len) { return usage(); }
+        rawSan = rest[idx + 1].clone();
+        idx += 2;
+      } else {
+        rawSan = flagEqValue(arg);
+        idx += 1;
+      }
+      const sanRes = normalizeSanitizeFlag(rawSan);
+      if (!sanRes.ok) {
+        if (jsonOut) { return emitJsonReport([renderCliErrorJson(sanRes.error)], 1, 0); }
+        printCliError(sanRes.error);
+        return 2;
+      }
+      sanitize = sanRes.value;
     } else if (arg === "--no-cache") {
       noCache = true;
       idx += 1;
@@ -800,6 +845,7 @@ function buildCommand(rest: string[]): i32 {
     pgoGen,
     pgoUse,
     coverage: false,
+    sanitize,
   };
   if (emitKind === "obj") {
     return buildObjectCommand(path, output, options, jsonOut);
@@ -1470,6 +1516,7 @@ function testCommand(paths: string[]): i32 {
   let failedOnly = false;
   let noCache = false;
   let coverage = false;
+  let sanitize: string? = null;
   let slowestCount: usize = 0;
   const positional: string[] = [];
   let idx: usize = 0;
@@ -1496,6 +1543,22 @@ function testCommand(paths: string[]): i32 {
     } else if (arg === "--coverage") {
       coverage = true;
       idx += 1;
+    } else if (arg === "--sanitize" || arg.startsWith("--sanitize=")) {
+      let rawSan = "";
+      if (arg === "--sanitize") {
+        if (idx + 1 >= len) { return usage(); }
+        rawSan = paths[idx + 1].clone();
+        idx += 2;
+      } else {
+        rawSan = flagEqValue(arg);
+        idx += 1;
+      }
+      const sanRes = normalizeSanitizeFlag(rawSan);
+      if (!sanRes.ok) {
+        printCliError(sanRes.error);
+        return 2;
+      }
+      sanitize = sanRes.value;
     } else if (arg === "--slowest") {
       if (idx + 1 >= len) { return usage(); }
       const parsed = usize.parse(paths[idx + 1]);
@@ -1618,7 +1681,7 @@ function testCommand(paths: string[]): i32 {
   if (showTiming) { setEnv("JOLT_TEST_TIMING", "1"); }
   if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
 
-  const passCacheDir = (!noCache && !runBench && !showTiming && !coverage) ? cacheDirectory(false) : null;
+  const passCacheDir = (!noCache && !runBench && !showTiming && !coverage && sanitize === null) ? cacheDirectory(false) : null;
   const hostTarget = hostTargetFilter();
   const targetKey = `${hostTarget.os}-${hostTarget.arch}`;
   const filterKey = filterOpt !== null ? filterOpt.clone() : "";
@@ -1667,6 +1730,7 @@ function testCommand(paths: string[]): i32 {
     buildOpts.optimize = release;
     buildOpts.noCache = noCache || coverage;
     buildOpts.coverage = coverage;
+    buildOpts.sanitize = sanitize;
     const t0 = monotonicMs();
     const res = runTestProgram(display, buildOpts, passCacheDir !== null);
     const elapsed = monotonicMs() - t0;

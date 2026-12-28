@@ -687,11 +687,36 @@ export function pointerMethod(
   const base = eng.value(g, prog, object);
   const method = prog.tree.text(name.symbol);
   if (method === "read") {
-    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, inner.clone()), base, "read");
+    const innerTy = g.llvmType(prog.types, inner.clone());
+    if (g.sanitizeUndefined) {
+      const nonNull = llvmBuildIsNotNull(g.builder, base, "ptr_non_null");
+      eng.guard(g, prog, nonNull, Bug.NullValue, prog.tree.exprSpan(id), "cannot read through a null pointer");
+      const align = alignOf(prog.types, inner.clone());
+      if (align > 1) {
+        const addr = llvmBuildPtrToInt(g.builder, base, g.sizeType, "ptr_addr");
+        const mask = llvmConstInt(g.sizeType, (align - 1) as u64, false);
+        const rem = llvmBuildAnd(g.builder, addr, mask, "ptr_align_rem");
+        const aligned = llvmBuildICmp(g.builder, IntPredicate.Eq, rem, llvmConstInt(g.sizeType, 0, false), "ptr_aligned");
+        eng.guard(g, prog, aligned, Bug.InvalidPosition, prog.tree.exprSpan(id), "cannot read through a misaligned pointer");
+      }
+    }
+    const val = llvmBuildLoad2(g.builder, innerTy, base, "read");
     eng.retain(g, prog, val, inner);
     return callSome(val);
   }
   if (method === "write") {
+    if (g.sanitizeUndefined) {
+      const nonNull = llvmBuildIsNotNull(g.builder, base, "ptr_non_null");
+      eng.guard(g, prog, nonNull, Bug.NullValue, prog.tree.exprSpan(id), "cannot write through a null pointer");
+      const align = alignOf(prog.types, inner.clone());
+      if (align > 1) {
+        const addr = llvmBuildPtrToInt(g.builder, base, g.sizeType, "ptr_addr");
+        const mask = llvmConstInt(g.sizeType, (align - 1) as u64, false);
+        const rem = llvmBuildAnd(g.builder, addr, mask, "ptr_align_rem");
+        const aligned = llvmBuildICmp(g.builder, IntPredicate.Eq, rem, llvmConstInt(g.sizeType, 0, false), "ptr_aligned");
+        eng.guard(g, prog, aligned, Bug.InvalidPosition, prog.tree.exprSpan(id), "cannot write through a misaligned pointer");
+      }
+    }
     const val = eng.value(g, prog, args[0].value);
     llvmBuildStore(g.builder, val, base);
     return callNone();

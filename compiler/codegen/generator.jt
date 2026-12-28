@@ -1217,7 +1217,7 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   g.scopes = [];
   g.made.clear();
   g.armed.clear();
-  g.optInfo = analyzeFunctionOpt(prog, id);
+  g.optInfo = g.sanitizeUndefined ? emptyFunctionOptInfo() : analyzeFunctionOpt(prog, id);
   g.loopBce = [];
   g.rangeFacts = [];
   g.returning = returnedBy(g, prog, id);
@@ -1563,6 +1563,13 @@ export type EmittedObjects = {
   inlinedCore: boolean;
 };
 
+function sanitizeHas(sanitize: string?, mode: string): boolean {
+  if (sanitize === null) {
+    return false;
+  }
+  return sanitize === mode || sanitize.includes(mode);
+}
+
 function buildPassPipeline(
   optimize: boolean,
   linkedCore: boolean,
@@ -1570,22 +1577,26 @@ function buildPassPipeline(
   pgoGen: boolean,
   pgoUse: string?,
   dceWhenDebug: boolean,
+  asan: boolean = false,
 ): string {
   const prefix = linkedCore ? "globaldce," : "";
+  let base = "";
   if (pgoGen) {
-    return `${prefix}pgo-instr-gen,instrprof,default<O3>`;
-  }
-  if (pgoUse !== null) {
+    base = `${prefix}pgo-instr-gen,instrprof,default<O3>`;
+  } else if (pgoUse !== null) {
     llvmSetPgoProfileFile(pgoUse);
-    return `${prefix}pgo-instr-use,default<O3>`;
+    base = `${prefix}pgo-instr-use,default<O3>`;
+  } else if (optimize) {
+    base = `${prefix}default<O3>`;
+  } else if (programHasTasks) {
+    base = "coro-early,globaldce,cgscc(coro-split),coro-cleanup";
+  } else {
+    base = dceWhenDebug ? "globaldce" : "";
   }
-  if (optimize) {
-    return `${prefix}default<O3>`;
+  if (asan) {
+    return base.byteLength > 0 ? `${base},asan` : "asan";
   }
-  if (programHasTasks) {
-    return "coro-early,globaldce,cgscc(coro-split),coro-cleanup";
-  }
-  return dceWhenDebug ? "globaldce" : "";
+  return base;
 }
 
 export function writeObject(
@@ -1595,8 +1606,9 @@ export function writeObject(
   targetSpec: TargetSpec,
   pgoGen: boolean = false,
   pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, null, targetSpec, pgoGen, pgoUse);
+  return writeModule(prog, objectPath, optimize, false, null, targetSpec, pgoGen, pgoUse, sanitize);
 }
 
 export function writeBitcode(
@@ -1606,8 +1618,9 @@ export function writeBitcode(
   targetSpec: TargetSpec,
   pgoGen: boolean = false,
   pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec, pgoGen, pgoUse);
+  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec, pgoGen, pgoUse, sanitize);
 }
 
 export function writeProgramObjects(
@@ -1622,6 +1635,7 @@ export function writeProgramObjects(
   pgoGen: boolean = false,
   pgoUse: string? = null,
   coverage: boolean = false,
+  sanitize: string? = null,
 ): Result<EmittedObjects, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1675,6 +1689,8 @@ export function writeProgramObjects(
     optimize,
   );
   g.covEnabled = coverage;
+  g.sanitizeUndefined = sanitizeHas(sanitize, "undefined");
+  const useAsan = sanitizeHas(sanitize, "address");
   const eng = new Engine();
   emitProgram(g, prog, eng);
   g.debug.finalize();
@@ -1691,6 +1707,8 @@ export function writeProgramObjects(
   const noinline = llvmCreateEnumAttribute(ctx, noinlineKind, 0);
   const coldKind = llvmGetEnumAttributeKind("cold");
   const coldAttr = llvmCreateEnumAttribute(ctx, coldKind, 0);
+  const asanKind = useAsan ? llvmGetEnumAttributeKind("sanitize_address") : 0;
+  const asanAttr = useAsan ? llvmCreateEnumAttribute(ctx, asanKind, 0) : Pointer.null<u8>();
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
@@ -1698,6 +1716,9 @@ export function writeProgramObjects(
         llvmAddFunctionAttribute(curFn, uwtable);
       }
       llvmAddFunctionAttribute(curFn, nounwind);
+      if (useAsan) {
+        llvmAddFunctionAttribute(curFn, asanAttr);
+      }
       const fnName = llvmGetValueName(curFn);
       if (
         fnName === "jolt_memory_init_checked" ||
@@ -1723,7 +1744,7 @@ export function writeProgramObjects(
   const definedFns = countDefinedFunctions(mod);
   let cguCount: usize = 1;
   const autoThreshold: usize = optimize ? 1024 : 128;
-  if (!pgoGen && pgoUse === null && !coverage) {
+  if (!pgoGen && pgoUse === null && !coverage && sanitize === null) {
     if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
       cguCount = requestedJobs as usize;
     } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {
@@ -1778,7 +1799,7 @@ export function writeProgramObjects(
     return Ok({ objectPaths: splitRes.value, inlinedCore: linkedCore });
   }
 
-  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, true);
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, true, useAsan);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);
@@ -1816,6 +1837,7 @@ function writeModule(
   targetSpec: TargetSpec,
   pgoGen: boolean = false,
   pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1861,6 +1883,8 @@ function writeModule(
     prog.noRuntime,
     optimize,
   );
+  g.sanitizeUndefined = sanitizeHas(sanitize, "undefined");
+  const useAsan = sanitizeHas(sanitize, "address");
   const eng = new Engine();
   emitProgram(g, prog, eng);
   g.debug.finalize();
@@ -1872,6 +1896,8 @@ function writeModule(
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
   const nounwindKind = llvmGetEnumAttributeKind("nounwind");
   const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
+  const asanKind = useAsan ? llvmGetEnumAttributeKind("sanitize_address") : 0;
+  const asanAttr = useAsan ? llvmCreateEnumAttribute(ctx, asanKind, 0) : Pointer.null<u8>();
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
@@ -1879,6 +1905,9 @@ function writeModule(
         llvmAddFunctionAttribute(curFn, uwtable);
       }
       llvmAddFunctionAttribute(curFn, nounwind);
+      if (useAsan) {
+        llvmAddFunctionAttribute(curFn, asanAttr);
+      }
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1905,7 +1934,7 @@ function writeModule(
     linkedCore = true;
   }
 
-  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, false);
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, false, useAsan);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);

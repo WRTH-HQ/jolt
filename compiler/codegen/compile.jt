@@ -44,6 +44,7 @@ export type BuildOptions = {
   pgoGen: boolean;
   pgoUse: string?;
   coverage: boolean;
+  sanitize: string?;
 };
 
 export function defaultBuildOptions(): BuildOptions {
@@ -59,7 +60,33 @@ export function defaultBuildOptions(): BuildOptions {
     pgoGen: false,
     pgoUse: null,
     coverage: false,
+    sanitize: null,
   };
+}
+
+export function normalizeSanitizeFlag(raw: string): Result<string, string> {
+  const parts = raw.split(",");
+  let hasAddr = false;
+  let hasUbsan = false;
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    const tok = parts[i].trim().toLowerCase();
+    if (tok === "address" || tok === "asan") {
+      hasAddr = true;
+    } else if (tok === "undefined" || tok === "ubsan") {
+      hasUbsan = true;
+    } else if (tok.byteLength === 0) {
+      continue;
+    } else {
+      return Err(`unsupported sanitizer \`${parts[i]}\` (supported: \`address\`, \`undefined\`)`);
+    }
+  }
+  if (!hasAddr && !hasUbsan) {
+    return Err("`--sanitize` requires `address` and/or `undefined`");
+  }
+  if (hasAddr && hasUbsan) {
+    return Ok("address,undefined");
+  }
+  return Ok(hasAddr ? "address" : "undefined");
 }
 
 export enum BuildErrorKind {
@@ -241,7 +268,10 @@ export function buildProgram(
   if (options.pgoGen) {
     effectiveLinkArgs.push("-fprofile-instr-generate");
   }
-  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
+  if (options.sanitize !== null) {
+    effectiveLinkArgs.push(`-fsanitize=${options.sanitize}`);
+  }
+  const coreBc = options.optimize && options.runtime !== RuntimeMode.None && options.sanitize === null
     ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
     : null;
   const autoJobs = defaultJobCount();
@@ -260,6 +290,7 @@ export function buildProgram(
         coreBc,
         options.pgoGen,
         options.pgoUse,
+        options.sanitize,
       )
     : "";
   if (cacheDir !== null) {
@@ -317,6 +348,7 @@ export function buildProgram(
     options.pgoGen,
     options.pgoUse,
     options.coverage,
+    options.sanitize,
   );
   if (!written.ok) {
     removeDirAll(dir);
@@ -383,6 +415,7 @@ export function buildObject(
     targetRes.value,
     options.pgoGen,
     options.pgoUse,
+    options.sanitize,
   );
   if (!written.ok) {
     return Err(failedError(written.error));
@@ -417,6 +450,7 @@ export function buildBitcode(
     targetRes.value,
     options.pgoGen,
     options.pgoUse,
+    options.sanitize,
   );
   if (!written.ok) {
     return Err(failedError(written.error));
@@ -450,7 +484,7 @@ export function buildShared(
     return Err(failedError(dirRes.error));
   }
   const dir = dirRes.value;
-  const coreBc = options.optimize && options.runtime !== RuntimeMode.None
+  const coreBc = options.optimize && options.runtime !== RuntimeMode.None && options.sanitize === null
     ? resolveRuntimeBitcode(options.runtimeLib, targetSpec)
     : null;
   const autoJobs = defaultJobCount();
@@ -465,6 +499,8 @@ export function buildShared(
     cacheDirectory(options.noCache),
     options.pgoGen,
     options.pgoUse,
+    false,
+    options.sanitize,
   );
   if (!written.ok) {
     removeDirAll(dir);
@@ -476,6 +512,9 @@ export function buildShared(
   }
   if (options.pgoGen) {
     effectiveLinkArgs.push("-fprofile-instr-generate");
+  }
+  if (options.sanitize !== null) {
+    effectiveLinkArgs.push(`-fsanitize=${options.sanitize}`);
   }
   const linked = linkSharedLibrary(
     written.value.objectPaths,
@@ -527,6 +566,7 @@ export function buildStatic(
     cloneTargetSpec(targetRes.value),
     options.pgoGen,
     options.pgoUse,
+    options.sanitize,
   );
   if (!written.ok) {
     removeDirAll(dir);

@@ -14,7 +14,7 @@ CUR_STD_ENV := JOLT_STD_DIR=$(CURDIR)/lib/std
 LLVM_LIBDIR ?= $(shell llvm-config-21 --libdir 2>/dev/null || echo /usr/lib/llvm-21/lib)
 LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-21 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
 
-.PHONY: all build core compiler bootstrap test sync-std sync-version vsix clean
+.PHONY: all build core compiler bootstrap test fuzz sync-std sync-version vsix clean
 
 all: build
 
@@ -54,6 +54,9 @@ bootstrap:
 test:
 	python3 scripts/sync_version.py --check
 	python3 scripts/test.py $(JOLT) build/libjolt_core.a
+
+fuzz:
+	python3 scripts/fuzz.py --jolt $(JOLT) --count $${FUZZ_COUNT:-150} --seed $${FUZZ_SEED:-42}
 
 sync-std:
 	python3 scripts/sync_std.py
