@@ -217,7 +217,7 @@ export function externFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName !== "extern") {
@@ -311,7 +311,7 @@ export function exportedExternFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName !== "extern") {
@@ -708,7 +708,7 @@ export function readLayoutAttributes(mut c: TypeState, tree: Tree, attributes: A
   for (let i: usize = 0; i < (attributes.length as usize); i += 1) {
     const attribute = attributes[i].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName === "layout") {

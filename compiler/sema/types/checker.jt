@@ -1,7 +1,7 @@
 import { Diagnostic, ErrorName, cloneDiagnostic } from "../../syntax/diagnostic.jt";
 import { ENTRY_MODULE, resolveModuleName, stripQuotes } from "../../syntax/modules.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
-import { hasNonTargetAttr } from "../../syntax/target.jt";
+import { hasNonMetaAttr, validateDeprecatedAttrs } from "../../syntax/target.jt";
 import {
   Argument,
   ExprId,
@@ -746,7 +746,10 @@ function moduleItem(
   stmt: StmtId,
   item: ItemNode,
 ): void {
-  if (item.kind === ItemKind.Function && item.flags !== 0 && (!tree.isLibrary(item.a) || hasNonTargetAttr(tree, item.attributes))) {
+  if (item.attributes.len > 0) {
+    validateDeprecatedAttrs(tree, item.attributes, c.diagnostics);
+  }
+  if (item.kind === ItemKind.Function && item.flags !== 0 && (!tree.isLibrary(item.a) || hasNonMetaAttr(tree, item.attributes))) {
     return;
   }
   const allowsAttr =
@@ -756,7 +759,8 @@ function moduleItem(
   if (!allowsAttr && item.attributes.len > 0) {
     for (let i: u32 = 0; i < item.attributes.len; i += 1) {
       const attr = tree.extraAttrs[(item.attributes.start + i) as usize];
-      if (tree.text(attr.name.symbol) !== "target") {
+      const attrName = tree.text(attr.name.symbol);
+      if (attrName !== "target" && attrName !== "deprecated") {
         c.unbuilt(attr.name.span.clone(), "attributes");
         return;
       }
@@ -797,9 +801,9 @@ function checkModule(
     if (st.kind === StmtKind.Item) {
       const item = tree.itemNode(st.a);
       if (item.kind === ItemKind.Function) {
-        if (item.flags !== 0 && (!tree.isLibrary(item.a) || hasNonTargetAttr(tree, item.attributes))) {
+        if (item.flags !== 0 && (!tree.isLibrary(item.a) || hasNonMetaAttr(tree, item.attributes))) {
           externFunction(c, tree, names, flows, eng, stmt, item, item.a);
-        } else if (item.flags === 0 && hasNonTargetAttr(tree, item.attributes)) {
+        } else if (item.flags === 0 && hasNonMetaAttr(tree, item.attributes)) {
           exportedExternFunction(c, tree, names, flows, eng, stmt, item, item.a);
         }
       }

@@ -825,6 +825,7 @@ function checkPaths(
   jsonOut: boolean = false,
 ): i32 {
   let errorCount: usize = 0;
+  let warningCount: usize = 0;
   const jsonItems: string[] = [];
   for (let i: usize = 0; i < (paths.length as usize); i += 1) {
     const path = paths[i];
@@ -847,13 +848,31 @@ function checkPaths(
       } else {
         console.error(diags[j].renderStyled(source, stderrColor()));
       }
-      errorCount += 1;
+      if (diags[j].isWarning()) {
+        warningCount += 1;
+      } else {
+        errorCount += 1;
+      }
     }
   }
   if (jsonOut) {
-    return emitJsonReport(jsonItems, errorCount, 0);
+    return emitJsonReport(jsonItems, errorCount, warningCount);
   }
-  return finish(errorCount);
+  const color = stderrColor();
+  if (errorCount > 0 && warningCount > 0) {
+    const eLabel = errorCount === 1 ? "1 error" : `${errorCount} errors`;
+    const wLabel = warningCount === 1 ? "1 warning" : `${warningCount} warnings`;
+    console.error(`${styleBoldRed(eLabel, color)}, ${styleBoldYellow(wLabel, color)}`);
+    return 1;
+  }
+  if (errorCount > 0) {
+    return finish(errorCount);
+  }
+  if (warningCount > 0) {
+    const wLabel = warningCount === 1 ? "1 warning" : `${warningCount} warnings`;
+    console.error(styleBoldYellow(wLabel, color));
+  }
+  return 0;
 }
 
 function checkCommand(rest: string[]): i32 {

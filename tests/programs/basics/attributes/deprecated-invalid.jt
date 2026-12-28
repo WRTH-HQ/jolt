@@ -1,0 +1,8 @@
+// basics #attributes: @deprecated rejects non-string arguments
+// error: invalid-attribute
+@deprecated(123)
+function bad(): void {}
+
+function main(): void {
+  bad();
+}

@@ -16,6 +16,10 @@ export function isTargetAttr(tree: Tree, attr: Attribute): boolean {
   return tree.text(attr.name.symbol) === "target";
 }
 
+export function isDeprecatedAttr(tree: Tree, attr: Attribute): boolean {
+  return tree.text(attr.name.symbol) === "deprecated";
+}
+
 export function hasNonTargetAttr(tree: Tree, attrs: Range): boolean {
   for (let i: u32 = 0; i < attrs.len; i += 1) {
     const attr = tree.extraAttrs[(attrs.start + i) as usize];
@@ -24,6 +28,74 @@ export function hasNonTargetAttr(tree: Tree, attrs: Range): boolean {
     }
   }
   return false;
+}
+
+export function hasNonMetaAttr(tree: Tree, attrs: Range): boolean {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (!isTargetAttr(tree, attr) && !isDeprecatedAttr(tree, attr)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function deprecatedMessage(tree: Tree, attrs: Range): string? {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (!isDeprecatedAttr(tree, attr)) {
+      continue;
+    }
+    if (attr.args.len === 0) {
+      return "";
+    }
+    if (attr.args.len === 1) {
+      const arg = tree.extraArgs[attr.args.start as usize];
+      const expr = tree.expr(arg.value);
+      if (expr.kind === ExprKind.String) {
+        const decoded = decodeStringLiteral(tree.text(expr.a));
+        if (decoded.ok) {
+          return decoded.value;
+        }
+      }
+    }
+    return "";
+  }
+  return null;
+}
+
+export function validateDeprecatedAttrs(
+  tree: Tree,
+  attrs: Range,
+  mut diagnostics: Diagnostic[],
+): void {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (!isDeprecatedAttr(tree, attr)) {
+      continue;
+    }
+    if (attr.args.len === 0) {
+      continue;
+    }
+    let valid = false;
+    if (attr.args.len === 1) {
+      const arg = tree.extraArgs[attr.args.start as usize];
+      const expr = tree.expr(arg.value);
+      if (expr.kind === ExprKind.String && decodeStringLiteral(tree.text(expr.a)).ok) {
+        valid = true;
+      }
+    }
+    if (!valid) {
+      diagnostics.push(
+        new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "`@deprecated` takes an optional string message",
+          attr.name.span.clone(),
+          "write `@deprecated` or `@deprecated(\"use ... instead\")`",
+        ),
+      );
+    }
+  }
 }
 
 export function stmtAttributes(tree: Tree, stmtId: StmtId): Range {

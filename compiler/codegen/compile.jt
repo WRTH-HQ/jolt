@@ -8,7 +8,7 @@ import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
 import { TargetFilter, hostTargetFilter } from "../syntax/target.jt";
 import { NO_ID } from "../syntax/tree.jt";
-import { lintProgram } from "../sema/lint.jt";
+import { deprecatedWarnings, lintProgram } from "../sema/lint.jt";
 import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import {
   cacheDirectory,
@@ -185,10 +185,11 @@ export function checkSourceWith(
   }
   const chk = checked(wp.value.whole, wp.value.parts, runtime, target);
   if (chk.ok) {
-    if (cacheDir !== null) {
+    const warns = deprecatedWarnings(chk.value);
+    if (cacheDir !== null && warns.length === 0) {
       storeCachedCheck(cacheDir, checkKey);
     }
-    return [];
+    return warns;
   }
   return ofFiles(chk.error, wp.value.parts);
 }

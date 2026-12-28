@@ -101,6 +101,7 @@ export enum ErrorName {
   DeadFunction,
   EmptyCatch,
   UnnecessaryClone,
+  Deprecated,
 }
 
 export enum Severity {
@@ -202,6 +203,7 @@ export function errorNameText(name: ErrorName): string {
     case ErrorName.DeadFunction: return "dead-function";
     case ErrorName.EmptyCatch: return "empty-catch";
     case ErrorName.UnnecessaryClone: return "unnecessary-clone";
+    case ErrorName.Deprecated: return "deprecated";
   }
 }
 

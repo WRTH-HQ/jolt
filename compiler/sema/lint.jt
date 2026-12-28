@@ -1,5 +1,6 @@
 import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
-import { Span, makeSpan } from "../syntax/source.jt";
+import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
+import { deprecatedMessage } from "../syntax/target.jt";
 import {
   CatchKind,
   ExprKind,
@@ -10,14 +11,17 @@ import {
   NO_ID,
   PatternId,
   PatternKind,
+  StmtId,
   StmtKind,
   SymbolId,
   Tree,
+  TypeId,
   TypeKind as AstTypeKind,
 } from "../syntax/tree.jt";
-import { DefKind, Names, VariableId } from "./names.jt";
+import { DefKind, Names, TypeDefKind, VariableId } from "./names.jt";
 import { Parts } from "./parts.jt";
-import { CheckedProgram, isTestFile, ofFiles } from "./pipeline.jt";
+import { Analysis, CheckedProgram, isTestFile, ofFiles } from "./pipeline.jt";
+import { Types } from "./types/tables.jt";
 import { TypeKind } from "./types/ty.jt";
 
 export type LintOptions = {
@@ -44,32 +48,32 @@ function isInPackage(parts: Parts, offset: u32): boolean {
   return false;
 }
 
-function userCodeEnd(prog: CheckedProgram): u32 {
-  if (prog.parts.modules.length > 0) {
-    return prog.parts.modules[0].offset;
+function userCodeEnd(source: SourceFile, parts: Parts): u32 {
+  if (parts.modules.length > 0) {
+    return parts.modules[0].offset;
   }
-  return prog.source.text.byteLength as u32;
+  return source.text.byteLength as u32;
 }
 
-function isUserOffset(prog: CheckedProgram, offset: u32): boolean {
-  if (offset >= userCodeEnd(prog)) {
+function isUserOffset(source: SourceFile, parts: Parts, offset: u32): boolean {
+  if (offset >= userCodeEnd(source, parts)) {
     return false;
   }
-  return !isInPackage(prog.parts, offset);
+  return !isInPackage(parts, offset);
 }
 
-function userFileRanges(prog: CheckedProgram): FileRange[] {
+function userFileRanges(source: SourceFile, parts: Parts): FileRange[] {
   const ranges: FileRange[] = [];
-  const endAll = userCodeEnd(prog);
-  if (prog.parts.fileEnd > 0) {
-    ranges.push({ start: 0, end: prog.parts.fileEnd, path: prog.source.path.clone() });
+  const endAll = userCodeEnd(source, parts);
+  if (parts.fileEnd > 0) {
+    ranges.push({ start: 0, end: parts.fileEnd, path: source.path.clone() });
   }
-  const fCount = prog.parts.files.length as usize;
+  const fCount = parts.files.length as usize;
   for (let i: usize = 0; i < fCount; i += 1) {
-    const start = prog.parts.files[i].offset;
-    const end = i + 1 < fCount ? prog.parts.files[i + 1].offset : endAll;
-    if (!isInPackage(prog.parts, start)) {
-      ranges.push({ start, end, path: prog.parts.files[i].source.path.clone() });
+    const start = parts.files[i].offset;
+    const end = i + 1 < fCount ? parts.files[i + 1].offset : endAll;
+    if (!isInPackage(parts, start)) {
+      ranges.push({ start, end, path: parts.files[i].source.path.clone() });
     }
   }
   return ranges;
@@ -181,21 +185,26 @@ function collectUsedVars(names: Names): Set<u64> {
   return usedSpans;
 }
 
-function collectUsedFunctions(prog: CheckedProgram): Set<FunctionId> {
+function collectUsedFunctions(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  hasMain: boolean,
+  mainFn: FunctionId,
+): Set<FunctionId> {
   const used = new Set<FunctionId>();
-  if (prog.hasMain) {
-    used.add(prog.mainFn);
+  if (hasMain) {
+    used.add(mainFn);
   }
-  const names = prog.names;
   const useLen = names.useKinds.length as usize;
   for (let i: usize = 0; i < useLen; i += 1) {
     if (names.useKinds[i] === ((DefKind.Function as u8) + 1)) {
       used.add(names.useIds[i]);
     }
   }
-  const mcKeys = prog.types.methodsCalled.keys();
+  const mcKeys = types.methodsCalled.keys();
   for (let i: usize = 0; i < (mcKeys.length as usize); i += 1) {
-    const fnId = prog.types.methodsCalled.get(mcKeys[i]);
+    const fnId = types.methodsCalled.get(mcKeys[i]);
     if (fnId !== null) {
       used.add(fnId);
     }
@@ -211,8 +220,8 @@ function collectUsedFunctions(prog: CheckedProgram): Set<FunctionId> {
     used.add(names.methods[i].method);
   }
   // Propagate monomorphized generic instances back to their generic template.
-  for (let i: usize = 0; i < (prog.tree.fnInstances.length as usize); i += 1) {
-    const inst = prog.tree.fnInstances[i];
+  for (let i: usize = 0; i < (tree.fnInstances.length as usize); i += 1) {
+    const inst = tree.fnInstances[i];
     if (used.has(inst.functionId)) {
       used.add(inst.of);
     }
@@ -221,13 +230,14 @@ function collectUsedFunctions(prog: CheckedProgram): Set<FunctionId> {
 }
 
 function lintUnusedVariables(
-  prog: CheckedProgram,
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  names: Names,
   ranges: FileRange[],
   exportedPerFile: Map<u32, Set<SymbolId>>,
   mut out: Diagnostic[],
 ): void {
-  const tree = prog.tree;
-  const names = prog.names;
   const usedSpans = collectUsedVars(names);
   const ignoredSpans = new Set<u64>();
 
@@ -242,13 +252,20 @@ function lintUnusedVariables(
     }
   }
 
-  // Skip exported top-level variables.
+  // Skip exported top-level variables and enum variants.
   for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
     const st = tree.stmt(tree.root[i]);
     if (st.kind !== StmtKind.Item) {
       continue;
     }
     const it = tree.itemNode(st.a);
+    if (it.kind === ItemKind.Enum) {
+      for (let m: u32 = 0; m < it.c; m += 1) {
+        const em = tree.extraEnumMembers[(it.b + m) as usize];
+        ignoredSpans.add(spanKey(em.name.span));
+      }
+      continue;
+    }
     if (it.kind !== ItemKind.Variable) {
       continue;
     }
@@ -268,7 +285,7 @@ function lintUnusedVariables(
       continue;
     }
     const span = v.name.span;
-    if (span.start === span.end || !isUserOffset(prog, span.start)) {
+    if (span.start === span.end || !isUserOffset(source, parts, span.start)) {
       continue;
     }
     const key = spanKey(span);
@@ -300,13 +317,18 @@ function lintUnusedVariables(
 }
 
 function lintDeadFunctions(
-  prog: CheckedProgram,
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  names: Names,
+  types: Types,
+  hasMain: boolean,
+  mainFn: FunctionId,
   ranges: FileRange[],
   exportedPerFile: Map<u32, Set<SymbolId>>,
   mut out: Diagnostic[],
 ): void {
-  const tree = prog.tree;
-  const used = collectUsedFunctions(prog);
+  const used = collectUsedFunctions(tree, names, types, hasMain, mainFn);
   for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
     const stId = tree.root[i];
     const st = tree.stmt(stId);
@@ -323,7 +345,7 @@ function lintDeadFunctions(
       continue;
     }
     const span = fn.name.span;
-    if (!isUserOffset(prog, span.start)) {
+    if (!isUserOffset(source, parts, span.start)) {
       continue;
     }
     const fr = fileRangeOf(ranges, span.start);
@@ -338,10 +360,10 @@ function lintDeadFunctions(
     }
     if (
       used.has(fnId) ||
-      prog.names.cleanups.has(fnId) ||
-      prog.names.handlers.has(fnId) ||
-      prog.types.externFunctions.has(fnId) ||
-      prog.types.exportedExternFunctions.has(fnId) ||
+      names.cleanups.has(fnId) ||
+      names.handlers.has(fnId) ||
+      types.externFunctions.has(fnId) ||
+      types.exportedExternFunctions.has(fnId) ||
       hasAttribute(tree, it.attributes.start, it.attributes.len, "extern") ||
       hasAttribute(tree, it.attributes.start, it.attributes.len, "export") ||
       hasAttribute(tree, it.attributes.start, it.attributes.len, "test") ||
@@ -366,12 +388,13 @@ function lintDeadFunctions(
 }
 
 function lintUnusedImports(
-  prog: CheckedProgram,
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
   ranges: FileRange[],
   exportedPerFile: Map<u32, Set<SymbolId>>,
   mut out: Diagnostic[],
 ): void {
-  const tree = prog.tree;
   const usedInFile = new Map<u32, Set<SymbolId>>();
   for (let i: usize = 0; i < (ranges.length as usize); i += 1) {
     usedInFile.set(ranges[i].start, new Set<SymbolId>());
@@ -383,7 +406,7 @@ function lintUnusedImports(
       continue;
     }
     const off = tree.exprSpans[i].start;
-    if (!isUserOffset(prog, off)) {
+    if (!isUserOffset(source, parts, off)) {
       continue;
     }
     const fr = fileRangeOf(ranges, off);
@@ -401,7 +424,7 @@ function lintUnusedImports(
       continue;
     }
     const off = tree.typeSpans[i].start;
-    if (!isUserOffset(prog, off)) {
+    if (!isUserOffset(source, parts, off)) {
       continue;
     }
     const fr = fileRangeOf(ranges, off);
@@ -420,7 +443,7 @@ function lintUnusedImports(
       continue;
     }
     const stSpan = tree.stmtSpan(stId);
-    if (!isUserOffset(prog, stSpan.start)) {
+    if (!isUserOffset(source, parts, stSpan.start)) {
       continue;
     }
     const fr = fileRangeOf(ranges, stSpan.start);
@@ -477,13 +500,18 @@ function lintUnusedImports(
   }
 }
 
-function lintEmptyCatchAndClones(prog: CheckedProgram, mut out: Diagnostic[]): void {
-  const tree = prog.tree;
+function lintEmptyCatchAndClones(
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  types: Types,
+  mut out: Diagnostic[],
+): void {
   const emitted = new Set<u64>();
   for (let i: usize = 0; i < (tree.exprs.length as usize); i += 1) {
     const e = tree.exprs[i];
     const span = tree.exprSpans[i];
-    if (!isUserOffset(prog, span.start)) {
+    if (!isUserOffset(source, parts, span.start)) {
       continue;
     }
     if (e.kind === ExprKind.Catch && e.op === (CatchKind.Block as u8)) {
@@ -509,7 +537,7 @@ function lintEmptyCatchAndClones(prog: CheckedProgram, mut out: Diagnostic[]): v
       if (callee.kind === ExprKind.Member && callee.flags === 0) {
         const memberName = tree.extraNames[callee.b as usize];
         if (tree.text(memberName.symbol) === "clone") {
-          const recvTy = prog.types.of(callee.a);
+          const recvTy = types.of(callee.a);
           const isCopyPrim =
             recvTy.kind === TypeKind.Number ||
             recvTy.kind === TypeKind.F32 ||
@@ -523,7 +551,7 @@ function lintEmptyCatchAndClones(prog: CheckedProgram, mut out: Diagnostic[]): v
             const key = spanKey(fixSpan);
             if (!emitted.has(key) && fixSpan.end > fixSpan.start) {
               emitted.add(key);
-              const tyName = prog.types.formatType(tree, recvTy);
+              const tyName = types.formatType(tree, recvTy);
               const diag = new Diagnostic(
                 ErrorName.UnnecessaryClone,
                 `\`${tyName}\` is copied by value; \`.clone()\` is unnecessary`,
@@ -541,23 +569,186 @@ function lintEmptyCatchAndClones(prog: CheckedProgram, mut out: Diagnostic[]): v
   }
 }
 
-export function lintProgram(prog: CheckedProgram, opts: LintOptions): Diagnostic[] {
-  const ranges = userFileRanges(prog);
+function pushDeprecatedDiag(
+  name: string,
+  msg: string,
+  span: Span,
+  mut emitted: Set<u64>,
+  mut out: Diagnostic[],
+): void {
+  const key = spanKey(span);
+  if (emitted.has(key)) {
+    return;
+  }
+  emitted.add(key);
+  const diag = new Diagnostic(
+    ErrorName.Deprecated,
+    `\`${name}\` is deprecated`,
+    span,
+    "deprecated",
+  );
+  diag.setWarning();
+  if (msg.byteLength > 0) {
+    diag.setHelp(msg);
+  }
+  out.push(diag);
+}
+
+function lintDeprecated(
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  names: Names,
+  mut out: Diagnostic[],
+): void {
+  const depFns = new Map<FunctionId, string>();
+  const depItems = new Map<StmtId, string>();
+  const depVarSpans = new Map<u64, string>();
+
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Item) {
+      continue;
+    }
+    const it = tree.itemNode(st.a);
+    if (it.attributes.len === 0) {
+      continue;
+    }
+    const msg = deprecatedMessage(tree, it.attributes);
+    if (msg === null) {
+      continue;
+    }
+    if (it.kind === ItemKind.Function) {
+      depFns.set(it.a, msg);
+    } else if (
+      it.kind === ItemKind.Class ||
+      it.kind === ItemKind.Interface ||
+      it.kind === ItemKind.TypeAlias ||
+      it.kind === ItemKind.Enum
+    ) {
+      depItems.set(i as StmtId, msg);
+    } else if (it.kind === ItemKind.Variable) {
+      for (let j: u32 = 0; j < it.b; j += 1) {
+        const decl = tree.extraDeclarators[(it.a + j) as usize];
+        const patSpans = new Set<u64>();
+        collectPatternVarSpans(tree, decl.pattern, patSpans);
+        for (const sp of patSpans) {
+          depVarSpans.set(sp, msg.clone());
+        }
+      }
+    }
+  }
+
+  const depVars = new Map<VariableId, string>();
+  if (depVarSpans.size > 0) {
+    for (let i: usize = 0; i < (names.variables.length as usize); i += 1) {
+      const v = names.variables[i];
+      if (v.isResult) { continue; }
+      const msg = depVarSpans.get(spanKey(v.name.span));
+      if (msg !== null) {
+        depVars.set(i as VariableId, msg.clone());
+      }
+    }
+  }
+
+  if (depFns.size === 0 && depItems.size === 0 && depVars.size === 0) {
+    return;
+  }
+
+  const emitted = new Set<u64>();
+  for (let i: usize = 0; i < (tree.exprs.length as usize); i += 1) {
+    const exprId = i as u32;
+    const e = tree.exprs[i];
+    const span = tree.exprSpans[i];
+    if (!isUserOffset(source, parts, span.start)) {
+      continue;
+    }
+    if (e.kind === ExprKind.Name) {
+      const def = names.definition(exprId);
+      if (def === null) { continue; }
+      if (def.kind === DefKind.Function) {
+        const msg = depFns.get(def.id);
+        if (msg !== null) {
+          pushDeprecatedDiag(tree.text(e.a), msg.clone(), span.clone(), emitted, out);
+        }
+      } else if (def.kind === DefKind.Item) {
+        const msg = depItems.get(def.id);
+        if (msg !== null) {
+          pushDeprecatedDiag(tree.text(e.a), msg.clone(), span.clone(), emitted, out);
+        }
+      } else if (def.kind === DefKind.Variable) {
+        const msg = depVars.get(def.id);
+        if (msg !== null) {
+          pushDeprecatedDiag(tree.text(e.a), msg.clone(), span.clone(), emitted, out);
+        }
+      }
+    } else if (e.kind === ExprKind.Member) {
+      const fnId = names.functionCalled(exprId);
+      if (fnId !== null) {
+        const msg = depFns.get(fnId);
+        if (msg !== null) {
+          const memberName = tree.extraNames[e.b as usize];
+          pushDeprecatedDiag(
+            tree.text(memberName.symbol),
+            msg.clone(),
+            memberName.span.clone(),
+            emitted,
+            out,
+          );
+        }
+      }
+    }
+  }
+
+  if (depItems.size > 0) {
+    for (let i: usize = 0; i < (tree.types.length as usize); i += 1) {
+      const tyId = i as TypeId;
+      const t = tree.types[i];
+      if (t.kind !== AstTypeKind.Name || t.b === 0) {
+        continue;
+      }
+      const span = tree.typeSpans[i];
+      if (!isUserOffset(source, parts, span.start)) {
+        continue;
+      }
+      const tdef = names.typeDefinition(tyId);
+      if (tdef !== null && tdef.kind === TypeDefKind.Item) {
+        const msg = depItems.get(tdef.id);
+        if (msg !== null) {
+          const sym = tree.extraNames[t.a as usize].symbol;
+          pushDeprecatedDiag(tree.text(sym), msg.clone(), span.clone(), emitted, out);
+        }
+      }
+    }
+  }
+}
+
+function lintAll(
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  names: Names,
+  types: Types,
+  hasMain: boolean,
+  mainFn: FunctionId,
+  opts: LintOptions,
+): Diagnostic[] {
+  const ranges = userFileRanges(source, parts);
   const exportedPerFile = new Map<u32, Set<SymbolId>>();
   for (let i: usize = 0; i < (ranges.length as usize); i += 1) {
     exportedPerFile.set(ranges[i].start, new Set<SymbolId>());
   }
-  for (let i: usize = 0; i < (prog.tree.root.length as usize); i += 1) {
-    const stId = prog.tree.root[i];
-    const st = prog.tree.stmt(stId);
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stId = tree.root[i];
+    const st = tree.stmt(stId);
     if (st.kind === StmtKind.ExportList && st.c === NO_ID) {
-      const off = prog.tree.stmtSpan(stId).start;
+      const off = tree.stmtSpan(stId).start;
       const fr = fileRangeOf(ranges, off);
       if (fr !== null) {
         const set = exportedPerFile.get(fr.start);
         if (set !== null) {
           for (let j: u32 = 0; j < st.b; j += 1) {
-            const ex = prog.tree.extraImportNames[(st.a + j) as usize];
+            const ex = tree.extraImportNames[(st.a + j) as usize];
             set.add(ex.name.symbol);
           }
         }
@@ -566,11 +757,12 @@ export function lintProgram(prog: CheckedProgram, opts: LintOptions): Diagnostic
   }
 
   const raw: Diagnostic[] = [];
-  lintUnusedImports(prog, ranges, exportedPerFile, raw);
-  lintUnusedVariables(prog, ranges, exportedPerFile, raw);
-  lintDeadFunctions(prog, ranges, exportedPerFile, raw);
+  lintUnusedImports(source, parts, tree, ranges, exportedPerFile, raw);
+  lintUnusedVariables(source, parts, tree, names, ranges, exportedPerFile, raw);
+  lintDeadFunctions(source, parts, tree, names, types, hasMain, mainFn, ranges, exportedPerFile, raw);
   if (!opts.deadOnly) {
-    lintEmptyCatchAndClones(prog, raw);
+    lintEmptyCatchAndClones(source, parts, tree, types, raw);
+    lintDeprecated(source, parts, tree, names, raw);
   }
   raw.sort((a: Diagnostic, b: Diagnostic): number => (
     a.primary.span.start < b.primary.span.start
@@ -579,5 +771,46 @@ export function lintProgram(prog: CheckedProgram, opts: LintOptions): Diagnostic
       ? 1
       : 0
   ));
+  return ofFiles(raw, parts);
+}
+
+export function deprecatedWarnings(prog: CheckedProgram): Diagnostic[] {
+  const raw: Diagnostic[] = [];
+  lintDeprecated(prog.source, prog.parts, prog.tree, prog.names, raw);
+  raw.sort((a: Diagnostic, b: Diagnostic): number => (
+    a.primary.span.start < b.primary.span.start
+      ? -1
+      : a.primary.span.start > b.primary.span.start
+      ? 1
+      : 0
+  ));
   return ofFiles(raw, prog.parts);
+}
+
+export function lintProgram(prog: CheckedProgram, opts: LintOptions): Diagnostic[] {
+  return lintAll(prog.source, prog.parts, prog.tree, prog.names, prog.types, prog.hasMain, prog.mainFn, opts);
+}
+
+export function lintAnalysis(analysis: Analysis): Diagnostic[] {
+  if (analysis.tree === null || analysis.names === null || analysis.types === null) {
+    return [];
+  }
+  const tree = analysis.tree;
+  let hasMain = false;
+  let mainFn: FunctionId = 0;
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const st = tree.stmt(tree.root[i]);
+    if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (it.kind === ItemKind.Function) {
+        const fn = tree.fnNode(it.a);
+        if (fn.hasName && tree.text(fn.name.symbol) === "main") {
+          hasMain = true;
+          mainFn = it.a;
+          break;
+        }
+      }
+    }
+  }
+  return lintAll(analysis.whole, analysis.parts, tree, analysis.names, analysis.types, hasMain, mainFn, { deadOnly: false });
 }
