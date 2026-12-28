@@ -250,7 +250,9 @@ export function checked(
   let names = resolveNames(tree);
   let flows = readFlows(tree, names, methods, effects);
   let types = checkTypes(tree, names, flows);
-  while (true) {
+  let rounds: usize = 0;
+  while (rounds < 128) {
+    rounds += 1;
     const copied = instantiateNeeded(tree, types);
     if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
       break;
