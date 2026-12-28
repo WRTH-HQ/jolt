@@ -19,7 +19,14 @@ Construct a `new Cli(name, description = "", version = "")`, declare options wit
 
 ## Terminal colors (`Ansi`)
 
-`Ansi` exposes `bold`, `dim`, `red`, `green`, `yellow`, `blue`, `cyan`, `gray`, and `strip` (which removes ANSI CSI escape sequences).
+`Ansi` provides TTY detection, color styling, and escape-sequence stripping:
+
+- Terminal detection: `Ansi.isTty(fd: i32 = 1): boolean` checks whether `fd` is an interactive terminal (enabling virtual terminal processing on Windows), and `Ansi.enabled(fd: i32 = 1): boolean` respects `NO_COLOR`, `CLICOLOR_FORCE`, `FORCE_COLOR`, `TERM=dumb`, and `Ansi.isTty(fd)`.
+- Styles: `Ansi.bold`, `Ansi.dim`, `Ansi.italic`, `Ansi.underline`.
+- Standard colors: `Ansi.red`, `Ansi.green`, `Ansi.yellow`, `Ansi.blue`, `Ansi.magenta`, `Ansi.cyan`, `Ansi.white`, `Ansi.gray`.
+- Bright colors: `Ansi.brightRed`, `Ansi.brightGreen`, `Ansi.brightYellow`, `Ansi.brightBlue`, `Ansi.brightCyan`.
+- 24-bit truecolor: `Ansi.rgb(r: u8, g: u8, b: u8, text: string): string` (foreground) and `Ansi.bgRgb(r: u8, g: u8, b: u8, text: string): string` (background).
+- Cleanup: `Ansi.strip(text: string): string` removes ANSI CSI escape sequences.
 
 ```ts
 import { Ansi, Cli } from "std/cli";
@@ -30,7 +37,8 @@ function main(): Result<void, Error> {
   cli.intOption("port", "p", "Listen port", "8080");
 
   const parsed = try cli.parse(["-v", "--port=9090", "serve"]);
-  console.log(Ansi.green(`port=${parsed.intOptionOr("port", 8080)}`));
+  const msg = `port=${parsed.intOptionOr("port", 8080)}`;
+  console.log(Ansi.enabled() ? Ansi.green(msg) : msg);
   console.log(parsed.positionals.join(", "));
   return Ok();
 }

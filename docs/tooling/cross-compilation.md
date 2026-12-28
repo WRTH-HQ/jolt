@@ -20,6 +20,8 @@ Pass either a short target alias or a full LLVM triple to `jolt build --target`:
 | `windows-arm64` | `aarch64-w64-windows-gnu` | Native Win32 |
 | `android-arm64` | `aarch64-linux-android24` | Android / Bionic + Linux (`epoll`) |
 | `android-x64` | `x86_64-linux-android24` | Android / Bionic + Linux (`epoll`) |
+| `wasm32` | `wasm32-unknown-unknown` | Freestanding WebAssembly (`--runtime none`) |
+| `wasm32-wasi` | `wasm32-unknown-wasi` | WebAssembly System Interface (WASI) |
 
 Full LLVM triples such as `aarch64-linux-android28` are accepted directly whenever you need a specific OS version or ABI.
 
@@ -115,3 +117,16 @@ For kernels, firmware, bootloaders, or zero-dependency C libraries, set `"runtim
 ```
 
 In freestanding mode, Jolt does not link `libjolt_core` and statically rejects any feature that depends on a heap allocator or operating system scheduler (dynamic `string`, `T[]`, `Map`, `Set`, `async`, `spawn`, and `Channel`). Fixed-size arrays (`Array<T, N>`), `@layout("C")` structs, `Pointer<T>`, `Atomic<T>`, `volatile`, inline `asm`, overflow-safe integer math, and `@extern("C")` remain available.
+
+## WebAssembly (`wasm32` and `wasm32-wasi`)
+
+Jolt compiles directly to 32-bit WebAssembly with `--target wasm32` (alias for `wasm32-unknown-unknown`) or `--target wasm32-wasi` (alias for `wasm32-unknown-wasi`):
+
+- **Freestanding browser / Node / embedded WASM (`--target wasm32`)**: combine with `--runtime none` and export entry points with `@extern("C")`. Jolt links with `wasm-ld` (or `ld.lld -flavor wasm`; override via `JOLT_WASM_LD`) using `--no-entry --export-dynamic --allow-undefined`.
+- **WASI (`--target wasm32-wasi`)**: targets WASI runtimes such as Wasmtime and Wasmer. Set `WASI_SYSROOT` when linking against a WASI SDK sysroot so Jolt automatically picks up `crt1.o` and `lib/wasm32-wasi`.
+
+```bash
+jolt build --release --runtime none --target wasm32 math_ffi.jt -o math.wasm
+jolt build --release --runtime none --target wasm32 --emit obj math_ffi.jt -o math.o
+WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot jolt build --release --runtime none --target wasm32-wasi src/main.jt -o app.wasm
+```

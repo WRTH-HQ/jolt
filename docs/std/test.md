@@ -14,13 +14,13 @@ import {
 } from "std/test";
 ```
 
-`std/test` provides unit testing, panic containment, and micro-benchmarking primitives executed by `jolt test`. Place tests in files whose names end in `.test.jt`; `jolt test` discovers those files automatically and generates the entry point, so test files do not define `main()`.
+`std/test` provides unit testing, panic containment, and micro-benchmarking primitives executed by `jolt test` and `jolt bench`. Place tests in `*.test.jt` files and benchmarks in `*.bench.jt` (or `*.test.jt`) files; the CLI discovers them automatically and generates the entry point, so test and benchmark files do not define `main()`.
 
 ## Organizing and running tests
 
 Register synchronous tests with `test(name: string, body: () => void)`, asynchronous tests with `testAsync(name: string, body: () => Promise<void>)`, and skipped placeholders with `skip(name: string, body: () => void)`. Group related tests with `describe(name: string, body: () => void)` (which prefixes nested test names as `group > name`). When a group needs per-test setup and teardown, instantiate a `Suite(name)` and attach `beforeEach(fn)` / `afterEach(fn)` hooks with `suite.test(...)`, `suite.testAsync(...)`, and `suite.skip(...)`.
 
-Register micro-benchmarks with `bench(name: string, body: () => void, minMs = 100)`. Benchmarks are skipped during normal `jolt test` runs and execute in optimized `--release` mode when you pass `jolt test --bench`.
+Register micro-benchmarks with `bench(name: string, body: () => void, minMs = 100)`. Benchmarks are skipped during normal `jolt test` runs and execute in optimized `--release` mode when you run `jolt bench` (or `jolt test --bench`). Save a baseline with `jolt bench --save baseline.json` and check for regressions or speedups with `jolt bench --compare baseline.json`.
 
 ## Assertions (`expect` and `Assert`)
 
@@ -52,4 +52,4 @@ describe("path helpers", () => {
 });
 ```
 
-Run tests with `jolt test`, filter by name with `--filter <pattern>` (`-f`), stop on first failure with `--fail-fast` (`-x`), print per-test timings with `--timing`, detect leaks and use-after-free bugs with `--check-memory`, or run benchmarks with `--bench`. See [CLI: Testing](../tooling/cli.md#testing-watch-mode-formatting-and-editor-support) and [Projects: Tests](../guide/projects.md#tests) for details.
+Run tests with `jolt test`, filter by name with `-k <pattern>` (`--filter`), inspect discovered tests with `--list`, re-run only failed files with `--failed`, find bottlenecks with `--slowest <n>`, collect per-file function and branch coverage with `--coverage`, stop on first failure with `--fail-fast` (`-x`), print per-test durations with `--timing`, detect leaks and use-after-free bugs with `--check-memory`, or run benchmarks with `jolt bench`. See [CLI: Testing and benchmarking](../tooling/cli.md#testing-benchmarking-docs-linting-and-editor-support) and [Projects: Tests](../guide/projects.md#tests) for details.

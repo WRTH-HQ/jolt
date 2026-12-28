@@ -22,12 +22,25 @@ jolt build --release src/main.jt -o app
 
 Debug builds emit DWARF debug information and skip heavy LLVM optimization passes for fast edit-compile cycles. Release builds (`--release`) enable LLVM `-O3`, whole-program LTO, dead-code elimination, and core runtime bitcode inlining (`libjolt_core.bc`). By default, binaries target a portable baseline CPU so they run across machines of the same architecture; pass `--cpu native` (or a specific LLVM CPU name such as `--cpu x86-64-v3`) to opt into host or microarchitecture-specific instructions. For large projects, `--jobs <n>` splits LLVM code generation across `<n>` parallel codegen units.
 
+For hot workloads, use two-step Profile-Guided Optimization (PGO) with `--pgo-gen` and `--pgo-use`:
+
+```bash
+jolt build --release --pgo-gen src/main.jt -o app-gen
+LLVM_PROFILE_FILE=app.profraw ./app-gen
+llvm-profdata merge -output=app.profdata app.profraw
+jolt build --release --pgo-use app.profdata src/main.jt -o app
+```
+
 During development, `jolt check` runs the lexer, parser, name resolver, type checker, ownership checker, and dependency permission checks without generating code or invoking the linker:
 
 ```bash
 jolt check
 jolt check src/parser.jt src/lexer.jt
 ```
+
+Pass `--json` to `jolt check`, `jolt build`, or `jolt lint` to emit machine-readable JSON diagnostics (file, line, column, severity, code, message, notes, and fix suggestions) for CI pipelines, editors, and coding agents.
+
+Diagnostic color output defaults to `--color auto` (colored on interactive terminals, plain when piped or when `NO_COLOR` is set, and forced when `CLICOLOR_FORCE` or `FORCE_COLOR` is set). Pass `--color always` or `--color never` before any subcommand to override it.
 
 ## Manifest (`jolt.json`) and lockfile (`jolt.lock`)
 
@@ -106,6 +119,19 @@ jolt fmt --check src/main.jt
 ```
 
 `jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live error/lint/`@deprecated` diagnostics, hover types with `///` documentation, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix and stdlib auto-import code actions, completions, format-on-save, and one-click DWARF debugging with LLDB/GDB pretty-printers ([`tools/debug/jolt_lldb.py`](../../tools/debug/jolt_lldb.py) and [`tools/debug/jolt_gdb.py`](../../tools/debug/jolt_gdb.py)).
+
+## Deprecating APIs (`@deprecated`)
+
+Mark superseded functions, classes, interfaces, enums, type aliases, constants, or methods with `@deprecated` or `@deprecated("reason")`:
+
+```ts
+@deprecated("use parseConfigV2 instead")
+export function parseConfig(raw: string): string {
+  return raw;
+}
+```
+
+Any call, reference, or import of a `@deprecated` declaration emits a compiler warning in `jolt check`, `jolt lint`, and `jolt lsp` (with strikethrough styling in editors). Run `jolt lint --deny-warnings` in CI to catch remaining uses of deprecated APIs before removing them.
 
 ## Complete command summary
 
