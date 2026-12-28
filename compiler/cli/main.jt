@@ -5,10 +5,12 @@ import {
   isFile,
   readDir,
   readText,
+  removeFile,
   stat,
   writeText,
 } from "std/fs";
 import { Utf8, writeStderr, writeStdout } from "std/io";
+import { parseValue } from "std/json";
 import { Atomic, Pointer, alloc, free } from "std/mem";
 import { args, env, exit, removeEnv, setEnv } from "std/os";
 import { basename, dirname, ext, join } from "std/path";
@@ -110,8 +112,10 @@ const USAGE =
   "                                              build the program and run it\n" +
   "       jolt build [--release] [--pgo-gen | --pgo-use <profdata>] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
-  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--list] [--failed] [--slowest <n>] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
+  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--list] [--failed] [--slowest <n>] [--coverage] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
+  "       jolt bench [-p <pkg>] [-k|--filter <pat>] [--save <file>] [--compare <file>] [path]...\n" +
+  "                                              run release benchmarks and compare baselines\n" +
   "       jolt check [--runtime none] [--target <triple>] [--no-cache] [--json] [-p <pkg>] [<file>...]\n" +
   "                                              report the errors in each file\n" +
   "       jolt lint [--dead] [--deny-warnings] [--json] [--runtime none] [--target <triple>] [-p <pkg>] [<file>...]\n" +
@@ -505,6 +509,7 @@ function runCommand(rest: string[]): i32 {
     jobs: 0,
     pgoGen: false,
     pgoUse: null,
+    coverage: false,
   };
   return runProgram(path, progArgs, options);
 }
@@ -794,6 +799,7 @@ function buildCommand(rest: string[]): i32 {
     jobs,
     pgoGen,
     pgoUse,
+    coverage: false,
   };
   if (emitKind === "obj") {
     return buildObjectCommand(path, output, options, jsonOut);
@@ -1315,7 +1321,25 @@ function collectTestFiles(folder: string, mut files: string[]): void {
       if (!name.startsWith(".") && name !== "target" && name !== "node_modules") {
         collectTestFiles(full, files);
       }
-    } else if (isTestFile(name)) {
+    } else if (name.endsWith(".test.jt")) {
+      files.push(full);
+    }
+  }
+}
+
+function collectBenchFiles(folder: string, mut files: string[]): void {
+  const entries = readDir(folder);
+  if (!entries.ok) {
+    return;
+  }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const name = entries.value[i];
+    const full = folder === "." ? name.clone() : join(folder, name);
+    if (isDir(full)) {
+      if (!name.startsWith(".") && name !== "target" && name !== "node_modules" && name !== "build") {
+        collectBenchFiles(full, files);
+      }
+    } else if (name.endsWith(".bench.jt")) {
       files.push(full);
     }
   }
@@ -1445,6 +1469,7 @@ function testCommand(paths: string[]): i32 {
   let listOnly = false;
   let failedOnly = false;
   let noCache = false;
+  let coverage = false;
   let slowestCount: usize = 0;
   const positional: string[] = [];
   let idx: usize = 0;
@@ -1467,6 +1492,9 @@ function testCommand(paths: string[]): i32 {
       idx += 1;
     } else if (arg === "--no-cache") {
       noCache = true;
+      idx += 1;
+    } else if (arg === "--coverage") {
+      coverage = true;
       idx += 1;
     } else if (arg === "--slowest") {
       if (idx + 1 >= len) { return usage(); }
@@ -1573,6 +1601,16 @@ function testCommand(paths: string[]): i32 {
   const prevBench = env("JOLT_TEST_BENCH");
   const prevTiming = env("JOLT_TEST_TIMING");
   const prevTestColor = env("JOLT_TEST_COLOR");
+  const prevCovOut = env("JOLT_COV_OUT");
+  const covOutPath = coverage
+    ? join(tempDir(), `jolt-cov-${pid() as i64}-${runCounter.add(1)}.tsv`)
+    : "";
+  if (coverage) {
+    if (exists(covOutPath)) {
+      removeFile(covOutPath) catch {};
+    }
+    setEnv("JOLT_COV_OUT", covOutPath);
+  }
   if (filterOpt !== null) { setEnv("JOLT_TEST_FILTER", filterOpt); }
   if (failFast) { setEnv("JOLT_TEST_FAIL_FAST", "1"); }
   if (checkMemory) { setEnv("JOLT_CHECK_MEMORY", "1"); }
@@ -1580,7 +1618,7 @@ function testCommand(paths: string[]): i32 {
   if (showTiming) { setEnv("JOLT_TEST_TIMING", "1"); }
   if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
 
-  const passCacheDir = (!noCache && !runBench && !showTiming) ? cacheDirectory(false) : null;
+  const passCacheDir = (!noCache && !runBench && !showTiming && !coverage) ? cacheDirectory(false) : null;
   const hostTarget = hostTargetFilter();
   const targetKey = `${hostTarget.os}-${hostTarget.arch}`;
   const filterKey = filterOpt !== null ? filterOpt.clone() : "";
@@ -1627,7 +1665,8 @@ function testCommand(paths: string[]): i32 {
     console.log(styleBold(display, outColor));
     const buildOpts = defaultBuildOptions();
     buildOpts.optimize = release;
-    buildOpts.noCache = noCache;
+    buildOpts.noCache = noCache || coverage;
+    buildOpts.coverage = coverage;
     const t0 = monotonicMs();
     const res = runTestProgram(display, buildOpts, passCacheDir !== null);
     const elapsed = monotonicMs() - t0;
@@ -1662,7 +1701,20 @@ function testCommand(paths: string[]): i32 {
   if (showTiming) {
     if (prevTiming !== null) { setEnv("JOLT_TEST_TIMING", prevTiming); } else { removeEnv("JOLT_TEST_TIMING"); }
   }
+  if (coverage) {
+    if (prevCovOut !== null) { setEnv("JOLT_COV_OUT", prevCovOut); } else { removeEnv("JOLT_COV_OUT"); }
+  }
   if (prevTestColor !== null) { setEnv("JOLT_TEST_COLOR", prevTestColor); } else { removeEnv("JOLT_TEST_COLOR"); }
+
+  if (coverage) {
+    const covRd = readText(covOutPath);
+    removeFile(covOutPath) catch {};
+    if (covRd.ok && covRd.value.byteLength > 0) {
+      printCoverageSummary(covRd.value, outColor);
+    } else {
+      console.log(styleDim("no coverage data recorded", outColor));
+    }
+  }
 
   if (slowestCount > 0 && timedFiles.length > 0) {
     timedFiles.sort((a: TimedTestFile, b: TimedTestFile): number => (
@@ -1687,6 +1739,325 @@ function testCommand(paths: string[]): i32 {
     ? ` ${styleDim(`(${cachedHits} cached)`, outColor)}`
     : "";
   console.log(`${label}, ${failPart}${cachedPart}`);
+  return failed === 0 ? 0 : 1;
+}
+
+type FileCovStats = {
+  fnHit: usize;
+  fnTotal: usize;
+  brHit: usize;
+  brTotal: usize;
+};
+
+function formatPct(hit: usize, total: usize): string {
+  if (total === 0) {
+    return "100.0%";
+  }
+  const pct = ((hit as number) * 100.0) / (total as number);
+  return `${pct.toFixed(1)}%`;
+}
+
+function padRight(text: string, width: usize): string {
+  let out = text.clone();
+  let len = out.byteLength as usize;
+  while (len < width) {
+    out += " ";
+    len += 1;
+  }
+  return out;
+}
+
+function printCoverageSummary(raw: string, outColor: boolean): void {
+  const hitsByKey = new Map<string, u64>();
+  const kindByKey = new Map<string, string>();
+  const fileByKey = new Map<string, string>();
+  const lines = raw.split("\n");
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const line = lines[i].trim();
+    if (line.byteLength === 0) { continue; }
+    const cols = line.split("\t");
+    if (cols.length < 5) { continue; }
+    const kind = cols[0];
+    const file = cols[1];
+    const lineNo = cols[2];
+    const name = cols[3];
+    const count = u64.parse(cols[4]) ?? 0;
+    const key = `${kind}\t${file}\t${lineNo}\t${name}`;
+    const prev = hitsByKey.get(key) ?? 0;
+    hitsByKey.set(key.clone(), prev + count);
+    kindByKey.set(key.clone(), kind.clone());
+    fileByKey.set(key, file.clone());
+  }
+
+  const perFile = new Map<string, FileCovStats>();
+  const keys = hitsByKey.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    const k = keys[i];
+    const file = fileByKey.get(k) ?? "";
+    const kind = kindByKey.get(k) ?? "";
+    const hits = hitsByKey.get(k) ?? 0;
+    const st = perFile.get(file);
+    let next: FileCovStats = {
+      fnHit: st !== null ? st.fnHit : 0,
+      fnTotal: st !== null ? st.fnTotal : 0,
+      brHit: st !== null ? st.brHit : 0,
+      brTotal: st !== null ? st.brTotal : 0,
+    };
+    if (kind === "F") {
+      next.fnTotal += 1;
+      if (hits > 0) { next.fnHit += 1; }
+    } else {
+      next.brTotal += 1;
+      if (hits > 0) { next.brHit += 1; }
+    }
+    perFile.set(file, next);
+  }
+
+  const fileNames = perFile.keys().clone();
+  fileNames.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  if (fileNames.length === 0) {
+    return;
+  }
+  console.log("");
+  console.log(styleBold("coverage summary:", outColor));
+  let totalFnHit: usize = 0;
+  let totalFn: usize = 0;
+  let totalBrHit: usize = 0;
+  let totalBr: usize = 0;
+  for (let i: usize = 0; i < (fileNames.length as usize); i += 1) {
+    const f = fileNames[i];
+    const st = perFile.get(f);
+    if (st === null) { continue; }
+    totalFnHit += st.fnHit;
+    totalFn += st.fnTotal;
+    totalBrHit += st.brHit;
+    totalBr += st.brTotal;
+    const fnStr = `funcs ${st.fnHit}/${st.fnTotal} (${formatPct(st.fnHit, st.fnTotal)})`;
+    const brStr = st.brTotal > 0
+      ? `  branches ${st.brHit}/${st.brTotal} (${formatPct(st.brHit, st.brTotal)})`
+      : "";
+    console.log(`  ${padRight(f, 36)} ${fnStr}${brStr}`);
+  }
+  const totalFnStr = `funcs ${totalFnHit}/${totalFn} (${formatPct(totalFnHit, totalFn)})`;
+  const totalBrStr = totalBr > 0
+    ? `  branches ${totalBrHit}/${totalBr} (${formatPct(totalBrHit, totalBr)})`
+    : "";
+  console.log(`  ${styleBold(padRight("Total", 36), outColor)} ${styleBold(`${totalFnStr}${totalBrStr}`, outColor)}`);
+}
+
+type BenchRecord = {
+  name: string;
+  nsPerOp: number;
+  opsPerSec: number;
+};
+
+function parseBenchLines(stdout: string, mut out: BenchRecord[]): void {
+  const lines = stdout.split("\n");
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith("bench ")) { continue; }
+    const parts = line.split("  ");
+    if (parts.length < 4) { continue; }
+    let rawName = parts[0];
+    let p = rawName.start;
+    for (let k: usize = 0; k < 6 && p !== rawName.end; k += 1) {
+      p = rawName.next(p);
+    }
+    const name = rawName.slice(p).trim();
+    const nsPart = parts[2].trim().split(" ")[0];
+    const opsPart = parts[3].trim().split(" ")[0];
+    const ns = number.parse(nsPart);
+    const ops = number.parse(opsPart);
+    if (ns !== null && ops !== null) {
+      out.push({ name, nsPerOp: ns, opsPerSec: ops });
+    }
+  }
+}
+
+function escapeBenchJson(s: string): string {
+  return s.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"");
+}
+
+function loadBenchBaseline(path: string): Map<string, number>? {
+  const rd = readText(path);
+  if (!rd.ok) {
+    printCliError(`cannot read baseline \`${path}\`: ${rd.error.message}`);
+    return null;
+  }
+  const parsed = parseValue(rd.value);
+  if (!parsed.ok) {
+    printCliError(`invalid baseline JSON in \`${path}\``);
+    return null;
+  }
+  const arr = parsed.value.get("benchmarks");
+  if (arr === null || arr.kind !== "array") {
+    printCliError(`baseline \`${path}\` is missing \`benchmarks\` array`);
+    return null;
+  }
+  const map = new Map<string, number>();
+  for (let i: usize = 0; i < (arr.items.length as usize); i += 1) {
+    const item = arr.items[i];
+    const nVal = item.get("name");
+    const nsVal = item.get("nsPerOp");
+    if (nVal !== null && nsVal !== null && nVal.kind === "string" && nsVal.kind === "number") {
+      map.set(nVal.stringValue.clone(), nsVal.numberValue);
+    }
+  }
+  return map;
+}
+
+function benchCommand(paths: string[]): i32 {
+  let pkgOpt: string? = null;
+  let filterOpt: string? = null;
+  let savePath: string? = null;
+  let comparePath: string? = null;
+  const positional: string[] = [];
+  let idx: usize = 0;
+  const len = paths.length as usize;
+  while (idx < len) {
+    const arg = paths[idx];
+    if (arg === "-p" || arg === "--package") {
+      if (idx + 1 >= len) { return usage(); }
+      pkgOpt = paths[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "-f" || arg === "-k" || arg === "--filter") {
+      if (idx + 1 >= len) { return usage(); }
+      filterOpt = paths[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "--save") {
+      if (idx + 1 >= len) { return usage(); }
+      savePath = paths[idx + 1].clone();
+      idx += 2;
+    } else if (arg === "--compare") {
+      if (idx + 1 >= len) { return usage(); }
+      comparePath = paths[idx + 1].clone();
+      idx += 2;
+    } else if (arg.startsWith("-")) {
+      return usage();
+    } else {
+      positional.push(arg.clone());
+      idx += 1;
+    }
+  }
+
+  let baseline: Map<string, number>? = null;
+  if (comparePath !== null) {
+    baseline = loadBenchBaseline(comparePath);
+    if (baseline === null) {
+      return 1;
+    }
+  }
+
+  let roots: string[] = [];
+  if (pkgOpt !== null) {
+    const memRes = findWorkspaceMember(pkgOpt);
+    if (!memRes.ok) {
+      printCliError(memRes.error);
+      return 1;
+    }
+    roots = [memRes.value.dir];
+  } else {
+    roots = positional.length === 0 ? ["."] : positional;
+  }
+
+  const files: string[] = [];
+  for (let i: usize = 0; i < (roots.length as usize); i += 1) {
+    const p = roots[i];
+    if (isDir(p)) {
+      collectBenchFiles(p, files);
+    } else {
+      files.push(p.clone());
+    }
+  }
+  if (files.length === 0) {
+    const testFallback: string[] = [];
+    for (let i: usize = 0; i < (roots.length as usize); i += 1) {
+      if (isDir(roots[i])) {
+        collectTestFiles(roots[i], testFallback);
+      }
+    }
+    for (let i: usize = 0; i < (testFallback.length as usize); i += 1) {
+      const rd = readText(testFallback[i]);
+      if (rd.ok && rd.value.includes("bench(")) {
+        files.push(testFallback[i].clone());
+      }
+    }
+  }
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  if (files.length === 0) {
+    printCliError("no `*.bench.jt` file or test file containing `bench(...)` was found");
+    return 1;
+  }
+
+  const outColor = stdoutColor();
+  const prevFilter = env("JOLT_TEST_FILTER");
+  const prevBench = env("JOLT_TEST_BENCH");
+  const prevTestColor = env("JOLT_TEST_COLOR");
+  if (filterOpt !== null) { setEnv("JOLT_TEST_FILTER", filterOpt); }
+  setEnv("JOLT_TEST_BENCH", "1");
+  if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
+
+  let failed: usize = 0;
+  const records: BenchRecord[] = [];
+  for (let i: usize = 0; i < (files.length as usize); i += 1) {
+    let display = files[i].clone();
+    if (display.startsWith("./")) {
+      display = display.slice(display.next(display.next(display.start)));
+    }
+    console.log(styleBold(display, outColor));
+    const buildOpts = defaultBuildOptions();
+    buildOpts.optimize = true;
+    const res = runTestProgram(display, buildOpts, true);
+    if (res.code !== 0) {
+      failed += 1;
+    } else {
+      parseBenchLines(res.stdout, records);
+    }
+  }
+
+  if (filterOpt !== null) {
+    if (prevFilter !== null) { setEnv("JOLT_TEST_FILTER", prevFilter); } else { removeEnv("JOLT_TEST_FILTER"); }
+  }
+  if (prevBench !== null) { setEnv("JOLT_TEST_BENCH", prevBench); } else { removeEnv("JOLT_TEST_BENCH"); }
+  if (prevTestColor !== null) { setEnv("JOLT_TEST_COLOR", prevTestColor); } else { removeEnv("JOLT_TEST_COLOR"); }
+
+  if (baseline !== null && records.length > 0) {
+    console.log("");
+    console.log(styleBold("baseline comparison:", outColor));
+    for (let i: usize = 0; i < (records.length as usize); i += 1) {
+      const r = records[i];
+      const baseNs = baseline.get(r.name);
+      if (baseNs === null || baseNs <= 0.0) {
+        console.log(`  ${padRight(r.name, 32)} ${r.nsPerOp.toFixed(1)} ns/op  ${styleDim("(new)", outColor)}`);
+        continue;
+      }
+      const deltaPct = ((r.nsPerOp - baseNs) / baseNs) * 100.0;
+      let deltaStr = styleDim("~same", outColor);
+      if (deltaPct <= -1.0) {
+        deltaStr = styleBoldGreen(`${deltaPct.toFixed(1)}% faster`, outColor);
+      } else if (deltaPct >= 1.0) {
+        deltaStr = styleBoldRed(`+${deltaPct.toFixed(1)}% slower`, outColor);
+      }
+      console.log(`  ${padRight(r.name, 32)} ${baseNs.toFixed(1)} -> ${r.nsPerOp.toFixed(1)} ns/op  ${deltaStr}`);
+    }
+  }
+
+  if (savePath !== null && failed === 0) {
+    let json = "{\"benchmarks\":[";
+    for (let i: usize = 0; i < (records.length as usize); i += 1) {
+      if (i > 0) { json += ","; }
+      const r = records[i];
+      json += `{"name":"${escapeBenchJson(r.name)}","nsPerOp":${r.nsPerOp.toFixed(3)},"opsPerSec":${r.opsPerSec.toFixed(1)}}`;
+    }
+    json += "]}\n";
+    const wr = writeText(savePath, json);
+    if (!wr.ok) {
+      printCliError(`cannot write baseline \`${savePath}\`: ${wr.error.message}`);
+      return 1;
+    }
+    console.log(styleDim(`saved ${records.length} benchmark(s) -> ${savePath}`, outColor));
+  }
+
   return failed === 0 ? 0 : 1;
 }
 
@@ -1946,6 +2317,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "test") {
     return testCommand(sliceStrings(rest, 1));
+  }
+  if (cmd === "bench") {
+    return benchCommand(sliceStrings(rest, 1));
   }
   if (cmd === "check") {
     return checkCommand(sliceStrings(rest, 1));

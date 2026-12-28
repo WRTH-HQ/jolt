@@ -59,6 +59,7 @@ import {
 import {
   CodeGenOptLevel,
   CodeModel,
+  IntPredicate,
   Linkage,
   LlvmType,
   LlvmValue,
@@ -66,12 +67,14 @@ import {
   VerifierFailureAction,
   llvmAddFunction,
   llvmAddFunctionAttribute,
+  llvmAddGlobal,
   llvmAddIncoming,
   llvmAppendBasicBlock,
   llvmArrayType,
   llvmAssignFunctionSections,
   llvmBuildBr,
   llvmBuildCondBr,
+  llvmBuildICmp,
   llvmBuildLoad2,
   llvmBuildPhi,
   llvmBuildRet,
@@ -79,6 +82,8 @@ import {
   llvmBuildStore,
   llvmBuildUnreachable,
   llvmConstInt,
+  llvmConstNull,
+  llvmConstString,
   llvmContextCreate,
   llvmContextDispose,
   llvmCreateEnumAttribute,
@@ -99,16 +104,21 @@ import {
   llvmGetFirstFunction,
   llvmGetInsertBlock,
   llvmGetLastParam,
+  llvmGetNamedFunction,
   llvmGetNextFunction,
   llvmGetParam,
   llvmGetReturnType,
   llvmGetTargetFromTriple,
+  llvmSetGlobalConstant,
+  llvmSetInitializer,
+  llvmTypeOf,
   llvmGetTypeKind,
   llvmGetValueName,
   llvmGlobalGetValueType,
   llvmInitNativeTarget,
   llvmInt1Type,
   llvmInt32Type,
+  llvmInt64Type,
   llvmModuleCreate,
   llvmModuleDispose,
   llvmPointerType,
@@ -1197,6 +1207,12 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   const entry = llvmAppendBasicBlock(g.context, fnVal, "entry");
   llvmPositionAtEnd(g.builder, entry);
   enterFunctionDebug(g, prog, id, fnVal);
+  if (g.covEnabled && (!prog.hasMain || id !== prog.mainFn)) {
+    const covDecl = prog.tree.fnNode(id);
+    if (covDecl.hasName) {
+      g.emitCovHit(prog, covDecl.name.span.start, "F", prog.tree.text(covDecl.name.symbol));
+    }
+  }
   g.variables.clear();
   g.scopes = [];
   g.made.clear();
@@ -1352,6 +1368,71 @@ function hasTasks(g: CodegenState, prog: Program): boolean {
   return false;
 }
 
+function covCString(g: CodegenState, text: string): LlvmValue {
+  const val = llvmConstString(g.context, text, false);
+  const global = llvmAddGlobal(g.module, llvmTypeOf(val), "cov.str");
+  llvmSetInitializer(global, val);
+  llvmSetGlobalConstant(global, true);
+  llvmSetLinkage(global, Linkage.Private);
+  return global;
+}
+
+function getOrDeclareC(
+  g: CodegenState,
+  name: string,
+  retTy: LlvmType,
+  paramTys: LlvmType[],
+  isVarArg: boolean,
+): LlvmValue {
+  const existing = llvmGetNamedFunction(g.module, name);
+  if (!existing.isNull()) {
+    return existing;
+  }
+  return llvmAddFunction(g.module, name, llvmFunctionType(retTy, paramTys, isVarArg));
+}
+
+function emitCoverageDump(mut g: CodegenState): void {
+  if (!g.covEnabled || g.covPoints.length === 0) {
+    return;
+  }
+  const ptrTy = llvmPointerType(g.context, 0);
+  const i32Ty = llvmInt32Type(g.context);
+  const i64Ty = llvmInt64Type(g.context);
+  const fn = g.currentFunction();
+
+  const getenvFn = getOrDeclareC(g, "getenv", ptrTy, [ptrTy], false);
+  const fopenFn = getOrDeclareC(g, "fopen", ptrTy, [ptrTy, ptrTy], false);
+  const fprintfFn = getOrDeclareC(g, "fprintf", i32Ty, [ptrTy, ptrTy], true);
+  const fcloseFn = getOrDeclareC(g, "fclose", i32Ty, [ptrTy], false);
+
+  const envName = covCString(g, "JOLT_COV_OUT");
+  const pathPtr = g.call(getenvFn, [envName], "cov.path");
+  const nullPtr = llvmConstNull(ptrTy);
+  const hasPath = llvmBuildICmp(g.builder, IntPredicate.Ne, pathPtr, nullPtr, "cov.haspath");
+  const openBb = llvmAppendBasicBlock(g.context, fn, "cov.open");
+  const writeBb = llvmAppendBasicBlock(g.context, fn, "cov.write");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "cov.done");
+  llvmBuildCondBr(g.builder, hasPath, openBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, openBb);
+  const modeStr = covCString(g, "a");
+  const fp = g.call(fopenFn, [pathPtr, modeStr], "cov.fp");
+  const hasFp = llvmBuildICmp(g.builder, IntPredicate.Ne, fp, nullPtr, "cov.hasfp");
+  llvmBuildCondBr(g.builder, hasFp, writeBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, writeBb);
+  const fmtStr = covCString(g, "%s\t%llu\n");
+  for (let i: usize = 0; i < (g.covPoints.length as usize); i += 1) {
+    const labelStr = covCString(g, g.covPoints[i].label);
+    const cnt = llvmBuildLoad2(g.builder, i64Ty, g.covPoints[i].counter, "cov.val");
+    g.call(fprintfFn, [fp, fmtStr, labelStr, cnt], "");
+  }
+  g.call(fcloseFn, [fp], "");
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+}
+
 function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainId: FunctionId): void {
   const i32Ty = llvmInt32Type(g.context);
   const ptrTy = llvmPointerType(g.context, 0);
@@ -1384,6 +1465,7 @@ function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainI
   if (!g.noRuntime) {
     g.call(g.runtime.end, [], "");
   }
+  emitCoverageDump(g);
   llvmBuildRet(g.builder, llvmConstInt(i32Ty, 0, false));
 }
 
@@ -1539,6 +1621,7 @@ export function writeProgramObjects(
   cacheDir: string?,
   pgoGen: boolean = false,
   pgoUse: string? = null,
+  coverage: boolean = false,
 ): Result<EmittedObjects, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1591,6 +1674,7 @@ export function writeProgramObjects(
     prog.noRuntime,
     optimize,
   );
+  g.covEnabled = coverage;
   const eng = new Engine();
   emitProgram(g, prog, eng);
   g.debug.finalize();
@@ -1639,7 +1723,7 @@ export function writeProgramObjects(
   const definedFns = countDefinedFunctions(mod);
   let cguCount: usize = 1;
   const autoThreshold: usize = optimize ? 1024 : 128;
-  if (!pgoGen && pgoUse === null) {
+  if (!pgoGen && pgoUse === null && !coverage) {
     if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
       cguCount = requestedJobs as usize;
     } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {

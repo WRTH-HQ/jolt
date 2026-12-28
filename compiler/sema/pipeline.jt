@@ -22,7 +22,7 @@ export function stdModuleNames(): string[] {
 }
 
 export function isTestFile(path: string): boolean {
-  return path.endsWith(".test.jt");
+  return path.endsWith(".test.jt") || path.endsWith(".bench.jt");
 }
 
 export type WholeProgram = {

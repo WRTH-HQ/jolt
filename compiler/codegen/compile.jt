@@ -43,6 +43,7 @@ export type BuildOptions = {
   jobs: u32;
   pgoGen: boolean;
   pgoUse: string?;
+  coverage: boolean;
 };
 
 export function defaultBuildOptions(): BuildOptions {
@@ -57,6 +58,7 @@ export function defaultBuildOptions(): BuildOptions {
     jobs: 0,
     pgoGen: false,
     pgoUse: null,
+    coverage: false,
   };
 }
 
@@ -244,7 +246,7 @@ export function buildProgram(
     : null;
   const autoJobs = defaultJobCount();
   const effectiveJobs = options.jobs > 0 ? options.jobs : autoJobs;
-  const cacheDir = cacheDirectory(options.noCache);
+  const cacheDir = cacheDirectory(options.noCache || options.coverage);
   const cacheKey = cacheDir !== null
     ? computeBuildCacheKey(
         wp.value.whole.text,
@@ -314,6 +316,7 @@ export function buildProgram(
     cacheDir,
     options.pgoGen,
     options.pgoUse,
+    options.coverage,
   );
   if (!written.ok) {
     removeDirAll(dir);

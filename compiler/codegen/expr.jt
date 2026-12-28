@@ -2813,6 +2813,9 @@ function ifStatement(
   llvmBuildCondBr(g.builder, condVal, thenBlock, hasElse ? elseBlock : after);
 
   llvmPositionAtEnd(g.builder, thenBlock);
+  if (g.covEnabled) {
+    g.emitCovHit(prog, prog.tree.stmtSpan(thenStmt).start, "B", "if-then");
+  }
   const thenSaved = g.rangeFacts.length as usize;
   const thenFacts = extractCondFacts(prog, g.optInfo, g.rangeFacts, condition, false, thenStmt);
   for (let i: usize = 0; i < (thenFacts.length as usize); i += 1) {
@@ -2828,6 +2831,9 @@ function ifStatement(
 
   if (hasElse) {
     llvmPositionAtEnd(g.builder, elseBlock);
+    if (g.covEnabled) {
+      g.emitCovHit(prog, prog.tree.stmtSpan(otherwiseStmt).start, "B", "if-else");
+    }
     const elseSaved = g.rangeFacts.length as usize;
     const elseFacts = extractCondFacts(prog, g.optInfo, g.rangeFacts, condition, true, otherwiseStmt);
     for (let i: usize = 0; i < (elseFacts.length as usize); i += 1) {
