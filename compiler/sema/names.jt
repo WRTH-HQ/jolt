@@ -2696,7 +2696,7 @@ class Resolver {
   }
 }
 
-function closest(text: string, candidates: string[]): string? {
+export function closest(text: string, candidates: string[]): string? {
   let len: usize = 0;
   for (const _ of text) {
     len += 1;

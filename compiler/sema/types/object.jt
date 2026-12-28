@@ -1,4 +1,4 @@
-import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
+import { Diagnostic, Edit, ErrorName } from "../../syntax/diagnostic.jt";
 import { parseNumberLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
 import {
@@ -43,6 +43,7 @@ import {
   VariableId,
   builtinFromId,
   builtinName,
+  closest,
 } from "../names.jt";
 import { defaultEffect } from "../flowGraph.jt";
 import { Flows, paramKey } from "../flow.jt";
@@ -2745,16 +2746,23 @@ export function methodCallOn(
         `not a method of ${described}`,
       );
     const col = c.collectionOf(tree, receiver);
+    let helped = false;
     if (col !== null) {
       if (col.name === "Map" && text === "entries") {
         d.setHelp(
           "a `Map` is gone through itself, with a name for the key and one for the value: `for (const [key, value] of map)`",
         );
+        helped = true;
       } else if (col.name === "Set" && (text === "entries" || text === "keys")) {
         d.setHelp(
           "a `Set` is gone through itself, as in `for (const value of set)`, and `values()` gives a view of what it holds",
         );
+        helped = true;
       }
+    }
+    if (field === null && !helped) {
+      const cands = classMemberCandidates(tree, names, body, clsStmt, false, true);
+      suggestMember(d, text, cands);
     }
     c.diagnostics.push(d);
     for (let i: usize = 0; i < (args.length as usize); i += 1) {
@@ -2920,12 +2928,15 @@ export function staticMember(
     if (names.staticMethod(stmt, name.symbol) !== null) {
       return c.unbuilt(name.span, "a `static` method used as a value");
     }
-    c.diagnostics.push(new Diagnostic(
+    const d = new Diagnostic(
       ErrorName.UnknownMember,
       `\`${className}\` has no \`static\` field \`${text}\``,
       name.span,
       `not a \`static\` field of \`${className}\``,
-    ));
+    );
+    const cands = classMemberCandidates(tree, names, body, stmt, true, false);
+    suggestMember(d, text, cands);
+    c.diagnostics.push(d);
     return tyError();
   }
   const ty = entry.ty.clone();
@@ -2935,6 +2946,146 @@ export function staticMember(
   }
   c.staticValues.set(id, value);
   return ty;
+}
+
+function suggestMember(mut d: Diagnostic, text: string, candidates: string[]): boolean {
+  const similar = closest(text, candidates);
+  if (similar === null) {
+    return false;
+  }
+  const edit: Edit = { span: d.primary.span.clone(), replacement: similar.clone() };
+  d.setFix(`did you mean \`${similar}\`?`, [edit]);
+  return true;
+}
+
+function classMemberCandidates(
+  tree: Tree,
+  names: Names,
+  body: Body,
+  clsStmt: StmtId,
+  wantStatic: boolean,
+  wantMethod: boolean,
+): string[] {
+  const out: string[] = [];
+  const st = tree.stmt(clsStmt);
+  if (st.kind !== StmtKind.Item) { return out; }
+  const item = tree.itemNode(st.a);
+  if (item.kind !== ItemKind.Class) { return out; }
+  let insideClass = false;
+  if (body.hasFunction) {
+    const inside = names.classAround(body.fnId);
+    insideClass = inside !== null && inside === clsStmt;
+  }
+  for (let i: u32 = 0; i < item.f; i += 1) {
+    const member = tree.extraClassMembers[(item.e + i) as usize];
+    if (member.modifiers.isStatic !== wantStatic) { continue; }
+    if (!insideClass && member.modifiers.visibility === Visibility.Private) { continue; }
+    if (member.name.kind !== PropertyNameKind.Name) { continue; }
+    const isMethod = member.kind === ClassMemberKind.Method;
+    if (isMethod !== wantMethod) { continue; }
+    if (isMethod) {
+      const fnKind = tree.fnNode(member.a).kind;
+      if (fnKind !== FunctionKind.Method) { continue; }
+    }
+    out.push(tree.text(member.name.id));
+  }
+  return out;
+}
+
+export function unknownItemMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  object: ExprId,
+  name: Name,
+  args: Argument[],
+): Ty? {
+  const def = names.definition(object);
+  if (def === null || def.kind !== DefKind.Item) { return null; }
+  const stmt = def.id;
+  if (names.namespaceModule(stmt) !== null) {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  const st = tree.stmt(stmt);
+  if (st.kind !== StmtKind.Item) { return null; }
+  const item = tree.itemNode(st.a);
+  if (item.kind === ItemKind.Class) {
+    declaredType(c, tree, names, flows, eng, stmt, tree.exprSpan(object));
+    const clsIdx = c.classes.indexOfStmt(stmt);
+    const text = tree.text(name.symbol);
+    const className = tree.text(item.name.symbol);
+    if (clsIdx !== null && c.classes.items[clsIdx].constants.has(name.symbol)) {
+      c.diagnostics.push(
+        new Diagnostic(
+          ErrorName.NotAFunction,
+          `\`${text}\` is a \`static\` field of \`${className}\`, not a method`,
+          name.span,
+          "called here",
+        ),
+      );
+    } else {
+      const d = new Diagnostic(
+        ErrorName.UnknownMember,
+        `\`${className}\` has no \`static\` method \`${text}\``,
+        name.span.clone(),
+        `not a \`static\` method of \`${className}\``,
+      );
+      const cands = classMemberCandidates(tree, names, body, stmt, true, true);
+      if (!suggestMember(d, text.clone(), cands)) {
+        if (clsIdx !== null && c.classes.items[clsIdx].methods.has(name.symbol)) {
+          d.setHelp(`\`${text}\` is an instance method on \`${className}\`, not \`static\``);
+        }
+      }
+      c.diagnostics.push(d);
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  if (item.kind === ItemKind.Enum) {
+    const text = tree.text(name.symbol);
+    const enumName = tree.text(item.name.symbol);
+    const variants: string[] = [];
+    let isVariant = false;
+    for (let i: u32 = 0; i < item.c; i += 1) {
+      const m = tree.extraEnumMembers[(item.b + i) as usize];
+      variants.push(tree.text(m.name.symbol));
+      if (m.name.symbol === name.symbol) {
+        isVariant = true;
+      }
+    }
+    if (isVariant) {
+      c.diagnostics.push(
+        new Diagnostic(
+          ErrorName.NotAFunction,
+          `\`${enumName}.${text}\` is an \`enum\` value, not a function`,
+          name.span,
+          "called here",
+        ),
+      );
+    } else {
+      const d = new Diagnostic(
+        ErrorName.UnknownMember,
+        `\`${enumName}\` has no variant \`${text}\``,
+        name.span,
+        `not a variant of \`${enumName}\``,
+      );
+      suggestMember(d, text, variants);
+      c.diagnostics.push(d);
+    }
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    return tyError();
+  }
+  return null;
 }
 
 export function instanceOf(

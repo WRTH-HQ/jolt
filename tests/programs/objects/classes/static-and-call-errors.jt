@@ -1,0 +1,34 @@
+// objects #classes: unknown static methods, static field calls, and calling classes or enums directly
+class Widget {
+  static readonly SCALE: i32 = 2;
+
+  static create(): Widget {
+    return new Widget();
+  }
+
+  draw(): void {}
+}
+
+enum Mode {
+  Fast,
+  Safe,
+}
+
+function main() {
+  // error: unknown-member
+  Widget.creat();
+  // error: unknown-member
+  Widget.draw();
+  // error: not-a-function
+  Widget.SCALE();
+  // error: not-a-function
+  const w = Widget();
+  // error: not-a-function
+  const m = Mode();
+  // error: not-a-function
+  Mode.Fast();
+  // error: unknown-member
+  Mode.Fst();
+  console.log(w);
+  console.log(m);
+}

@@ -155,6 +155,7 @@ import {
   thisExpr,
   tupleIndex,
   typeFits,
+  unknownItemMethodCall,
   withWhatLacks,
 } from "./object.jt";
 import {
@@ -1951,7 +1952,46 @@ function callExpr(
   switch (calleeExpr.kind) {
     case ExprKind.Name: {
       const text = tree.text(calleeExpr.a);
-      if (calleeDef === null || calleeDef.kind === DefKind.Item) {
+      if (calleeDef === null) {
+        return tyError();
+      }
+      if (calleeDef.kind === DefKind.Item) {
+        for (let i: usize = 0; i < (args.length as usize); i += 1) {
+          value(c, tree, names, flows, eng, body, args[i].value);
+        }
+        const st = tree.stmt(calleeDef.id);
+        if (names.namespaceModule(calleeDef.id) !== null) {
+          c.diagnostics.push(
+            new Diagnostic(
+              ErrorName.NotAFunction,
+              `\`${text}\` is a module namespace, not a function`,
+              calleeSpan,
+              "called here",
+            ),
+          );
+        } else if (st.kind === StmtKind.Item) {
+          const item = tree.itemNode(st.a);
+          if (item.kind === ItemKind.Class) {
+            const d = new Diagnostic(
+              ErrorName.NotAFunction,
+              `\`${text}\` is a class, not a function`,
+              calleeSpan.clone(),
+              "called here",
+            );
+            const edit: Edit = { span: calleeSpan, replacement: `new ${text}` };
+            d.setFix(`construct it with \`new ${text}(...)\``, [edit]);
+            c.diagnostics.push(d);
+          } else if (item.kind === ItemKind.Enum) {
+            c.diagnostics.push(
+              new Diagnostic(
+                ErrorName.NotAFunction,
+                `\`${text}\` is an \`enum\`, not a function`,
+                calleeSpan,
+                "called here",
+              ),
+            );
+          }
+        }
         return tyError();
       }
       if (calleeDef.kind === DefKind.Function) {
@@ -2124,6 +2164,20 @@ function callExpr(
         );
         c.sameKeys.add(id);
         return tyBoolean();
+      }
+      const itemCall = unknownItemMethodCall(
+        c,
+        tree,
+        names,
+        flows,
+        eng,
+        body,
+        obj,
+        name.clone(),
+        args.clone(),
+      );
+      if (itemCall !== null) {
+        return itemCall;
       }
       const mRes = methodCall(c, tree, names, flows, eng, body, id, obj, name.clone(), args.clone(), used);
       if (mRes !== null) {
