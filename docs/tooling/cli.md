@@ -86,9 +86,15 @@ Application code has access to the entire standard library, but third-party pack
 
 Because permissions are checked during compilation, a dependency cannot quietly read files or open network sockets at runtime unless your manifest explicitly authorized it.
 
-## Testing, watch mode, formatting, and editor support
+## Testing, benchmarking, docs, linting, and editor support
 
-`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail/skip results. Test files import `test`, `testAsync`, `describe`, `skip`, `bench`, `expect`, `Assert`, and `Suite` from [`std/test`](../std/test.md) and do not define `main`. Pass `--filter <pattern>` (`-f`) to run matching tests, `--fail-fast` (`-x`) to stop on the first failure, `--check-memory` to enable Jolt's leak and use-after-free detector, `--timing` to show per-test durations, `--release` to compile optimized test binaries, or `--bench` to run `bench(...)` micro-benchmarks in release mode.
+`jolt test` discovers every `*.test.jt` file under the current directory (or the paths / `-p <pkg>` you pass), compiles each test file, and reports pass/fail/skip results. Test files import `test`, `testAsync`, `describe`, `skip`, `bench`, `expect`, `Assert`, and `Suite` from [`std/test`](../std/test.md) and do not define `main`. Pass `-k <pattern>` (`--filter`) to run matching tests, `--list` to list discovered tests, `--failed` to re-run only previously failed files, `--slowest <n>` to report slowest files, `--coverage` to print per-file function and branch coverage, `--fail-fast` (`-x`) to stop on the first failure, `--check-memory` to enable Jolt's leak and use-after-free detector, `--timing` to show per-test durations, or `--release` to compile optimized test binaries.
+
+`jolt bench` discovers `*.bench.jt` files (or `*.test.jt` files containing `bench(...)`), builds them in `--release` mode, and prints `ns/op` and `ops/s`. Save a baseline with `--save baseline.json` and measure regressions or speedups against it with `--compare baseline.json`.
+
+`jolt doc` parses `///` and `/** ... */` doc comments across exported declarations and generates searchable HTML (`--format html`, default) or Markdown (`--format md`) API documentation into `docs-api/` (or `-o <dir>`).
+
+`jolt lint` reports compiler warnings (unused imports, unused variables, dead functions, empty `catch` blocks, unnecessary `.clone()`, and `@deprecated` usage). Pass `--dead` for dead-code checks only, `--deny-warnings` to fail CI on warnings, or `--json` for machine-readable output. Run `jolt fix` (`--dry-run` to preview) to apply compiler fix suggestions automatically.
 
 `jolt watch <check|test|run> [args...]` polls `.jt` and `jolt.json` files and re-runs the command automatically whenever a file changes (pass `--once` to execute a single pass). Combined with per-CGU incremental `.o` caching (`.jolt/cache/cgu/`), single-function edits only re-optimize the affected codegen unit.
 
@@ -99,7 +105,7 @@ jolt fmt src/main.jt
 jolt fmt --check src/main.jt
 ```
 
-`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live diagnostics, hover types, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix code actions, completions, and format-on-save.
+`jolt lsp` starts the built-in JSON-RPC Language Server over standard input and output. The VS Code extension in [`editors/vscode`](../../editors/vscode) connects to `jolt lsp` automatically and provides syntax highlighting, semantic tokens, live error/lint/`@deprecated` diagnostics, hover types with `///` documentation, inlay type hints, signature help, go-to-definition, find references, prepare-rename and workspace rename, document and workspace symbols, quick-fix and stdlib auto-import code actions, completions, format-on-save, and one-click DWARF debugging with LLDB/GDB pretty-printers ([`tools/debug/jolt_lldb.py`](../../tools/debug/jolt_lldb.py) and [`tools/debug/jolt_gdb.py`](../../tools/debug/jolt_gdb.py)).
 
 ## Complete command summary
 
@@ -113,9 +119,13 @@ jolt fmt --check src/main.jt
 | `jolt publish [--registry <url>] [--dry-run]` | Pack and publish the current package to a `file://` or `http(s)://` registry |
 | `jolt tree` | Display the resolved dependency tree and permissions |
 | `jolt run [--runtime none] [--no-cache] [<file>] [arg]...` | Build and execute a program |
-| `jolt build [--release] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
-| `jolt test [-p <pkg>] [--filter <pat>] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and benchmarks |
-| `jolt check [--runtime none] [--target <triple>] [--no-cache] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking (cached in `.jolt/cache/check/`) |
+| `jolt build [--release] [--pgo-gen \| --pgo-use <profdata>] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj\|bc\|shared\|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]` | Build an executable, library, object, or bitcode file |
+| `jolt test [-p <pkg>] [-k <pat>] [--list] [--failed] [--slowest <n>] [--coverage] [--fail-fast] [--check-memory] [--release] [--timing] [path]...` | Run `*.test.jt` test suites and collect coverage |
+| `jolt bench [-p <pkg>] [-k <pat>] [--save <file>] [--compare <file>] [path]...` | Run release benchmarks and compare against saved baselines |
+| `jolt check [--runtime none] [--target <triple>] [--no-cache] [--json] [-p <pkg>] [<file>...]` | Type-check and ownership-check without linking (cached in `.jolt/cache/check/`) |
+| `jolt lint [--dead] [--deny-warnings] [--json] [-p <pkg>] [<file>...]` | Report warnings, dead code, and `@deprecated` usage |
+| `jolt fix [--dry-run] [-p <pkg>] [<file>...]` | Apply automatic compiler fix suggestions |
+| `jolt doc [-o <dir>] [--format html\|md] [path]...` | Generate API documentation from `///` comments |
 | `jolt watch [--once] <check\|test\|run> [args...]` | Re-run on `.jt` or `jolt.json` changes |
 | `jolt fmt [--check] <file>...` | Format source files or verify formatting |
 | `jolt lsp` | Start the Language Server on stdio |

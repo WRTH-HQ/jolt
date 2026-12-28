@@ -114,6 +114,8 @@ Jolt's CLI gives fast, structured feedback for both terminals and automated loop
 - **Typecheck fast (human or JSON):** `jolt check main.jt` or `jolt check --json main.jt`
 - **Auto-apply compiler fixes:** `jolt fix main.jt` (preview with `jolt fix --dry-run main.jt`)
 - **Lint for dead code and warnings:** `jolt lint main.jt` (strict in CI: `jolt lint --deny-warnings --json main.jt`, dead code only: `jolt lint --dead main.jt`)
-- **Run tests incrementally:** `jolt test` (filter with `-k <pat>`, list with `--list`, rerun only failures with `--failed`, find bottlenecks with `--slowest 5`, check for leaks with `--check-memory`)
+- **Run tests & coverage:** `jolt test` (filter with `-k <pat>`, list with `--list`, rerun only failures with `--failed`, find bottlenecks with `--slowest 5`, measure function/branch coverage with `--coverage`, check for leaks with `--check-memory`)
+- **Run release benchmarks & track regressions:** `jolt bench --save base.json` and `jolt bench --compare base.json`
+- **Generate API docs:** `jolt doc` (HTML by default, or `--format md`)
 - **Format in standard layout:** `jolt fmt main.jt` (check-only: `jolt fmt --check main.jt`)
-- **Build debug vs release:** `jolt build main.jt` (full stack traces on crash) or `jolt build --release main.jt` (zero-overhead optimized binary)
+- **Build debug vs release:** `jolt build main.jt` (full stack traces on crash + DWARF debug info) or `jolt build --release main.jt` (zero-overhead optimized binary)

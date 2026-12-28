@@ -10,6 +10,7 @@ import { deprecatedMessage } from "../syntax/target.jt";
 import {
   ClassMemberKind,
   ExprId,
+  ExprKind,
   FunctionId,
   FunctionKind,
   ItemKind,
@@ -272,7 +273,17 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
     }
   }
   if (hasBest) {
-    const defn = names.definition(bestExpr);
+    let hoverExpr = bestExpr;
+    let hoverSpan = bestSpan.clone();
+    const exprNode = tree.expr(bestExpr);
+    if (exprNode.kind === ExprKind.Call) {
+      const calleeSpan = tree.exprSpan(exprNode.a);
+      if (offset >= calleeSpan.start && offset <= calleeSpan.end) {
+        hoverExpr = exprNode.a;
+        hoverSpan = calleeSpan;
+      }
+    }
+    const defn = names.definition(hoverExpr);
     let label = `\`\`\`ts\n${types.formatType(tree, bestTy)}\n\`\`\``;
     if (defn !== null && defn.kind === DefKind.Function) {
       label = appendDocAndDep(
@@ -291,7 +302,7 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
       const kw = v.isConst ? "const" : "let";
       label = `\`\`\`ts\n${kw} ${tree.text(v.name.symbol)}: ${types.formatType(tree, bestTy)}\n\`\`\``;
     }
-    return hoverCard(text, bestSpan, label);
+    return hoverCard(text, hoverSpan, label);
   }
 
   for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {

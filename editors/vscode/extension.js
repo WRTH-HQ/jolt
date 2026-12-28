@@ -320,6 +320,14 @@ function registerTasksAndDebug(context, serverPath, env, output) {
       );
       return;
     }
+    const lldbScript = [
+      path.join(cwd, "tools", "debug", "jolt_lldb.py"),
+      path.join(__dirname, "..", "..", "tools", "debug", "jolt_lldb.py"),
+    ].find((p) => fs.existsSync(p));
+    const gdbScript = [
+      path.join(cwd, "tools", "debug", "jolt_gdb.py"),
+      path.join(__dirname, "..", "..", "tools", "debug", "jolt_gdb.py"),
+    ].find((p) => fs.existsSync(p));
     const debugConfig = hasCodeLldb
       ? {
           name: `Debug ${baseName}`,
@@ -327,6 +335,7 @@ function registerTasksAndDebug(context, serverPath, env, output) {
           request: "launch",
           program: outBin,
           cwd,
+          ...(lldbScript ? { initCommands: [`command script import "${lldbScript}"`] } : {}),
         }
       : {
           name: `Debug ${baseName}`,
@@ -335,6 +344,17 @@ function registerTasksAndDebug(context, serverPath, env, output) {
           program: outBin,
           cwd,
           MIMode: process.platform === "darwin" ? "lldb" : "gdb",
+          ...(process.platform !== "darwin" && gdbScript
+            ? {
+                setupCommands: [
+                  {
+                    description: "Load Jolt GDB pretty-printers",
+                    text: `source ${gdbScript}`,
+                    ignoreFailures: true,
+                  },
+                ],
+              }
+            : {}),
         };
     await vscode.debug.startDebugging(folder, debugConfig);
   });
