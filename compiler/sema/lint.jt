@@ -828,7 +828,7 @@ function lintSuspiciousPatterns(
       continue;
     }
     const thenBlk = tree.stmt(st.b);
-    if (thenBlk.kind === StmtKind.Block && thenBlk.b === 0) {
+    if (st.c === NO_ID && thenBlk.kind === StmtKind.Block && thenBlk.b === 0) {
       const blkSpan = tree.stmtSpan(st.b);
       const key = spanKey(blkSpan);
       if (!emitted.has(key) && !hasCommentInside(tree, blkSpan)) {

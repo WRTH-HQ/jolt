@@ -6,6 +6,7 @@ import { Diagnostic, ErrorName, cloneDiagnostic, errorNameText } from "../syntax
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, Span, decodeUtf8Lossy, makeSpan } from "../syntax/source.jt";
+import { discoverStdModuleNames, isIdentByte } from "../syntax/sysroot.jt";
 import { deprecatedMessage, hostTargetFilter } from "../syntax/target.jt";
 import {
   ClassMemberKind,
@@ -20,12 +21,11 @@ import {
   StmtId,
   StmtKind,
   Tree,
-  TypeId,
 } from "../syntax/tree.jt";
 import { formatSource } from "../fmt/format.jt";
 import { lintAnalysis } from "../sema/lint.jt";
-import { DefKind, Definition, Names, TypeDefKind, TypeDefinition, VariableId } from "../sema/names.jt";
-import { Analysis, analyze, stdModuleNames } from "../sema/pipeline.jt";
+import { DefKind, Definition, TypeDefKind, TypeDefinition, VariableId } from "../sema/names.jt";
+import { Analysis, analyze } from "../sema/pipeline.jt";
 import { Ty, TypeKind } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
 import {
@@ -467,10 +467,6 @@ export function formatting(path: string, text: string): Json[]? {
   return [edit];
 }
 
-function isIdentByte(b: u8): boolean {
-  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 95;
-}
-
 function isStdImportContext(bytes: u8[], prefixLen: usize): boolean {
   let lineStart: usize = 0;
   for (let i: usize = 0; i < prefixLen; i += 1) {
@@ -580,7 +576,7 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
   const prefixLen = (offset as usize) < (bytes.length as usize) ? (offset as usize) : (bytes.length as usize);
 
   if (isStdImportContext(bytes, prefixLen)) {
-    const mods = stdModuleNames();
+    const mods = discoverStdModuleNames();
     const out: Json[] = [];
     for (let i: usize = 0; i < (mods.length as usize); i += 1) {
       out.push(completionItem(mods[i].clone(), 9, "Jolt standard library"));

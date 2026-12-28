@@ -1,5 +1,5 @@
 import { createDir, isDir, readDir, readText, writeText } from "std/fs";
-import { basename, dirname, ext, join } from "std/path";
+import { basename, ext, join } from "std/path";
 import { parse } from "../syntax/parser.jt";
 import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
 import { deprecatedMessage } from "../syntax/target.jt";

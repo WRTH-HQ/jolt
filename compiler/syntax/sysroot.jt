@@ -20,7 +20,7 @@ export type StdModule = {
   source: string;
 };
 
-function isIdentByte(b: u8): boolean {
+export function isIdentByte(b: u8): boolean {
   return (
     (b >= 65 && b <= 90) ||
     (b >= 97 && b <= 122) ||

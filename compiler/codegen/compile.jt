@@ -7,7 +7,6 @@ import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
 import { TargetFilter, hostTargetFilter } from "../syntax/target.jt";
-import { NO_ID } from "../syntax/tree.jt";
 import { deprecatedWarnings, lintProgram } from "../sema/lint.jt";
 import { WholeProgram, checked, ofFiles, wholeProgram } from "../sema/pipeline.jt";
 import {
@@ -131,13 +130,13 @@ function scratchDirectory(): Result<string, string> {
   return Ok(dir);
 }
 
-function removeDirAll(path: string): void {
+export function removeDirTree(path: string): void {
   const entries = readDir(path);
   if (entries.ok) {
     for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
       const child = join(path, entries.value[i]);
       if (isDir(child)) {
-        removeDirAll(child);
+        removeDirTree(child);
       } else {
         removeFile(child) catch {};
       }
@@ -351,7 +350,7 @@ export function buildProgram(
     options.sanitize,
   );
   if (!written.ok) {
-    removeDirAll(dir);
+    removeDirTree(dir);
     return Err(failedError(written.error));
   }
   if (cacheDir !== null) {
@@ -381,7 +380,7 @@ export function buildProgram(
         options.runtimeLib,
         targetSpec,
       );
-  removeDirAll(dir);
+  removeDirTree(dir);
   if (!linked.ok) {
     return Err(failedError(linked.error));
   }
@@ -503,7 +502,7 @@ export function buildShared(
     options.sanitize,
   );
   if (!written.ok) {
-    removeDirAll(dir);
+    removeDirTree(dir);
     return Err(failedError(written.error));
   }
   const effectiveLinkArgs: string[] = [];
@@ -526,7 +525,7 @@ export function buildShared(
     written.value.inlinedCore,
     targetSpec,
   );
-  removeDirAll(dir);
+  removeDirTree(dir);
   if (!linked.ok) {
     return Err(failedError(linked.error));
   }
@@ -569,11 +568,11 @@ export function buildStatic(
     options.sanitize,
   );
   if (!written.ok) {
-    removeDirAll(dir);
+    removeDirTree(dir);
     return Err(failedError(written.error));
   }
   const archived = archiveStaticLibrary([objPath], outputPath, targetRes.value);
-  removeDirAll(dir);
+  removeDirTree(dir);
   if (!archived.ok) {
     return Err(failedError(archived.error));
   }

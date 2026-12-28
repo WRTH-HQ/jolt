@@ -3,11 +3,11 @@ import { loadProgramModules } from "../syntax/modules.jt";
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile } from "../syntax/source.jt";
-import { discoverStdModuleNames, loadStdModules } from "../syntax/sysroot.jt";
+import { loadStdModules } from "../syntax/sysroot.jt";
 import { TargetFilter, filterTreeForTarget, hostTargetFilter } from "../syntax/target.jt";
 import { ExprId, FunctionId, ModuleOffset, NO_ID, Tree } from "../syntax/tree.jt";
 import { Constants, evaluateConstants } from "./evaluate.jt";
-import { Flows, readFlows } from "./flow.jt";
+import { readFlows } from "./flow.jt";
 import { Effect, effectEquals } from "./flowGraph.jt";
 import { checkFreestanding } from "./freestanding.jt";
 import { Names, resolveNames } from "./names.jt";
@@ -16,10 +16,6 @@ import { IndexedSource, PackageSpan, Parts } from "./parts.jt";
 import { checkPermissions } from "./permissions.jt";
 import { Types } from "./types/tables.jt";
 import { checkTypes } from "./types/checker.jt";
-
-export function stdModuleNames(): string[] {
-  return discoverStdModuleNames();
-}
 
 export function isTestFile(path: string): boolean {
   return path.endsWith(".test.jt") || path.endsWith(".bench.jt");

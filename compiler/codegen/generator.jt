@@ -98,7 +98,6 @@ import {
   llvmLinkCoreBitcode,
   llvmWriteBitcodeToFile,
   llvmFunctionType,
-  llvmGetDefaultTargetTriple,
   llvmGetEnumAttributeKind,
   llvmGetFirstBasicBlock,
   llvmGetFirstFunction,

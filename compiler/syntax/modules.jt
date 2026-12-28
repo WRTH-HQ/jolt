@@ -16,7 +16,7 @@ import {
 } from "./project.jt";
 import { SourceFile, Span, createSourceFile } from "./source.jt";
 import { TargetFilter, hostTargetFilter, stmtMatchesTarget } from "./target.jt";
-import { EmbeddedFile, ImportNamesKind, NO_ID, StmtKind, Tree } from "./tree.jt";
+import { EmbeddedFile, NO_ID, StmtKind, Tree } from "./tree.jt";
 
 export const ENTRY_MODULE: string = "./";
 

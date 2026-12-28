@@ -36,7 +36,6 @@ import {
   llvmGetInsertBlock,
   llvmGetValueName,
   llvmInt32Type,
-  llvmMetadataAsValue,
   llvmSetCurrentDebugLocation,
   llvmSetSubprogram,
   llvmValueAsMetadata,

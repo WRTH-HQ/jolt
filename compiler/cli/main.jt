@@ -9,7 +9,7 @@ import {
   stat,
   writeText,
 } from "std/fs";
-import { Utf8, writeStderr, writeStdout } from "std/io";
+import { writeStderr, writeStdout } from "std/io";
 import { parseValue } from "std/json";
 import { Atomic, Pointer, alloc, free } from "std/mem";
 import { args, env, exit, removeEnv, setEnv } from "std/os";
@@ -37,6 +37,7 @@ import {
   defaultBuildOptions,
   lintSourceWith,
   normalizeSanitizeFlag,
+  removeDirTree,
 } from "../codegen/compile.jt";
 import {
   TARGET_OS_WINDOWS,
@@ -48,7 +49,7 @@ import { toCString } from "../codegen/llvm.jt";
 import { DocTest, extractDocTests, generateDocs, wrapDocTestSource } from "../doc/doc.jt";
 import { FormatErrorKind, formatSource } from "../fmt/format.jt";
 import { runLsp } from "../lsp/server.jt";
-import { isTestFile, wholeProgram } from "../sema/pipeline.jt";
+import { wholeProgram } from "../sema/pipeline.jt";
 import {
   Diagnostic,
   Edit,
@@ -84,7 +85,6 @@ import {
   installCommand,
   publishCommand,
   removeCommand,
-  removeDirTree,
   treeCommand,
   updateCommand,
 } from "./package.jt";

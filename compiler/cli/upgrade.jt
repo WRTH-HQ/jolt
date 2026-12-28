@@ -5,7 +5,6 @@ import {
   isDir,
   readBytes,
   readDir,
-  readText,
   removeFile,
 } from "std/fs";
 import { parseValue } from "std/json";
@@ -13,10 +12,10 @@ import { arch, env, os } from "std/os";
 import { basename, dirname, join } from "std/path";
 import { Command, pid } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
+import { removeDirTree } from "../codegen/compile.jt";
 import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import { stdoutColor } from "../syntax/term.jt";
-import { removeDirTree } from "./package.jt";
 
 const UPGRADE_REPO = "WRTH-HQ/jolt";
 

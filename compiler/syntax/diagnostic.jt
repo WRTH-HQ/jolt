@@ -1,4 +1,5 @@
-import { SourceFile, Span, makeSpan } from "./source.jt";
+import { Utf8 } from "std/io";
+import { SourceFile, Span, decodeUtf8Lossy, makeSpan } from "./source.jt";
 import {
   styleBold,
   styleBoldBlue,
@@ -550,28 +551,41 @@ function renderDiagnosticWithSource(diag: Diagnostic, source: SourceFile, color:
   return out;
 }
 
+function hexDigitLower(n: u8): u8 {
+  return n < 10 ? 48 + n : 87 + n;
+}
+
 export function jsonEscape(text: string): string {
-  let out = "";
-  let pos = text.start;
-  while (pos !== text.end) {
-    const next = text.next(pos);
-    const ch = text.slice(pos, next);
-    if (ch === "\"") {
-      out += "\\\"";
-    } else if (ch === "\\") {
-      out += "\\\\";
-    } else if (ch === "\n") {
-      out += "\\n";
-    } else if (ch === "\r") {
-      out += "\\r";
-    } else if (ch === "\t") {
-      out += "\\t";
+  const bytes = Utf8.encode(text);
+  const out: u8[] = [];
+  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
+    const b = bytes[i];
+    if (b === 34) {
+      out.push(92); out.push(34);
+    } else if (b === 92) {
+      out.push(92); out.push(92);
+    } else if (b === 10) {
+      out.push(92); out.push(110);
+    } else if (b === 13) {
+      out.push(92); out.push(114);
+    } else if (b === 9) {
+      out.push(92); out.push(116);
+    } else if (b === 8) {
+      out.push(92); out.push(98);
+    } else if (b === 12) {
+      out.push(92); out.push(102);
+    } else if (b < 32) {
+      out.push(92);
+      out.push(117);
+      out.push(48);
+      out.push(48);
+      out.push(hexDigitLower((b >> 4) & 15));
+      out.push(hexDigitLower(b & 15));
     } else {
-      out += ch;
+      out.push(b);
     }
-    pos = next;
   }
-  return out;
+  return decodeUtf8Lossy(out);
 }
 
 export function renderCliErrorJson(message: string): string {

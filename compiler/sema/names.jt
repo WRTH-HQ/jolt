@@ -1,4 +1,4 @@
-import { Diagnostic, Edit, ErrorName } from "../syntax/diagnostic.jt";
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { ENTRY_MODULE, resolveModuleName, stripQuotes } from "../syntax/modules.jt";
 import { Span, makeSpan } from "../syntax/source.jt";
 import {
