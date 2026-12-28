@@ -1444,6 +1444,13 @@ export function classFor(
   if (tyListEquals(own, types) && tree.classCopied(cls) === null) {
     return eng.declaredType(c, tree, names, flows, cls, span);
   }
+  for (let i: usize = 0; i < (types.length as usize); i += 1) {
+    if (c.mentionsTypeParameter(types[i].clone())) {
+      const existing = tree.classCopied(cls);
+      const baseCls = existing !== null ? existing : cls;
+      return eng.declaredType(c, tree, names, flows, baseCls, span);
+    }
+  }
   const key = keyOf(c, tree, types.clone());
   const copy = tree.classInstanceFor(cls, key);
   if (copy === null) {
