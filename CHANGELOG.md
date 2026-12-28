@@ -3,6 +3,78 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.9
+
+Release v0.8.9 includes 20 features, 10 fixes, 7 performance improvements, 3 refactors: add musl targets, --static, cross-linker detection, and jolt audit; add Clippy-style lints and std/iter lazy iterators; add jolt test --doc doc-test runner.
+
+feat:
+- **codegen,cli:** add musl targets, --static, cross-linker detection, and jolt audit ([`0a1aeff`](https://github.com/WRTH-HQ/jolt/commit/0a1aeff24f9bff14e04be3934f49d7059ee2934b50d7cda1fc80d89eb1108280))
+- **sema,std:** add Clippy-style lints and std/iter lazy iterators ([`8a8a6c0`](https://github.com/WRTH-HQ/jolt/commit/8a8a6c09ac955b5d4b8f1ef9594722092a8d6aa707bce8100ea134445d90a03c))
+- **doc,cli:** add jolt test --doc doc-test runner ([`91bdebb`](https://github.com/WRTH-HQ/jolt/commit/91bdebb9802dc0e9c1d253ac595cb03ac43f4c29ce606a26b1204a06ce1af7b8))
+- **lsp,cache:** add live module overlays, stdlib cache, and signature diffing ([`8ecd253`](https://github.com/WRTH-HQ/jolt/commit/8ecd2534c08eec1f9c8489f0fa9c99961759df97f8bcbef5dfdd86e93b735c50))
+- **codegen,cli:** add --sanitize flags and compiler fuzzer ([`eff1189`](https://github.com/WRTH-HQ/jolt/commit/eff1189e2f5c7436ac098feed33a9cfe08af75b0eb28f5ea71d135aeb04e7626))
+- **debug,docs:** add LLDB/GDB pretty-printers, DWARF types, and CLI docs ([`7ee1560`](https://github.com/WRTH-HQ/jolt/commit/7ee1560871234a2fe2b457bee140e10d251dc16d4e323e1b6aad0dd22f0f2dbb))
+- **cli,codegen:** add jolt bench and jolt test --coverage ([`4285883`](https://github.com/WRTH-HQ/jolt/commit/4285883687106a5d3cfab77bb9269694dfdc6bd3ee34a322b0c86fba244198c2))
+- **cli:** add jolt doc API documentation generator ([`25665a8`](https://github.com/WRTH-HQ/jolt/commit/25665a8b27a418139e4d315946983cf28be2c5b16201ae04c39c7c7b14fbe267))
+- **lsp,vscode:** add lint warnings, hover docs, and auto-imports ([`8ccce9c`](https://github.com/WRTH-HQ/jolt/commit/8ccce9c33c9d44f3e28bd1a7c37fe0923bb21b2689e49f3689d820e6ffd2b66e))
+- **sema,cli:** add @deprecated attribute and warnings ([`eff74ae`](https://github.com/WRTH-HQ/jolt/commit/eff74aec0a4cd391a1bbc2a407813de52f1ae83cf6027a4a86e7019dbb663caa))
+- **std,docs:** add Float constants and align std docs ([`60f4920`](https://github.com/WRTH-HQ/jolt/commit/60f49204002db0e77604eb660422daa59c75688a077ab8194df6b5e443563799))
+- **codegen,cli:** add LLVM PGO flags and wasm32/wasm32-wasi target support ([`36f13a8`](https://github.com/WRTH-HQ/jolt/commit/36f13a80e5c1f8e1074f658943adde5b61ed6ed4dd8efd515933b8f2e095a86a))
+- **cli:** add test listing, --failed, --slowest, and pass cache ([`0239fe3`](https://github.com/WRTH-HQ/jolt/commit/0239fe342bb2325d4a37fbfcc900cd797e610fcc62b98945066770c6dd35a433))
+- **sema,cli:** add warning severity and jolt lint command ([`53fcc82`](https://github.com/WRTH-HQ/jolt/commit/53fcc82a2319efe237228b06031f0b02906cc28a026d7ca35f357fc01b6b9bbc))
+- **runtime,codegen:** add multi-frame crash stack traces in debug builds ([`fa30332`](https://github.com/WRTH-HQ/jolt/commit/fa303329fa5ed194782c30e4c9ab6c7348ec7e94f16f1ec04d9511fd49eab0a1))
+- **cli:** add --json diagnostics and jolt fix auto-apply command ([`2f247d2`](https://github.com/WRTH-HQ/jolt/commit/2f247d208caf7a813989ea19dc7c6526a6cc8b914b890f5ebb26c9c12162359f))
+- **cli,std:** add shared ANSI color layer and TTY-aware diagnostics ([`dcc398a`](https://github.com/WRTH-HQ/jolt/commit/dcc398a162572e6ba65343fb8fbbe6e605792ebb9e1d279e36569b0e089627c6))
+- **website:** redesign site in minimal editorial style ([`6f37917`](https://github.com/WRTH-HQ/jolt/commit/6f3791778b62181199eebd9637b338e776991cf92e009ef56638e83f67e41ab7))
+- **compiler,std:** add built-in Error interface in prelude ([`535ae6a`](https://github.com/WRTH-HQ/jolt/commit/535ae6a0121b1ec08acce64d0f25b84d27f4d8f788db538664d86157b74eaa93))
+- **std,compiler:** add Noun.verb APIs across standard library ([`2eec886`](https://github.com/WRTH-HQ/jolt/commit/2eec8866fe0a25265f6ae2f4533410568987bb78f6ec60562991b7c5d8e757ac))
+
+fix:
+- **runtime:** preserve Win32 LastError across TlsGetValue calls ([`f4af9ef`](https://github.com/WRTH-HQ/jolt/commit/f4af9ef324217df83d935c20416a493a4224805049d6d3d1972598549c6644b8))
+- **sema:** restore generic class instantiation and cap instantiation rounds ([`c492a42`](https://github.com/WRTH-HQ/jolt/commit/c492a42eaec04f8430c6002c0a4de90b6db85358f669658737754910690c0663))
+- **sema:** guard generic class instantiation against type parameters ([`1651867`](https://github.com/WRTH-HQ/jolt/commit/1651867c8193e807cda6eb7f1f1e344a68b663d7522931d6f51b542fca0f3050))
+- **sema:** check static member and class/enum calls with typo fixes ([`018dbb3`](https://github.com/WRTH-HQ/jolt/commit/018dbb36b5ede523b72cc51678cc1af79fccc0b08f943deb54e9bbf550c20a80))
+- **website:** hide syntax runner terminal output until Run is clicked ([`f81391d`](https://github.com/WRTH-HQ/jolt/commit/f81391d9be1b80cb3047f92af09b64371a9a5ec37dda908d3f5372f2885438a4))
+- **website:** lock docs scroll shell so nav, sidebar, and TOC stay pinned ([`eb8772b`](https://github.com/WRTH-HQ/jolt/commit/eb8772bad6aacce7e0c8d47b4f42320fa5da754e29e317561bb4f2ae705a18d4))
+- **website:** harden sticky docs sidebar and TOC across viewports ([`9cfaa20`](https://github.com/WRTH-HQ/jolt/commit/9cfaa20c7ff402646e5473a47c53156a8be6aec831b1cd8429d96d7d296b0a61))
+- **website:** keep hero headline on two lines and simplify copy ([`379d82b`](https://github.com/WRTH-HQ/jolt/commit/379d82bacca0fb43ffca70f2b2401fc0ca0ff786f6edb69066a6f6a87c0b4f23))
+- **core:** inherit isolate owner before enqueueing child tasks ([`29ff4ba`](https://github.com/WRTH-HQ/jolt/commit/29ff4ba7050019ccce3d69f6255c40ca28a2fa4af43d592e02dfcd792fc1f0e0))
+- **core:** use per-thread TLS for box slab freelist ([`d24b70f`](https://github.com/WRTH-HQ/jolt/commit/d24b70f5c237899e52e80324d240b6f6c6e5929044777fcbfb76afeffcb16b83))
+
+perf:
+- **codegen:** add intra-procedural range prover for bounds, shifts, division, and overflow ([`c64db4d`](https://github.com/WRTH-HQ/jolt/commit/c64db4dc635208722df40c017c3970c9a0b5a1c8d5585c3f59152cc26c7e0106))
+- **codegen:** generalize zero-niche layout for optional handles, closures, interfaces, and structs ([`c2a1a6d`](https://github.com/WRTH-HQ/jolt/commit/c2a1a6db1a0fd99d4a0cbdf3a10c7e862c0df7833864a0c7d8d7324b0610d497))
+- **runtime,http:** batch scheduler wakes, O(1) abort, direct HTTP/1.1 ([`e022ee8`](https://github.com/WRTH-HQ/jolt/commit/e022ee80e2b9747b0a4c989282a6628b9c94aff0dcc8fc3510e836b25ac4596c))
+- **core,std:** O(1) Map/Set delete, slab arrays, join, regex ([`20d0536`](https://github.com/WRTH-HQ/jolt/commit/20d053605346a8078dea03eb8c8b35c1b87e5ac5fa6fc8c4d5aa914d0830be1a))
+- **compiler,core:** LTO, SSO eq, cold checks, BCE ([`c0abe2f`](https://github.com/WRTH-HQ/jolt/commit/c0abe2f2251a5454a0709d8c7e8bc7a5002ca7c18ea21d4739d1ef0a42acd643))
+- **codegen,core:** add compact typed Box, chunked TLS slab, and inline pop ([`5b56080`](https://github.com/WRTH-HQ/jolt/commit/5b56080744a08f8417c66ea7841749638b22473d035a35a58b5d60bcff4504a8))
+- **compiler,core:** add ownership attrs, cttz, and versioned affine BCE ([`c1ae51a`](https://github.com/WRTH-HQ/jolt/commit/c1ae51a4c08ce71b827dc165a7b3b8ffa8027f5a9358d5365483e37030c90b95))
+
+refactor:
+- **compiler:** deduplicate helpers, clean imports, and refine empty-branch lint ([`7fa7323`](https://github.com/WRTH-HQ/jolt/commit/7fa7323fb4407bed1f058c555a4675f1b439fd73078cbf50e325947098c18f74))
+- **bench:** use built-in Error instead of importing HttpError ([`0f18327`](https://github.com/WRTH-HQ/jolt/commit/0f18327b23a52121775085f1c69aa451289c8aabaee4304b31807f0c4a4898b1))
+- **compiler,std:** deduplicate Error checks and inline Noun.verb bodies ([`e85d777`](https://github.com/WRTH-HQ/jolt/commit/e85d7774a149de048a56beb43fbd302ebe029561630a34fa83fa5ec035bf2f83))
+
+docs:
+- document sanitizers, doc-tests, std/iter, musl targets, and jolt audit ([`f49f267`](https://github.com/WRTH-HQ/jolt/commit/f49f267b01b543fe817fef54f4e5789bcc83df9b2f0267ebe94b05c6cc42970f))
+- cover Ansi, WASM, PGO, bench, coverage, and @deprecated ([`df3b766`](https://github.com/WRTH-HQ/jolt/commit/df3b76647a680c1b68c91c1274e6e13d182fd089df490f54e8fefeeada21c932))
+- add TypeScript gotchas and Noun.verb quick reference ([`0a26f0d`](https://github.com/WRTH-HQ/jolt/commit/0a26f0da6fd6f2254287c0fc3f3aa5e1f1031bdd7be289a6b04d0482f514299d))
+- **website:** tighten hero tagline copy ([`59f2eac`](https://github.com/WRTH-HQ/jolt/commit/59f2eaca4418b36a9c66b4983e87ebd571464480f9fa258db035850267642106))
+- **docs,cli:** fix std permissions, stale API names, and repo URLs ([`6c54d46`](https://github.com/WRTH-HQ/jolt/commit/6c54d46388ae6dcd3c7217e893b40aa188122c8d825f97544d0b52a75fe476b7))
+- **examples,docs:** use built-in Error in examples and std guides ([`69c87a4`](https://github.com/WRTH-HQ/jolt/commit/69c87a4dc5c4c0d1828a75950ae7c7cd3a0d6775426f6a2d59fe3cdd8ab7dafc))
+- **bench,docs:** migrate benchmarks and guides to Noun.verb ([`4042b81`](https://github.com/WRTH-HQ/jolt/commit/4042b81e539d86777e5a00e9d7372ec9a8cb77d93ea9214ede6a3fda515bf063))
+- **website:** refresh benchmarks after Waves 1-3, add per-tier podiums ([`b46f0d0`](https://github.com/WRTH-HQ/jolt/commit/b46f0d0ace604d8cfc812111fa1514225a2d3e5be1f711a91d02020a364b855e))
+- **website:** update benchmarks, drop Node.js ([`3c98ce0`](https://github.com/WRTH-HQ/jolt/commit/3c98ce0ede0bc81efbc5cd188296e7251d80cdd449c6aa054838d89c5e285f44))
+
+chore:
+- **build:** unify version source and auto-sync prelude ([`b08cc73`](https://github.com/WRTH-HQ/jolt/commit/b08cc731c2ec84e4264d664094856b513879e390f06fa7ff68f17e949f077816))
+- **bench:** add Jolt, C, Rust, and Go benchmark suite ([`e6dc31c`](https://github.com/WRTH-HQ/jolt/commit/e6dc31c18356efc0a6f82112171de196a2efaef3a99a9d5083c38cb069fc40da))
+
+other:
+- **website:** switch to mono-first IBM Plex Mono typography ([`17b460e`](https://github.com/WRTH-HQ/jolt/commit/17b460eaebea266d5d8c8273adfc81e6ebe79ceb02cae96a5e004f8794f2c8d9))
+
+**Full Changelog**: [`v0.8.8...v0.8.9`](https://github.com/WRTH-HQ/jolt/compare/v0.8.8...v0.8.9)
+
 ## v0.8.8
 
 Release v0.8.8 includes 8 features, 3 fixes, 2 refactors, 1 CI update: add @target conditional compilation; add blocking() and bounded thread pool; support try on optional T?.

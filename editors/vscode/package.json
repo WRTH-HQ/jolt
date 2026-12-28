@@ -2,7 +2,7 @@
   "name": "jolt",
   "displayName": "Jolt",
   "description": "Language support (syntax highlighting, diagnostics, hover, definition, references, rename, quick-fixes, symbols, formatting, completions) for Jolt",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "license": "MIT",
   "engines": {
     "vscode": "^1.75.0"
