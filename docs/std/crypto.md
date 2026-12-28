@@ -5,7 +5,6 @@ import {
   AesGcm,
   Base64,
   Crypto,
-  CryptoError,
   Ed25519,
   Ed25519KeyPair,
   Hex,
@@ -63,7 +62,6 @@ import {
   AesGcm,
   Base64,
   Crypto,
-  CryptoError,
   Ed25519,
   Sha256,
   Sha512,
@@ -74,7 +72,7 @@ function verifySignature(secret: string, payload: string, expected: string): boo
   return Crypto.secureEqualText(Sha256.hmac(secret, payload), expected);
 }
 
-function main(): Result<void, CryptoError> {
+function main(): Result<void, Error> {
   const hash = Sha512.hash("jolt");
   const sig = Sha256.hmac("top-secret", "payload");
   const valid = verifySignature("top-secret", "payload", sig);

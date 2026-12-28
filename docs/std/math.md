@@ -1,14 +1,14 @@
 # Module `std/math`
 
 ```ts
-import { PI, Float, Int, wrap, clamp, safe, BigInt } from "std/math";
+import { BigInt, Float, Int, clamp, safe, wrap } from "std/math";
 ```
 
-`std/math` provides standard mathematical constants, IEEE 754 floating-point and trigonometric functions (`Float`), unsigned integer number-theory helpers (`Int`), arbitrary-precision integers (`BigInt`), and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
+`std/math` provides standard mathematical constants and IEEE 754 floating-point and trigonometric functions (`Float`), unsigned integer number-theory helpers (`Int`), arbitrary-precision integers (`BigInt`), and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
 
-## Constants
+## Constants (`Float`)
 
-The module exports double-precision (`number` / `f64`) constants for common mathematical values and IEEE 754 sentinels: `PI`, `TAU`, `E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`, `SQRT1_2`, `EPSILON`, `INFINITY`, `NEG_INFINITY`, and `NAN`.
+`Float` exposes double-precision (`number` / `f64`) constants for common mathematical values and IEEE 754 sentinels: `Float.PI`, `Float.TAU`, `Float.E`, `Float.LN2`, `Float.LN10`, `Float.LOG2E`, `Float.LOG10E`, `Float.SQRT2`, `Float.SQRT1_2`, `Float.EPSILON`, `Float.INFINITY`, `Float.NEG_INFINITY`, and `Float.NAN`.
 
 ## Floating-point and trigonometric functions (`Float`)
 
@@ -60,7 +60,7 @@ function main(): void {
   const saturated: u8 = clamp.add(a, b);
   const checked: u8? = safe.add(a, b);
   const divisor = Int.gcd(48, 18);
-  const mid = Float.lerp(0.0, 10.0, 0.5);
+  const mid = Float.lerp(0.0, Float.PI, 0.5);
 
   console.log(`${wrapped} ${saturated} ${checked === null} ${divisor} ${mid}`);
 }

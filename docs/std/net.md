@@ -4,7 +4,6 @@
 import {
   Datagram,
   Dns,
-  NetError,
   TcpListener,
   TcpStream,
   TlsListener,

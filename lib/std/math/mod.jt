@@ -1,4 +1,19 @@
 import {
+  E,
+  EPSILON,
+  INFINITY,
+  LN10,
+  LN2,
+  LOG10E,
+  LOG2E,
+  NAN,
+  NEG_INFINITY,
+  PI,
+  SQRT1_2,
+  SQRT2,
+  TAU,
+} from "std/math/constants";
+import {
   abs,
   cbrtValue,
   ceilValue,
@@ -115,6 +130,20 @@ export {
 export { BigInt, BigIntDivRem, BigIntError } from "std/math/bigint";
 
 export class Float {
+  static readonly PI: number = PI;
+  static readonly TAU: number = TAU;
+  static readonly E: number = E;
+  static readonly LN2: number = LN2;
+  static readonly LN10: number = LN10;
+  static readonly LOG2E: number = LOG2E;
+  static readonly LOG10E: number = LOG10E;
+  static readonly SQRT2: number = SQRT2;
+  static readonly SQRT1_2: number = SQRT1_2;
+  static readonly EPSILON: number = EPSILON;
+  static readonly INFINITY: number = INFINITY;
+  static readonly NEG_INFINITY: number = NEG_INFINITY;
+  static readonly NAN: number = NAN;
+
   static isNaN(x: number): boolean { return isNaN(x); }
   static isFinite(x: number): boolean { return isFinite(x); }
   static isInfinite(x: number): boolean { return isInfinite(x); }

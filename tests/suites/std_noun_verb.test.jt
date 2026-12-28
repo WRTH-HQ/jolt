@@ -145,6 +145,12 @@ describe("Noun.verb standard library APIs", () => {
     Assert.eq(lf.key, "req");
     Assert.eq(Log.parseLevel("warn"), LogLevel.Warn);
 
+    Assert.ok(Float.PI > 3.14 && Float.PI < 3.15);
+    Assert.ok(Float.TAU > 6.28 && Float.TAU < 6.29);
+    Assert.ok(Float.E > 2.71 && Float.E < 2.72);
+    Assert.ok(Float.isInfinite(Float.INFINITY));
+    Assert.ok(Float.isInfinite(Float.NEG_INFINITY));
+    Assert.ok(Float.isNaN(Float.NAN));
     Assert.eq(Float.clamp(15.0, 0.0, 10.0), 10.0);
     Assert.eq(Float.lerp(0.0, 10.0, 0.5), 5.0);
     Assert.eq(Int.gcd(48, 18), 6);

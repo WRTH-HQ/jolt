@@ -1,7 +1,7 @@
 # Module `std/json`
 
 ```ts
-import { Json, JsonError, JsonValue } from "std/json";
+import { Json, JsonValue } from "std/json";
 ```
 
 `std/json` supports two complementary ways to work with JSON: compile-time typed parsing and serialization (`Json.parse<T>` and `Json.stringify`) when you know the data shape ahead of time, and dynamic tree parsing (`Json.parseValue` and `JsonValue`) when inspecting arbitrary or loosely typed payloads.

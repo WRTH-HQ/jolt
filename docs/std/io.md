@@ -4,13 +4,11 @@
 import {
   ByteBuffer,
   Io,
-  IoError,
   Reader,
   Stderr,
   Stdin,
   Stdout,
   Utf8,
-  Utf8Error,
   Writer,
 } from "std/io";
 ```

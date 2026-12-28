@@ -1,7 +1,7 @@
 # Module `std/process`
 
 ```ts
-import { Child, Command, Output, Process, ProcessError } from "std/process";
+import { Child, Command, Output, Process } from "std/process";
 ```
 
 `std/process` spawns external executables across POSIX and Windows, captures or streams their standard I/O pipes, and queries or updates the current working directory and process ID. Third-party dependencies require the `os` permission in `jolt.json`.

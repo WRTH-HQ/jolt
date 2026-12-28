@@ -5,10 +5,8 @@ import {
   AbortController,
   AbortSignal,
   DateTime,
-  DateTimeError,
   Time,
   TimeZone,
-  TimeoutError,
   ZoneOffset,
   ZonedDateTime,
 } from "std/time";

@@ -9,7 +9,6 @@ import {
   HttpClient,
   HttpClientOptions,
   HttpContext,
-  HttpError,
   HttpListener,
   Multipart,
   MultipartEncoded,

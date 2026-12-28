@@ -20,7 +20,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 
 ### Filesystem, streams, and processes
 
-- [`std/fs`](fs.md) provides `Fs` file and directory operations (`Fs.readText`, `Fs.writeText`, `Fs.walk`, `Fs.createTempDir`), streaming RAII `File` handles (`File.open`, `File.chmod`), `Symlink`, and metadata (`IoError`). Requires the `fs` permission for third-party dependencies.
+- [`std/fs`](fs.md) provides `Fs` file and directory operations (`Fs.readText`, `Fs.writeText`, `Fs.walk`, `Fs.createTempDir`), streaming RAII `File` handles (`File.open`, `File.chmod`), `Symlink`, and `FileInfo` metadata. Requires the `fs` permission for third-party dependencies.
 - [`std/io`](io.md) covers `Stdin`, `Stdout`, and `Stderr` streams, composable `Reader`/`Writer` interfaces (`Io`, `ByteBuffer`), and `Utf8` for UTF-8 conversion.
 - [`std/path`](path.md) provides `Path` for cross-platform lexical path joining, normalization, and extension/directory splitting.
 - [`std/os`](os.md) provides `Os` (arguments, host info, directories, exit, target introspection), `Env` (`Env.get`, `Env.set`, `Env.remove`), and `Signal` (`Signal.listen`, `Signal.onShutdown`) (`os` permission for dependencies).
@@ -34,7 +34,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 
 ### Math, memory, randomness, and testing
 
-- [`std/math`](math.md) exports mathematical constants, `Float` floating-point and trigonometric helpers, `Int` integer helpers, arbitrary-precision `BigInt`, and the `wrap`, `clamp`, and `safe` overflow namespaces.
+- [`std/math`](math.md) exports `Float` (constants like `Float.PI`, floating-point and trigonometric helpers), `Int` integer helpers, arbitrary-precision `BigInt`, and the `wrap`, `clamp`, and `safe` overflow namespaces.
 - [`std/mem`](mem.md) exposes `Pointer<T>`, `Atomic<T>`, `Arena`, `Mem` alignment utilities, `volatile`, `alloc`, `free`, `sizeOf`, `alignOf`, and inline `asm`.
 - [`std/random`](random.md) provides `Random` (`Random.float`, `Random.int`, `Random.bool`), a fast non-cryptographic generator.
 - [`std/test`](test.md) provides `test`, `describe`, `Assert`, and `expect` for `*.test.jt` files run with `jolt test`.

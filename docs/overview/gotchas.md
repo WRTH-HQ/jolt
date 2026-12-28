@@ -96,13 +96,13 @@ All standard library modules follow a `Noun.verb` style. Import only the noun cl
 | `"std/http"` | `Http.fetch`, `Http.fetchStream`, `Http.serve`, `Http.serveAsync`, `HttpClient`, `HttpListener`, `Router`, `Cookie`, `Multipart`, `Static`, `WebSocket` |
 | `"std/net"` | `Dns.lookup`, `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `TlsListener`, `TlsStream` |
 | `"std/time"` | `Time.nowMs`, `Time.monotonicMs`, `Time.sleep`, `Time.timeout`, `DateTime`, `ZonedDateTime`, `AbortController` |
-| `"std/crypto"` | `Sha256.hash`, `Sha256.bytes`, `Sha512`, `Hmac`, `Pbkdf2`, `Hkdf`, `AesGcm`, `Ed25519`, `X25519`, `Crypto.randomBytes`, `Crypto.uuid`, `Crypto.secureEqual`, `Hex`, `Base64` |
+| `"std/crypto"` | `Sha256.hash`, `Sha256.hmac`, `Sha512`, `Pbkdf2`, `Hkdf`, `AesGcm`, `Ed25519`, `X25519`, `Crypto.randomBytes`, `Crypto.uuid`, `Crypto.secureEqual`, `Hex`, `Base64` |
 | `"std/compress"` | `Gzip.compress`, `Gzip.decompress`, `Zlib`, `Deflate`, `Checksum.crc32`, `Checksum.adler32` |
-| `"std/regex"` | `RegExp.compile(pat)`, `re.test(s)`, `re.find(s)`, `re.findAll(s)`, `re.replace(s, rep)` |
+| `"std/regex"` | `RegExp.compile(pat)`, `re.test(s)`, `re.match(s)`, `re.findAll(s)`, `re.replace(s, rep)` |
 | `"std/collections"` | `Deque<T>`, `Pool<T>`, `PriorityQueue<T>` (plus prelude `Map<K, V>`, `Set<T>`, `T[]`, `View<T>`) |
 | `"std/cli"` | `Cli`, `ParsedArgs`, `Ansi` (`Ansi.bold`, `Ansi.red`, `Ansi.green`, `Ansi.isTty`, `Ansi.enabled`) |
 | `"std/log"` | `Log`, `Logger`, `LogLevel` |
-| `"std/math"` | `Float`, `Int`, `BigInt`, `wrap`, `clamp`, `safe` (plus prelude `Math`) |
+| `"std/math"` | `Float` (`Float.PI`, `Float.sin`, `Float.lerp`, ...), `Int`, `BigInt`, `wrap`, `clamp`, `safe` (plus prelude `Math`) |
 | `"std/mem"` | `Mem`, `Pointer<T>`, `Atomic<T>`, `Arena`, `alloc`, `realloc`, `free`, `sizeOf`, `alignOf`, `volatile`, `asm` |
 | `"std/random"` | `Random.float`, `Random.int`, `Random.bool` |
 | `"std/test"` | `test`, `testAsync`, `describe`, `skip`, `bench`, `Assert` (`Assert.ok`, `Assert.eq`, `Assert.ne`, `Assert.fail`), `expect` |

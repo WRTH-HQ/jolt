@@ -1,7 +1,7 @@
 # Module `std/compress`
 
 ```ts
-import { Checksum, CompressError, Deflate, Gzip, Zlib } from "std/compress";
+import { Checksum, Deflate, Gzip, Zlib } from "std/compress";
 ```
 
 `std/compress` implements RFC 1951 deflate compression and decompression, RFC 1950 zlib streams, RFC 1952 gzip streams, and the IEEE CRC-32 and Adler-32 checksums in pure Jolt. Because it requires no system `libz` installation, compressed assets, HTTP bodies, and archive payloads behave identically across Linux, macOS, Windows, and Android builds.

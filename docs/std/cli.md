@@ -1,7 +1,7 @@
 # Module `std/cli`
 
 ```ts
-import { Ansi, Cli, CliError, FlagSpec, ParsedArgs } from "std/cli";
+import { Ansi, Cli, FlagSpec, ParsedArgs } from "std/cli";
 ```
 
 `std/cli` provides a typed command-line argument parser (`Cli` / `ParsedArgs`) with automatic help text generation and ANSI terminal styling helpers (`Ansi`).

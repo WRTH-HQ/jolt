@@ -1,7 +1,7 @@
 # Module `std/regex`
 
 ```ts
-import { RegExp, Match, RegexError } from "std/regex";
+import { Match, RegExp } from "std/regex";
 ```
 
 `std/regex` implements a pure-Jolt PikeVM regular expression engine. Unlike backtracking engines that can stall exponentially on adversarial input, the PikeVM executes in $O(n \cdot m)$ worst-case time with respect to input length and pattern size, making it safe to run against untrusted input.

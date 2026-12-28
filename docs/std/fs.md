@@ -1,7 +1,7 @@
 # Module `std/fs`
 
 ```ts
-import { File, FileInfo, Fs, IoError, Symlink } from "std/fs";
+import { File, FileInfo, Fs, Symlink } from "std/fs";
 ```
 
 `std/fs` provides filesystem operations backed directly by native POSIX and Win32 calls. Third-party dependencies require the `fs` permission in `jolt.json` to import this module.
