@@ -638,3 +638,140 @@ export function generateDocs(paths: string[], outDir: string, format: string): R
   }
   return Ok({ modules: mods.length as usize, symbols: totalSymbols, outDir: outDir.clone() });
 }
+
+export type DocTest = {
+  file: string;
+  item: string;
+  index: usize;
+  code: string;
+  noRun: boolean;
+  ignore: boolean;
+  compileFail: boolean;
+};
+
+function isJoltFenceLang(lang: string): boolean {
+  return lang === "" || lang === "ts" || lang === "jt" || lang === "jolt";
+}
+
+function appendFenceTests(
+  file: string,
+  item: string,
+  doc: string,
+  mut out: DocTest[],
+): void {
+  if (doc.byteLength === 0 || !doc.includes("```")) {
+    return;
+  }
+  const lines = doc.split("\n");
+  let inFence = false;
+  let accept = false;
+  let noRun = false;
+  let ignore = false;
+  let compileFail = false;
+  let blockIndex: usize = 0;
+  let buf: string[] = [];
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const trimmed = lines[i].trim();
+    if (!inFence) {
+      if (trimmed.startsWith("```")) {
+        inFence = true;
+        buf = [];
+        const info = stripLeadingPrefix(trimmed, "```").trim().toLowerCase();
+        const rawTokens = info.replace(",", " ").split(" ");
+        let lang = "";
+        noRun = false;
+        ignore = false;
+        compileFail = false;
+        for (let k: usize = 0; k < (rawTokens.length as usize); k += 1) {
+          const tok = rawTokens[k].trim();
+          if (tok.byteLength === 0) {
+            continue;
+          }
+          if (tok === "no_run" || tok === "norun") {
+            noRun = true;
+          } else if (tok === "ignore" || tok === "skip") {
+            ignore = true;
+          } else if (tok === "compile_fail") {
+            compileFail = true;
+          } else if (lang.byteLength === 0) {
+            lang = tok;
+          }
+        }
+        accept = isJoltFenceLang(lang);
+      }
+    } else if (trimmed.startsWith("```")) {
+      inFence = false;
+      if (accept && buf.length > 0) {
+        blockIndex += 1;
+        out.push({
+          file: file.clone(),
+          item: item.clone(),
+          index: blockIndex,
+          code: `${buf.join("\n")}\n`,
+          noRun,
+          ignore,
+          compileFail,
+        });
+      }
+      buf = [];
+    } else if (accept) {
+      buf.push(lines[i].clone());
+    }
+  }
+}
+
+export function wrapDocTestSource(code: string): string {
+  if (code.includes("function main(") || code.includes("function main (")) {
+    return code;
+  }
+  const lines = code.split("\n");
+  const imports: string[] = [];
+  const body: string[] = [];
+  let needsAsync = false;
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const t = lines[i].trim();
+    if (t.startsWith("import ")) {
+      imports.push(lines[i].clone());
+    } else {
+      if (t.includes("await ")) {
+        needsAsync = true;
+      }
+      body.push(`  ${lines[i]}`);
+    }
+  }
+  const header = imports.length > 0 ? `${imports.join("\n")}\n\n` : "";
+  const fnSig = needsAsync
+    ? "async function main(): Promise<Result<void, Error>> {"
+    : "function main(): Result<void, Error> {";
+  return `${header}${fnSig}\n${body.join("\n")}\n  return Ok();\n}\n`;
+}
+
+export function extractDocTests(paths: string[]): Result<DocTest[], string> {
+  const files: string[] = [];
+  const roots = paths.length === 0 ? ["."] : paths;
+  for (let i: usize = 0; i < (roots.length as usize); i += 1) {
+    const p = roots[i];
+    if (isDir(p)) {
+      collectSourceFiles(p, files);
+    } else if (ext(p) === ".jt") {
+      files.push(p.clone());
+    }
+  }
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  const out: DocTest[] = [];
+  for (let i: usize = 0; i < (files.length as usize); i += 1) {
+    const m = extractModule(files[i]);
+    if (m === null) {
+      continue;
+    }
+    for (let j: usize = 0; j < (m.items.length as usize); j += 1) {
+      const it = m.items[j];
+      appendFenceTests(files[i], it.name, it.doc, out);
+      for (let k: usize = 0; k < (it.members.length as usize); k += 1) {
+        const mem = it.members[k];
+        appendFenceTests(files[i], `${it.name}.${mem.name}`, mem.doc, out);
+      }
+    }
+  }
+  return Ok(out);
+}
