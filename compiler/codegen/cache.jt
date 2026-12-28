@@ -6,6 +6,8 @@ import { join } from "std/path";
 import { pid } from "std/process";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
+import { semanticTokenFingerprint } from "../syntax/lexer.jt";
+import { SourceFile } from "../syntax/source.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import { EmbeddedFile } from "../syntax/tree.jt";
 import { toCString } from "./llvm.jt";
@@ -143,11 +145,12 @@ export function computeCheckCacheKey(
   noRuntime: boolean,
   targetKey: string,
 ): string {
-  const srcHash = Sha256.hash(wholeText);
+  const semText = semanticTokenFingerprint(new SourceFile("<check>", wholeText));
+  const srcHash = Sha256.hash(semText);
   const embHash = computeEmbeddedFingerprint(embedded);
   const header =
     `${CACHE_SCHEMA}\n` +
-    `check\n` +
+    `check-v2\n` +
     `${compilerFingerprint()}\n` +
     `${noRuntime ? "1" : "0"}\n` +
     `${targetKey}\n` +

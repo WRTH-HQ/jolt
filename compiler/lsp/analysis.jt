@@ -6,7 +6,7 @@ import { Diagnostic, ErrorName, cloneDiagnostic, errorNameText } from "../syntax
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, Span, decodeUtf8Lossy, makeSpan } from "../syntax/source.jt";
-import { deprecatedMessage } from "../syntax/target.jt";
+import { deprecatedMessage, hostTargetFilter } from "../syntax/target.jt";
 import {
   ClassMemberKind,
   ExprId,
@@ -39,7 +39,12 @@ import {
 } from "./json.jt";
 import { offsetToPosition, pathToUri, spanToRange, uriToPath } from "./protocol.jt";
 
-export function analyzeDocument(path: string, text: string): Analysis {
+export function analyzeDocument(
+  path: string,
+  text: string,
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
+): Analysis {
   const startDir = dirname(path);
   const search = startDir.byteLength > 0 ? startDir : path;
   let runtime = RuntimeMode.Default;
@@ -48,7 +53,7 @@ export function analyzeDocument(path: string, text: string): Analysis {
     runtime = proj.value.config.runtime;
   }
   const source = new SourceFile(path, text);
-  return analyze(source, runtime);
+  return analyze(source, runtime, hostTargetFilter(), overlays, stdCache);
 }
 
 function allDiagnosticsForLsp(analysis: Analysis): Diagnostic[] {

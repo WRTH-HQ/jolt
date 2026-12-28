@@ -71,8 +71,10 @@ export class Analysis {
 export function wholeProgram(
   source: SourceFile,
   target: TargetFilter = hostTargetFilter(),
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
 ): Result<WholeProgram, Diagnostic[]> {
-  const loaded = loadProgramModules(source, target);
+  const loaded = loadProgramModules(source, target, overlays);
   if (!loaded.ok) {
     const unread = loaded.error;
     const diags: Diagnostic[] = [];
@@ -108,7 +110,7 @@ export function wholeProgram(
     files.push({ offset: start, source: others[i].source.clone() });
   }
   const modules: ModuleOffset[] = [];
-  const loadedStd = loadStdModules(stdImports);
+  const loadedStd = loadStdModules(stdImports, stdCache);
   for (let i: usize = 0; i < (loadedStd.length as usize); i += 1) {
     offset += 1;
     modules.push({ name: loadedStd[i].name.clone(), offset });
@@ -303,8 +305,10 @@ export function analyze(
   source: SourceFile,
   runtime: RuntimeMode,
   target: TargetFilter = hostTargetFilter(),
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
 ): Analysis {
-  const wpRes = wholeProgram(source, target.clone());
+  const wpRes = wholeProgram(source, target.clone(), overlays, stdCache);
   if (!wpRes.ok) {
     const empty = new Parts(source.text.byteLength as u32, [], [], [], [], []);
     return new Analysis(

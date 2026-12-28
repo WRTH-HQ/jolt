@@ -196,17 +196,32 @@ function moduleFilePath(stdDir: string, name: string): string? {
   return null;
 }
 
-function loadPreludeText(stdDir: string?): string {
+function loadPreludeText(stdDir: string?, mut stdCache: Map<string, string>?): string {
+  const key = `__prelude__:${stdDir !== null ? stdDir : ""}`;
+  if (stdCache !== null) {
+    const cached = stdCache.get(key);
+    if (cached !== null) {
+      return cached.clone();
+    }
+  }
   if (stdDir !== null) {
     const arrPath = join(join(stdDir, "core"), "array.jt");
     const colPath = join(join(stdDir, "core"), "collection.jt");
     const arr = readText(arrPath);
     const col = readText(colPath);
     if (arr.ok && col.ok) {
-      return `${arr.value}\n${col.value}\n`;
+      const combined = `${arr.value}\n${col.value}\n`;
+      if (stdCache !== null) {
+        stdCache.set(key.clone(), combined.clone());
+      }
+      return combined;
     }
   }
-  return stdPrelude();
+  const fb = stdPrelude();
+  if (stdCache !== null) {
+    stdCache.set(key.clone(), fb.clone());
+  }
+  return fb;
 }
 
 function visitStdModule(
@@ -215,34 +230,52 @@ function visitStdModule(
   visited: Set<string>,
   visiting: Set<string>,
   order: StdModule[],
+  mut stdCache: Map<string, string>?,
 ): void {
   if (visited.has(name) || visiting.has(name)) {
     return;
   }
-  const filePath = moduleFilePath(stdDir, name);
-  if (filePath === null) {
-    visited.add(name.clone());
-    return;
+  const cacheKey = `${stdDir}\x00${name}`;
+  let src: string? = null;
+  if (stdCache !== null) {
+    const hit = stdCache.get(cacheKey);
+    if (hit !== null) {
+      src = hit.clone();
+    }
   }
-  const rd = readText(filePath);
-  if (!rd.ok) {
-    visited.add(name.clone());
-    return;
+  if (src === null) {
+    const filePath = moduleFilePath(stdDir, name);
+    if (filePath === null) {
+      visited.add(name.clone());
+      return;
+    }
+    const rd = readText(filePath);
+    if (!rd.ok) {
+      visited.add(name.clone());
+      return;
+    }
+    src = rd.value;
+    if (stdCache !== null) {
+      stdCache.set(cacheKey.clone(), src.clone());
+    }
   }
+  const deps = extractStdDeps(src);
   visiting.add(name.clone());
-  const deps = extractStdDeps(rd.value);
   for (let i: usize = 0; i < (deps.length as usize); i += 1) {
-    visitStdModule(stdDir, deps[i], visited, visiting, order);
+    visitStdModule(stdDir, deps[i], visited, visiting, order, stdCache);
   }
   visiting.delete(name);
   visited.add(name.clone());
-  order.push({ name: name.clone(), source: rd.value });
+  order.push({ name: name.clone(), source: src });
 }
 
-export function loadStdModules(stdImports: string[]): StdModule[] {
+export function loadStdModules(
+  stdImports: string[],
+  mut stdCache: Map<string, string>? = null,
+): StdModule[] {
   const stdDir = locateStdDir();
   const order: StdModule[] = [];
-  order.push({ name: "", source: loadPreludeText(stdDir) });
+  order.push({ name: "", source: loadPreludeText(stdDir, stdCache) });
   if (stdDir === null || stdImports.length === 0) {
     return order;
   }
@@ -254,7 +287,7 @@ export function loadStdModules(stdImports: string[]): StdModule[] {
   }
   sorted.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
   for (let i: usize = 0; i < (sorted.length as usize); i += 1) {
-    visitStdModule(stdDir, sorted[i], visited, visiting, order);
+    visitStdModule(stdDir, sorted[i], visited, visiting, order, stdCache);
   }
   return order;
 }
