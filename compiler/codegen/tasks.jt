@@ -104,7 +104,7 @@ import {
   lentTemporary,
   spawnedKey,
 } from "./state.jt";
-import { isCount } from "./values.jt";
+import { isCount, stringConstant } from "./values.jt";
 import { outcomeObject } from "./objects.jt";
 
 const KEPT_AT: u64 = 16;
@@ -372,6 +372,9 @@ export function giveBack(
   val: LlvmValue,
 ): void {
   if (!g.hasTask) {
+    if (g.hasTraceFrame) {
+      g.call(g.runtime.tracePop, [g.traceFrame], "");
+    }
     if (hasVal) {
       llvmBuildRet(g.builder, val);
     } else {
@@ -503,11 +506,28 @@ export function awaited(
           const arg0 = prog.tree.extraArgs[opNode.b as usize];
           if (!arg0.spread) {
             const channelId = objTy.id;
-            const soFar = heldSoFar(g);
-            const handle = eng.value(g, prog, calleeNode.a);
-            holdValue(g, handle, objTy.clone());
-            const sent = eng.value(g, prog, arg0.value);
-            usedHeld(g, soFar);
+            const recvExpr = prog.tree.expr(calleeNode.a);
+            const valKind = prog.tree.expr(arg0.value).kind;
+            const canBorrowChan =
+              recvExpr.kind === ExprKind.Name &&
+              (valKind === ExprKind.Name ||
+                valKind === ExprKind.Number ||
+                valKind === ExprKind.String ||
+                valKind === ExprKind.Bool ||
+                valKind === ExprKind.Null);
+            let handle = llvmConstPointerNull(g.ptrType());
+            let sent = llvmConstPointerNull(g.ptrType());
+            if (canBorrowChan) {
+              const pt = eng.place(g, prog, calleeNode.a);
+              handle = llvmBuildLoad2(g.builder, g.ptrType(), pt.place, "chan");
+              sent = eng.value(g, prog, arg0.value);
+            } else {
+              const soFar = heldSoFar(g);
+              handle = eng.value(g, prog, calleeNode.a);
+              holdValue(g, handle, objTy.clone());
+              sent = eng.value(g, prog, arg0.value);
+              usedHeld(g, soFar);
+            }
             const place = g.room(prog.types, prog.types.channels.sent(channelId));
             llvmBuildStore(g.builder, sent, place);
             const outTaskPlace = g.roomOf(g.ptrType());
@@ -516,7 +536,9 @@ export function awaited(
               [handle, place, outTaskPlace],
               "send_fast",
             );
-            eng.release(g, prog, handle, objTy);
+            if (!canBorrowChan) {
+              eng.release(g, prog, handle, objTy);
+            }
             const byteTy = llvmInt8Type(g.context);
             const open = llvmBuildICmp(
               g.builder,
@@ -554,6 +576,11 @@ export function awaited(
             return noValue();
           }
         } else if (method === "receive" && argLen === 0) {
+          if (prog.tree.expr(calleeNode.a).kind === ExprKind.Name) {
+            const pt = eng.place(g, prog, calleeNode.a);
+            const handle = llvmBuildLoad2(g.builder, g.ptrType(), pt.place, "chan");
+            return awaitedChannelReceiveFast(g, prog, eng, handle, false, objTy, prog.types.of(id));
+          }
           const handle = eng.value(g, prog, calleeNode.a);
           return awaitedChannelReceiveFast(g, prog, eng, handle, true, objTy, prog.types.of(id));
         }
@@ -1384,7 +1411,20 @@ function givenInTime(
   llvmBuildCondBr(g.builder, isTask, inTime, late);
 
   llvmPositionAtEnd(g.builder, late);
-  const error = llvmConstNull(g.llvmType(prog.types, made.error.clone()));
+  const errTy = g.llvmType(prog.types, made.error.clone());
+  let error = llvmConstNull(errTy);
+  if (made.error.kind === TypeKind.Object) {
+    const errFields = prog.types.objects.fields(made.error.id);
+    if (errFields.length === 1 && errFields[0].ty.kind === TypeKind.String) {
+      error = llvmBuildInsertValue(
+        g.builder,
+        llvmGetUndef(errTy),
+        stringConstant(g, "timed out"),
+        0,
+        "timeout_err",
+      );
+    }
+  }
   const errObj = outcomeObject(g, prog, made.err.clone(), false, true, error);
   const errUnion = eng.widen(g, prog, errObj, made.err.clone(), gives.clone());
   const out = llvmGetParam(fn, 2);

@@ -2403,7 +2403,7 @@ export function triedExpr(
     c.diagnostics.push(d);
     return outcome.value.clone();
   }
-  if (!errorFits(c, outcome.error.clone(), returned.error.clone())) {
+  if (!errorFits(c, tree, names, flows, eng, outcome.error.clone(), returned.error.clone())) {
     const foundDesc = c.described(tree, outcome.error.clone());
     const takenDesc = c.described(tree, returned.error.clone());
     const d = new Diagnostic(
@@ -2499,10 +2499,21 @@ function optionalNotAwaited(
   c.diagnostics.push(d);
 }
 
-function errorFits(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
+function errorFits(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  foundIn: Ty,
+  expectedIn: Ty,
+): boolean {
   const found = c.resolve(foundIn);
   const expected = c.resolve(expectedIn);
   if (tyEquals(found, expected)) { return true; }
+  if (eng.boxFitsInterface(c, tree, names, flows, found.clone(), expected.clone())) {
+    return true;
+  }
   if (found.kind === TypeKind.Union && expected.kind === TypeKind.Union) {
     return c.isPartOfUnion(found.id, expected.id);
   }
@@ -2511,7 +2522,7 @@ function errorFits(c: TypeState, foundIn: Ty, expectedIn: Ty): boolean {
   }
   if (expected.kind === TypeKind.Union) {
     const member = c.unions.memberFor(expected.id, found);
-    return member !== null && errorFits(c, found, member);
+    return member !== null && errorFits(c, tree, names, flows, eng, found, member);
   }
   return false;
 }

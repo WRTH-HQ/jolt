@@ -16,7 +16,7 @@ Read the chapters in order or open a specific topic:
 2. [Types](guide/types.md) covers primitive types, sized integers (`i8` to `i128`, `u8` to `u128`, `isize`, `usize`), floats (`f32`, `f64`), UTF-8 strings, optionals (`T?`), union narrowing, enums, arrays, views, `Map`, and `Set`.
 3. [Objects, interfaces, classes and generics](guide/objects.md) covers object layouts, interfaces, classes, deterministic cleanup, value equality (`===`), and generics.
 4. [Ownership](guide/ownership.md) explains the eight ownership and borrowing rules that free memory deterministically without a garbage collector or lifetime annotations.
-5. [Errors](guide/errors.md) covers `Result<T, E>`, `Ok`, `Err`, propagating errors with `try`, handling errors with `catch`, and task isolation.
+5. [Errors](guide/errors.md) covers `Result<T, E>`, `Ok`, `Err`, the built-in `Error` interface, propagating errors with `try`, handling errors with `catch`, and task isolation.
 6. [Concurrency](guide/concurrency.md) covers multi-core `async` and `await`, `spawn`, `blocking`, structured cancellation, `Channel<T>`, `Shared<T>`, and `TaskGroup`.
 7. [Low-level programming](guide/low-level.md) covers fixed-size arrays (`Array<T, N>`), layout attributes, `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline assembly, C bindings, and freestanding builds.
 8. [Projects, modules and tools](guide/projects.md) covers project manifests, modules, `main`, built-in tests, embedded files, conditional compilation (`@target`), and package permissions.

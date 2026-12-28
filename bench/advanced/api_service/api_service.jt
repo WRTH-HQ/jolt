@@ -1,16 +1,15 @@
-import { gzip } from "std/compress";
+import { Gzip } from "std/compress";
 import { Sha256 } from "std/crypto";
 import {
+  Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
-  serve,
 } from "std/http";
 import { Utf8 } from "std/io";
-import { parse, stringify } from "std/json";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Json } from "std/json";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -110,13 +109,13 @@ async function apiClientWorker(
     headers.set("content-type", "application/json");
     headers.set("x-sig", sig);
     headers.set("accept-encoding", "gzip");
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const res = await client.fetch("/api/score", {
       method: "POST",
       headers,
       body,
     });
-    lats.push((monotonicMs() - t0) * 1000.0);
+    lats.push((Time.monotonicMs() - t0) * 1000.0);
     if (!res.ok) {
       dropped += 1;
       errors += 1;
@@ -126,7 +125,7 @@ async function apiClientWorker(
       errors += 1;
       continue;
     }
-    const parsed = parse<ScoreResp>(res.value.body);
+    const parsed = Json.parse<ScoreResp>(res.value.body);
     if (!parsed.ok || !parsed.value.ok || parsed.value.id !== id || parsed.value.score !== 12) {
       errors += 1;
     }
@@ -135,14 +134,14 @@ async function apiClientWorker(
   return { errors, dropped, lats };
 }
 
-async function benchApiService(): Promise<Result<void, HttpError>> {
+async function benchApiService(): Promise<Result<void, Error>> {
   const seed = new Map<string, string>();
   for (let i = 0; i < 256; i += 1) {
     seed.set(`u${i}`, `tier-${i % 4}`);
   }
   const cache = new Shared(seed);
 
-  const server = try await serve({ port: 0 }, (req: Request): Response => {
+  const server = try await Http.serve({ port: 0 }, (req: Request): Response => {
     if (req.path !== "/api/score") {
       return Response.text("not found", 404);
     }
@@ -151,7 +150,7 @@ async function benchApiService(): Promise<Result<void, HttpError>> {
     if (sig !== expected) {
       return Response.text("bad sig", 401);
     }
-    const parsed = parse<ScoreReq>(req.body);
+    const parsed = Json.parse<ScoreReq>(req.body);
     if (!parsed.ok) {
       return Response.text("bad json", 400);
     }
@@ -168,14 +167,14 @@ async function benchApiService(): Promise<Result<void, HttpError>> {
       }
       m.set(r.user, `${r.id}`);
     });
-    const outJson = stringify({
+    const outJson = Json.stringify({
       ok: true,
       id: r.id,
       score: sum,
       cached: hit,
       sig_prefix: expected,
     });
-    const gz = gzip(Utf8.encode(outJson));
+    const gz = Gzip.compress(Utf8.encode(outJson));
     const headers = new Map<string, string>();
     headers.set("content-type", "application/json");
     headers.set("content-encoding", "gzip");
@@ -187,13 +186,13 @@ async function benchApiService(): Promise<Result<void, HttpError>> {
   const perWorker = 320;
   const total = workers * perWorker;
 
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   const tasks: Promise<{ errors: number; dropped: number; lats: number[] }>[] = [];
   for (let w = 0; w < workers; w += 1) {
     tasks.push(apiClientWorker(base, w, perWorker));
   }
   const results = await Promise.all(tasks);
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   await server.close();
 
   let errors = 0;
@@ -216,6 +215,6 @@ async function main(): Promise<void> {
   const r = await benchApiService();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

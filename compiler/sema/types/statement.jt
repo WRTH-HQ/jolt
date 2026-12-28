@@ -728,9 +728,14 @@ function localItem(
   item: ItemNode,
 ): void {
   if (item.attributes.len > 0) {
-    const attr = tree.extraAttrs[item.attributes.start as usize];
-    c.unbuilt(attr.name.span.clone(), "attributes");
-    return;
+    for (let i: u32 = 0; i < item.attributes.len; i += 1) {
+      const attr = tree.extraAttrs[(item.attributes.start + i) as usize];
+      const name = tree.text(attr.name.symbol);
+      if (name !== "deprecated" && name !== "target") {
+        c.unbuilt(attr.name.span.clone(), "attributes");
+        return;
+      }
+    }
   }
   if (item.kind === ItemKind.Variable) {
     const vk = item.flags === (VariableKind.Const as u8) ? VariableKind.Const : VariableKind.Let;

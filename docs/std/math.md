@@ -1,24 +1,24 @@
 # Module `std/math`
 
 ```ts
-import { PI, sqrt, lerp, gcd, wrap, clamp, safe, BigInt } from "std/math";
+import { BigInt, Float, Int, clamp, safe, wrap } from "std/math";
 ```
 
-`std/math` provides standard mathematical constants, IEEE 754 floating-point and trigonometric functions, unsigned integer number-theory helpers, arbitrary-precision integers (`BigInt`), and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
+`std/math` provides standard mathematical constants and IEEE 754 floating-point and trigonometric functions (`Float`), unsigned integer number-theory helpers (`Int`), arbitrary-precision integers (`BigInt`), and the `wrap`, `clamp`, and `safe` namespaces for explicit integer overflow semantics.
 
-## Constants
+## Constants (`Float`)
 
-The module exports double-precision (`number` / `f64`) constants for common mathematical values and IEEE 754 sentinels: `PI`, `TAU`, `E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`, `SQRT1_2`, `EPSILON`, `INFINITY`, `NEG_INFINITY`, and `NAN`.
+`Float` exposes double-precision (`number` / `f64`) constants for common mathematical values and IEEE 754 sentinels: `Float.PI`, `Float.TAU`, `Float.E`, `Float.LN2`, `Float.LN10`, `Float.LOG2E`, `Float.LOG10E`, `Float.SQRT2`, `Float.SQRT1_2`, `Float.EPSILON`, `Float.INFINITY`, `Float.NEG_INFINITY`, and `Float.NAN`.
 
-## Floating-point and trigonometric functions
+## Floating-point and trigonometric functions (`Float`)
 
-General numeric routines include `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `mulAdd(a, b, c)` (fused multiply-add), `copysign(magnitude, sign)`, `clampValue(x, lo, hi)`, `lerp(a, b, t)`, `inverseLerp(a, b, value)`, and `smoothstep(edge0, edge1, x)`. Classification predicates `isNaN`, `isFinite`, and `isInfinite` return `boolean`.
+General numeric routines on `Float` include `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `mulAdd(a, b, c)` (fused multiply-add), `copysign(magnitude, sign)`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `inverseLerp(a, b, value)`, and `smoothstep(edge0, edge1, x)`. Classification predicates `Float.isNaN`, `Float.isFinite`, and `Float.isInfinite` return `boolean`.
 
-Trigonometric and hyperbolic functions operate in radians: `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, and `hypot(x, y)`. Convert between degrees and radians with `degToRad(degrees)` and `radToDeg(radians)`.
+Trigonometric and hyperbolic functions operate in radians: `Float.sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, and `hypot(x, y)`. Convert between degrees and radians with `Float.degToRad(degrees)` and `Float.radToDeg(radians)`.
 
-## Integer helpers
+## Integer helpers (`Int`)
 
-For unsigned 64-bit integers (`u64`), `gcd(a, b)` computes the greatest common divisor, `lcm(a, b)` computes the least common multiple, `isPowerOfTwo(n)` checks whether `n` is a non-zero power of two, and `nextPowerOfTwo(n)` returns the smallest power of two greater than or equal to `n`.
+For unsigned 64-bit integers (`u64`), `Int.gcd(a, b)` computes the greatest common divisor, `Int.lcm(a, b)` computes the least common multiple, `Int.isPowerOfTwo(n)` checks whether `n` is a non-zero power of two, and `Int.nextPowerOfTwo(n)` returns the smallest power of two greater than or equal to `n`.
 
 ## Arbitrary-precision integers (`BigInt`)
 
@@ -51,7 +51,7 @@ Ordinary integer arithmetic in Jolt (`+`, `-`, `*`) always checks for overflow i
 - `safe.add(a, b)`, `safe.sub(a, b)`, and `safe.mul(a, b)` return `T?`, yielding `null` if the operation overflows.
 
 ```ts
-import { wrap, clamp, safe, gcd } from "std/math";
+import { Float, Int, clamp, safe, wrap } from "std/math";
 
 function main(): void {
   const a: u8 = 250;
@@ -59,9 +59,10 @@ function main(): void {
   const wrapped: u8 = wrap.add(a, b);
   const saturated: u8 = clamp.add(a, b);
   const checked: u8? = safe.add(a, b);
-  const divisor = gcd(48, 18);
+  const divisor = Int.gcd(48, 18);
+  const mid = Float.lerp(0.0, Float.PI, 0.5);
 
-  console.log(`${wrapped} ${saturated} ${checked === null} ${divisor}`);
+  console.log(`${wrapped} ${saturated} ${checked === null} ${divisor} ${mid}`);
 }
 ```
 

@@ -217,7 +217,7 @@ export function externFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName !== "extern") {
@@ -311,7 +311,7 @@ export function exportedExternFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName !== "extern") {
@@ -708,7 +708,7 @@ export function readLayoutAttributes(mut c: TypeState, tree: Tree, attributes: A
   for (let i: usize = 0; i < (attributes.length as usize); i += 1) {
     const attribute = attributes[i].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target") {
+    if (attrName === "target" || attrName === "deprecated") {
       continue;
     }
     if (attrName === "layout") {
@@ -933,6 +933,62 @@ function alignUp(offset: u64, align: u64): u64 {
 }
 
 // low-level #controlling-layout
+function optionalNichePathSeen(
+  types: Types,
+  ty: Ty,
+  allowRawPointer: boolean,
+  mut seen: Set<u32>,
+): u32[]? {
+  switch (ty.kind) {
+    case TypeKind.Pointer:
+      return allowRawPointer ? [] : null;
+    case TypeKind.Promise:
+    case TypeKind.Channel:
+    case TypeKind.Shared:
+    case TypeKind.Weak:
+    case TypeKind.TaskGroup:
+      return [];
+    case TypeKind.String:
+      return [2];
+    case TypeKind.Function:
+      return [0];
+    case TypeKind.Enum:
+      return optionalNichePathSeen(types, types.enums.keptAs(ty.id), false, seen);
+    case TypeKind.Object: {
+      if (types.interfaces.hasMethods(ty.id)) {
+        return [1];
+      }
+      if (types.objects.isRecursive(ty.id) || seen.has(ty.id)) {
+        return null;
+      }
+      const layout = types.objects.layout(ty.id);
+      if (layout.cLayout || layout.packed) {
+        return null;
+      }
+      seen.add(ty.id);
+      const fields = types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        const sub = optionalNichePathSeen(types, fields[i].ty, false, seen);
+        if (sub !== null) {
+          const out: u32[] = [i as u32];
+          for (let j: usize = 0; j < (sub.length as usize); j += 1) {
+            out.push(sub[j]);
+          }
+          return out;
+        }
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+export function optionalNichePath(types: Types, inner: Ty): u32[]? {
+  const seen = new Set<u32>();
+  return optionalNichePathSeen(types, inner, true, seen);
+}
+
 export function typeLayout(types: Types, ty: Ty): TypeLayout {
   switch (ty.kind) {
     case TypeKind.Boolean:
@@ -968,14 +1024,11 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       return typeLayout(types, types.enums.keptAs(ty.id));
     case TypeKind.Optional: {
       const inner = types.optionals.inner(ty.id);
-      if (inner.kind === TypeKind.String) {
-        return { size: 24, align: 8 };
-      }
-      if (inner.kind === TypeKind.Pointer) {
-        return { size: 8, align: 8 };
-      }
       if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
         return { size: 8, align: 8 };
+      }
+      if (optionalNichePath(types, inner.clone()) !== null) {
+        return typeLayout(types, inner);
       }
       const innerLayout = typeLayout(types, inner);
       const align = innerLayout.align > 1 ? innerLayout.align : 1;

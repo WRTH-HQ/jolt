@@ -4,7 +4,6 @@
 import {
   Datagram,
   Dns,
-  NetError,
   TcpListener,
   TcpStream,
   TlsListener,
@@ -52,22 +51,22 @@ Open a persistent non-blocking client TLS session with `TlsStream.connect(host: 
 For one-shot request/response exchanges, `TlsStream.exchange(host, port, request, verifyCert)` and `TlsStream.exchangeBytes(host, port, request, verifyCert)` connect, transmit, read to EOF, and close in one call.
 
 ```ts
-import { NetError, TcpListener, TcpStream } from "std/net";
+import { TcpListener, TcpStream } from "std/net";
 
-async function runEcho(listener: TcpListener): Promise<Result<string, NetError>> {
+async function runEcho(listener: TcpListener): Promise<Result<string, Error>> {
   const conn = try await listener.accept();
   const data = try await conn.read(1024);
   try await conn.write(data);
   return Ok(data);
 }
 
-async function runClient(port: number): Promise<Result<string, NetError>> {
+async function runClient(port: number): Promise<Result<string, Error>> {
   const client = try await TcpStream.connect("127.0.0.1", port);
   try await client.write("ping");
-  return await client.read(1024);
+  return Ok(try await client.read(1024));
 }
 
-async function main(): Promise<Result<void, NetError>> {
+async function main(): Promise<Result<void, Error>> {
   const listener = try await TcpListener.bind("127.0.0.1", 0);
   const port = listener.localPort();
 

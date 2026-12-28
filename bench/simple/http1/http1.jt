@@ -1,12 +1,11 @@
 import {
+  Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
-  serve,
 } from "std/http";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -82,8 +81,8 @@ function handleHttpBench(req: Request): Response {
 }
 
 
-async function benchHttp1(): Promise<Result<void, HttpError>> {
-  const server = try await serve({ port: 0 }, handleHttpBench);
+async function benchHttp1(): Promise<Result<void, Error>> {
+  const server = try await Http.serve({ port: 0 }, handleHttpBench);
   const base = `http://127.0.0.1:${server.port}`;
   const client = try await HttpClient.connect(base, { protocol: "http1" });
 
@@ -95,11 +94,11 @@ async function benchHttp1(): Promise<Result<void, HttpError>> {
   let errors = 0;
   let dropped = 0;
   const lats: number[] = [];
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   for (let i = 0; i < total; i += 1) {
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const res = await client.fetch(`/echo?i=${i}`);
-    const dtUs = (monotonicMs() - t0) * 1000.0;
+    const dtUs = (Time.monotonicMs() - t0) * 1000.0;
     lats.push(dtUs);
     if (!res.ok) {
       dropped += 1;
@@ -108,7 +107,7 @@ async function benchHttp1(): Promise<Result<void, HttpError>> {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   await client.close();
   await server.close();
   printLatencyJson("http1", total, errors, dropped, elapsedMs, lats);
@@ -120,6 +119,6 @@ async function main(): Promise<void> {
   const r = await benchHttp1();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

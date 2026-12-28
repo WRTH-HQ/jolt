@@ -1,6 +1,6 @@
-import { gunzip, gzip } from "std/compress";
+import { Gzip } from "std/compress";
 import { Utf8 } from "std/io";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -22,16 +22,16 @@ function benchGzip(): void {
   const iters = 100;
   let errors = 0;
   let lastCompLen = 0;
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   for (let i = 0; i < iters; i += 1) {
-    const comp = gzip(raw);
+    const comp = Gzip.compress(raw);
     lastCompLen = comp.length;
-    const dec = gunzip(comp);
+    const dec = Gzip.decompress(comp);
     if (!dec.ok || dec.value.length !== raw.length) {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   const totalMb = ((raw.length as number) * 2.0 * (iters as number)) / (1024.0 * 1024.0);
   const mbSec = elapsedMs > 0 ? (totalMb * 1000.0) / elapsedMs : 0;
   console.log(

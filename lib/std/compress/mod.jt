@@ -590,3 +590,43 @@ export function gunzip(data: Bytes): Result<Bytes, CompressError> {
 
   return Ok(out);
 }
+
+export class Gzip {
+  static compress(data: Bytes): Bytes {
+    return gzip(data);
+  }
+
+  static decompress(data: Bytes): Result<Bytes, CompressError> {
+    return gunzip(data);
+  }
+}
+
+export class Zlib {
+  static compress(data: Bytes): Bytes {
+    return zlib(data);
+  }
+
+  static decompress(data: Bytes): Result<Bytes, CompressError> {
+    return unzlib(data);
+  }
+}
+
+export class Deflate {
+  static compress(data: Bytes): Bytes {
+    return deflate(data);
+  }
+
+  static decompress(data: Bytes): Result<Bytes, CompressError> {
+    return inflate(data);
+  }
+}
+
+export class Checksum {
+  static crc32(data: Bytes): u32 {
+    return crc32(data);
+  }
+
+  static adler32(data: Bytes): u32 {
+    return adler32(data);
+  }
+}

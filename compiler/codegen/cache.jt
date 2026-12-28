@@ -6,6 +6,8 @@ import { join } from "std/path";
 import { pid } from "std/process";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
+import { semanticTokenFingerprint } from "../syntax/lexer.jt";
+import { SourceFile } from "../syntax/source.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import { EmbeddedFile } from "../syntax/tree.jt";
 import { toCString } from "./llvm.jt";
@@ -97,6 +99,9 @@ export function computeBuildCacheKey(
   targetFeatures: string,
   jobs: u32,
   coreBcPath: string?,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
+  sanitize: string? = null,
 ): string {
   let coreSig = "none";
   if (coreBcPath !== null) {
@@ -105,6 +110,16 @@ export function computeBuildCacheKey(
       coreSig = Hex.encode(Sha256.bytes(rd.value));
     }
   }
+  let pgoSig = pgoGen ? "gen" : "none";
+  if (pgoUse !== null) {
+    const prd = readBytes(pgoUse);
+    if (prd.ok) {
+      pgoSig = `use:${Hex.encode(Sha256.bytes(prd.value))}`;
+    } else {
+      pgoSig = `use:${pgoUse}`;
+    }
+  }
+  const sanSig = sanitize !== null ? sanitize : "none";
   const srcHash = Sha256.hash(wholeText);
   const embHash = computeEmbeddedFingerprint(embedded);
   const header =
@@ -117,6 +132,8 @@ export function computeBuildCacheKey(
     `${targetFeatures}\n` +
     `${jobs}\n` +
     `${coreSig}\n` +
+    `${pgoSig}\n` +
+    `${sanSig}\n` +
     `${embHash}\n` +
     `${srcHash}`;
   return Sha256.hash(header);
@@ -128,11 +145,12 @@ export function computeCheckCacheKey(
   noRuntime: boolean,
   targetKey: string,
 ): string {
-  const srcHash = Sha256.hash(wholeText);
+  const semText = semanticTokenFingerprint(new SourceFile("<check>", wholeText));
+  const srcHash = Sha256.hash(semText);
   const embHash = computeEmbeddedFingerprint(embedded);
   const header =
     `${CACHE_SCHEMA}\n` +
-    `check\n` +
+    `check-v2\n` +
     `${compilerFingerprint()}\n` +
     `${noRuntime ? "1" : "0"}\n` +
     `${targetKey}\n` +
@@ -161,6 +179,98 @@ export function storeCachedCheck(cacheDir: string, key: string): void {
   const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
   const tmpPath = join(checkDir, `${key}.${tag}.tmp`);
   writeText(tmpPath, "ok\n") catch {
+    removeFile(tmpPath) catch {};
+    return;
+  };
+  if (!atomicRename(tmpPath, finalPath)) {
+    removeFile(tmpPath) catch {};
+  }
+}
+
+export function computeTestPassKey(
+  wholeText: string,
+  embedded: EmbeddedFile[],
+  release: boolean,
+  checkMemory: boolean,
+  color: boolean,
+  filter: string,
+  targetKey: string,
+): string {
+  const srcHash = Sha256.hash(wholeText);
+  const embHash = computeEmbeddedFingerprint(embedded);
+  const header =
+    `${CACHE_SCHEMA}\n` +
+    `test-pass\n` +
+    `${compilerFingerprint()}\n` +
+    `${release ? "1" : "0"}\n` +
+    `${checkMemory ? "1" : "0"}\n` +
+    `${color ? "1" : "0"}\n` +
+    `${filter}\n` +
+    `${targetKey}\n` +
+    `${embHash}\n` +
+    `${srcHash}`;
+  return Sha256.hash(header);
+}
+
+export function lookupCachedTestPass(cacheDir: string, key: string): string? {
+  const cachedPath = join(join(cacheDir, "test-pass"), `${key}.ok`);
+  if (!exists(cachedPath)) {
+    return null;
+  }
+  const rd = readText(cachedPath);
+  return rd.ok ? rd.value : null;
+}
+
+export function storeCachedTestPass(cacheDir: string, key: string, output: string): void {
+  const dir = join(cacheDir, "test-pass");
+  createDir(dir) catch {
+    if (!exists(dir)) {
+      return;
+    }
+  };
+  const finalPath = join(dir, `${key}.ok`);
+  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = join(dir, `${key}.${tag}.tmp`);
+  writeText(tmpPath, output) catch {
+    removeFile(tmpPath) catch {};
+    return;
+  };
+  if (!atomicRename(tmpPath, finalPath)) {
+    removeFile(tmpPath) catch {};
+  }
+}
+
+export function loadLastFailedTests(cacheDir: string): string[] {
+  const path = join(cacheDir, "last-failed-tests.txt");
+  if (!exists(path)) {
+    return [];
+  }
+  const rd = readText(path);
+  if (!rd.ok) {
+    return [];
+  }
+  const out: string[] = [];
+  const lines = rd.value.split("\n");
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.byteLength > 0) {
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+export function saveLastFailedTests(cacheDir: string, failedPaths: string[]): void {
+  createDir(cacheDir) catch {
+    if (!exists(cacheDir)) {
+      return;
+    }
+  };
+  const finalPath = join(cacheDir, "last-failed-tests.txt");
+  const content = failedPaths.length === 0 ? "" : `${failedPaths.join("\n")}\n`;
+  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = join(cacheDir, `last-failed.${tag}.tmp`);
+  writeText(tmpPath, content) catch {
     removeFile(tmpPath) catch {};
     return;
   };

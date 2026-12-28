@@ -116,6 +116,8 @@ export class Ownership {
   emptied: Set<ExprId>;
   givenUp: Set<u64>;
   kept: Set<u64>;
+  changedRead: Set<u64>;
+  changedAny: Set<u64>;
   lentOrNullSet: Set<VariableId>;
 
   constructor(
@@ -125,6 +127,8 @@ export class Ownership {
     emptied: Set<ExprId>,
     givenUp: Set<u64>,
     kept: Set<u64>,
+    changedRead: Set<u64>,
+    changedAny: Set<u64>,
     lentOrNullSet: Set<VariableId>,
   ) {
     this.diagnostics = diagnostics;
@@ -133,6 +137,8 @@ export class Ownership {
     this.emptied = emptied;
     this.givenUp = givenUp;
     this.kept = kept;
+    this.changedRead = changedRead;
+    this.changedAny = changedAny;
     this.lentOrNullSet = lentOrNullSet;
   }
 
@@ -160,6 +166,14 @@ export class Ownership {
 
   keeps(fnId: FunctionId, param: usize): boolean {
     return this.kept.has(paramKey({ fnId, index: param }));
+  }
+
+  changes(fnId: FunctionId, param: usize): boolean {
+    return this.changedRead.has(paramKey({ fnId, index: param }));
+  }
+
+  mayChange(fnId: FunctionId, param: usize): boolean {
+    return this.changedAny.has(paramKey({ fnId, index: param }));
   }
 
   paramMode(flows: Flows, fnId: FunctionId, param: usize): ParamModeInferred {
@@ -204,14 +218,24 @@ export function checkOwnership(
   const emptied = new Set<ExprId>();
   const givenUp = new Set<u64>();
   const kept = new Set<u64>();
+  const changedRead = new Set<u64>();
+  const changedAny = new Set<u64>();
 
   for (let fi: usize = 0; fi < (flows.functions.length as usize); fi += 1) {
     const fnId = flows.functions[fi].fnId;
     const paramCount =
       (tree.fnNode(fnId).params.len as usize) + 1 + (names.captures(fnId).length as usize);
     for (let param: usize = 0; param < paramCount; param += 1) {
+      const key = paramKey({ fnId, index: param });
       if (modes.keptAt(flows, fnId, param) !== null) {
-        kept.add(paramKey({ fnId, index: param }));
+        kept.add(key);
+      }
+      const chRead = flows.changedRead.get(key) !== null;
+      if (chRead) {
+        changedRead.add(key);
+      }
+      if (chRead || flows.changedChange.get(key) !== null || flows.givenNew(fnId, param)) {
+        changedAny.add(key);
       }
     }
   }
@@ -274,5 +298,15 @@ export function checkOwnership(
 
   sortDiagnosticsByStart(diagnostics);
   const lentOrNullSet = lentOrNull(types, flows, borrowing);
-  return new Ownership(diagnostics, borrowing, handedOn, emptied, givenUp, kept, lentOrNullSet);
+  return new Ownership(
+    diagnostics,
+    borrowing,
+    handedOn,
+    emptied,
+    givenUp,
+    kept,
+    changedRead,
+    changedAny,
+    lentOrNullSet,
+  );
 }

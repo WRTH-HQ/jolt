@@ -1,5 +1,6 @@
 // Local soundness analyses for array uniqueness, loop bounds-check elimination, and side-effect-free expressions.
 
+import { Pointer } from "std/mem";
 import { parseWholeLiteral } from "../syntax/literal.jt";
 import {
   BinaryOp,
@@ -23,7 +24,7 @@ import {
 import { Builtin, DefKind, VariableId, builtinFromId } from "../sema/names.jt";
 import { CheckedProgram } from "../sema/pipeline.jt";
 import { ArrayMakeKind } from "../sema/types/tables.jt";
-import { Integer, TypeKind, integerBits, integerFromId } from "../sema/types/ty.jt";
+import { Integer, TypeKind, integerBits, integerFromId, integerIsSigned } from "../sema/types/ty.jt";
 import { LlvmValue } from "./llvm.jt";
 
 export type FunctionOptInfo = {
@@ -34,10 +35,28 @@ export type FunctionOptInfo = {
   constLengthArrays: Map<VariableId, u64>;
 };
 
+export type AffineBcePair = {
+  arrVar: VariableId;
+  baseVar: VariableId;
+};
+
+export type LoopAffineBceEntry = {
+  arrVar: VariableId;
+  baseVar: VariableId;
+  baseVal: LlvmValue;
+};
+
 export type LoopBceEntry = {
   idxVar: VariableId;
   shadowIdx: LlvmValue;
   safeArrays: Set<VariableId>;
+  affineSafe: LoopAffineBceEntry[];
+};
+
+export type BceMatch = {
+  shadowIdx: LlvmValue;
+  hasBase: boolean;
+  baseVal: LlvmValue;
 };
 
 export type CanonicalForInfo = {
@@ -45,6 +64,22 @@ export type CanonicalForInfo = {
   initVal: u64;
   safeArrays: Set<VariableId>;
   hasCondArray: boolean;
+};
+
+export type VersionedForInfo = {
+  idxVar: VariableId;
+  initVal: u64;
+  limitExpr: ExprId;
+  inclusive: boolean;
+  checks: AffineBcePair[];
+};
+
+export type VersionedWhileInfo = {
+  idxVar: VariableId;
+  limitExpr: ExprId;
+  stepExpr: ExprId;
+  inclusive: boolean;
+  safeArrays: VariableId[];
 };
 
 type LengthPair = {
@@ -66,12 +101,16 @@ type WalkState = {
   mode: WalkMode;
   idxVar: VariableId;
   idxMutated: boolean;
+  hasUnsafe: boolean;
+  hasNestedLoop: boolean;
+  stmtCount: u32;
   localVars: Set<VariableId>;
   uniqueArrays: Set<VariableId>;
   mutatedVars: Set<VariableId>;
   lengthMutatedArrays: Set<VariableId>;
   rawLengthPairs: LengthPair[];
   rawConstLengths: ConstLengthEntry[];
+  affineAccesses: AffineBcePair[];
 };
 
 export function emptyFunctionOptInfo(): FunctionOptInfo {
@@ -89,12 +128,16 @@ function makeWalkState(mode: WalkMode, idxVar: VariableId): WalkState {
     mode,
     idxVar,
     idxMutated: false,
+    hasUnsafe: false,
+    hasNestedLoop: false,
+    stmtCount: 0,
     localVars: new Set<VariableId>(),
     uniqueArrays: new Set<VariableId>(),
     mutatedVars: new Set<VariableId>(),
     lengthMutatedArrays: new Set<VariableId>(),
     rawLengthPairs: [],
     rawConstLengths: [],
+    affineAccesses: [],
   };
 }
 
@@ -252,6 +295,79 @@ function walkNestedFunction(prog: CheckedProgram, mut st: WalkState, nestedFnId:
   }
 }
 
+function isUnsigned64Var(prog: CheckedProgram, v: VariableId): boolean {
+  const ty = prog.types.variable(v);
+  if (ty.kind !== TypeKind.Integer) {
+    return false;
+  }
+  const intTy = integerFromId(ty.id);
+  return !integerIsSigned(intTy) && integerBits(intTy) === 64;
+}
+
+function unwrapIndexVar(prog: CheckedProgram, id: ExprId): VariableId? {
+  if (id === NO_ID) {
+    return null;
+  }
+  let cur = id;
+  const node = prog.tree.expr(cur);
+  if (node.kind === ExprKind.As) {
+    const targetTy = prog.types.of(cur);
+    if (targetTy.kind !== TypeKind.Integer || integerBits(integerFromId(targetTy.id)) < 64) {
+      return null;
+    }
+    cur = node.a;
+  }
+  return varOfExpr(prog, cur);
+}
+
+function matchAffineIndexExpr(
+  prog: CheckedProgram,
+  idxVar: VariableId,
+  indexExpr: ExprId,
+): { matched: boolean; baseVar: VariableId } {
+  const direct = unwrapIndexVar(prog, indexExpr);
+  if (direct !== null && direct === idxVar) {
+    return { matched: true, baseVar: NO_ID };
+  }
+  const e = prog.tree.expr(indexExpr);
+  if (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.Add) {
+    const leftIdx = unwrapIndexVar(prog, e.a);
+    const rightVar = varOfExpr(prog, e.b);
+    if (leftIdx !== null && leftIdx === idxVar && rightVar !== null && isUnsigned64Var(prog, rightVar)) {
+      return { matched: true, baseVar: rightVar };
+    }
+    const rightIdx = unwrapIndexVar(prog, e.b);
+    const leftVar = varOfExpr(prog, e.a);
+    if (rightIdx !== null && rightIdx === idxVar && leftVar !== null && isUnsigned64Var(prog, leftVar)) {
+      return { matched: true, baseVar: leftVar };
+    }
+  }
+  return { matched: false, baseVar: NO_ID };
+}
+
+function recordAffineIndex(
+  prog: CheckedProgram,
+  mut st: WalkState,
+  arrExpr: ExprId,
+  indexExpr: ExprId,
+  inNestedFn: boolean,
+): void {
+  if (st.mode !== WalkMode.LoopBody || inNestedFn || st.idxVar === NO_ID) {
+    return;
+  }
+  if (prog.types.of(arrExpr).kind !== TypeKind.Array) {
+    return;
+  }
+  const arrVar = varOfExpr(prog, arrExpr);
+  if (arrVar === null) {
+    return;
+  }
+  const m = matchAffineIndexExpr(prog, st.idxVar, indexExpr);
+  if (m.matched) {
+    st.affineAccesses.push({ arrVar, baseVar: m.baseVar });
+  }
+}
+
 function walkExpr(
   prog: CheckedProgram,
   mut st: WalkState,
@@ -284,6 +400,9 @@ function walkExpr(
     }
     case ExprKind.Unary: {
       const op = unaryOpFromU8(e.op);
+      if (op === UnaryOp.Unsafe) {
+        st.hasUnsafe = true;
+      }
       if (op === UnaryOp.Increment || op === UnaryOp.Decrement || op === UnaryOp.Mut) {
         const v = varOfExpr(prog, e.a);
         if (v !== null) {
@@ -315,6 +434,7 @@ function walkExpr(
           markMutated(st, v);
         }
       } else if (target.kind === ExprKind.Index && target.flags === 0) {
+        recordAffineIndex(prog, st, target.a, target.b, inNestedFn);
         const arrV = varOfExpr(prog, target.a);
         if (arrV !== null && prog.types.of(target.a).kind === TypeKind.Array && !inNestedFn) {
           walkExpr(prog, st, target.a, arrV, inNestedFn);
@@ -350,6 +470,7 @@ function walkExpr(
     }
     case ExprKind.Index: {
       if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+        recordAffineIndex(prog, st, e.a, e.b, inNestedFn);
         const v = varOfExpr(prog, e.a);
         if (v !== null) {
           walkExpr(prog, st, e.a, v, inNestedFn);
@@ -363,6 +484,9 @@ function walkExpr(
     }
     case ExprKind.Call: {
       const ptrOf = isPointerOfCall(prog, e.a);
+      if (ptrOf) {
+        st.hasUnsafe = true;
+      }
       const callee = prog.tree.expr(e.a);
       if (
         callee.kind === ExprKind.Member &&
@@ -535,6 +659,7 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
   if (id === NO_ID) {
     return;
   }
+  st.stmtCount += 1;
   const s = prog.tree.stmt(id);
   switch (s.kind) {
     case StmtKind.Error:
@@ -547,8 +672,14 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
     case StmtKind.Expr:
       walkExpr(prog, st, s.a, NO_ID, inNestedFn);
       return;
-    case StmtKind.Block:
+    case StmtKind.Block: {
+      for (let i: u32 = 0; i < s.b; i += 1) {
+        walkStmt(prog, st, prog.tree.extraIds[(s.a + i) as usize], inNestedFn);
+      }
+      return;
+    }
     case StmtKind.Unsafe: {
+      st.hasUnsafe = true;
       for (let i: u32 = 0; i < s.b; i += 1) {
         walkStmt(prog, st, prog.tree.extraIds[(s.a + i) as usize], inNestedFn);
       }
@@ -582,20 +713,32 @@ function walkStmt(prog: CheckedProgram, mut st: WalkState, id: StmtId, inNestedF
       walkStmt(prog, st, s.c, inNestedFn);
       return;
     case StmtKind.While:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkExpr(prog, st, s.a, NO_ID, inNestedFn);
       walkStmt(prog, st, s.b, inNestedFn);
       return;
     case StmtKind.DoWhile:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkStmt(prog, st, s.a, inNestedFn);
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       return;
     case StmtKind.For:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkStmt(prog, st, s.a, inNestedFn);
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       walkExpr(prog, st, s.c, NO_ID, inNestedFn);
       walkStmt(prog, st, s.d, inNestedFn);
       return;
     case StmtKind.ForOf:
+      if (st.mode === WalkMode.LoopBody) {
+        st.hasNestedLoop = true;
+      }
       walkExpr(prog, st, s.b, NO_ID, inNestedFn);
       walkStmt(prog, st, s.c, inNestedFn);
       return;
@@ -892,12 +1035,295 @@ export function matchCanonicalForLoop(
   };
 }
 
+export function fnContainsUnsafe(prog: CheckedProgram, fnId: FunctionId): boolean {
+  const st = makeWalkState(WalkMode.Function, NO_ID);
+  const fnNode = prog.tree.fnNode(fnId);
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    walkStmt(prog, st, fnNode.bodyId, false);
+  } else if (fnNode.bodyKind === FunctionBodyKind.Expr) {
+    walkExpr(prog, st, fnNode.bodyId, NO_ID, false);
+  }
+  return st.hasUnsafe;
+}
+
+function isSimpleLimitExpr(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  mutatedVars: Set<VariableId>,
+  id: ExprId,
+): boolean {
+  if (id === NO_ID) {
+    return false;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Number:
+      return wholeLiteralOf(prog, id) !== null;
+    case ExprKind.Name: {
+      const v = varOfExpr(prog, id);
+      return v !== null && optInfo.localVars.has(v) && !mutatedVars.has(v);
+    }
+    case ExprKind.As:
+      return isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a);
+    case ExprKind.Binary: {
+      const op = binaryOpFromU8(e.op);
+      if (op !== BinaryOp.Add && op !== BinaryOp.Subtract && op !== BinaryOp.Multiply) {
+        return false;
+      }
+      return (
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a) &&
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.b)
+      );
+    }
+    default:
+      return false;
+  }
+}
+
+export function matchVersionedForLoop(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  initStmt: StmtId,
+  condExpr: ExprId,
+  stepExpr: ExprId,
+  bodyStmt: StmtId,
+): VersionedForInfo? {
+  if (initStmt === NO_ID || condExpr === NO_ID || stepExpr === NO_ID || bodyStmt === NO_ID) {
+    return null;
+  }
+  const initNode = prog.tree.stmt(initStmt);
+  if (initNode.kind !== StmtKind.Item) {
+    return null;
+  }
+  const item = prog.tree.itemNode(initNode.a);
+  if (item.kind !== ItemKind.Variable || item.b !== 1) {
+    return null;
+  }
+  const decl = prog.tree.extraDeclarators[item.a as usize];
+  if (decl.init === NO_ID || prog.tree.pattern(decl.pattern).kind !== PatternKind.Name) {
+    return null;
+  }
+  const idxVar = prog.names.binding(decl.pattern);
+  if (idxVar === null) {
+    return null;
+  }
+  const idxTy = prog.types.variable(idxVar);
+  if (idxTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const idxInt = integerFromId(idxTy.id);
+  const idxBits = integerBits(idxInt);
+  if (idxBits < 32 || idxBits > 64) {
+    return null;
+  }
+  const initVal = wholeLiteralOf(prog, decl.init);
+  if (initVal === null) {
+    return null;
+  }
+  if (!isStepIncrementOne(prog, stepExpr, idxVar)) {
+    return null;
+  }
+
+  const cond = prog.tree.expr(condExpr);
+  if (cond.kind !== ExprKind.Binary) {
+    return null;
+  }
+  const condOp = binaryOpFromU8(cond.op);
+  if (condOp !== BinaryOp.Less && condOp !== BinaryOp.LessEqual) {
+    return null;
+  }
+  const inclusive = condOp === BinaryOp.LessEqual;
+  const leftVar = varOfExpr(prog, cond.a);
+  if (leftVar === null || leftVar !== idxVar) {
+    return null;
+  }
+  const limitTy = prog.types.usedAs(cond.b);
+  if (limitTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const limitBits = integerBits(integerFromId(limitTy.id));
+  if (limitBits < 32 || limitBits > 64) {
+    return null;
+  }
+
+  const bodyState = makeWalkState(WalkMode.LoopBody, idxVar);
+  walkStmt(prog, bodyState, bodyStmt, false);
+  if (bodyState.idxMutated || bodyState.hasNestedLoop || bodyState.stmtCount > 40) {
+    return null;
+  }
+  if (!isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b)) {
+    return null;
+  }
+
+  const checks: AffineBcePair[] = [];
+  for (let i: usize = 0; i < (bodyState.affineAccesses.length as usize); i += 1) {
+    const acc = bodyState.affineAccesses[i];
+    if (!optInfo.localVars.has(acc.arrVar) || bodyState.lengthMutatedArrays.has(acc.arrVar)) {
+      continue;
+    }
+    if (
+      acc.baseVar !== NO_ID &&
+      (!optInfo.localVars.has(acc.baseVar) || bodyState.mutatedVars.has(acc.baseVar))
+    ) {
+      continue;
+    }
+    let dup = false;
+    for (let j: usize = 0; j < (checks.length as usize); j += 1) {
+      if (checks[j].arrVar === acc.arrVar && checks[j].baseVar === acc.baseVar) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      checks.push({ arrVar: acc.arrVar, baseVar: acc.baseVar });
+      if (checks.length > 8) {
+        return null;
+      }
+    }
+  }
+  if (checks.length === 0) {
+    return null;
+  }
+  return {
+    idxVar,
+    initVal,
+    limitExpr: cond.b,
+    inclusive,
+    checks,
+  };
+}
+
+function matchWhileStepStmt(
+  prog: CheckedProgram,
+  stmtId: StmtId,
+  idxVar: VariableId,
+): ExprId {
+  const s = prog.tree.stmt(stmtId);
+  if (s.kind !== StmtKind.Expr) {
+    return NO_ID;
+  }
+  const e = prog.tree.expr(s.a);
+  if (e.kind !== ExprKind.Assign || binaryOpFromU8(e.op) !== BinaryOp.Add) {
+    return NO_ID;
+  }
+  const lhs = varOfExpr(prog, e.a);
+  if (lhs === null || lhs !== idxVar) {
+    return NO_ID;
+  }
+  const stepTy = prog.types.usedAs(e.b);
+  if (stepTy.kind !== TypeKind.Integer) {
+    return NO_ID;
+  }
+  const stepBits = integerBits(integerFromId(stepTy.id));
+  if (stepBits < 32 || stepBits > 64) {
+    return NO_ID;
+  }
+  return e.b;
+}
+
+export function matchVersionedWhileLoop(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  condExpr: ExprId,
+  bodyStmt: StmtId,
+): VersionedWhileInfo? {
+  if (condExpr === NO_ID || bodyStmt === NO_ID) {
+    return null;
+  }
+  const cond = prog.tree.expr(condExpr);
+  if (cond.kind !== ExprKind.Binary) {
+    return null;
+  }
+  const condOp = binaryOpFromU8(cond.op);
+  if (condOp !== BinaryOp.Less && condOp !== BinaryOp.LessEqual) {
+    return null;
+  }
+  const idxVar = varOfExpr(prog, cond.a);
+  if (idxVar === null || !optInfo.localVars.has(idxVar)) {
+    return null;
+  }
+  const idxTy = prog.types.variable(idxVar);
+  if (idxTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const idxBits = integerBits(integerFromId(idxTy.id));
+  if (idxBits < 32 || idxBits > 64) {
+    return null;
+  }
+  const limitTy = prog.types.usedAs(cond.b);
+  if (limitTy.kind !== TypeKind.Integer) {
+    return null;
+  }
+  const limitBits = integerBits(integerFromId(limitTy.id));
+  if (limitBits < 32 || limitBits > 64) {
+    return null;
+  }
+  const body = prog.tree.stmt(bodyStmt);
+  if (body.kind !== StmtKind.Block || body.b < 2 || body.b > 16) {
+    return null;
+  }
+  const lastStmt = prog.tree.extraIds[(body.a + body.b - 1) as usize];
+  const stepExpr = matchWhileStepStmt(prog, lastStmt, idxVar);
+  if (stepExpr === NO_ID) {
+    return null;
+  }
+
+  const bodyState = makeWalkState(WalkMode.LoopBody, idxVar);
+  for (let i: u32 = 0; i + 1 < body.b; i += 1) {
+    walkStmt(prog, bodyState, prog.tree.extraIds[(body.a + i) as usize], false);
+  }
+  if (bodyState.idxMutated || bodyState.hasNestedLoop || bodyState.stmtCount > 24) {
+    return null;
+  }
+  if (
+    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b) ||
+    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, stepExpr)
+  ) {
+    return null;
+  }
+
+  const safeArrays: VariableId[] = [];
+  for (let i: usize = 0; i < (bodyState.affineAccesses.length as usize); i += 1) {
+    const acc = bodyState.affineAccesses[i];
+    if (
+      acc.baseVar !== NO_ID ||
+      !optInfo.localVars.has(acc.arrVar) ||
+      bodyState.lengthMutatedArrays.has(acc.arrVar)
+    ) {
+      continue;
+    }
+    let dup = false;
+    for (let j: usize = 0; j < (safeArrays.length as usize); j += 1) {
+      if (safeArrays[j] === acc.arrVar) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) {
+      safeArrays.push(acc.arrVar);
+      if (safeArrays.length > 6) {
+        return null;
+      }
+    }
+  }
+  if (safeArrays.length === 0) {
+    return null;
+  }
+  return {
+    idxVar,
+    limitExpr: cond.b,
+    stepExpr,
+    inclusive: condOp === BinaryOp.LessEqual,
+    safeArrays,
+  };
+}
+
 export function matchBceIndex(
   prog: CheckedProgram,
   loopBce: LoopBceEntry[],
   objExpr: ExprId,
   indexExpr: ExprId,
-): LlvmValue? {
+): BceMatch? {
   if (loopBce.length === 0) {
     return null;
   }
@@ -905,25 +1331,28 @@ export function matchBceIndex(
   if (arrVar === null) {
     return null;
   }
-  let idxExpr = indexExpr;
-  const idxNode = prog.tree.expr(idxExpr);
-  if (idxNode.kind === ExprKind.As) {
-    const targetTy = prog.types.of(idxExpr);
-    if (targetTy.kind !== TypeKind.Integer || integerBits(integerFromId(targetTy.id)) < 64) {
-      return null;
-    }
-    idxExpr = idxNode.a;
-  }
-  const idxVar = varOfExpr(prog, idxExpr);
-  if (idxVar === null) {
-    return null;
-  }
+  const directIdx = unwrapIndexVar(prog, indexExpr);
   let i = loopBce.length as usize;
   while (i > 0) {
     i -= 1;
     const entry = loopBce[i];
-    if (entry.idxVar === idxVar && entry.safeArrays.has(arrVar)) {
-      return entry.shadowIdx;
+    if (directIdx !== null && entry.idxVar === directIdx && entry.safeArrays.has(arrVar)) {
+      return { shadowIdx: entry.shadowIdx, hasBase: false, baseVal: Pointer.null<u8>() };
+    }
+    if (entry.affineSafe.length > 0) {
+      const m = matchAffineIndexExpr(prog, entry.idxVar, indexExpr);
+      if (m.matched) {
+        for (let k: usize = 0; k < (entry.affineSafe.length as usize); k += 1) {
+          const aff = entry.affineSafe[k];
+          if (aff.arrVar === arrVar && aff.baseVar === m.baseVar) {
+            return {
+              shadowIdx: entry.shadowIdx,
+              hasBase: aff.baseVar !== NO_ID,
+              baseVal: aff.baseVal,
+            };
+          }
+        }
+      }
     }
   }
   return null;
@@ -985,4 +1414,765 @@ export function isSideEffectFreeExpr(prog: CheckedProgram, id: ExprId): boolean 
     default:
       return false;
   }
+}
+
+export type IntRange = {
+  hasLo: boolean;
+  lo: i64;
+  hasHi: boolean;
+  hi: i64;
+  notZero: boolean;
+  notMinusOne: boolean;
+};
+
+export enum RangeFactKind {
+  VarBounds,
+  IndexInArray,
+  ArrayMinLen,
+}
+
+export type RangeFact = {
+  kind: RangeFactKind;
+  varId: VariableId;
+  arrVar: VariableId;
+  range: IntRange;
+  minLen: u64;
+};
+
+const I64_MIN_SAFE: i64 = -9_223_372_036_854_775_807;
+const I64_MAX_SAFE: i64 = 9_223_372_036_854_775_807;
+const ARITH_SAFE_BOUND: i64 = 1_000_000_000;
+
+function unknownIntRange(): IntRange {
+  return { hasLo: false, lo: 0, hasHi: false, hi: 0, notZero: false, notMinusOne: false };
+}
+
+function exactIntRange(v: i64): IntRange {
+  return {
+    hasLo: true,
+    lo: v,
+    hasHi: true,
+    hi: v,
+    notZero: v !== 0,
+    notMinusOne: v !== -1,
+  };
+}
+
+function typeIntRange(intTy: Integer): IntRange {
+  switch (intTy) {
+    case Integer.I8:
+      return { hasLo: true, lo: -128, hasHi: true, hi: 127, notZero: false, notMinusOne: false };
+    case Integer.I16:
+      return { hasLo: true, lo: -32768, hasHi: true, hi: 32767, notZero: false, notMinusOne: false };
+    case Integer.I32:
+      return { hasLo: true, lo: -2147483648, hasHi: true, hi: 2147483647, notZero: false, notMinusOne: false };
+    case Integer.U8:
+      return { hasLo: true, lo: 0, hasHi: true, hi: 255, notZero: false, notMinusOne: true };
+    case Integer.U16:
+      return { hasLo: true, lo: 0, hasHi: true, hi: 65535, notZero: false, notMinusOne: true };
+    case Integer.U32:
+      return { hasLo: true, lo: 0, hasHi: true, hi: 4294967295, notZero: false, notMinusOne: true };
+    case Integer.U64:
+    case Integer.Usize:
+      return { hasLo: true, lo: 0, hasHi: false, hi: 0, notZero: false, notMinusOne: true };
+    default:
+      return unknownIntRange();
+  }
+}
+
+function intersectIntRange(a: IntRange, b: IntRange): IntRange {
+  const hasLo = a.hasLo || b.hasLo;
+  const lo = a.hasLo && b.hasLo
+    ? (a.lo > b.lo ? a.lo : b.lo)
+    : a.hasLo
+    ? a.lo
+    : b.lo;
+  const hasHi = a.hasHi || b.hasHi;
+  const hi = a.hasHi && b.hasHi
+    ? (a.hi < b.hi ? a.hi : b.hi)
+    : a.hasHi
+    ? a.hi
+    : b.hi;
+  const notZero = a.notZero || b.notZero || (hasLo && lo > 0) || (hasHi && hi < 0);
+  const notMinusOne = a.notMinusOne || b.notMinusOne || (hasLo && lo >= 0) || (hasHi && hi < -1);
+  return { hasLo, lo, hasHi, hi, notZero, notMinusOne };
+}
+
+function signedLiteralOf(prog: CheckedProgram, id: ExprId): i64? {
+  if (id === NO_ID) {
+    return null;
+  }
+  const w = wholeLiteralOf(prog, id);
+  if (w !== null) {
+    if (w <= (I64_MAX_SAFE as u64)) {
+      return w as i64;
+    }
+    return null;
+  }
+  const e = prog.tree.expr(id);
+  if (e.kind === ExprKind.Unary && unaryOpFromU8(e.op) === UnaryOp.Negate) {
+    const inner = wholeLiteralOf(prog, e.a);
+    if (inner !== null && inner <= (I64_MAX_SAFE as u64)) {
+      return -(inner as i64);
+    }
+  }
+  return null;
+}
+
+function flipComparison(op: BinaryOp): BinaryOp {
+  if (op === BinaryOp.Less) { return BinaryOp.Greater; }
+  if (op === BinaryOp.LessEqual) { return BinaryOp.GreaterEqual; }
+  if (op === BinaryOp.Greater) { return BinaryOp.Less; }
+  if (op === BinaryOp.GreaterEqual) { return BinaryOp.LessEqual; }
+  return op;
+}
+
+function negateComparison(op: BinaryOp): BinaryOp? {
+  if (op === BinaryOp.Less) { return BinaryOp.GreaterEqual; }
+  if (op === BinaryOp.LessEqual) { return BinaryOp.Greater; }
+  if (op === BinaryOp.Greater) { return BinaryOp.LessEqual; }
+  if (op === BinaryOp.GreaterEqual) { return BinaryOp.Less; }
+  if (op === BinaryOp.Equal) { return BinaryOp.NotEqual; }
+  if (op === BinaryOp.NotEqual) { return BinaryOp.Equal; }
+  return null;
+}
+
+function rangeForVarOpConst(op: BinaryOp, k: i64): IntRange? {
+  if (op === BinaryOp.Equal) {
+    return exactIntRange(k);
+  }
+  if (op === BinaryOp.NotEqual) {
+    return {
+      hasLo: false,
+      lo: 0,
+      hasHi: false,
+      hi: 0,
+      notZero: k === 0,
+      notMinusOne: k === -1,
+    };
+  }
+  if (op === BinaryOp.Less) {
+    if (k <= I64_MIN_SAFE) { return null; }
+    const hi = k - 1;
+    return { hasLo: false, lo: 0, hasHi: true, hi, notZero: hi < 0, notMinusOne: hi < -1 };
+  }
+  if (op === BinaryOp.LessEqual) {
+    return { hasLo: false, lo: 0, hasHi: true, hi: k, notZero: k < 0, notMinusOne: k < -1 };
+  }
+  if (op === BinaryOp.Greater) {
+    if (k >= I64_MAX_SAFE) { return null; }
+    const lo = k + 1;
+    return { hasLo: true, lo, hasHi: false, hi: 0, notZero: lo > 0, notMinusOne: lo >= 0 };
+  }
+  if (op === BinaryOp.GreaterEqual) {
+    return { hasLo: true, lo: k, hasHi: false, hi: 0, notZero: k > 0, notMinusOne: k >= 0 };
+  }
+  return null;
+}
+
+function varRangeWithFacts(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  v: VariableId,
+): IntRange {
+  const ty = prog.types.variable(v);
+  if (ty.kind !== TypeKind.Integer) {
+    return unknownIntRange();
+  }
+  let r = typeIntRange(integerFromId(ty.id));
+  for (let i: usize = 0; i < (facts.length as usize); i += 1) {
+    if (facts[i].kind === RangeFactKind.VarBounds && facts[i].varId === v) {
+      r = intersectIntRange(r, facts[i].range);
+    }
+  }
+  return r;
+}
+
+function addPendingIndexCheck(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  mutatedVars: Set<VariableId>,
+  lengthMutatedArrays: Set<VariableId>,
+  idxVar: VariableId,
+  boundExpr: ExprId,
+  mut outPairs: { idxVar: VariableId; arrVar: VariableId }[],
+): void {
+  if (!optInfo.localVars.has(idxVar) || mutatedVars.has(idxVar)) {
+    return;
+  }
+  const directArr = arrayLengthTarget(prog, boundExpr, true);
+  if (directArr !== null) {
+    if (optInfo.localVars.has(directArr) && !lengthMutatedArrays.has(directArr)) {
+      outPairs.push({ idxVar, arrVar: directArr });
+    }
+    return;
+  }
+  const lenVar = unwrapIndexVar(prog, boundExpr);
+  if (lenVar !== null) {
+    const arrs = optInfo.lengthArrays.get(lenVar);
+    if (arrs !== null) {
+      for (let i: usize = 0; i < (arrs.length as usize); i += 1) {
+        const arrVar = arrs[i];
+        if (optInfo.localVars.has(arrVar) && !lengthMutatedArrays.has(arrVar)) {
+          outPairs.push({ idxVar, arrVar });
+        }
+      }
+    }
+  }
+}
+
+function collectCondFactsRec(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  mutatedVars: Set<VariableId>,
+  lengthMutatedArrays: Set<VariableId>,
+  condExpr: ExprId,
+  negated: boolean,
+  mut outFacts: RangeFact[],
+  mut pendingBounds: { idxVar: VariableId; arrVar: VariableId }[],
+): void {
+  if (condExpr === NO_ID) {
+    return;
+  }
+  const e = prog.tree.expr(condExpr);
+  if (e.kind === ExprKind.Unary && unaryOpFromU8(e.op) === UnaryOp.Not) {
+    collectCondFactsRec(prog, optInfo, mutatedVars, lengthMutatedArrays, e.a, !negated, outFacts, pendingBounds);
+    return;
+  }
+  if (e.kind !== ExprKind.Binary) {
+    return;
+  }
+  const rawOp = binaryOpFromU8(e.op);
+  if (!negated && rawOp === BinaryOp.And) {
+    collectCondFactsRec(prog, optInfo, mutatedVars, lengthMutatedArrays, e.a, false, outFacts, pendingBounds);
+    collectCondFactsRec(prog, optInfo, mutatedVars, lengthMutatedArrays, e.b, false, outFacts, pendingBounds);
+    return;
+  }
+  if (negated && rawOp === BinaryOp.Or) {
+    collectCondFactsRec(prog, optInfo, mutatedVars, lengthMutatedArrays, e.a, true, outFacts, pendingBounds);
+    collectCondFactsRec(prog, optInfo, mutatedVars, lengthMutatedArrays, e.b, true, outFacts, pendingBounds);
+    return;
+  }
+  let op = rawOp;
+  if (negated) {
+    const negOp = negateComparison(rawOp);
+    if (negOp === null) {
+      return;
+    }
+    op = negOp;
+  }
+  if (
+    op !== BinaryOp.Less &&
+    op !== BinaryOp.LessEqual &&
+    op !== BinaryOp.Greater &&
+    op !== BinaryOp.GreaterEqual &&
+    op !== BinaryOp.Equal &&
+    op !== BinaryOp.NotEqual
+  ) {
+    return;
+  }
+
+  // Case 1: variable compared with constant literal.
+  const leftVar = varOfExpr(prog, e.a);
+  const rightConst = signedLiteralOf(prog, e.b);
+  if (leftVar !== null && rightConst !== null) {
+    if (
+      optInfo.localVars.has(leftVar) &&
+      !mutatedVars.has(leftVar) &&
+      prog.types.variable(leftVar).kind === TypeKind.Integer
+    ) {
+      const r = rangeForVarOpConst(op, rightConst);
+      if (r !== null) {
+        outFacts.push({
+          kind: RangeFactKind.VarBounds,
+          varId: leftVar,
+          arrVar: NO_ID,
+          range: r,
+          minLen: 0,
+        });
+      }
+    }
+    return;
+  }
+  const rightVar = varOfExpr(prog, e.b);
+  const leftConst = signedLiteralOf(prog, e.a);
+  if (rightVar !== null && leftConst !== null) {
+    if (
+      optInfo.localVars.has(rightVar) &&
+      !mutatedVars.has(rightVar) &&
+      prog.types.variable(rightVar).kind === TypeKind.Integer
+    ) {
+      const r = rangeForVarOpConst(flipComparison(op), leftConst);
+      if (r !== null) {
+        outFacts.push({
+          kind: RangeFactKind.VarBounds,
+          varId: rightVar,
+          arrVar: NO_ID,
+          range: r,
+          minLen: 0,
+        });
+      }
+    }
+    return;
+  }
+
+  // Case 2: arr.length compared with constant literal.
+  const leftArrLen = arrayLengthTarget(prog, e.a, true);
+  if (leftArrLen !== null && rightConst !== null) {
+    if (optInfo.localVars.has(leftArrLen) && !lengthMutatedArrays.has(leftArrLen)) {
+      let minLen: u64 = 0;
+      if (op === BinaryOp.Greater && rightConst >= 0) {
+        minLen = (rightConst as u64) + 1;
+      } else if ((op === BinaryOp.GreaterEqual || op === BinaryOp.Equal) && rightConst > 0) {
+        minLen = rightConst as u64;
+      } else if (op === BinaryOp.NotEqual && rightConst === 0) {
+        minLen = 1;
+      }
+      if (minLen > 0) {
+        outFacts.push({
+          kind: RangeFactKind.ArrayMinLen,
+          varId: NO_ID,
+          arrVar: leftArrLen,
+          range: unknownIntRange(),
+          minLen,
+        });
+      }
+    }
+    return;
+  }
+  const rightArrLen = arrayLengthTarget(prog, e.b, true);
+  if (rightArrLen !== null && leftConst !== null) {
+    const flipped = flipComparison(op);
+    if (optInfo.localVars.has(rightArrLen) && !lengthMutatedArrays.has(rightArrLen)) {
+      let minLen: u64 = 0;
+      if (flipped === BinaryOp.Greater && leftConst >= 0) {
+        minLen = (leftConst as u64) + 1;
+      } else if ((flipped === BinaryOp.GreaterEqual || flipped === BinaryOp.Equal) && leftConst > 0) {
+        minLen = leftConst as u64;
+      } else if (flipped === BinaryOp.NotEqual && leftConst === 0) {
+        minLen = 1;
+      }
+      if (minLen > 0) {
+        outFacts.push({
+          kind: RangeFactKind.ArrayMinLen,
+          varId: NO_ID,
+          arrVar: rightArrLen,
+          range: unknownIntRange(),
+          minLen,
+        });
+      }
+    }
+    return;
+  }
+
+  // Case 3: index variable compared with arr.length (or cached length variable).
+  const idxLeft = unwrapIndexVar(prog, e.a);
+  if (op === BinaryOp.Less && idxLeft !== null) {
+    addPendingIndexCheck(prog, optInfo, mutatedVars, lengthMutatedArrays, idxLeft, e.b, pendingBounds);
+    return;
+  }
+  const idxRight = unwrapIndexVar(prog, e.b);
+  if (op === BinaryOp.Greater && idxRight !== null) {
+    addPendingIndexCheck(prog, optInfo, mutatedVars, lengthMutatedArrays, idxRight, e.a, pendingBounds);
+  }
+}
+
+export function extractCondFacts(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  existingFacts: RangeFact[],
+  condExpr: ExprId,
+  negated: boolean,
+  branchStmt: StmtId,
+): RangeFact[] {
+  if (condExpr === NO_ID || branchStmt === NO_ID) {
+    return [];
+  }
+  const st = makeWalkState(WalkMode.LoopBody, NO_ID);
+  walkStmt(prog, st, branchStmt, false);
+  const outFacts: RangeFact[] = [];
+  const pendingBounds: { idxVar: VariableId; arrVar: VariableId }[] = [];
+  collectCondFactsRec(
+    prog,
+    optInfo,
+    st.mutatedVars,
+    st.lengthMutatedArrays,
+    condExpr,
+    negated,
+    outFacts,
+    pendingBounds,
+  );
+  // Promote pending `i < arr.length` facts only when `i >= 0` is guaranteed (unsigned or guarded).
+  for (let i: usize = 0; i < (pendingBounds.length as usize); i += 1) {
+    const p = pendingBounds[i];
+    const combined: RangeFact[] = [];
+    for (let j: usize = 0; j < (existingFacts.length as usize); j += 1) {
+      combined.push(existingFacts[j].clone());
+    }
+    for (let j: usize = 0; j < (outFacts.length as usize); j += 1) {
+      combined.push(outFacts[j].clone());
+    }
+    const r = varRangeWithFacts(prog, combined, p.idxVar);
+    if (r.hasLo && r.lo >= 0) {
+      outFacts.push({
+        kind: RangeFactKind.IndexInArray,
+        varId: p.idxVar,
+        arrVar: p.arrVar,
+        range: unknownIntRange(),
+        minLen: 0,
+      });
+    }
+  }
+  return outFacts;
+}
+
+export function exprIntRange(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  exprId: ExprId,
+): IntRange {
+  if (exprId === NO_ID) {
+    return unknownIntRange();
+  }
+  const ty = prog.types.usedAs(exprId);
+  if (ty.kind !== TypeKind.Integer) {
+    return unknownIntRange();
+  }
+  const baseRange = typeIntRange(integerFromId(ty.id));
+  const lit = signedLiteralOf(prog, exprId);
+  if (lit !== null) {
+    return intersectIntRange(baseRange, exactIntRange(lit));
+  }
+  const e = prog.tree.expr(exprId);
+  if (e.kind === ExprKind.Name) {
+    const v = varOfExpr(prog, exprId);
+    if (v !== null) {
+      return intersectIntRange(baseRange, varRangeWithFacts(prog, facts, v));
+    }
+    return baseRange;
+  }
+  if (e.kind === ExprKind.As) {
+    const srcTy = prog.types.of(e.a);
+    if (srcTy.kind === TypeKind.Integer) {
+      const srcRange = exprIntRange(prog, facts, e.a);
+      const dstInt = integerFromId(ty.id);
+      const dstRange = typeIntRange(dstInt);
+      if (
+        srcRange.hasLo &&
+        srcRange.hasHi &&
+        (!dstRange.hasLo || srcRange.lo >= dstRange.lo) &&
+        (!dstRange.hasHi || srcRange.hi <= dstRange.hi)
+      ) {
+        return intersectIntRange(dstRange, srcRange);
+      }
+    }
+    return baseRange;
+  }
+  if (e.kind === ExprKind.Binary) {
+    const op = binaryOpFromU8(e.op);
+    if (op === BinaryOp.BitAnd) {
+      const rk = signedLiteralOf(prog, e.b);
+      if (rk !== null && rk >= 0) {
+        return intersectIntRange(baseRange, {
+          hasLo: true,
+          lo: 0,
+          hasHi: true,
+          hi: rk,
+          notZero: false,
+          notMinusOne: true,
+        });
+      }
+      const lk = signedLiteralOf(prog, e.a);
+      if (lk !== null && lk >= 0) {
+        return intersectIntRange(baseRange, {
+          hasLo: true,
+          lo: 0,
+          hasHi: true,
+          hi: lk,
+          notZero: false,
+          notMinusOne: true,
+        });
+      }
+    }
+    if (op === BinaryOp.Remainder) {
+      const rk = signedLiteralOf(prog, e.b);
+      const lr = exprIntRange(prog, facts, e.a);
+      if (rk !== null && rk > 0 && lr.hasLo && lr.lo >= 0) {
+        return intersectIntRange(baseRange, {
+          hasLo: true,
+          lo: 0,
+          hasHi: true,
+          hi: rk - 1,
+          notZero: false,
+          notMinusOne: true,
+        });
+      }
+    }
+    if (op === BinaryOp.ShiftRight || op === BinaryOp.ShiftRightUnsigned) {
+      const rk = signedLiteralOf(prog, e.b);
+      const lr = exprIntRange(prog, facts, e.a);
+      if (rk !== null && rk >= 0 && rk < 63 && lr.hasLo && lr.lo >= 0 && lr.hasHi) {
+        const shiftAmt = rk as u64;
+        const loShifted = ((lr.lo as u64) >> shiftAmt) as i64;
+        const hiShifted = ((lr.hi as u64) >> shiftAmt) as i64;
+        return intersectIntRange(baseRange, {
+          hasLo: true,
+          lo: loShifted,
+          hasHi: true,
+          hi: hiShifted,
+          notZero: loShifted > 0,
+          notMinusOne: true,
+        });
+      }
+    }
+    if (op === BinaryOp.Add || op === BinaryOp.Subtract || op === BinaryOp.Multiply) {
+      const lr = exprIntRange(prog, facts, e.a);
+      const rr = exprIntRange(prog, facts, e.b);
+      if (
+        lr.hasLo &&
+        lr.hasHi &&
+        rr.hasLo &&
+        rr.hasHi &&
+        lr.lo >= -ARITH_SAFE_BOUND &&
+        lr.hi <= ARITH_SAFE_BOUND &&
+        rr.lo >= -ARITH_SAFE_BOUND &&
+        rr.hi <= ARITH_SAFE_BOUND
+      ) {
+        if (op === BinaryOp.Add) {
+          const lo = lr.lo + rr.lo;
+          const hi = lr.hi + rr.hi;
+          return intersectIntRange(baseRange, {
+            hasLo: true,
+            lo,
+            hasHi: true,
+            hi,
+            notZero: lo > 0 || hi < 0,
+            notMinusOne: lo >= 0 || hi < -1,
+          });
+        }
+        if (op === BinaryOp.Subtract) {
+          const lo = lr.lo - rr.hi;
+          const hi = lr.hi - rr.lo;
+          return intersectIntRange(baseRange, {
+            hasLo: true,
+            lo,
+            hasHi: true,
+            hi,
+            notZero: lo > 0 || hi < 0,
+            notMinusOne: lo >= 0 || hi < -1,
+          });
+        }
+        if (
+          lr.lo >= -32768 &&
+          lr.hi <= 32767 &&
+          rr.lo >= -32768 &&
+          rr.hi <= 32767
+        ) {
+          const p1 = lr.lo * rr.lo;
+          const p2 = lr.lo * rr.hi;
+          const p3 = lr.hi * rr.lo;
+          const p4 = lr.hi * rr.hi;
+          let lo = p1;
+          if (p2 < lo) { lo = p2; }
+          if (p3 < lo) { lo = p3; }
+          if (p4 < lo) { lo = p4; }
+          let hi = p1;
+          if (p2 > hi) { hi = p2; }
+          if (p3 > hi) { hi = p3; }
+          if (p4 > hi) { hi = p4; }
+          return intersectIntRange(baseRange, {
+            hasLo: true,
+            lo,
+            hasHi: true,
+            hi,
+            notZero: lo > 0 || hi < 0,
+            notMinusOne: lo >= 0 || hi < -1,
+          });
+        }
+      }
+    }
+  }
+  return baseRange;
+}
+
+export function wholeIndexLiteralOf(prog: CheckedProgram, exprId: ExprId): u64? {
+  if (prog.types.usedAs(exprId).kind !== TypeKind.Number) {
+    return null;
+  }
+  return wholeLiteralOf(prog, exprId);
+}
+
+export function isRangeBceSafe(
+  prog: CheckedProgram,
+  optInfo: FunctionOptInfo,
+  facts: RangeFact[],
+  objExpr: ExprId,
+  indexExpr: ExprId,
+): boolean {
+  const arrVar = varOfExpr(prog, objExpr);
+  if (arrVar === null) {
+    return false;
+  }
+  const idxTy = prog.types.usedAs(indexExpr);
+  let needed: u64 = 0;
+  let hasNeeded = false;
+  if (idxTy.kind === TypeKind.Integer) {
+    const directIdx = unwrapIndexVar(prog, indexExpr);
+    if (directIdx !== null) {
+      for (let i: usize = 0; i < (facts.length as usize); i += 1) {
+        if (
+          facts[i].kind === RangeFactKind.IndexInArray &&
+          facts[i].varId === directIdx &&
+          facts[i].arrVar === arrVar
+        ) {
+          return true;
+        }
+      }
+    }
+    const idxRange = exprIntRange(prog, facts, indexExpr);
+    if (idxRange.hasLo && idxRange.lo >= 0 && idxRange.hasHi && idxRange.hi >= 0) {
+      needed = (idxRange.hi as u64) + 1;
+      hasNeeded = true;
+    }
+  } else {
+    const w = wholeIndexLiteralOf(prog, indexExpr);
+    if (w !== null && w < (I64_MAX_SAFE as u64)) {
+      needed = w + 1;
+      hasNeeded = true;
+    }
+  }
+  if (!hasNeeded) {
+    return false;
+  }
+  const constLen = optInfo.constLengthArrays.get(arrVar);
+  if (constLen !== null && constLen >= needed) {
+    return true;
+  }
+  for (let i: usize = 0; i < (facts.length as usize); i += 1) {
+    if (
+      facts[i].kind === RangeFactKind.ArrayMinLen &&
+      facts[i].arrVar === arrVar &&
+      facts[i].minLen >= needed
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isFixedIndexSafe(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  fixedLen: usize,
+  indexExpr: ExprId,
+): boolean {
+  if (prog.types.usedAs(indexExpr).kind === TypeKind.Integer) {
+    const r = exprIntRange(prog, facts, indexExpr);
+    return r.hasLo && r.lo >= 0 && r.hasHi && r.hi >= 0 && (r.hi as u64) < (fixedLen as u64);
+  }
+  const w = wholeIndexLiteralOf(prog, indexExpr);
+  return w !== null && w < (fixedLen as u64);
+}
+
+export function isShiftProvenSafe(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  intTy: Integer,
+  amountExpr: ExprId,
+): boolean {
+  const r = exprIntRange(prog, facts, amountExpr);
+  return r.hasLo && r.lo >= 0 && r.hasHi && r.hi < (integerBits(intTy) as i64);
+}
+
+export function isDivisorProvenNonZero(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  rightExpr: ExprId,
+): boolean {
+  const r = exprIntRange(prog, facts, rightExpr);
+  return r.notZero || (r.hasLo && r.lo > 0) || (r.hasHi && r.hi < 0);
+}
+
+export function isSignedDivProvenNoOverflow(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  intTy: Integer,
+  leftExpr: ExprId,
+  rightExpr: ExprId,
+): boolean {
+  if (!integerIsSigned(intTy)) {
+    return true;
+  }
+  const rr = exprIntRange(prog, facts, rightExpr);
+  if (rr.notMinusOne || (rr.hasLo && rr.lo >= 0) || (rr.hasHi && rr.hi < -1)) {
+    return true;
+  }
+  const lr = exprIntRange(prog, facts, leftExpr);
+  const tr = typeIntRange(intTy);
+  if (lr.hasLo && tr.hasLo && lr.lo > tr.lo) {
+    return true;
+  }
+  return false;
+}
+
+export function isArithProvenNoOverflow(
+  prog: CheckedProgram,
+  facts: RangeFact[],
+  op: BinaryOp,
+  intTy: Integer,
+  leftExpr: ExprId,
+  rightExpr: ExprId,
+): boolean {
+  if (integerBits(intTy) === 128) {
+    return false;
+  }
+  const lr = exprIntRange(prog, facts, leftExpr);
+  const rr = exprIntRange(prog, facts, rightExpr);
+  if (
+    !lr.hasLo ||
+    !lr.hasHi ||
+    !rr.hasLo ||
+    !rr.hasHi ||
+    lr.lo < -ARITH_SAFE_BOUND ||
+    lr.hi > ARITH_SAFE_BOUND ||
+    rr.lo < -ARITH_SAFE_BOUND ||
+    rr.hi > ARITH_SAFE_BOUND
+  ) {
+    return false;
+  }
+  const target = typeIntRange(intTy);
+  let resLo: i64 = 0;
+  let resHi: i64 = 0;
+  if (op === BinaryOp.Add) {
+    resLo = lr.lo + rr.lo;
+    resHi = lr.hi + rr.hi;
+  } else if (op === BinaryOp.Subtract) {
+    resLo = lr.lo - rr.hi;
+    resHi = lr.hi - rr.lo;
+  } else if (op === BinaryOp.Multiply) {
+    if (lr.lo < -32768 || lr.hi > 32767 || rr.lo < -32768 || rr.hi > 32767) {
+      return false;
+    }
+    const p1 = lr.lo * rr.lo;
+    const p2 = lr.lo * rr.hi;
+    const p3 = lr.hi * rr.lo;
+    const p4 = lr.hi * rr.hi;
+    resLo = p1;
+    if (p2 < resLo) { resLo = p2; }
+    if (p3 < resLo) { resLo = p3; }
+    if (p4 < resLo) { resLo = p4; }
+    resHi = p1;
+    if (p2 > resHi) { resHi = p2; }
+    if (p3 > resHi) { resHi = p3; }
+    if (p4 > resHi) { resHi = p4; }
+  } else {
+    return false;
+  }
+  if (target.hasLo && resLo < target.lo) {
+    return false;
+  }
+  if (target.hasHi && resHi > target.hi) {
+    return false;
+  }
+  return true;
 }

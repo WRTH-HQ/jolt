@@ -2,16 +2,16 @@
 
 Syntax highlighting, Language Server (`jolt lsp`), tasks, and DWARF debugging support for `.jt` files:
 
-- Live syntax, type, ownership, and freestanding diagnostics
-- Hover type & function signature inspection
+- Live syntax, type, ownership, freestanding, lint, and `@deprecated` diagnostics (with unused/deprecated editor tags)
+- Hover type, function signature, deprecation, and `///` doc-comment inspection
 - Go to definition (same file and across local imports)
 - Find all references and rename symbol
-- Preferred quick-fix code actions for compiler diagnostics
+- Preferred quick-fix code actions for compiler diagnostics and stdlib `Noun` auto-imports
 - Nested document outline (`textDocument/documentSymbol` with class methods, fields, constructors, and enum members) and workspace symbol search (`workspace/symbol`)
 - Document formatting (`jolt fmt`)
-- Completions (`std/*` imports, object/class fields & methods, locals, keywords), signature help, inlay hints, and semantic tokens
+- Completions (`std/*` imports, stdlib auto-imports, object/class fields & methods, locals, keywords), signature help, inlay hints, and semantic tokens
 - Built-in `jolt` tasks (`build`, `build (release)`, `check`, `test`, `test --check-memory`)
-- DWARF debugging via `Jolt: Build & Debug Current File (DWARF)` (CodeLLDB / C/C++)
+- DWARF debugging via `Jolt: Build & Debug Current File (DWARF)` (CodeLLDB / C/C++) with LLDB/GDB pretty-printers for `string` and arrays (`tools/debug/jolt_lldb.py`, `tools/debug/jolt_gdb.py`)
 
 ## Setup
 

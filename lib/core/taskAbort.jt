@@ -2,7 +2,7 @@ import { Atomic, Pointer, sizeOf } from "std/mem";
 import { free, memcpy, rawAlloc, rawAllocZeroed, rawRealloc } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
 import { JoltString, joltStringNew, joltStringNull } from "./string.jt";
-import { sysMutexDestroy, sysMutexInit, sysMutexLock, sysMutexUnlock } from "./sys/mod.jt";
+import { sysYield } from "./sys/mod.jt";
 import {
   KIND_ABORT,
   RUN_ENDED,
@@ -21,14 +21,20 @@ import {
   taskRunAtom,
 } from "./taskCore.jt";
 
-// Keep atomic fields and ioMutex in an 80-byte prefix before AbortState so struct reads/writes never copy live sync state:
-// 0: count (usize), 8: aborted (u8), 12: ioAborting (u32), 16: ioMutex (64 bytes).
-const ABORT_PREFIX_SIZE: usize = 80;
+// Keep atomic fields and ioLock on separate 64-byte cache lines before AbortState:
+// 0: count (usize), 8: aborted (u8), 12: ioAborting (u32), 64: ioLock (u32).
+const ABORT_PREFIX_SIZE: usize = 128;
 const ABORT_FLAG_OFF: usize = 8;
 const ABORT_ABORTING_OFF: usize = 12;
-const ABORT_MUTEX_OFF: usize = 16;
+const ABORT_LOCK_OFF: usize = 64;
 
 const ABORT_IO_WAKE_FN: Atomic<usize> = new Atomic<usize>(0);
+
+@layout("C")
+type AbortIoEntry = {
+  task: Pointer<u8>;
+  idxSlot: Pointer<usize>;
+};
 
 @layout("C")
 type AbortState = {
@@ -41,7 +47,7 @@ type AbortState = {
   waiters: Pointer<Pointer<u8>>;
   waitersLen: usize;
   waitersCap: usize;
-  ioWaiters: Pointer<Pointer<u8>>;
+  ioWaiters: Pointer<AbortIoEntry>;
   ioWaitersLen: usize;
   ioWaitersCap: usize;
 };
@@ -63,16 +69,32 @@ function abortAbortingAtom(handle: usize): Pointer<Atomic<u32>> {
   return unsafe Pointer.fromAddress<u8>(handle).add(ABORT_ABORTING_OFF).cast<Atomic<u32>>();
 }
 
-function abortIoMutex(handle: usize): Pointer<u8> {
-  return unsafe Pointer.fromAddress<u8>(handle).add(ABORT_MUTEX_OFF);
+function abortIoLockAtom(handle: usize): Pointer<Atomic<u32>> {
+  return unsafe Pointer.fromAddress<u8>(handle).add(ABORT_LOCK_OFF).cast<Atomic<u32>>();
 }
 
 function abortIoLock(handle: usize): void {
-  sysMutexLock(abortIoMutex(handle));
+  const lock = abortIoLockAtom(handle);
+  if (unsafe lock[0].compareExchange(0, 1)) {
+    return;
+  }
+  let spins: u32 = 0;
+  while (true) {
+    while ((unsafe lock[0].load()) !== 0) {
+      spins += 1;
+      if (spins >= 1024) {
+        spins = 0;
+        sysYield();
+      }
+    }
+    if (unsafe lock[0].compareExchange(0, 1)) {
+      return;
+    }
+  }
 }
 
 function abortIoUnlock(handle: usize): void {
-  sysMutexUnlock(abortIoMutex(handle));
+  unsafe abortIoLockAtom(handle)[0].store(0);
 }
 
 function abortStatePtr(handle: usize): Pointer<AbortState> {
@@ -93,11 +115,11 @@ export function jolt_abort_new(): usize {
   memoryMade();
   const raw = rawAllocZeroed(ABORT_PREFIX_SIZE + sizeOf<AbortState>());
   const handle = raw.address();
-  sysMutexInit(abortIoMutex(handle));
   unsafe {
     abortCountAtom(handle)[0].store(1);
     abortFlagAtom(handle)[0].store(0);
     abortAbortingAtom(handle)[0].store(0);
+    abortIoLockAtom(handle)[0].store(0);
   }
   return handle;
 }
@@ -131,7 +153,6 @@ export function jolt_abort_release(handle: usize): void {
     if (!v.ioWaiters.isNull()) {
       free(v.ioWaiters.cast<u8>());
     }
-    sysMutexDestroy(abortIoMutex(handle));
     free(Pointer.fromAddress<u8>(handle));
   }
   memoryFreed();
@@ -151,7 +172,7 @@ export function jolt_abort_trigger(handle: usize, reason: Pointer<u8>, length: u
   }
   const st = abortStatePtr(handle);
   let ioCount: usize = 0;
-  let ioList = Pointer.null<Pointer<u8>>();
+  let ioList = Pointer.null<AbortIoEntry>();
   abortIoLock(handle);
   if ((unsafe abortFlagAtom(handle)[0].load()) !== 0) {
     abortIoUnlock(handle);
@@ -162,7 +183,7 @@ export function jolt_abort_trigger(handle: usize, reason: Pointer<u8>, length: u
     abortAbortingAtom(handle)[0].store(1);
     abortFlagAtom(handle)[0].store(1);
     // Read/write only the ioWaiters fields under ioLock so waiter fields stay owned by schedulerLock.
-    const ioPtr = st.cast<u8>().add(48).cast<Pointer<Pointer<u8>>>();
+    const ioPtr = st.cast<u8>().add(48).cast<Pointer<AbortIoEntry>>();
     const ioLenPtr = st.cast<u8>().add(56).cast<usize>();
     ioList = ioPtr.read();
     ioCount = ioLenPtr.read();
@@ -189,7 +210,7 @@ export function jolt_abort_trigger(handle: usize, reason: Pointer<u8>, length: u
       if (wakeAddr !== 0) {
         const wakeFn = Pointer.fromAddress<u8>(wakeAddr);
         for (let i: usize = 0; i < ioCount; i += 1) {
-          const ioTask = ioList.add(i).read();
+          const ioTask = ioList.add(i).read().task;
           wakeFn.call<void>(ioTask);
         }
       }
@@ -224,7 +245,11 @@ export function jolt_abort_reason(handle: usize, out: Pointer<JoltString>): void
 }
 
 // Retains `handle` on behalf of `task` under per-AbortState ioLock (never acquires schedulerLock).
-export function abortAttachIoTask(handle: usize, task: Pointer<u8>): boolean {
+export function abortAttachIoTask(
+  handle: usize,
+  task: Pointer<u8>,
+  idxSlot: Pointer<usize>,
+): boolean {
   if (handle === 0) {
     return true;
   }
@@ -237,29 +262,34 @@ export function abortAttachIoTask(handle: usize, task: Pointer<u8>): boolean {
     return false;
   }
   unsafe {
-    const ioPtr = st.cast<u8>().add(48).cast<Pointer<Pointer<u8>>>();
+    const ioPtr = st.cast<u8>().add(48).cast<Pointer<AbortIoEntry>>();
     const ioLenPtr = st.cast<u8>().add(56).cast<usize>();
     const ioCapPtr = st.cast<u8>().add(64).cast<usize>();
     let list = ioPtr.read();
     const len = ioLenPtr.read();
     let cap = ioCapPtr.read();
     if (len >= cap) {
-      const nextCap: usize = cap === 0 ? 8 : cap * 2;
-      const bytes = nextCap * sizeOf<Pointer<u8>>();
+      const nextCap: usize = cap === 0 ? 16 : cap * 2;
+      const bytes = nextCap * sizeOf<AbortIoEntry>();
       list = list.isNull()
-        ? rawAlloc(bytes).cast<Pointer<u8>>()
-        : rawRealloc(list.cast<u8>(), bytes).cast<Pointer<u8>>();
+        ? rawAlloc(bytes).cast<AbortIoEntry>()
+        : rawRealloc(list.cast<u8>(), bytes).cast<AbortIoEntry>();
       ioPtr.write(list);
       ioCapPtr.write(nextCap);
     }
-    list.add(len).write(task);
+    list.add(len).write({ task, idxSlot });
+    idxSlot.write(len);
     ioLenPtr.write(len + 1);
   }
   abortIoUnlock(handle);
   return true;
 }
 
-export function abortDetachIoTask(handle: usize, task: Pointer<u8>): void {
+export function abortDetachIoTask(
+  handle: usize,
+  task: Pointer<u8>,
+  idxSlot: Pointer<usize>,
+): void {
   if (handle === 0) {
     return;
   }
@@ -267,20 +297,20 @@ export function abortDetachIoTask(handle: usize, task: Pointer<u8>): void {
   let found = false;
   abortIoLock(handle);
   unsafe {
-    const list = st.cast<u8>().add(48).cast<Pointer<Pointer<u8>>>().read();
+    const list = st.cast<u8>().add(48).cast<Pointer<AbortIoEntry>>().read();
     const ioLenPtr = st.cast<u8>().add(56).cast<usize>();
     const len = ioLenPtr.read();
     const target = task.address();
-    for (let i: usize = 0; i < len; i += 1) {
-      if (list.add(i).read().address() === target) {
-        const last = len - 1;
-        if (i < last) {
-          list.add(i).write(list.add(last).read());
-        }
-        ioLenPtr.write(last);
-        found = true;
-        break;
+    const idx = idxSlot.read();
+    if (idx < len && list.add(idx).read().task.address() === target) {
+      const last = len - 1;
+      if (idx < last) {
+        const moved = list.add(last).read();
+        list.add(idx).write(moved);
+        moved.idxSlot.write(idx);
       }
+      ioLenPtr.write(last);
+      found = true;
     }
   }
   abortIoUnlock(handle);

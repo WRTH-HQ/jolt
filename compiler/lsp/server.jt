@@ -2,7 +2,6 @@ import { Analysis } from "../sema/pipeline.jt";
 import {
   Json,
   JsonKind,
-  cloneJson,
   jsonArray,
   jsonBool,
   jsonNull,
@@ -36,16 +35,21 @@ import {
   workspaceSymbols,
 } from "./analysis.jt";
 
-const SERVER_VERSION: string = "0.8.8";
+import { exportInterfaceFingerprint } from "../syntax/lexer.jt";
+import { normalizeOverlayPath } from "../syntax/modules.jt";
+import { SourceFile } from "../syntax/source.jt";
+import { compilerVersion } from "../version.jt";
 
 class Document {
   path: string;
   text: string;
+  interfaceSig: string;
   analysis: Analysis?;
 
-  constructor(path: string, text: string, analysis: Analysis?) {
+  constructor(path: string, text: string, interfaceSig: string, analysis: Analysis?) {
     this.path = path;
     this.text = text;
+    this.interfaceSig = interfaceSig;
     this.analysis = analysis;
   }
 }
@@ -74,29 +78,81 @@ function writePublishDiagnostics(uri: string, diagnostics: Json[]): void {
   writeLspMessage(notif);
 }
 
+function documentImportsPath(doc: Document, targetPath: string): boolean {
+  if (doc.analysis === null) {
+    return false;
+  }
+  const files = doc.analysis.parts.files;
+  for (let i: usize = 0; i < (files.length as usize); i += 1) {
+    if (files[i].source.path === targetPath || files[i].source.path.endsWith(targetPath)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 class Server {
   documents: Map<string, Document>;
+  overlays: Map<string, string>;
+  stdCache: Map<string, string>;
   rootDir: string?;
   shutdown: boolean;
 
   constructor() {
     this.documents = new Map<string, Document>();
+    this.overlays = new Map<string, string>();
+    this.stdCache = new Map<string, string>();
     this.rootDir = null;
     this.shutdown = false;
   }
 
   updateDocument(uri: string, text: string): void {
     const prev = this.documents.get(uri);
+    const path = uriToPath(uri);
+    this.overlays.set(normalizeOverlayPath(path), text.clone());
     if (prev !== null && prev.text === text && prev.analysis !== null) {
       const diags = diagnosticsJson(text, prev.analysis);
       writePublishDiagnostics(uri, diags);
       return;
     }
-    const path = uriToPath(uri);
-    const analyzed = analyzeDocument(path.clone(), text.clone());
+    const nextSig = exportInterfaceFingerprint(new SourceFile(path.clone(), text.clone()));
+    const sigChanged = prev !== null && prev.interfaceSig !== nextSig;
+    const analyzed = analyzeDocument(path.clone(), text.clone(), this.overlays, this.stdCache);
     const diags = diagnosticsJson(text, analyzed);
-    this.documents.set(uri.clone(), new Document(path, text, analyzed));
+    this.documents.set(uri.clone(), new Document(path.clone(), text, nextSig, analyzed));
     writePublishDiagnostics(uri, diags);
+
+    if (sigChanged) {
+      const toRefresh: string[] = [];
+      const keys = this.documents.keys();
+      for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+        const otherUri = keys[i];
+        if (otherUri === uri) {
+          continue;
+        }
+        const other = this.documents.get(otherUri);
+        if (other !== null && documentImportsPath(other, path)) {
+          toRefresh.push(otherUri.clone());
+        }
+      }
+      for (let i: usize = 0; i < (toRefresh.length as usize); i += 1) {
+        const otherUri = toRefresh[i];
+        let otherPath = "";
+        let otherText = "";
+        let otherSig = "";
+        const existing = this.documents.get(otherUri);
+        if (existing === null) {
+          continue;
+        }
+        otherPath = existing.path.clone();
+        otherText = existing.text.clone();
+        otherSig = existing.interfaceSig.clone();
+        const reAnalyzed = analyzeDocument(otherPath.clone(), otherText.clone(), this.overlays, this.stdCache);
+        const otherDiags = diagnosticsJson(otherText, reAnalyzed);
+        this.documents.set(otherUri.clone(), new Document(otherPath, otherText, otherSig, reAnalyzed));
+        writePublishDiagnostics(otherUri, otherDiags);
+      }
+    }
   }
 
   docPosition(params: Json): DocPos? {
@@ -174,7 +230,7 @@ class Server {
       jsonSet(caps, "semanticTokensProvider", semTok);
       const info = jsonObject();
       jsonSet(info, "name", jsonString("jolt-lsp"));
-      jsonSet(info, "version", jsonString(SERVER_VERSION));
+      jsonSet(info, "version", jsonString(compilerVersion()));
       const result = jsonObject();
       jsonSet(result, "capabilities", caps);
       jsonSet(result, "serverInfo", info);
@@ -249,6 +305,7 @@ class Server {
         const uriJ = td !== null ? td.get("uri") : null;
         const uri = uriJ !== null ? uriJ.asStr() : null;
         if (uri !== null) {
+          this.overlays.delete(normalizeOverlayPath(uriToPath(uri)));
           this.documents.delete(uri);
           writePublishDiagnostics(uri, []);
         }

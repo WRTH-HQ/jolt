@@ -21,6 +21,7 @@ import {
   tyVoid,
   tyEquals,
 } from "../sema/types/ty.jt";
+import { optionalNichePath } from "../sema/types/lowlevel.jt";
 import { unionKindName, unionKindOf } from "../sema/types/tables.jt";
 import {
   IntPredicate,
@@ -244,11 +245,11 @@ export function someValue(
   optTy: Ty,
 ): LlvmValue {
   const innerTy = inner(prog, optTy.clone());
-  if (innerTy.kind === TypeKind.String || innerTy.kind === TypeKind.Pointer) {
-    return val;
-  }
   if (innerTy.kind === TypeKind.Object && prog.types.objects.isRecursive(innerTy.id)) {
     return eng.boxValue(g, prog, val, innerTy.id);
+  }
+  if (optionalNichePath(prog.types, innerTy) !== null) {
+    return val;
   }
   const there = llvmConstAllOnes(llvmInt1Type(g.context));
   const empty = llvmGetUndef(g.llvmType(prog.types, optTy));
@@ -264,12 +265,16 @@ export function isPresent(
   optTy: Ty,
 ): LlvmValue {
   const innerTy = inner(prog, optTy.clone());
-  if (innerTy.kind === TypeKind.Pointer || eng.isBoxedOptional(g, prog, optTy)) {
+  if (eng.isBoxedOptional(g, prog, optTy)) {
     return llvmBuildIsNotNull(g.builder, val, "present");
   }
-  if (innerTy.kind === TypeKind.String) {
-    const buffer = llvmBuildExtractValue(g.builder, val, 2, "buffer");
-    return llvmBuildIsNotNull(g.builder, buffer, "present");
+  const niche = optionalNichePath(prog.types, innerTy);
+  if (niche !== null) {
+    let cur = val;
+    for (let i: usize = 0; i < (niche.length as usize); i += 1) {
+      cur = llvmBuildExtractValue(g.builder, cur, niche[i], "niche");
+    }
+    return llvmBuildIsNotNull(g.builder, cur, "present");
   }
   return llvmBuildExtractValue(g.builder, val, 0, "first");
 }
@@ -282,11 +287,11 @@ export function unwrapped(
   optTy: Ty,
 ): LlvmValue {
   const innerTy = inner(prog, optTy.clone());
-  if (innerTy.kind === TypeKind.String || innerTy.kind === TypeKind.Pointer) {
-    return val;
-  }
   if (eng.isBoxedOptional(g, prog, optTy)) {
     return llvmBuildLoad2(g.builder, g.llvmType(prog.types, innerTy), val, "unboxed");
+  }
+  if (optionalNichePath(prog.types, innerTy) !== null) {
+    return val;
   }
   return llvmBuildExtractValue(g.builder, val, 1, "inside");
 }
@@ -349,10 +354,10 @@ export function narrowedPlace(
   let inside = declared.clone();
   if (declared.kind === TypeKind.Optional) {
     const innerTy = inner(prog, declared.clone());
-    if (innerTy.kind === TypeKind.String || innerTy.kind === TypeKind.Pointer) {
-      inside = innerTy;
-    } else if (eng.isBoxedOptional(g, prog, declared.clone())) {
+    if (eng.isBoxedOptional(g, prog, declared.clone())) {
       curPlace = llvmBuildLoad2(g.builder, g.ptrType(), place, "boxed");
+      inside = innerTy;
+    } else if (optionalNichePath(prog.types, innerTy.clone()) !== null) {
       inside = innerTy;
     } else {
       const optLlvm = g.llvmType(prog.types, declared);
@@ -1208,6 +1213,40 @@ export function inUnion(
   const inside = llvmBuildStructGEP2(g.builder, ty, place, 1, "inside");
   llvmBuildStore(g.builder, widened, inside);
   return llvmBuildLoad2(g.builder, ty, place, "union");
+}
+
+export function unionToInterface(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  from: Ty,
+  to: Ty,
+): LlvmValue {
+  const fn = g.currentFunction();
+  const members = prog.types.unions.members(from.id);
+  const after = llvmAppendBasicBlock(g.context, fn, "iface_after");
+  const tag = heldTag(g, prog, val);
+  const firstBb = llvmAppendBasicBlock(g.context, fn, "iface_0");
+  const sw = llvmBuildSwitch(g.builder, tag, firstBb, members.length as u32);
+  const incomingVals: LlvmValue[] = [];
+  const incomingBlocks: LlvmBlock[] = [];
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const bb = i === 0 ? firstBb : llvmAppendBasicBlock(g.context, fn, `iface_${i}`);
+    if (i > 0) {
+      llvmAddCase(sw, tagValue(g, prog, from.clone(), members[i].clone()), bb);
+    }
+    llvmPositionAtEnd(g.builder, bb);
+    const inner = outOfUnion(g, prog, val, members[i].clone());
+    const boxed = eng.widen(g, prog, inner, members[i].clone(), to.clone());
+    incomingVals.push(boxed);
+    incomingBlocks.push(llvmGetInsertBlock(g.builder));
+    llvmBuildBr(g.builder, after);
+  }
+  llvmPositionAtEnd(g.builder, after);
+  const phi = llvmBuildPhi(g.builder, g.interfaceFatType(), "iface");
+  llvmAddIncoming(phi, incomingVals, incomingBlocks);
+  return phi;
 }
 
 function setAsStringInUnion(

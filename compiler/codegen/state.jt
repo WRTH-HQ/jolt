@@ -27,8 +27,9 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
-import { alignOf, sizeOf } from "../sema/types/lowlevel.jt";
+import { alignOf, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
 import {
+  Linkage,
   LlvmAttribute,
   LlvmBlock,
   LlvmBuilder,
@@ -42,11 +43,15 @@ import {
   llvmAbiSizeOfType,
   llvmAddFunction,
   llvmAddFunctionAttribute,
+  llvmAddGlobal,
   llvmAddParamAttribute,
   llvmAddReturnAttribute,
   llvmArrayType,
+  llvmBuildAdd,
   llvmBuildAlloca,
   llvmBuildCall2,
+  llvmBuildLoad2,
+  llvmBuildStore,
   llvmConstInt,
   llvmConstInt128,
   llvmCreateBuilder,
@@ -58,6 +63,8 @@ import {
   llvmGetBasicBlockParent,
   llvmGetBasicBlockTerminator,
   llvmGetCurrentDebugLocation,
+  llvmSetInitializer,
+  llvmSetLinkage,
   llvmGetEnumAttributeKind,
   llvmGetFirstBasicBlock,
   llvmGetFirstInstruction,
@@ -85,7 +92,7 @@ import {
   llvmVoidType,
 } from "./llvm.jt";
 import { ActiveScope, DebugInfo } from "./debug.jt";
-import { FunctionOptInfo, LoopBceEntry, emptyFunctionOptInfo } from "./opt.jt";
+import { FunctionOptInfo, LoopBceEntry, RangeFact, emptyFunctionOptInfo } from "./opt.jt";
 import { TargetSpec } from "./target.jt";
 
 export enum Bug {
@@ -161,6 +168,7 @@ export type StringMethods = {
   replace: LlvmValue;
   split: LlvmValue;
   splitNext: LlvmValue;
+  stringsJoin: LlvmValue;
   isPosition: LlvmValue;
   indexOf: LlvmValue;
   lastIndexOf: LlvmValue;
@@ -271,6 +279,10 @@ export type Runtime = {
   boxNew: LlvmValue;
   boxRetain: LlvmValue;
   boxRelease: LlvmValue;
+  tboxNew: LlvmValue;
+  tboxRetain: LlvmValue;
+  tboxFree: LlvmValue;
+  tboxReleaseSlow: LlvmValue;
   memAlloc: LlvmValue;
   memRealloc: LlvmValue;
   memFree: LlvmValue;
@@ -279,6 +291,8 @@ export type Runtime = {
   textFinish: LlvmValue;
   bug: LlvmValue;
   panic: LlvmValue;
+  tracePush: LlvmValue;
+  tracePop: LlvmValue;
   isolateRun: LlvmValue;
   taskIsolate: LlvmValue;
   argsInit: LlvmValue;
@@ -535,6 +549,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     step: declareFn(mod, "jolt_string_step", sizeTy, [ptr, sizeTy, sizeTy, byte]),
     split: declareFn(mod, "jolt_string_split", ptr, [ptr, sizeTy, ptr, ptr, sizeTy, ptr]),
     splitNext: declareFn(mod, "jolt_string_split_next", byte, [ptr, sizeTy, ptr, ptr, sizeTy, ptr, ptr]),
+    stringsJoin: declareFn(mod, "jolt_strings_join", nothing, [ptr, sizeTy, ptr, sizeTy, ptr]),
   };
 
   const math: MathFunctions = {
@@ -651,6 +666,10 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     boxNew: declareFn(mod, "jolt_box_new", ptr, [sizeTy, ptr]),
     boxRetain: declareFn(mod, "jolt_box_retain", nothing, [ptr]),
     boxRelease: declareFn(mod, "jolt_box_release", nothing, [ptr]),
+    tboxNew: declareFn(mod, "jolt_tbox_new", ptr, [sizeTy, sizeTy]),
+    tboxRetain: declareFn(mod, "jolt_tbox_retain", nothing, [ptr, sizeTy]),
+    tboxFree: declareFn(mod, "jolt_tbox_free", nothing, [ptr, sizeTy, sizeTy]),
+    tboxReleaseSlow: declareFn(mod, "jolt_tbox_release_slow", nothing, [ptr, sizeTy, sizeTy, ptr]),
     memAlloc: declareFn(mod, "jolt_mem_alloc", ptr, [sizeTy, sizeTy]),
     memRealloc: declareFn(mod, "jolt_mem_realloc", ptr, [ptr, sizeTy, sizeTy]),
     memFree: declareFn(mod, "jolt_mem_free", nothing, [ptr]),
@@ -659,6 +678,8 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     textFinish: declareFn(mod, "jolt_text_finish_inline", nothing, [ptr, ptr]),
     bug: declareFn(mod, "jolt_bug", nothing, [ptr, sizeTy]),
     panic: declareFn(mod, "jolt_panic", nothing, [ptr, sizeTy, ptr, sizeTy]),
+    tracePush: declareFn(mod, "jolt_trace_push", nothing, [ptr, ptr, sizeTy, ptr, sizeTy]),
+    tracePop: declareFn(mod, "jolt_trace_pop", nothing, [ptr]),
     isolateRun: declareFn(mod, "jolt_isolate_run", byte, [ptr, ptr, ptr, ptr]),
     taskIsolate: declareFn(mod, "jolt_task_isolate", nothing, [ptr, ptr]),
     argsInit: declareFn(mod, "jolt_args_init", nothing, [i32Ty, ptr]),
@@ -691,6 +712,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
   llvmAddParamAttribute(rt.arrayGrow, 0, nocapture);
   llvmAddFunctionAttribute(rt.arrayGrowFront, cold);
   llvmAddParamAttribute(rt.arrayGrowFront, 0, nocapture);
+  llvmAddFunctionAttribute(rt.tboxReleaseSlow, cold);
 
   const nounwindWillReturn: LlvmValue[] = [
     rt.numberPower,
@@ -741,6 +763,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringMethods.step,
     rt.stringMethods.split,
     rt.stringMethods.splitNext,
+    rt.stringMethods.stringsJoin,
     rt.arrayWithCapacity,
     rt.arrayLength,
     rt.arrayElements,
@@ -763,6 +786,10 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.boxNew,
     rt.boxRetain,
     rt.boxRelease,
+    rt.tboxNew,
+    rt.tboxRetain,
+    rt.tboxFree,
+    rt.tboxReleaseSlow,
     rt.memAlloc,
     rt.memRealloc,
     rt.memFree,
@@ -835,6 +862,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
 
   const allocFns: LlvmValue[] = [
     rt.boxNew,
+    rt.tboxNew,
     rt.closureNew,
     rt.memAlloc,
     rt.arrayWithCapacity,
@@ -909,6 +937,11 @@ function makeNoCaptureAttr(ctx: LlvmContext): LlvmAttribute {
   return llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nocapture"), 0);
 }
 
+export type CovPoint = {
+  label: string;
+  counter: LlvmValue;
+};
+
 export class CodegenState {
   context: LlvmContext;
   module: LlvmModule;
@@ -930,6 +963,9 @@ export class CodegenState {
   tbaaI8: LlvmValue;
   tbaaHandle: LlvmValue;
   nonnullAttr: LlvmValue;
+  noaliasAttr: LlvmValue;
+  readonlyAttr: LlvmValue;
+  nocaptureAttr: LlvmValue;
   derefKindId: u32;
   runtime: Runtime;
   target: LlvmTargetData;
@@ -972,6 +1008,8 @@ export class CodegenState {
   objectCloneCode: Map<u32, LlvmValue>;
   boxDrops: Map<u32, LlvmValue>;
   boxClones: Map<u32, LlvmValue>;
+  tboxReleases: Map<u32, LlvmValue>;
+  tboxClones: Map<u32, LlvmValue>;
   recursiveClones: Map<u32, LlvmValue>;
   recursiveEqs: Map<u32, LlvmValue>;
   recursiveShows: Map<u32, LlvmValue>;
@@ -986,8 +1024,14 @@ export class CodegenState {
   hasMaking: boolean;
   makingPlace: LlvmValue;
   makingTy: Ty;
+  hasTraceFrame: boolean;
+  traceFrame: LlvmValue;
   optInfo: FunctionOptInfo;
   loopBce: LoopBceEntry[];
+  rangeFacts: RangeFact[];
+  covEnabled: boolean;
+  covPoints: CovPoint[];
+  sanitizeUndefined: boolean;
 
   constructor(
     ctx: LlvmContext,
@@ -1050,6 +1094,7 @@ export class CodegenState {
     const tbaaHandle = llvmMetadataAsValue(ctx, llvmMdNode(ctx, [tbaaHandleTy, tbaaHandleTy, zeroI64]));
     const tbaaKind = llvmGetMdKindId(ctx, "tbaa");
     const nonnullAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("nonnull"), 0);
+    const noaliasAttr = llvmCreateEnumAttribute(ctx, llvmGetEnumAttributeKind("noalias"), 0);
     const derefKindId = llvmGetEnumAttributeKind("dereferenceable");
 
     this.context = ctx;
@@ -1072,6 +1117,9 @@ export class CodegenState {
     this.tbaaI8 = tbaaI8;
     this.tbaaHandle = tbaaHandle;
     this.nonnullAttr = nonnullAttr;
+    this.noaliasAttr = noaliasAttr;
+    this.readonlyAttr = readonlyAttr;
+    this.nocaptureAttr = nocaptureAttr;
     this.derefKindId = derefKindId;
     this.runtime = rt;
     this.target = target;
@@ -1122,6 +1170,8 @@ export class CodegenState {
     this.objectCloneCode = new Map<u32, LlvmValue>();
     this.boxDrops = new Map<u32, LlvmValue>();
     this.boxClones = new Map<u32, LlvmValue>();
+    this.tboxReleases = new Map<u32, LlvmValue>();
+    this.tboxClones = new Map<u32, LlvmValue>();
     this.recursiveClones = new Map<u32, LlvmValue>();
     this.recursiveEqs = new Map<u32, LlvmValue>();
     this.recursiveShows = new Map<u32, LlvmValue>();
@@ -1136,8 +1186,57 @@ export class CodegenState {
     this.hasMaking = false;
     this.makingPlace = Pointer.null<u8>();
     this.makingTy = tyVoid();
+    this.hasTraceFrame = false;
+    this.traceFrame = Pointer.null<u8>();
     this.optInfo = emptyFunctionOptInfo();
     this.loopBce = [];
+    this.rangeFacts = [];
+    this.covEnabled = false;
+    this.covPoints = [];
+    this.sanitizeUndefined = false;
+  }
+
+  emitCovHit(prog: Program, offset: u32, kind: string, name: string): void {
+    if (!this.covEnabled) {
+      return;
+    }
+    const userEnd = prog.parts.modules.length > 0
+      ? prog.parts.modules[0].offset
+      : (prog.source.text.byteLength as u32);
+    if (offset >= userEnd) {
+      return;
+    }
+    for (let i: usize = 0; i < (prog.parts.packages.length as usize); i += 1) {
+      const p = prog.parts.packages[i];
+      if (offset >= p.start && offset < p.end) {
+        return;
+      }
+    }
+    const loc = prog.parts.locate(prog.source.path, offset);
+    if (loc === null) {
+      return;
+    }
+    const line = prog.source.position(offset).line;
+    let fileLine = line;
+    for (let i: usize = 0; i < (prog.parts.files.length as usize); i += 1) {
+      const f = prog.parts.files[i];
+      if (f.source.path === loc.path) {
+        const startLine = prog.source.position(f.offset).line;
+        fileLine = line >= startLine ? line - startLine + 1 : 1;
+        break;
+      }
+    }
+    const i64Ty = llvmInt64Type(this.context);
+    const counter = llvmAddGlobal(this.module, i64Ty, "jolt.cov");
+    llvmSetInitializer(counter, llvmConstInt(i64Ty, 0, false));
+    llvmSetLinkage(counter, Linkage.Internal);
+    const cur = llvmBuildLoad2(this.builder, i64Ty, counter, "cov.cur");
+    const next = llvmBuildAdd(this.builder, cur, llvmConstInt(i64Ty, 1, false), "cov.next");
+    llvmBuildStore(this.builder, next, counter);
+    this.covPoints.push({
+      label: `${kind}\t${loc.path}\t${fileLine}\t${name}`,
+      counter,
+    });
   }
 
   disposeBuilder(): void {
@@ -1215,14 +1314,11 @@ export class CodegenState {
 
   optionalType(types: Types, opt: u32): LlvmType {
     const inner = types.optionals.inner(opt);
-    if (inner.kind === TypeKind.String) {
-      return this.stringType;
-    }
-    if (inner.kind === TypeKind.Pointer) {
-      return this.ptrType();
-    }
     if (inner.kind === TypeKind.Object && types.objects.isRecursive(inner.id)) {
       return this.ptrType();
+    }
+    if (optionalNichePath(types, inner.clone()) !== null) {
+      return this.llvmType(types, inner);
     }
     return llvmStructType(this.context, [llvmInt1Type(this.context), this.llvmType(types, inner)], false);
   }
@@ -1403,6 +1499,29 @@ export class CodegenState {
       const deref = llvmCreateEnumAttribute(this.context, this.derefKindId, sz);
       llvmAddParamAttribute(fnVal, paramIdx, deref);
     }
+  }
+
+  markParamAccess(
+    fnVal: LlvmValue,
+    paramIdx: u32,
+    isNoAlias: boolean,
+    isReadOnly: boolean,
+    isNoCapture: boolean,
+  ): void {
+    if (isNoAlias) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.noaliasAttr);
+    }
+    if (isReadOnly) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.readonlyAttr);
+    }
+    if (isNoCapture) {
+      llvmAddParamAttribute(fnVal, paramIdx, this.nocaptureAttr);
+    }
+  }
+
+  tboxHeaderSize(types: Types, obj: u32): u64 {
+    const align = llvmAbiAlignmentOfType(this.target, this.objectType(types, obj));
+    return align >= 16 ? 16 : 8;
   }
 
   tagTyped(instr: LlvmValue, ty: Ty): void {
@@ -1601,6 +1720,7 @@ export interface CodegenEngine {
   fieldPlaceInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, name: Name): PlaceTy;
   heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue;
+  unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
   outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue;
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, retain: boolean): void;
   unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue;

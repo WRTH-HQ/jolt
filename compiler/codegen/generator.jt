@@ -15,8 +15,9 @@ import {
   StmtKind,
 } from "../syntax/tree.jt";
 import { VariableId } from "../sema/names.jt";
+import { Types } from "../sema/types/tables.jt";
 import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
-import { analyzeFunctionOpt, emptyFunctionOptInfo } from "./opt.jt";
+import { analyzeFunctionOpt, emptyFunctionOptInfo, fnContainsUnsafe } from "./opt.jt";
 import {
   arrayElements,
   arrayLengthVal,
@@ -58,6 +59,7 @@ import {
 import {
   CodeGenOptLevel,
   CodeModel,
+  IntPredicate,
   Linkage,
   LlvmType,
   LlvmValue,
@@ -65,11 +67,14 @@ import {
   VerifierFailureAction,
   llvmAddFunction,
   llvmAddFunctionAttribute,
+  llvmAddGlobal,
   llvmAddIncoming,
   llvmAppendBasicBlock,
+  llvmArrayType,
   llvmAssignFunctionSections,
   llvmBuildBr,
   llvmBuildCondBr,
+  llvmBuildICmp,
   llvmBuildLoad2,
   llvmBuildPhi,
   llvmBuildRet,
@@ -77,6 +82,8 @@ import {
   llvmBuildStore,
   llvmBuildUnreachable,
   llvmConstInt,
+  llvmConstNull,
+  llvmConstString,
   llvmContextCreate,
   llvmContextDispose,
   llvmCreateEnumAttribute,
@@ -91,21 +98,26 @@ import {
   llvmLinkCoreBitcode,
   llvmWriteBitcodeToFile,
   llvmFunctionType,
-  llvmGetDefaultTargetTriple,
   llvmGetEnumAttributeKind,
   llvmGetFirstBasicBlock,
   llvmGetFirstFunction,
   llvmGetInsertBlock,
   llvmGetLastParam,
+  llvmGetNamedFunction,
   llvmGetNextFunction,
   llvmGetParam,
   llvmGetReturnType,
   llvmGetTargetFromTriple,
+  llvmSetGlobalConstant,
+  llvmSetInitializer,
+  llvmTypeOf,
   llvmGetTypeKind,
+  llvmGetValueName,
   llvmGlobalGetValueType,
   llvmInitNativeTarget,
   llvmInt1Type,
   llvmInt32Type,
+  llvmInt64Type,
   llvmModuleCreate,
   llvmModuleDispose,
   llvmPointerType,
@@ -113,13 +125,20 @@ import {
   llvmRunPasses,
   llvmSetLinkage,
   llvmSetModuleDataLayout,
+  llvmSetPgoProfileFile,
   llvmSetTarget,
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
 import { join } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
-import { TARGET_OS_ANDROID, TARGET_OS_LINUX, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
+import {
+  TARGET_ARCH_WASM32,
+  TARGET_OS_ANDROID,
+  TARGET_OS_LINUX,
+  TARGET_OS_WINDOWS,
+  TargetSpec,
+} from "./target.jt";
 import {
   arenaRelease,
   declareExportedExtern,
@@ -225,6 +244,7 @@ import {
   replacePlace,
   retain,
   stringBuffer,
+  stringConstant,
   stringEqualInline,
   stringLength,
   stringLiteral,
@@ -246,6 +266,7 @@ import {
   fieldPlaceInUnion,
   heldTag,
   inUnion,
+  unionToInterface,
   inner,
   isPresent,
   narrowed,
@@ -730,6 +751,10 @@ class Engine implements CodegenEngine {
     return inUnion(g, prog, this, val, member.clone(), unionTy.clone());
   }
 
+  unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue {
+    return unionToInterface(g, prog, this, val, from.clone(), to.clone());
+  }
+
   outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue {
     return outOfUnion(g, prog, val, member.clone());
   }
@@ -928,6 +953,50 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
   return !isInst && (generic || (!prog.tree.isCopy(fnId) && prog.types.isCopied(fnId)));
 }
 
+function hasInteriorMut(types: Types, ty: Ty, seen: Set<u32>): boolean {
+  switch (ty.kind) {
+    case TypeKind.Atomic:
+    case TypeKind.Arena:
+    case TypeKind.Shared:
+    case TypeKind.Channel:
+    case TypeKind.Pointer:
+    case TypeKind.TaskGroup:
+    case TypeKind.Promise:
+      return true;
+    case TypeKind.FixedArray:
+      return hasInteriorMut(types, types.fixedArrays.element(ty.id), seen);
+    case TypeKind.Optional:
+      return hasInteriorMut(types, types.optionals.inner(ty.id), seen);
+    case TypeKind.Object: {
+      if (types.interfaces.hasMethods(ty.id)) {
+        return true;
+      }
+      if (seen.has(ty.id)) {
+        return false;
+      }
+      seen.add(ty.id);
+      const fields = types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (hasInteriorMut(types, fields[i].ty.clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.Union: {
+      const members = types.unions.members(ty.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (hasInteriorMut(types, members[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
 function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {
   const written = g.paramTypes(prog.tree, prog.names, prog.types, id);
   const params: LlvmType[] = [];
@@ -967,14 +1036,50 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
+  const canInferAttrs = !fnNode.isAsync && caps.length === 0 && !fnContainsUnsafe(prog, id);
+  let hasViewParam = false;
+  for (let i: usize = 0; i < (written.length as usize); i += 1) {
+    if (written[i].ty.kind === TypeKind.View) {
+      hasViewParam = true;
+    }
+  }
+  if (recv !== null && prog.types.variable(recv.variable).kind === TypeKind.View) {
+    hasViewParam = true;
+  }
+  const returnsPlace = prog.types.returnsPlace(id);
   for (let i: usize = 0; i < (written.length as usize); i += 1) {
     if (written[i].ty.kind !== TypeKind.Optional && g.isLent(prog.types, written[i].ty)) {
       g.markBorrowParam(fnVal, i as u32, prog.types, written[i].ty);
+      if (canInferAttrs && prog.tree.extraParams[(fnNode.params.start as usize) + i].defaultExpr === NO_ID) {
+        const interiorMut = hasInteriorMut(prog.types, written[i].ty.clone(), new Set<u32>());
+        if (!interiorMut) {
+          const isOwn = prog.ownership.keeps(id, i);
+          const isMut = prog.ownership.changes(id, i);
+          const mayMut = prog.ownership.mayChange(id, i);
+          const isNoAlias = !hasViewParam && (isMut || isOwn);
+          const isReadOnly = !isOwn && !mayMut;
+          const isNoCapture = !isOwn && !returnsPlace;
+          g.markParamAccess(fnVal, i as u32, isNoAlias, isReadOnly, isNoCapture);
+        }
+      }
     }
   }
   let extraIdx = written.length as u32;
   if (recv !== null) {
     g.markNonNullParam(fnVal, extraIdx);
+    if (canInferAttrs) {
+      const recvTy = prog.types.variable(recv.variable);
+      const interiorMut = hasInteriorMut(prog.types, recvTy.clone(), new Set<u32>());
+      if (!interiorMut) {
+        const isOwn = prog.ownership.keeps(id, recv.index);
+        const isMut = prog.ownership.changes(id, recv.index);
+        const mayMut = prog.ownership.mayChange(id, recv.index);
+        const isNoAlias = !hasViewParam && (isMut || isOwn);
+        const isReadOnly = !isOwn && !mayMut;
+        const isNoCapture = !isOwn && !returnsPlace;
+        g.markParamAccess(fnVal, extraIdx, isNoAlias, isReadOnly, isNoCapture);
+      }
+    }
     extraIdx += 1;
   }
   for (let i: usize = 0; i < (caps.length as usize); i += 1) {
@@ -1066,6 +1171,33 @@ function parameterOrDefault(
   g.variables.set(variable, keptPlace);
 }
 
+function tracePlaceOf(prog: Program, offset: u32): string {
+  if (offset < prog.parts.fileEnd) {
+    const pos = prog.source.position(offset);
+    return `${prog.source.path}:${pos.line}:${pos.column}`;
+  }
+  const libStart = prog.parts.libraryStart();
+  const count = prog.parts.files.length as usize;
+  for (let i: usize = 0; i < count; i += 1) {
+    const start = prog.parts.files[i].offset;
+    const end = i + 1 < count ? prog.parts.files[i + 1].offset : libStart;
+    if (offset >= start && offset < end) {
+      const pos = prog.parts.files[i].source.position(offset - start);
+      return `${prog.parts.files[i].source.path}:${pos.line}:${pos.column}`;
+    }
+  }
+  const modCount = prog.parts.modules.length as usize;
+  for (let i: usize = 0; i < modCount; i += 1) {
+    const start = prog.parts.modules[i].offset;
+    const end = i + 1 < modCount ? prog.parts.modules[i + 1].offset : (prog.source.text.byteLength as u32);
+    if (offset >= start && offset < end) {
+      return prog.parts.modules[i].name.clone();
+    }
+  }
+  const pos = prog.source.position(offset);
+  return `${prog.source.path}:${pos.line}:${pos.column}`;
+}
+
 function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: FunctionId): void {
   const fnNode = prog.tree.fnNode(id);
   const fnValOpt = g.functions.get(id);
@@ -1074,21 +1206,41 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   const entry = llvmAppendBasicBlock(g.context, fnVal, "entry");
   llvmPositionAtEnd(g.builder, entry);
   enterFunctionDebug(g, prog, id, fnVal);
+  if (g.covEnabled && (!prog.hasMain || id !== prog.mainFn)) {
+    const covDecl = prog.tree.fnNode(id);
+    if (covDecl.hasName) {
+      g.emitCovHit(prog, covDecl.name.span.start, "F", prog.tree.text(covDecl.name.symbol));
+    }
+  }
   g.variables.clear();
   g.scopes = [];
   g.made.clear();
   g.armed.clear();
-  g.optInfo = analyzeFunctionOpt(prog, id);
+  g.optInfo = g.sanitizeUndefined ? emptyFunctionOptInfo() : analyzeFunctionOpt(prog, id);
   g.loopBce = [];
+  g.rangeFacts = [];
   g.returning = returnedBy(g, prog, id);
   const returnsPlace = prog.types.returnsPlace(id);
   g.hasBorrowedResult = returnsPlace;
   g.borrowedResult = returnsPlace ? prog.types.resultOf(id) : tyVoid();
   g.hasTask = false;
+  g.hasTraceFrame = false;
+  g.traceFrame = Pointer.null<u8>();
   g.held = [];
   const isAsync = fnNode.isAsync;
   if (isAsync) {
     taskBegin(g, prog, returnedBy(g, prog, id));
+  } else if (!g.optimize && !g.noRuntime && fnNode.hasName) {
+    const fnName = prog.tree.text(fnNode.name.symbol);
+    const fnPlace = tracePlaceOf(prog, fnNode.name.span.start);
+    const nameStr = stringConstant(g, fnName);
+    const placeStr = stringConstant(g, fnPlace);
+    const nameParts = stringParts(g, prog, nameStr);
+    const placeParts = stringParts(g, prog, placeStr);
+    const frame = g.roomOf(llvmArrayType(g.sizeType, 5));
+    g.call(g.runtime.tracePush, [frame, nameParts.bytes, nameParts.length, placeParts.bytes, placeParts.length], "");
+    g.hasTraceFrame = true;
+    g.traceFrame = frame;
   }
   enterScope(g);
   const pTypes = g.paramTypes(prog.tree, prog.names, prog.types, id);
@@ -1186,6 +1338,9 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
     return;
   }
   if (!g.ended()) {
+    if (g.hasTraceFrame) {
+      g.call(g.runtime.tracePop, [g.traceFrame], "");
+    }
     if (g.hasMaking) {
       const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, g.makingTy), g.makingPlace, "made");
       llvmBuildRet(g.builder, val);
@@ -1195,6 +1350,8 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
       llvmBuildUnreachable(g.builder);
     }
   }
+  g.hasTraceFrame = false;
+  g.traceFrame = Pointer.null<u8>();
 }
 
 function hasTasks(g: CodegenState, prog: Program): boolean {
@@ -1208,6 +1365,71 @@ function hasTasks(g: CodegenState, prog: Program): boolean {
     }
   }
   return false;
+}
+
+function covCString(g: CodegenState, text: string): LlvmValue {
+  const val = llvmConstString(g.context, text, false);
+  const global = llvmAddGlobal(g.module, llvmTypeOf(val), "cov.str");
+  llvmSetInitializer(global, val);
+  llvmSetGlobalConstant(global, true);
+  llvmSetLinkage(global, Linkage.Private);
+  return global;
+}
+
+function getOrDeclareC(
+  g: CodegenState,
+  name: string,
+  retTy: LlvmType,
+  paramTys: LlvmType[],
+  isVarArg: boolean,
+): LlvmValue {
+  const existing = llvmGetNamedFunction(g.module, name);
+  if (!existing.isNull()) {
+    return existing;
+  }
+  return llvmAddFunction(g.module, name, llvmFunctionType(retTy, paramTys, isVarArg));
+}
+
+function emitCoverageDump(mut g: CodegenState): void {
+  if (!g.covEnabled || g.covPoints.length === 0) {
+    return;
+  }
+  const ptrTy = llvmPointerType(g.context, 0);
+  const i32Ty = llvmInt32Type(g.context);
+  const i64Ty = llvmInt64Type(g.context);
+  const fn = g.currentFunction();
+
+  const getenvFn = getOrDeclareC(g, "getenv", ptrTy, [ptrTy], false);
+  const fopenFn = getOrDeclareC(g, "fopen", ptrTy, [ptrTy, ptrTy], false);
+  const fprintfFn = getOrDeclareC(g, "fprintf", i32Ty, [ptrTy, ptrTy], true);
+  const fcloseFn = getOrDeclareC(g, "fclose", i32Ty, [ptrTy], false);
+
+  const envName = covCString(g, "JOLT_COV_OUT");
+  const pathPtr = g.call(getenvFn, [envName], "cov.path");
+  const nullPtr = llvmConstNull(ptrTy);
+  const hasPath = llvmBuildICmp(g.builder, IntPredicate.Ne, pathPtr, nullPtr, "cov.haspath");
+  const openBb = llvmAppendBasicBlock(g.context, fn, "cov.open");
+  const writeBb = llvmAppendBasicBlock(g.context, fn, "cov.write");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "cov.done");
+  llvmBuildCondBr(g.builder, hasPath, openBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, openBb);
+  const modeStr = covCString(g, "a");
+  const fp = g.call(fopenFn, [pathPtr, modeStr], "cov.fp");
+  const hasFp = llvmBuildICmp(g.builder, IntPredicate.Ne, fp, nullPtr, "cov.hasfp");
+  llvmBuildCondBr(g.builder, hasFp, writeBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, writeBb);
+  const fmtStr = covCString(g, "%s\t%llu\n");
+  for (let i: usize = 0; i < (g.covPoints.length as usize); i += 1) {
+    const labelStr = covCString(g, g.covPoints[i].label);
+    const cnt = llvmBuildLoad2(g.builder, i64Ty, g.covPoints[i].counter, "cov.val");
+    g.call(fprintfFn, [fp, fmtStr, labelStr, cnt], "");
+  }
+  g.call(fcloseFn, [fp], "");
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
 }
 
 function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainId: FunctionId): void {
@@ -1242,6 +1464,7 @@ function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainI
   if (!g.noRuntime) {
     g.call(g.runtime.end, [], "");
   }
+  emitCoverageDump(g);
   llvmBuildRet(g.builder, llvmConstInt(i32Ty, 0, false));
 }
 
@@ -1319,6 +1542,7 @@ function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): vo
     defineBody(g, prog, eng, functions[i]);
     g.optInfo = emptyFunctionOptInfo();
     g.loopBce = [];
+    g.rangeFacts = [];
     g.debug.leaveFunction(g.builder);
   }
   for (let i: usize = 0; i < (functions.length as usize); i += 1) {
@@ -1338,13 +1562,52 @@ export type EmittedObjects = {
   inlinedCore: boolean;
 };
 
+function sanitizeHas(sanitize: string?, mode: string): boolean {
+  if (sanitize === null) {
+    return false;
+  }
+  return sanitize === mode || sanitize.includes(mode);
+}
+
+function buildPassPipeline(
+  optimize: boolean,
+  linkedCore: boolean,
+  programHasTasks: boolean,
+  pgoGen: boolean,
+  pgoUse: string?,
+  dceWhenDebug: boolean,
+  asan: boolean = false,
+): string {
+  const prefix = linkedCore ? "globaldce," : "";
+  let base = "";
+  if (pgoGen) {
+    base = `${prefix}pgo-instr-gen,instrprof,default<O3>`;
+  } else if (pgoUse !== null) {
+    llvmSetPgoProfileFile(pgoUse);
+    base = `${prefix}pgo-instr-use,default<O3>`;
+  } else if (optimize) {
+    base = `${prefix}default<O3>`;
+  } else if (programHasTasks) {
+    base = "coro-early,globaldce,cgscc(coro-split),coro-cleanup";
+  } else {
+    base = dceWhenDebug ? "globaldce" : "";
+  }
+  if (asan) {
+    return base.byteLength > 0 ? `${base},asan` : "asan";
+  }
+  return base;
+}
+
 export function writeObject(
   prog: Program,
   objectPath: string,
   optimize: boolean,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, objectPath, optimize, false, null, targetSpec);
+  return writeModule(prog, objectPath, optimize, false, null, targetSpec, pgoGen, pgoUse, sanitize);
 }
 
 export function writeBitcode(
@@ -1352,8 +1615,11 @@ export function writeBitcode(
   bitcodePath: string,
   optimize: boolean,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
-  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec);
+  return writeModule(prog, bitcodePath, optimize, true, null, targetSpec, pgoGen, pgoUse, sanitize);
 }
 
 export function writeProgramObjects(
@@ -1365,6 +1631,10 @@ export function writeProgramObjects(
   requestedJobs: u32,
   autoJobs: u32,
   cacheDir: string?,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
+  coverage: boolean = false,
+  sanitize: string? = null,
 ): Result<EmittedObjects, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1375,7 +1645,9 @@ export function writeProgramObjects(
     return Err(targetRes.error);
   }
   const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
-  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const reloc = (targetSpec.osId === TARGET_OS_WINDOWS || targetSpec.archId === TARGET_ARCH_WASM32)
+    ? RelocMode.Default
+    : RelocMode.Pic;
   const machine = llvmCreateTargetMachine(
     targetRes.value,
     triple,
@@ -1415,6 +1687,9 @@ export function writeProgramObjects(
     prog.noRuntime,
     optimize,
   );
+  g.covEnabled = coverage;
+  g.sanitizeUndefined = sanitizeHas(sanitize, "undefined");
+  const useAsan = sanitizeHas(sanitize, "address");
   const eng = new Engine();
   emitProgram(g, prog, eng);
   g.debug.finalize();
@@ -1422,15 +1697,36 @@ export function writeProgramObjects(
   const programHasTasks = hasTasks(g, prog);
   llvmDisposeBuilder(g.builder);
 
+  const isWasm = targetSpec.archId === TARGET_ARCH_WASM32;
   const uwtableKind = llvmGetEnumAttributeKind("uwtable");
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
   const nounwindKind = llvmGetEnumAttributeKind("nounwind");
   const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
+  const noinlineKind = llvmGetEnumAttributeKind("noinline");
+  const noinline = llvmCreateEnumAttribute(ctx, noinlineKind, 0);
+  const coldKind = llvmGetEnumAttributeKind("cold");
+  const coldAttr = llvmCreateEnumAttribute(ctx, coldKind, 0);
+  const asanKind = useAsan ? llvmGetEnumAttributeKind("sanitize_address") : 0;
+  const asanAttr = useAsan ? llvmCreateEnumAttribute(ctx, asanKind, 0) : Pointer.null<u8>();
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
-      llvmAddFunctionAttribute(curFn, uwtable);
+      if (!isWasm) {
+        llvmAddFunctionAttribute(curFn, uwtable);
+      }
       llvmAddFunctionAttribute(curFn, nounwind);
+      if (useAsan) {
+        llvmAddFunctionAttribute(curFn, asanAttr);
+      }
+      const fnName = llvmGetValueName(curFn);
+      if (
+        fnName === "jolt_memory_init_checked" ||
+        fnName === "jolt_buf_grow" ||
+        fnName.includes("memoryUsedAfterFree")
+      ) {
+        llvmAddFunctionAttribute(curFn, noinline);
+        llvmAddFunctionAttribute(curFn, coldAttr);
+      }
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1446,10 +1742,13 @@ export function writeProgramObjects(
 
   const definedFns = countDefinedFunctions(mod);
   let cguCount: usize = 1;
-  if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
-    cguCount = requestedJobs as usize;
-  } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= 128) {
-    cguCount = autoJobs as usize;
+  const autoThreshold: usize = optimize ? 1024 : 128;
+  if (!pgoGen && pgoUse === null && !coverage && sanitize === null) {
+    if (requestedJobs > 1 && definedFns >= (requestedJobs as usize)) {
+      cguCount = requestedJobs as usize;
+    } else if (requestedJobs === 0 && autoJobs > 1 && definedFns >= autoThreshold) {
+      cguCount = autoJobs as usize;
+    }
   }
   if (cguCount > 16) {
     cguCount = 16;
@@ -1499,13 +1798,7 @@ export function writeProgramObjects(
     return Ok({ objectPaths: splitRes.value, inlinedCore: linkedCore });
   }
 
-  const passes = optimize
-    ? linkedCore
-      ? "globaldce,default<O3>"
-      : "default<O3>"
-    : programHasTasks
-    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "globaldce";
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, true, useAsan);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);
@@ -1541,6 +1834,9 @@ function writeModule(
   emitBitcode: boolean,
   coreBitcode: string?,
   targetSpec: TargetSpec,
+  pgoGen: boolean = false,
+  pgoUse: string? = null,
+  sanitize: string? = null,
 ): Result<void, string> {
   if (nativeInitialized.exchange(1) === 0) {
     llvmInitNativeTarget();
@@ -1551,7 +1847,9 @@ function writeModule(
     return Err(targetRes.error);
   }
   const level = optimize ? CodeGenOptLevel.Aggressive : CodeGenOptLevel.None;
-  const reloc = targetSpec.osId === TARGET_OS_WINDOWS ? RelocMode.Default : RelocMode.Pic;
+  const reloc = (targetSpec.osId === TARGET_OS_WINDOWS || targetSpec.archId === TARGET_ARCH_WASM32)
+    ? RelocMode.Default
+    : RelocMode.Pic;
   const machine = llvmCreateTargetMachine(
     targetRes.value,
     triple,
@@ -1569,8 +1867,9 @@ function writeModule(
   llvmSetTarget(mod, triple);
   const targetData = llvmCreateTargetDataLayout(machine);
   llvmSetModuleDataLayout(mod, targetData);
-
   const targetOsId = targetSpec.osId;
+  const isWasm = targetSpec.archId === TARGET_ARCH_WASM32;
+
   const g = new CodegenState(
     ctx,
     mod,
@@ -1583,6 +1882,8 @@ function writeModule(
     prog.noRuntime,
     optimize,
   );
+  g.sanitizeUndefined = sanitizeHas(sanitize, "undefined");
+  const useAsan = sanitizeHas(sanitize, "address");
   const eng = new Engine();
   emitProgram(g, prog, eng);
   g.debug.finalize();
@@ -1594,11 +1895,18 @@ function writeModule(
   const uwtable = llvmCreateEnumAttribute(ctx, uwtableKind, 2);
   const nounwindKind = llvmGetEnumAttributeKind("nounwind");
   const nounwind = llvmCreateEnumAttribute(ctx, nounwindKind, 0);
+  const asanKind = useAsan ? llvmGetEnumAttributeKind("sanitize_address") : 0;
+  const asanAttr = useAsan ? llvmCreateEnumAttribute(ctx, asanKind, 0) : Pointer.null<u8>();
   let curFn = llvmGetFirstFunction(mod);
   while (!curFn.isNull()) {
     if (!llvmGetFirstBasicBlock(curFn).isNull()) {
-      llvmAddFunctionAttribute(curFn, uwtable);
+      if (!isWasm) {
+        llvmAddFunctionAttribute(curFn, uwtable);
+      }
       llvmAddFunctionAttribute(curFn, nounwind);
+      if (useAsan) {
+        llvmAddFunctionAttribute(curFn, asanAttr);
+      }
     }
     curFn = llvmGetNextFunction(curFn);
   }
@@ -1625,13 +1933,7 @@ function writeModule(
     linkedCore = true;
   }
 
-  const passes = optimize
-    ? linkedCore
-      ? "globaldce,default<O3>"
-      : "default<O3>"
-    : programHasTasks
-    ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
-    : "";
+  const passes = buildPassPipeline(optimize, linkedCore, programHasTasks, pgoGen, pgoUse, false, useAsan);
   if (passes.byteLength > 0) {
     const passOpts = llvmCreatePassBuilderOptions();
     const passErr = llvmRunPasses(mod, passes, machine, passOpts);

@@ -1,6 +1,7 @@
 import { exists, isFile, readBytes, readText } from "std/fs";
 import { Utf8 } from "std/io";
-import { dirname, join, normalize } from "std/path";
+import { dirname, isAbsolute, join, normalize } from "std/path";
+import { cwd } from "std/process";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { parse } from "./parser.jt";
 import {
@@ -15,7 +16,7 @@ import {
 } from "./project.jt";
 import { SourceFile, Span, createSourceFile } from "./source.jt";
 import { TargetFilter, hostTargetFilter, stmtMatchesTarget } from "./target.jt";
-import { EmbeddedFile, ImportNamesKind, NO_ID, StmtKind, Tree } from "./tree.jt";
+import { EmbeddedFile, NO_ID, StmtKind, Tree } from "./tree.jt";
 
 export const ENTRY_MODULE: string = "./";
 
@@ -41,6 +42,17 @@ export type LoadedModules = {
   stdImports: string[];
   embedded: EmbeddedFile[];
 };
+
+export function normalizeOverlayPath(path: string): string {
+  if (isAbsolute(path)) {
+    return normalize(path);
+  }
+  const base = cwd();
+  if (base.ok) {
+    return normalize(join(base.value, path));
+  }
+  return normalize(path);
+}
 
 function stripSuffix(text: string, suffix: string): string {
   if (!text.endsWith(suffix)) {
@@ -218,8 +230,19 @@ function collectImports(tree: Tree, target: TargetFilter, mut diagnostics: Diagn
 }
 
 function isInsideRoot(target: string, root: string): boolean {
-  const normTarget = normalize(target);
-  const normRoot = normalize(root);
+  let normTarget = normalize(target);
+  let normRoot = normalize(root);
+  if (isAbsolute(normTarget) !== isAbsolute(normRoot)) {
+    const cur = cwd();
+    if (cur.ok) {
+      if (!isAbsolute(normTarget)) {
+        normTarget = normalize(join(cur.value, normTarget));
+      }
+      if (!isAbsolute(normRoot)) {
+        normRoot = normalize(join(cur.value, normRoot));
+      }
+    }
+  }
   if (normRoot === "" || normRoot === ".") {
     return !normTarget.startsWith("..") && !normTarget.startsWith("/");
   }
@@ -302,7 +325,12 @@ class ModuleReader {
     this.target = target;
   }
 
-  importedBy(importer: string, tree: Tree, ctx: ScopeContext): Result<boolean, UnreadModules> {
+  importedBy(
+    importer: string,
+    tree: Tree,
+    ctx: ScopeContext,
+    overlays: Map<string, string>?,
+  ): Result<boolean, UnreadModules> {
     const attrDiags: Diagnostic[] = [];
     const imports = collectImports(tree, this.target, attrDiags);
     if (attrDiags.length > 0) {
@@ -401,7 +429,7 @@ class ModuleReader {
           deps: ctx.deps.clone(),
           packageInfo: ctx.packageInfo !== null ? ctx.packageInfo.clone() : null,
         };
-        try this.loadFile(src, at, modName, path, childCtx);
+        try this.loadFile(src, at, modName, path, childCtx, overlays);
         continue;
       }
       const parts = src.split("/");
@@ -471,7 +499,7 @@ class ModuleReader {
         deps: childDeps,
         packageInfo: pkgInfo,
       };
-      try this.loadFile(src, at, modName, filePath, childCtx);
+      try this.loadFile(src, at, modName, filePath, childCtx, overlays);
     }
     return Ok(true);
   }
@@ -482,6 +510,7 @@ class ModuleReader {
     name: string,
     path: string,
     childCtx: ScopeContext,
+    overlays: Map<string, string>?,
   ): Result<boolean, UnreadModules> {
     for (let i: usize = 0; i < (this.files.length as usize); i += 1) {
       if (this.files[i].name === name) {
@@ -509,20 +538,30 @@ class ModuleReader {
         return Err({ diagnostics: [cycle], file: null });
       }
     }
-    const raw = readText(path);
-    if (!raw.ok) {
-      const missing = new Diagnostic(
-        ErrorName.UnknownModule,
-        `there is no file \`${path}\` to import from`,
-        at,
-        `\`${source}\` names the file \`${path}\``,
-      );
-      if (childCtx.packageInfo !== null) {
-        missing.setHelp("run `jolt install` to fetch git dependencies, or check the `path` in `jolt.json`");
+    let sourceText: string? = null;
+    if (overlays !== null) {
+      const hit = overlays.get(normalizeOverlayPath(path));
+      if (hit !== null) {
+        sourceText = hit.clone();
       }
-      return Err({ diagnostics: [missing], file: null });
     }
-    const sf = createSourceFile(path, raw.value);
+    if (sourceText === null) {
+      const raw = readText(path);
+      if (!raw.ok) {
+        const missing = new Diagnostic(
+          ErrorName.UnknownModule,
+          `there is no file \`${path}\` to import from`,
+          at,
+          `\`${source}\` names the file \`${path}\``,
+        );
+        if (childCtx.packageInfo !== null) {
+          missing.setHelp("run `jolt install` to fetch git dependencies, or check the `path` in `jolt.json`");
+        }
+        return Err({ diagnostics: [missing], file: null });
+      }
+      sourceText = raw.value;
+    }
+    const sf = createSourceFile(path, sourceText);
     if (sf === null) {
       const missing = new Diagnostic(
         ErrorName.UnknownModule,
@@ -537,7 +576,7 @@ class ModuleReader {
       return Err({ diagnostics: parsed.diagnostics, file: sf });
     }
     this.beingRead.push(name.clone());
-    const inside = this.importedBy(name, parsed.tree, cloneScopeContext(childCtx));
+    const inside = this.importedBy(name, parsed.tree, cloneScopeContext(childCtx), overlays);
     this.beingRead.pop();
     if (!inside.ok) {
       if (inside.error.file === null) {
@@ -557,6 +596,7 @@ class ModuleReader {
 export function loadProgramModules(
   entry: SourceFile,
   target: TargetFilter = hostTargetFilter(),
+  overlays: Map<string, string>? = null,
 ): Result<LoadedModules, UnreadModules> {
   const parsed = parse(entry);
   if (parsed.diagnostics.length > 0) {
@@ -583,7 +623,7 @@ export function loadProgramModules(
     packageInfo: null,
   };
   const reader = new ModuleReader(target);
-  try reader.importedBy(ENTRY_MODULE, parsed.tree, rootCtx);
+  try reader.importedBy(ENTRY_MODULE, parsed.tree, rootCtx, overlays);
   const stdImports = reader.stdImports.clone();
   const embedded = reader.embedded.clone();
   return Ok({ files: reader.files, stdImports, embedded });

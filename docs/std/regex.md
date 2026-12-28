@@ -1,7 +1,7 @@
 # Module `std/regex`
 
 ```ts
-import { RegExp, Match, RegexError } from "std/regex";
+import { Match, RegExp } from "std/regex";
 ```
 
 `std/regex` implements a pure-Jolt PikeVM regular expression engine. Unlike backtracking engines that can stall exponentially on adversarial input, the PikeVM executes in $O(n \cdot m)$ worst-case time with respect to input length and pattern size, making it safe to run against untrusted input.
@@ -22,9 +22,9 @@ A compiled `RegExp` supports five operations:
 The pattern compiler supports `.` (any character except newline), anchors (`^`, `$`, `\b`, `\B`), greedy and non-greedy quantifiers (`*`, `+`, `?`, `*?`, `+?`, `??`), bounded repetitions (`{n}`, `{n,}`, `{n,m}`), capturing `(...)` and non-capturing `(?:...)` groups, alternation (`|`), character classes (`[abc]`, `[a-z]`, `[^0-9]`), and shorthand escapes (`\d`, `\D`, `\w`, `\W`, `\s`, `\S`).
 
 ```ts
-import { RegExp, RegexError } from "std/regex";
+import { RegExp } from "std/regex";
 
-function main(): Result<void, RegexError> {
+function main(): Result<void, Error> {
   const re = try RegExp.compile("([a-z]+)=([0-9]+)");
   const m = re.match("port=8080 host=local");
   if (m !== null) {

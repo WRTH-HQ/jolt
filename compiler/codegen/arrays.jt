@@ -51,6 +51,7 @@ import {
   llvmBuildLoad2,
   llvmBuildMemSet,
   llvmBuildMul,
+  llvmBuildNUWAdd,
   llvmBuildOr,
   llvmBuildPhi,
   llvmBuildRet,
@@ -85,7 +86,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { matchBceIndex } from "./opt.jt";
+import { isFixedIndexSafe, isRangeBceSafe, matchBceIndex, wholeIndexLiteralOf } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -695,6 +696,24 @@ export function checkedIndex(
   return whole;
 }
 
+function uncheckedIntIndex(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  indexExpr: ExprId,
+): LlvmValue {
+  const ty = prog.types.usedAs(indexExpr);
+  if (ty.kind === TypeKind.Number) {
+    const w = wholeIndexLiteralOf(prog, indexExpr);
+    return llvmConstInt(g.sizeType, w !== null ? w : 0, false);
+  }
+  const val = eng.value(g, prog, indexExpr);
+  const intTy = integerFromId(ty.id);
+  return integerIsSigned(intTy)
+    ? llvmBuildSExtOrBitCast(g.builder, val, g.sizeType, "index")
+    : llvmBuildZExtOrBitCast(g.builder, val, g.sizeType, "index");
+}
+
 export function elementPlace(
   mut g: CodegenState,
   prog: Program,
@@ -737,10 +756,15 @@ export function elementPlace(
   if (llvmIsInstruction(block)) {
     g.tagHandle(block);
   }
-  const bceShadow = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
+  const bceMatch = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
   let idx = Pointer.null<u8>();
-  if (bceShadow !== null) {
-    idx = llvmBuildLoad2(g.builder, g.sizeType, bceShadow, "bce_idx");
+  if (bceMatch !== null) {
+    const shadow = llvmBuildLoad2(g.builder, g.sizeType, bceMatch.shadowIdx, "bce_idx");
+    idx = bceMatch.hasBase
+      ? llvmBuildNUWAdd(g.builder, bceMatch.baseVal, shadow, "bce_affine")
+      : shadow;
+  } else if (isRangeBceSafe(prog, g.optInfo, g.rangeFacts, objExpr, indexExpr)) {
+    idx = uncheckedIntIndex(g, prog, eng, indexExpr);
   } else {
     const len = arrayLengthVal(g, prog, block);
     idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
@@ -1724,7 +1748,43 @@ function elementTaken(
   const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
   const optionalTy = prog.types.of(id);
   if (isLast) {
-    const last = g.call(g.runtime.arrayShrink, [block], "");
+    const fn = g.currentFunction();
+    const headerTy = arrayHeaderType(g);
+    const checkBb = llvmAppendBasicBlock(g.context, fn, "pop.check");
+    const takeBb = llvmAppendBasicBlock(g.context, fn, "pop.take");
+    const emptyBb = llvmAppendBasicBlock(g.context, fn, "pop.empty");
+    const mergeBb = llvmAppendBasicBlock(g.context, fn, "pop.done");
+    const nonNull = expectBool(g, llvmBuildIsNotNull(g.builder, block, "has_block"), true);
+    llvmBuildCondBr(g.builder, nonNull, checkBb, emptyBb);
+
+    llvmPositionAtEnd(g.builder, checkBb);
+    const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, block, 1, "len_ptr");
+    const len = llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "len");
+    if (llvmIsInstruction(len)) {
+      g.tagArrayHeader(len);
+    }
+    const nonEmpty = expectBool(
+      g,
+      llvmBuildICmp(g.builder, IntPredicate.Ne, len, llvmConstNull(g.sizeType), "non_empty"),
+      true,
+    );
+    llvmBuildCondBr(g.builder, nonEmpty, takeBb, emptyBb);
+
+    llvmPositionAtEnd(g.builder, takeBb);
+    const nextLen = llvmBuildSub(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
+    const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
+    g.tagArrayHeader(lenStore);
+    const elems = arrayElementsNonNull(g, block);
+    const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+    const lastSlot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [nextLen], "last_slot");
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, emptyBb);
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, mergeBb);
+    const last = llvmBuildPhi(g.builder, ptrTy, "last");
+    llvmAddIncoming(last, [lastSlot, llvmConstPointerNull(ptrTy)], [takeBb, emptyBb]);
     return elementOrNull(g, prog, eng, last, elemTy, optionalTy, false);
   }
   const first = g.room(prog.types, elemTy.clone());
@@ -1775,6 +1835,16 @@ function elementsJoined(
     ? eng.value(g, prog, args[0].value)
     : stringConstant(g, ",");
   const betweenParts = eng.stringParts(g, prog, between);
+  if (elemTy.kind === TypeKind.String && !hasPicked) {
+    const out = g.room(prog.types, tyString());
+    g.call(
+      g.runtime.stringMethods.stringsJoin,
+      [parts.elements, parts.length, betweenParts.bytes, betweenParts.length, out],
+      "",
+    );
+    eng.release(g, prog, between, tyString());
+    return llvmBuildLoad2(g.builder, g.stringType, out, "joined");
+  }
   const text = eng.newText(g, prog);
   const lengthAdded = g.roomOf(g.sizeType);
   llvmBuildStore(g.builder, llvmConstNull(g.sizeType), lengthAdded);
@@ -2369,12 +2439,18 @@ export function fixedArrayPlace(
   const fixedId = prog.types.of(objExpr).id;
   const elemTy = prog.types.fixedArrays.element(fixedId);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-  const len = llvmConstInt(g.sizeType, prog.types.fixedArrays.length(fixedId) as u64, false);
+  const fixedLen = prog.types.fixedArrays.length(fixedId);
   const obj = objectPlace(g, prog, eng, objExpr);
   if (obj.temp.present) {
     eng.ownOnceMade(g, prog, obj.temp.place, obj.temp.ty);
   }
-  const idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  let idx = Pointer.null<u8>();
+  if (isFixedIndexSafe(prog, g.rangeFacts, fixedLen, indexExpr)) {
+    idx = uncheckedIntIndex(g, prog, eng, indexExpr);
+  } else {
+    const len = llvmConstInt(g.sizeType, fixedLen as u64, false);
+    idx = checkedIndex(g, prog, eng, indexExpr, len, prog.tree.exprSpan(id));
+  }
   const elemPtr = llvmBuildGEP2(g.builder, elemLlvm, obj.place, [idx], "element");
   return { place: elemPtr, ty: elemTy };
 }
@@ -2427,7 +2503,9 @@ export function elementsOf(
   const ptrTy = g.ptrType();
   const block = llvmBuildLoad2(g.builder, ptrTy, place, "array");
   const count = arrayLengthVal(g, prog, block);
-  const first = g.call(g.runtime.arrayElements, [block], "");
+  const first = g.optimize
+    ? arrayElements(g, prog, block)
+    : g.call(g.runtime.arrayElements, [block], "");
   return { elements: first, length: count };
 }
 

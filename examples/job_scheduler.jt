@@ -1,6 +1,6 @@
 import { Deque, Pool, PriorityQueue } from "std/collections";
 import { Arena } from "std/mem";
-import { AbortController, AbortSignal, sleep } from "std/time";
+import { AbortController, AbortSignal, Time } from "std/time";
 
 type Job = {
   id: number;
@@ -99,7 +99,7 @@ async function main() {
   }
   results.close();
   await workers.join();
-  await sleep(1);
+  await Time.sleep(1);
   controller.abort("done");
 
   const firstId = dispatchOrder.popFront() ?? 0;

@@ -1,12 +1,11 @@
 import {
+  Http,
   HttpContext,
-  HttpError,
   HttpListener,
   Response,
-  fetchStream,
 } from "std/http";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -63,9 +62,9 @@ async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> 
 }
 
 
-async function runSseClient(port: number): Promise<Result<void, HttpError>> {
-  const tStart = monotonicMs();
-  const stream = try await fetchStream(`http://127.0.0.1:${port}/sse`);
+async function runSseClient(port: number): Promise<Result<void, Error>> {
+  const tStart = Time.monotonicMs();
+  const stream = try await Http.fetchStream(`http://127.0.0.1:${port}/sse`);
   let count = 0;
   let errors = 0;
   let dropped = 0;
@@ -84,7 +83,7 @@ async function runSseClient(port: number): Promise<Result<void, HttpError>> {
     }
     count += 1;
   }
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   stream.close();
   if (count !== 2000) {
     if (dropped === 0) {
@@ -99,7 +98,7 @@ async function runSseClient(port: number): Promise<Result<void, HttpError>> {
   return Ok();
 }
 
-async function benchSse(): Promise<Result<void, HttpError>> {
+async function benchSse(): Promise<Result<void, Error>> {
   const listener = try await HttpListener.bind({ port: 0 });
   const port = listener.port;
   const serverTask = serveIncomingLoop(listener.incoming());
@@ -114,6 +113,6 @@ async function main(): Promise<void> {
   const r = await benchSse();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

@@ -127,6 +127,17 @@ class JoltLspClient {
         const diag = new vscode.Diagnostic(range, d.message, severity);
         diag.source = d.source || "jolt";
         if (d.code) diag.code = d.code;
+        if (Array.isArray(d.tags) && d.tags.length > 0) {
+          diag.tags = d.tags
+            .map((t) =>
+              t === 1
+                ? vscode.DiagnosticTag.Unnecessary
+                : t === 2
+                ? vscode.DiagnosticTag.Deprecated
+                : null
+            )
+            .filter((t) => t !== null);
+        }
         return diag;
       });
       this.diagnostics.set(uri, diags);
@@ -309,6 +320,14 @@ function registerTasksAndDebug(context, serverPath, env, output) {
       );
       return;
     }
+    const lldbScript = [
+      path.join(cwd, "tools", "debug", "jolt_lldb.py"),
+      path.join(__dirname, "..", "..", "tools", "debug", "jolt_lldb.py"),
+    ].find((p) => fs.existsSync(p));
+    const gdbScript = [
+      path.join(cwd, "tools", "debug", "jolt_gdb.py"),
+      path.join(__dirname, "..", "..", "tools", "debug", "jolt_gdb.py"),
+    ].find((p) => fs.existsSync(p));
     const debugConfig = hasCodeLldb
       ? {
           name: `Debug ${baseName}`,
@@ -316,6 +335,7 @@ function registerTasksAndDebug(context, serverPath, env, output) {
           request: "launch",
           program: outBin,
           cwd,
+          ...(lldbScript ? { initCommands: [`command script import "${lldbScript}"`] } : {}),
         }
       : {
           name: `Debug ${baseName}`,
@@ -324,6 +344,17 @@ function registerTasksAndDebug(context, serverPath, env, output) {
           program: outBin,
           cwd,
           MIMode: process.platform === "darwin" ? "lldb" : "gdb",
+          ...(process.platform !== "darwin" && gdbScript
+            ? {
+                setupCommands: [
+                  {
+                    description: "Load Jolt GDB pretty-printers",
+                    text: `source ${gdbScript}`,
+                    ignoreFailures: true,
+                  },
+                ],
+              }
+            : {}),
         };
     await vscode.debug.startDebugging(folder, debugConfig);
   });
@@ -509,6 +540,16 @@ async function activate(context) {
           return res.map((i) => {
             const item = new vscode.CompletionItem(i.label, toCompletionKind(i.kind));
             if (i.detail) item.detail = i.detail;
+            if (i.documentation) {
+              item.documentation = new vscode.MarkdownString(
+                typeof i.documentation === "string" ? i.documentation : i.documentation.value || ""
+              );
+            }
+            if (Array.isArray(i.additionalTextEdits) && i.additionalTextEdits.length > 0) {
+              item.additionalTextEdits = i.additionalTextEdits.map((e) =>
+                vscode.TextEdit.replace(toVscodeRange(e.range), e.newText)
+              );
+            }
             return item;
           });
         },

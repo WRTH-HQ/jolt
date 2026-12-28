@@ -3,11 +3,11 @@ import { loadProgramModules } from "../syntax/modules.jt";
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile } from "../syntax/source.jt";
-import { discoverStdModuleNames, loadStdModules } from "../syntax/sysroot.jt";
+import { loadStdModules } from "../syntax/sysroot.jt";
 import { TargetFilter, filterTreeForTarget, hostTargetFilter } from "../syntax/target.jt";
 import { ExprId, FunctionId, ModuleOffset, NO_ID, Tree } from "../syntax/tree.jt";
 import { Constants, evaluateConstants } from "./evaluate.jt";
-import { Flows, readFlows } from "./flow.jt";
+import { readFlows } from "./flow.jt";
 import { Effect, effectEquals } from "./flowGraph.jt";
 import { checkFreestanding } from "./freestanding.jt";
 import { Names, resolveNames } from "./names.jt";
@@ -17,12 +17,8 @@ import { checkPermissions } from "./permissions.jt";
 import { Types } from "./types/tables.jt";
 import { checkTypes } from "./types/checker.jt";
 
-export function stdModuleNames(): string[] {
-  return discoverStdModuleNames();
-}
-
 export function isTestFile(path: string): boolean {
-  return path.endsWith(".test.jt");
+  return path.endsWith(".test.jt") || path.endsWith(".bench.jt");
 }
 
 export type WholeProgram = {
@@ -71,8 +67,10 @@ export class Analysis {
 export function wholeProgram(
   source: SourceFile,
   target: TargetFilter = hostTargetFilter(),
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
 ): Result<WholeProgram, Diagnostic[]> {
-  const loaded = loadProgramModules(source, target);
+  const loaded = loadProgramModules(source, target, overlays);
   if (!loaded.ok) {
     const unread = loaded.error;
     const diags: Diagnostic[] = [];
@@ -108,7 +106,7 @@ export function wholeProgram(
     files.push({ offset: start, source: others[i].source.clone() });
   }
   const modules: ModuleOffset[] = [];
-  const loadedStd = loadStdModules(stdImports);
+  const loadedStd = loadStdModules(stdImports, stdCache);
   for (let i: usize = 0; i < (loadedStd.length as usize); i += 1) {
     offset += 1;
     modules.push({ name: loadedStd[i].name.clone(), offset });
@@ -248,7 +246,9 @@ export function checked(
   let names = resolveNames(tree);
   let flows = readFlows(tree, names, methods, effects);
   let types = checkTypes(tree, names, flows);
-  while (true) {
+  let rounds: usize = 0;
+  while (rounds < 128) {
+    rounds += 1;
     const copied = instantiateNeeded(tree, types);
     if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
       break;
@@ -303,8 +303,10 @@ export function analyze(
   source: SourceFile,
   runtime: RuntimeMode,
   target: TargetFilter = hostTargetFilter(),
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
 ): Analysis {
-  const wpRes = wholeProgram(source, target.clone());
+  const wpRes = wholeProgram(source, target.clone(), overlays, stdCache);
   if (!wpRes.ok) {
     const empty = new Parts(source.text.byteLength as u32, [], [], [], [], []);
     return new Analysis(

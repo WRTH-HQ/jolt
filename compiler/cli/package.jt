@@ -7,24 +7,22 @@ import {
   readBytes,
   readDir,
   readText,
-  removeDir,
   removeFile,
   writeBytes,
   writeText,
 } from "std/fs";
-import { Utf8 } from "std/io";
 import { JsonValue, parseValue } from "std/json";
 import { env } from "std/os";
 import { basename, dirname, join } from "std/path";
 import { Command, cwd, pid } from "std/process";
-import { decodeUtf8Lossy } from "../syntax/source.jt";
+import { removeDirTree } from "../codegen/compile.jt";
+import { jsonEscape } from "../syntax/diagnostic.jt";
 import {
   DepSourceKind,
   Dependency,
   Permission,
   ProjectConfig,
   RuntimeMode,
-  WorkspaceMember,
   dependencyPackageDir,
   findProject,
   parsePermission,
@@ -34,28 +32,6 @@ import {
 } from "../syntax/project.jt";
 import { parseSemVer, selectHighestVersion } from "./semver.jt";
 import { packTarGz, unpackTarGz } from "./tar.jt";
-
-function escapeJson(s: string): string {
-  const bytes = Utf8.encode(s);
-  const out: u8[] = [];
-  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
-    const b = bytes[i];
-    if (b === 34) {
-      out.push(92); out.push(34);
-    } else if (b === 92) {
-      out.push(92); out.push(92);
-    } else if (b === 10) {
-      out.push(92); out.push(110);
-    } else if (b === 13) {
-      out.push(92); out.push(114);
-    } else if (b === 9) {
-      out.push(92); out.push(116);
-    } else {
-      out.push(b);
-    }
-  }
-  return decodeUtf8Lossy(out);
-}
 
 function relativeDisplay(root: string, path: string): string {
   const normRoot = root.replaceAll("\\", "/");
@@ -83,16 +59,16 @@ function relativeDisplay(root: string, path: string): string {
 function formatManifest(config: ProjectConfig, root: string): string {
   const lines: string[] = [];
   if (config.name !== null) {
-    lines.push(`  "name": "${escapeJson(config.name)}"`);
+    lines.push(`  "name": "${jsonEscape(config.name)}"`);
   }
   if (config.version !== null) {
-    lines.push(`  "version": "${escapeJson(config.version)}"`);
+    lines.push(`  "version": "${jsonEscape(config.version)}"`);
   }
   if (config.entry !== null) {
-    lines.push(`  "entry": "${escapeJson(relativeDisplay(root, config.entry))}"`);
+    lines.push(`  "entry": "${jsonEscape(relativeDisplay(root, config.entry))}"`);
   }
   if (config.registry !== null) {
-    lines.push(`  "registry": "${escapeJson(config.registry)}"`);
+    lines.push(`  "registry": "${jsonEscape(config.registry)}"`);
   }
   if (config.runtime === RuntimeMode.None) {
     lines.push("  \"runtime\": \"none\"");
@@ -103,7 +79,7 @@ function formatManifest(config: ProjectConfig, root: string): string {
   if (config.workspaces.length > 0) {
     const wsEntries: string[] = [];
     for (let i: usize = 0; i < (config.workspaces.length as usize); i += 1) {
-      wsEntries.push(`"${escapeJson(config.workspaces[i])}"`);
+      wsEntries.push(`"${jsonEscape(config.workspaces[i])}"`);
     }
     lines.push(`  "workspaces": [${wsEntries.join(", ")}]`);
   }
@@ -115,20 +91,20 @@ function formatManifest(config: ProjectConfig, root: string): string {
       const dep = config.dependencies[i];
       const fields: string[] = [];
       if (dep.sourceKind === DepSourceKind.Path) {
-        fields.push(`"path": "${escapeJson(relativeDisplay(root, dep.path))}"`);
+        fields.push(`"path": "${jsonEscape(relativeDisplay(root, dep.path))}"`);
       } else if (dep.sourceKind === DepSourceKind.Git) {
-        fields.push(`"git": "${escapeJson(dep.gitUrl)}"`);
+        fields.push(`"git": "${jsonEscape(dep.gitUrl)}"`);
         if (dep.gitRev !== null) {
-          fields.push(`"rev": "${escapeJson(dep.gitRev)}"`);
+          fields.push(`"rev": "${jsonEscape(dep.gitRev)}"`);
         }
       } else if (dep.sourceKind === DepSourceKind.Workspace) {
         fields.push("\"workspace\": true");
       }
       if (dep.version !== null) {
-        fields.push(`"version": "${escapeJson(dep.version)}"`);
+        fields.push(`"version": "${jsonEscape(dep.version)}"`);
       }
       if (dep.registry !== null) {
-        fields.push(`"registry": "${escapeJson(dep.registry)}"`);
+        fields.push(`"registry": "${jsonEscape(dep.registry)}"`);
       }
       if (dep.allow.length > 0) {
         const perms: string[] = [];
@@ -137,7 +113,7 @@ function formatManifest(config: ProjectConfig, root: string): string {
         }
         fields.push(`"allow": [${perms.join(", ")}]`);
       }
-      depLines.push(`    "${escapeJson(dep.name)}": { ${fields.join(", ")} }`);
+      depLines.push(`    "${jsonEscape(dep.name)}": { ${fields.join(", ")} }`);
     }
     lines.push(`  "dependencies": {\n${depLines.join(",\n")}\n  }`);
   }
@@ -177,7 +153,7 @@ function formatLockfile(packages: LockedPackage[]): string {
   for (let i: usize = 0; i < (sorted.length as usize); i += 1) {
     const pkg = sorted[i];
     entries.push(
-      `    "${escapeJson(pkg.name)}": {\n      "kind": "${escapeJson(pkg.kind)}",\n      "source": "${escapeJson(pkg.source)}",\n      "resolved": "${escapeJson(pkg.resolved)}"\n    }`,
+      `    "${jsonEscape(pkg.name)}": {\n      "kind": "${jsonEscape(pkg.kind)}",\n      "source": "${jsonEscape(pkg.source)}",\n      "resolved": "${jsonEscape(pkg.resolved)}"\n    }`,
     );
   }
   return `{\n  "version": 1,\n  "packages": {\n${entries.join(",\n")}\n  }\n}\n`;
@@ -224,21 +200,6 @@ function parseLockfile(lockPath: string): Result<Map<string, LockedPackage>, str
     out.set(name.clone(), { name: name.clone(), kind, source, resolved });
   }
   return Ok(out);
-}
-
-export function removeDirTree(path: string): void {
-  const entries = readDir(path);
-  if (entries.ok) {
-    for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
-      const child = join(path, entries.value[i]);
-      if (isDir(child)) {
-        removeDirTree(child);
-      } else {
-        removeFile(child) catch {};
-      }
-    }
-  }
-  removeDir(path) catch {};
 }
 
 function ensureDirAll(dir: string): Result<void, string> {
@@ -820,7 +781,7 @@ export function initCommand(args: string[]): i32 {
       console.error(`error: cannot create \`src/\`: ${mk.error}`);
       return 1;
     }
-    const starter = `function main() {\n  console.log("hello from ${escapeJson(name)}");\n}\n`;
+    const starter = `function main() {\n  console.log("hello from ${jsonEscape(name)}");\n}\n`;
     const wf = writeText(mainFile, starter);
     if (!wf.ok) {
       console.error(`error: cannot write \`src/main.jt\`: ${wf.error.message}`);
@@ -1436,6 +1397,199 @@ export function treeCommand(args: string[]): i32 {
   return 0;
 }
 
+type AuditEntry = {
+  name: string;
+  version: string;
+  source: string;
+  allow: string[];
+  locked: boolean;
+  direct: boolean;
+};
+
+function depSourceLabel(dep: Dependency): string {
+  switch (dep.sourceKind) {
+    case DepSourceKind.Path: return "path";
+    case DepSourceKind.Workspace: return "workspace";
+    case DepSourceKind.Git: return "git";
+    case DepSourceKind.Registry: return "registry";
+    default: return "unknown";
+  }
+}
+
+function collectAuditEntries(
+  root: string,
+  declaringDir: string,
+  deps: Dependency[],
+  lockNames: Set<string>,
+  direct: boolean,
+  mut seen: Set<string>,
+  mut out: AuditEntry[],
+): void {
+  for (let i: usize = 0; i < (deps.length as usize); i += 1) {
+    const dep = deps[i];
+    if (seen.has(dep.name)) {
+      continue;
+    }
+    seen.add(dep.name.clone());
+    const targetDir = (dep.sourceKind === DepSourceKind.Git || dep.sourceKind === DepSourceKind.Registry)
+      ? dependencyPackageDir(dep, root)
+      : dependencyPackageDir(dep, declaringDir);
+    const childCfg = loadManifestIfPresent(targetDir);
+    const ver = (childCfg !== null && childCfg.version !== null)
+      ? childCfg.version.clone()
+      : (dep.version !== null ? dep.version.clone() : "");
+    const perms: string[] = [];
+    for (let j: usize = 0; j < (dep.allow.length as usize); j += 1) {
+      perms.push(permissionName(dep.allow[j]));
+    }
+    const needsLock = dep.sourceKind === DepSourceKind.Git || dep.sourceKind === DepSourceKind.Registry;
+    const locked = !needsLock || lockNames.has(dep.name);
+    out.push({
+      name: dep.name.clone(),
+      version: ver,
+      source: depSourceLabel(dep),
+      allow: perms,
+      locked,
+      direct,
+    });
+    if (childCfg !== null && childCfg.dependencies.length > 0) {
+      collectAuditEntries(root, targetDir, childCfg.dependencies, lockNames, false, seen, out);
+    }
+  }
+}
+
+export function auditCommand(args: string[]): i32 {
+  let jsonOut = false;
+  const denied = new Set<string>();
+  let idx: usize = 0;
+  const len = args.length as usize;
+  while (idx < len) {
+    const a = args[idx];
+    if (a === "--json") {
+      jsonOut = true;
+      idx += 1;
+    } else if (a === "--deny") {
+      if (idx + 1 >= len) {
+        console.error("usage: jolt audit [--json] [--deny <fs|net|os|io|unsafe>]");
+        return 2;
+      }
+      const p = args[idx + 1].toLowerCase();
+      if (p !== "fs" && p !== "net" && p !== "os" && p !== "io" && p !== "unsafe") {
+        console.error(`error: unknown permission \`${args[idx + 1]}\` (expected fs, net, os, io, or unsafe)`);
+        return 2;
+      }
+      denied.add(p);
+      idx += 2;
+    } else {
+      console.error("usage: jolt audit [--json] [--deny <fs|net|os|io|unsafe>]");
+      return 2;
+    }
+  }
+
+  const found = findProject(".") catch (e) {
+    console.error(`error: ${e}`);
+    return 1;
+  };
+  if (found === null) {
+    console.error("error: no `jolt.json` found");
+    return 1;
+  }
+  const root = dirname(found.manifestPath);
+  const rootDir = root.byteLength > 0 ? root : ".";
+  const cfg = found.config;
+  const lockPath = join(rootDir, "jolt.lock");
+  const hasLockfile = exists(lockPath);
+  const lockNames = new Set<string>();
+  if (hasLockfile) {
+    const lockText = readText(lockPath) catch "";
+    const lines = lockText.split("\n");
+    for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+      const trimmed = lines[i].trim();
+      if (trimmed.startsWith("\"name\":")) {
+        const q1 = trimmed.indexOf("\"", trimmed.next(trimmed.indexOf(":") ?? trimmed.start));
+        if (q1 !== null) {
+          const after = trimmed.next(q1);
+          const q2 = trimmed.indexOf("\"", after);
+          if (q2 !== null) {
+            lockNames.add(trimmed.slice(after, q2));
+          }
+        }
+      }
+    }
+  }
+
+  const entries: AuditEntry[] = [];
+  const seen = new Set<string>();
+  collectAuditEntries(rootDir, rootDir, cfg.dependencies, lockNames, true, seen, entries);
+  if (cfg.workspaces.length > 0) {
+    const members = resolveWorkspaceMembers(rootDir, cfg.workspaces) catch [];
+    for (let i: usize = 0; i < (members.length as usize); i += 1) {
+      collectAuditEntries(rootDir, members[i].dir, members[i].config.dependencies, lockNames, true, seen, entries);
+    }
+  }
+
+  const findings: string[] = [];
+  let hasExternal = false;
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const e = entries[i];
+    if (e.source === "git" || e.source === "registry") {
+      hasExternal = true;
+    }
+    if (!e.locked) {
+      findings.push(`\`${e.name}\` (${e.source}) is not pinned in \`jolt.lock\``);
+    }
+    for (let j: usize = 0; j < (e.allow.length as usize); j += 1) {
+      if (denied.has(e.allow[j])) {
+        findings.push(`\`${e.name}\` is granted denied capability \`${e.allow[j]}\``);
+      }
+    }
+  }
+  if (hasExternal && !hasLockfile) {
+    findings.push("external dependencies present without a `jolt.lock` lockfile (run `jolt install`)");
+  }
+
+  if (jsonOut) {
+    const depObjs: string[] = [];
+    for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+      const e = entries[i];
+      const permsJson: string[] = [];
+      for (let j: usize = 0; j < (e.allow.length as usize); j += 1) {
+        permsJson.push(`"${jsonEscape(e.allow[j])}"`);
+      }
+      depObjs.push(
+        `{"name":"${jsonEscape(e.name)}","version":"${jsonEscape(e.version)}","source":"${jsonEscape(e.source)}","locked":${e.locked ? "true" : "false"},"allow":[${permsJson.join(",")}]}`,
+      );
+    }
+    const fJson: string[] = [];
+    for (let i: usize = 0; i < (findings.length as usize); i += 1) {
+      fJson.push(`"${jsonEscape(findings[i])}"`);
+    }
+    console.log(
+      `{"ok":${findings.length === 0 ? "true" : "false"},"lockfile":${hasLockfile ? "true" : "false"},"dependencies":[${depObjs.join(",")}],"findings":[${fJson.join(",")}]}`,
+    );
+    return findings.length === 0 ? 0 : 1;
+  }
+
+  const rootName = cfg.name ?? basename(rootDir);
+  console.log(`audit: ${rootName} (${entries.length} dependencies, lockfile: ${hasLockfile ? "present" : "none"})`);
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    const e = entries[i];
+    const verPart = e.version.byteLength > 0 ? ` v${e.version}` : "";
+    const permsPart = e.allow.length > 0 ? `allow=[${e.allow.join(", ")}]` : "sandboxed (no capabilities)";
+    const lockPart = e.locked ? "" : " [UNLOCKED]";
+    console.log(`  - ${e.name}${verPart} (${e.source}) ${permsPart}${lockPart}`);
+  }
+  if (findings.length > 0) {
+    console.error("");
+    for (let i: usize = 0; i < (findings.length as usize); i += 1) {
+      console.error(`error[audit]: ${findings[i]}`);
+    }
+    return 1;
+  }
+  console.log("audit ok: 0 policy violations");
+  return 0;
+}
+
 function collectPublishFiles(root: string, relDir: string, mut out: string[]): void {
   const dirPath = relDir.byteLength === 0 ? root : join(root, relDir);
   const entries = readDir(dirPath) catch {
@@ -1471,10 +1625,10 @@ function formatRegistryIndex(name: string, entries: RegistryVersionMeta[]): stri
   for (let i: usize = 0; i < (entries.length as usize); i += 1) {
     const e = entries[i];
     lines.push(
-      `    "${escapeJson(e.version)}": { "tarball": "${escapeJson(e.tarball)}", "sha256": "${escapeJson(e.sha256)}" }`,
+      `    "${jsonEscape(e.version)}": { "tarball": "${jsonEscape(e.tarball)}", "sha256": "${jsonEscape(e.sha256)}" }`,
     );
   }
-  return `{\n  "name": "${escapeJson(name)}",\n  "versions": {\n${lines.join(",\n")}\n  }\n}\n`;
+  return `{\n  "name": "${jsonEscape(name)}",\n  "versions": {\n${lines.join(",\n")}\n  }\n}\n`;
 }
 
 function publishToLocalRegistry(

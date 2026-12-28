@@ -1,5 +1,5 @@
-import { readText, IoError } from "std/fs";
-import { args, exit } from "std/os";
+import { Fs } from "std/fs";
+import { Os } from "std/os";
 
 type Count = { word: string; times: number };
 
@@ -37,11 +37,11 @@ function counted(words: View<string>): Count[] {
 
 function usage(): number {
   console.error("usage: words <file> [how many]");
-  exit(2);
+  Os.exit(2);
 }
 
-function main(): Result<void, IoError> {
-  const given = args();
+function main(): Result<void, Error> {
+  const given = Os.args();
   const path = given.at(0);
   if (path === null) {
     usage();
@@ -52,7 +52,7 @@ function main(): Result<void, IoError> {
     usage();
     return Ok();
   }
-  const text = try readText(path);
+  const text = try Fs.readText(path);
   const words = wordsOf(text);
   const counts = counted(words);
   const once = counts.filter((count) => count.times === 1);

@@ -10,8 +10,10 @@ Pass either a short target alias or a full LLVM triple to `jolt build --target`:
 
 | Alias | LLVM target triple | Runtime backend |
 | --- | --- | --- |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | Linux (`epoll`, POSIX, `getrandom`) |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux (`epoll`, POSIX, `getrandom`) |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | Linux glibc (`epoll`, POSIX, `getrandom`) |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux glibc (`epoll`, POSIX, `getrandom`) |
+| `linux-x64-musl` | `x86_64-unknown-linux-musl` | Linux musl static (`epoll`, POSIX, `getrandom`) |
+| `linux-arm64-musl` | `aarch64-unknown-linux-musl` | Linux musl static (`epoll`, POSIX, `getrandom`) |
 | `macos-arm64` | `arm64-apple-darwin` | Darwin (`kqueue`, POSIX, `arc4random_buf`) |
 | `macos-x64` | `x86_64-apple-darwin` | Darwin (`kqueue`, POSIX, `arc4random_buf`) |
 | `ios-arm64` | `arm64-apple-ios15.0` | Darwin / iOS |
@@ -20,14 +22,20 @@ Pass either a short target alias or a full LLVM triple to `jolt build --target`:
 | `windows-arm64` | `aarch64-w64-windows-gnu` | Native Win32 |
 | `android-arm64` | `aarch64-linux-android24` | Android / Bionic + Linux (`epoll`) |
 | `android-x64` | `x86_64-linux-android24` | Android / Bionic + Linux (`epoll`) |
+| `wasm32` | `wasm32-unknown-unknown` | Freestanding WebAssembly (`--runtime none`) |
+| `wasm32-wasi` | `wasm32-unknown-wasi` | WebAssembly System Interface (WASI) |
 
 Full LLVM triples such as `aarch64-linux-android28` are accepted directly whenever you need a specific OS version or ABI.
 
 ## Building for another platform
 
-When linking a cross-compiled executable, Jolt looks for the matching cross-linker automatically (`aarch64-linux-gnu-gcc` for Linux ARM64, `x86_64-w64-mingw32-gcc` for Windows x64, and `ANDROID_NDK_HOME` or `ANDROID_NDK_LATEST_HOME` for Android):
+When linking a cross-compiled executable, Jolt automatically detects installed cross-linkers: `musl-gcc` / `x86_64-linux-musl-gcc` / `aarch64-linux-musl-gcc` for static musl Linux targets, `aarch64-linux-gnu-gcc` / `x86_64-linux-gnu-gcc` for glibc Linux targets, `x86_64-w64-mingw32-gcc` for Windows x64, `zig cc -target ...` as a zero-setup fallback whenever `zig` is on `PATH`, and `ANDROID_NDK_HOME` or `ANDROID_NDK_LATEST_HOME` for Android.
+
+`linux-*-musl` builds pass `-static` automatically for self-contained single-binary deployments (such as `FROM scratch` containers). You can also pass `--static` to `jolt build` on native Linux builds:
 
 ```bash
+jolt build --release --static src/main.jt -o app-static
+jolt build --release --target linux-x64-musl src/main.jt -o app-musl
 jolt build --release --target linux-arm64 src/main.jt -o app-arm64
 jolt build --release --target windows-x64 src/main.jt -o app.exe
 jolt build --release --target android-arm64 src/main.jt -o app-android
@@ -115,3 +123,16 @@ For kernels, firmware, bootloaders, or zero-dependency C libraries, set `"runtim
 ```
 
 In freestanding mode, Jolt does not link `libjolt_core` and statically rejects any feature that depends on a heap allocator or operating system scheduler (dynamic `string`, `T[]`, `Map`, `Set`, `async`, `spawn`, and `Channel`). Fixed-size arrays (`Array<T, N>`), `@layout("C")` structs, `Pointer<T>`, `Atomic<T>`, `volatile`, inline `asm`, overflow-safe integer math, and `@extern("C")` remain available.
+
+## WebAssembly (`wasm32` and `wasm32-wasi`)
+
+Jolt compiles directly to 32-bit WebAssembly with `--target wasm32` (alias for `wasm32-unknown-unknown`) or `--target wasm32-wasi` (alias for `wasm32-unknown-wasi`):
+
+- **Freestanding browser / Node / embedded WASM (`--target wasm32`)**: combine with `--runtime none` and export entry points with `@extern("C")`. Jolt links with `wasm-ld` (or `ld.lld -flavor wasm`; override via `JOLT_WASM_LD`) using `--no-entry --export-dynamic --allow-undefined`.
+- **WASI (`--target wasm32-wasi`)**: targets WASI runtimes such as Wasmtime and Wasmer. Set `WASI_SYSROOT` when linking against a WASI SDK sysroot so Jolt automatically picks up `crt1.o` and `lib/wasm32-wasi`.
+
+```bash
+jolt build --release --runtime none --target wasm32 math_ffi.jt -o math.wasm
+jolt build --release --runtime none --target wasm32 --emit obj math_ffi.jt -o math.o
+WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot jolt build --release --runtime none --target wasm32-wasi src/main.jt -o app.wasm
+```

@@ -22,7 +22,7 @@ import {
   workerPushLocal,
 } from "./taskCore.jt";
 
-const CHANNEL_HEADER_SIZE: usize = 16;
+const CHANNEL_HEADER_SIZE: usize = 64;
 const CHANNEL_LOCK_SIZE: usize = 128;
 
 // Fixed C-layout offsets inside ChannelState for direct field access without copying the struct.
@@ -140,7 +140,7 @@ function channelLock(channel: Pointer<u8>): void {
   while (true) {
     while ((unsafe lock[0].load()) !== 0) {
       spins += 1;
-      if (spins >= 64) {
+      if (spins >= 1024) {
         spins = 0;
         sysYield();
       }

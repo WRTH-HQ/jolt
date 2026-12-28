@@ -14,9 +14,12 @@ CUR_STD_ENV := JOLT_STD_DIR=$(CURDIR)/lib/std
 LLVM_LIBDIR ?= $(shell llvm-config-21 --libdir 2>/dev/null || echo /usr/lib/llvm-21/lib)
 LLVM_LINK_ARGS := --link-arg -L$(LLVM_LIBDIR) --link-arg -lLLVM-21 --link-arg -Wl,-rpath,$(LLVM_LIBDIR)
 
-.PHONY: all build core compiler bootstrap test sync-std vsix clean
+.PHONY: all build core compiler bootstrap test fuzz sync-std sync-version vsix clean
 
 all: build
+
+compiler/syntax/stdSources.jt: lib/std/core/array.jt lib/std/core/collection.jt
+	python3 scripts/sync_std.py
 
 core:
 	@mkdir -p build
@@ -25,8 +28,8 @@ core:
 	ar rcs build/libjolt_core.a build/jolt_core.o
 	$(STD_ENV) $(JOLT) build --release --runtime none --emit bc lib/core/mod.jt -o build/libjolt_core.bc
 
-compiler: core
-	$(STD_ENV) $(JOLT) build --release --runtime-lib build/libjolt_core.a $(LLVM_LINK_ARGS) compiler/cli/main.jt -o build/jolt.next
+compiler: core compiler/syntax/stdSources.jt
+	$(STD_ENV) $(JOLT) build --release --runtime-lib build/libjolt_core.a $(LLVM_LINK_ARGS) $(CURDIR)/compiler/cli/main.jt -o build/jolt.next
 	mv build/jolt.next build/jolt
 
 build: compiler
@@ -49,10 +52,17 @@ bootstrap:
 	@echo "Bootstrap fixed point verified (Stage 2 == Stage 3 byte-for-byte)."
 
 test:
+	python3 scripts/sync_version.py --check
 	python3 scripts/test.py $(JOLT) build/libjolt_core.a
+
+fuzz:
+	python3 scripts/fuzz.py --jolt $(JOLT) --count $${FUZZ_COUNT:-150} --seed $${FUZZ_SEED:-42}
 
 sync-std:
 	python3 scripts/sync_std.py
+
+sync-version:
+	python3 scripts/sync_version.py
 
 vsix:
 	python3 scripts/package_vscode.py

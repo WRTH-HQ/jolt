@@ -1,6 +1,15 @@
+import { Pointer } from "std/mem";
+import { env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
+import { jolt_target_os_id } from "std/sys/platform";
+import { TARGET_OS_WINDOWS } from "std/sys/target";
 
-export class CliError {
+@extern("C") declare function isatty(fd: i32): i32;
+@extern("C") declare function GetStdHandle(nStdHandle: i32): Pointer<u8>;
+@extern("C") declare function GetConsoleMode(hConsoleHandle: Pointer<u8>, lpMode: Pointer<u32>): i32;
+@extern("C") declare function SetConsoleMode(hConsoleHandle: Pointer<u8>, dwMode: u32): i32;
+
+export class CliError implements Error {
   constructor(public message: string) {}
 }
 
@@ -374,12 +383,59 @@ export class Cli {
 }
 
 export class Ansi {
+  static isTty(fd: i32 = 1): boolean {
+    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+      const stdId: i32 = fd === 2 ? -12 : fd === 0 ? -10 : -11;
+      const handle = unsafe GetStdHandle(stdId);
+      if (handle.isNull() || handle.address() === (~(0 as usize))) {
+        return false;
+      }
+      let mode: u32 = 0;
+      if (unsafe GetConsoleMode(handle, Pointer.of(mode)) === 0) {
+        return false;
+      }
+      if ((mode & 4) === 0) {
+        const _ok = unsafe SetConsoleMode(handle, mode | 4);
+      }
+      return true;
+    }
+    return (unsafe isatty(fd)) !== 0;
+  }
+
+  static enabled(fd: i32 = 1): boolean {
+    const noColor = env("NO_COLOR");
+    if (noColor !== null && noColor.byteLength > 0) {
+      return false;
+    }
+    const force = env("CLICOLOR_FORCE");
+    if (force !== null && force.byteLength > 0 && force !== "0") {
+      return true;
+    }
+    const force2 = env("FORCE_COLOR");
+    if (force2 !== null && force2.byteLength > 0 && force2 !== "0") {
+      return true;
+    }
+    const term = env("TERM");
+    if (term !== null && term === "dumb") {
+      return false;
+    }
+    return Ansi.isTty(fd);
+  }
+
   static bold(text: string): string {
     return `\x1b[1m${text}\x1b[0m`;
   }
 
   static dim(text: string): string {
     return `\x1b[2m${text}\x1b[0m`;
+  }
+
+  static italic(text: string): string {
+    return `\x1b[3m${text}\x1b[0m`;
+  }
+
+  static underline(text: string): string {
+    return `\x1b[4m${text}\x1b[0m`;
   }
 
   static red(text: string): string {
@@ -398,12 +454,48 @@ export class Ansi {
     return `\x1b[34m${text}\x1b[0m`;
   }
 
+  static magenta(text: string): string {
+    return `\x1b[35m${text}\x1b[0m`;
+  }
+
   static cyan(text: string): string {
     return `\x1b[36m${text}\x1b[0m`;
   }
 
+  static white(text: string): string {
+    return `\x1b[37m${text}\x1b[0m`;
+  }
+
   static gray(text: string): string {
     return `\x1b[90m${text}\x1b[0m`;
+  }
+
+  static brightRed(text: string): string {
+    return `\x1b[91m${text}\x1b[0m`;
+  }
+
+  static brightGreen(text: string): string {
+    return `\x1b[92m${text}\x1b[0m`;
+  }
+
+  static brightYellow(text: string): string {
+    return `\x1b[93m${text}\x1b[0m`;
+  }
+
+  static brightBlue(text: string): string {
+    return `\x1b[94m${text}\x1b[0m`;
+  }
+
+  static brightCyan(text: string): string {
+    return `\x1b[96m${text}\x1b[0m`;
+  }
+
+  static rgb(r: u8, g: u8, b: u8, text: string): string {
+    return `\x1b[38;2;${r};${g};${b}m${text}\x1b[0m`;
+  }
+
+  static bgRgb(r: u8, g: u8, b: u8, text: string): string {
+    return `\x1b[48;2;${r};${g};${b}m${text}\x1b[0m`;
   }
 
   static strip(text: string): string {

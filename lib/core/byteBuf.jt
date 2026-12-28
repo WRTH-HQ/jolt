@@ -46,16 +46,14 @@ export function bufFree(buf: Pointer<ByteBuf>): void {
   }
 }
 
-export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
+@extern("C")
+export function jolt_buf_grow(buf: Pointer<ByteBuf>, extra: usize): void {
   unsafe {
     const b = buf.read();
     const isInline = (b.cap & INLINE_CAP_BIT) !== 0;
     const hasPrefix = (b.cap & PREFIX_CAP_BIT) !== 0;
     const realCap = b.cap & CAP_MASK;
     const need = b.len + extra;
-    if (need <= realCap) {
-      return;
-    }
     let nextCap: usize = realCap === 0 ? 64 : realCap * 2;
     while (nextCap < need) {
       nextCap = nextCap * 2;
@@ -94,12 +92,27 @@ export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
   }
 }
 
-export function bufPushByte(buf: Pointer<ByteBuf>, byte: u8): void {
-  bufReserve(buf, 1);
+export function bufReserve(buf: Pointer<ByteBuf>, extra: usize): void {
   unsafe {
-    const b = buf.read();
-    b.data[b.len] = byte;
-    buf.write({ data: b.data, len: b.len + 1, cap: b.cap });
+    const len = buf.cast<u8>().add(8).cast<usize>().read();
+    const cap = buf.cast<u8>().add(16).cast<usize>().read();
+    if (len + extra > (cap & CAP_MASK)) {
+      jolt_buf_grow(buf, extra);
+    }
+  }
+}
+
+export function bufPushByte(buf: Pointer<ByteBuf>, byte: u8): void {
+  unsafe {
+    const lenPtr = buf.cast<u8>().add(8).cast<usize>();
+    const len = lenPtr.read();
+    const cap = buf.cast<u8>().add(16).cast<usize>().read();
+    if (len + 1 > (cap & CAP_MASK)) {
+      jolt_buf_grow(buf, 1);
+    }
+    const data = buf.cast<Pointer<u8>>().read();
+    data[len] = byte;
+    lenPtr.write(len + 1);
   }
 }
 
@@ -107,11 +120,16 @@ export function bufPushBytes(buf: Pointer<ByteBuf>, src: Pointer<u8>, len: usize
   if (len === 0) {
     return;
   }
-  bufReserve(buf, len);
   unsafe {
-    const b = buf.read();
-    memcpy(b.data.add(b.len), src, len);
-    buf.write({ data: b.data, len: b.len + len, cap: b.cap });
+    const lenPtr = buf.cast<u8>().add(8).cast<usize>();
+    const curLen = lenPtr.read();
+    const cap = buf.cast<u8>().add(16).cast<usize>().read();
+    if (curLen + len > (cap & CAP_MASK)) {
+      jolt_buf_grow(buf, len);
+    }
+    const data = buf.cast<Pointer<u8>>().read();
+    memcpy(data.add(curLen), src, len);
+    lenPtr.write(curLen + len);
   }
 }
 

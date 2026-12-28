@@ -1,5 +1,5 @@
-import { parse, stringify } from "std/json";
-import { monotonicMs } from "std/time";
+import { Json } from "std/json";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -78,7 +78,7 @@ function benchEtlAgg(): void {
   }
   const csv = lines.join("\n");
 
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   const splitLines = csv.split("\n");
   const groups = new Map<string, AggBucket>();
   let kept = 0;
@@ -133,8 +133,8 @@ function benchEtlAgg(): void {
       max: b.max,
     });
   }
-  const report = stringify(top);
-  const elapsedMs = monotonicMs() - t0;
+  const report = Json.stringify(top);
+  const elapsedMs = Time.monotonicMs() - t0;
 
   const top0Sum = list.length > 0 ? Math.round(list[0].sum) : 0;
   const errors = list.length === 80 && kept === 949927 && report.byteLength > 500 ? 0 : 1;

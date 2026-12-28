@@ -989,7 +989,7 @@ export class Tree {
   }
 
   setRoot(root: StmtId[], comments: Span[]): void {
-    const builtins = ["this", "ok", "value", "error", "message", "[…]", "[key]", "[value]"];
+    const builtins = ["this", "ok", "value", "error", "message", "Error", "[…]", "[key]", "[value]"];
     for (let i: usize = 0; i < builtins.length; i += 1) {
       const _s = this.intern(builtins[i]);
     }

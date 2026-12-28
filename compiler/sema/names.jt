@@ -1,4 +1,4 @@
-import { Diagnostic, Edit, ErrorName } from "../syntax/diagnostic.jt";
+import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { ENTRY_MODULE, resolveModuleName, stripQuotes } from "../syntax/modules.jt";
 import { Span, makeSpan } from "../syntax/source.jt";
 import {
@@ -293,7 +293,7 @@ function globalTypeFromText(text: string): GlobalType? {
   if (
     text === "Array" || text === "Box" || text === "Bytes" || text === "Channel" ||
     text === "Clone" || text === "Comparable" || text === "Copy" || text === "Equatable" ||
-    text === "Handle" || text === "Hashable" || text === "Map" || text === "Pool" ||
+    text === "Error" || text === "Handle" || text === "Hashable" || text === "Map" || text === "Pool" ||
     text === "Promise" || text === "Ptr" || text === "Result" || text === "Set" ||
     text === "Shared" || text === "StringPos" || text === "TaskGroup" || text === "CrashError" ||
     text === "View" || text === "Weak"
@@ -308,7 +308,7 @@ function allGlobalTypeNames(): string[] {
     "boolean", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
     "number", "string", "u128", "u16", "u32", "u64", "u8", "usize", "void",
     "Array", "Box", "Bytes", "Channel", "Clone", "Comparable", "Copy",
-    "Equatable", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
+    "Equatable", "Error", "Handle", "Hashable", "Map", "Pool", "Promise", "Ptr",
     "Result", "Set", "Shared", "StringPos", "TaskGroup", "CrashError", "View", "Weak",
   ];
 }
@@ -399,10 +399,14 @@ export class Names {
   imported: Set<string>;
   libraryDeps: Map<string, string[]>;
   exitFn: FunctionId;
+  osExitFn: FunctionId;
   lentThroughMap: Set<ExprId>;
   timeoutFn: FunctionId;
+  timeTimeoutFn: FunctionId;
   jsonParseFn: FunctionId;
+  jsonClassParseFn: FunctionId;
   jsonStringifyFn: FunctionId;
+  jsonClassStringifyFn: FunctionId;
   jsonWriteValueFn: FunctionId;
   jsonReadValueFn: FunctionId;
   jsonErrorStmt: StmtId;
@@ -446,10 +450,14 @@ export class Names {
     this.imported = new Set<string>();
     this.libraryDeps = new Map<string, string[]>();
     this.exitFn = NO_ID;
+    this.osExitFn = NO_ID;
     this.lentThroughMap = new Set<ExprId>();
     this.timeoutFn = NO_ID;
+    this.timeTimeoutFn = NO_ID;
     this.jsonParseFn = NO_ID;
+    this.jsonClassParseFn = NO_ID;
     this.jsonStringifyFn = NO_ID;
+    this.jsonClassStringifyFn = NO_ID;
     this.jsonWriteValueFn = NO_ID;
     this.jsonReadValueFn = NO_ID;
     this.jsonErrorStmt = NO_ID;
@@ -743,9 +751,10 @@ export class Names {
   }
 
   exitsProgram(callee: ExprId): boolean {
-    if (this.exitFn === NO_ID) { return false; }
     const f = this.functionCalled(callee);
-    return f !== null && f === this.exitFn;
+    if (f === null) { return false; }
+    return (this.exitFn !== NO_ID && f === this.exitFn) ||
+      (this.osExitFn !== NO_ID && f === this.osExitFn);
   }
 
   isPanic(tree: Tree, id: ExprId): boolean {
@@ -832,21 +841,24 @@ export class Names {
   }
 
   isTimeout(callee: ExprId): boolean {
-    if (this.timeoutFn === NO_ID) { return false; }
     const f = this.functionCalled(callee);
-    return f !== null && f === this.timeoutFn;
+    if (f === null) { return false; }
+    return (this.timeoutFn !== NO_ID && f === this.timeoutFn) ||
+      (this.timeTimeoutFn !== NO_ID && f === this.timeTimeoutFn);
   }
 
   isJsonParse(callee: ExprId): boolean {
-    if (this.jsonParseFn === NO_ID) { return false; }
     const f = this.functionCalled(callee);
-    return f !== null && f === this.jsonParseFn;
+    if (f === null) { return false; }
+    return (this.jsonParseFn !== NO_ID && f === this.jsonParseFn) ||
+      (this.jsonClassParseFn !== NO_ID && f === this.jsonClassParseFn);
   }
 
   isJsonStringify(callee: ExprId): boolean {
-    if (this.jsonStringifyFn === NO_ID) { return false; }
     const f = this.functionCalled(callee);
-    return f !== null && f === this.jsonStringifyFn;
+    if (f === null) { return false; }
+    return (this.jsonStringifyFn !== NO_ID && f === this.jsonStringifyFn) ||
+      (this.jsonClassStringifyFn !== NO_ID && f === this.jsonClassStringifyFn);
   }
 
   spawned(tree: Tree, callee: ExprId, argsRange: Range): FunctionId? {
@@ -1396,10 +1408,31 @@ class Resolver {
       return;
     }
     if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
+      const clsText = this.tree.text(it.name.symbol);
       if (isJsonLib) {
-        const t = this.tree.text(it.name.symbol);
-        if (t === "JsonError") { this.names.jsonErrorStmt = stmtId; }
-        else if (t === "JsonValue") { this.names.jsonValueStmt = stmtId; }
+        if (clsText === "JsonError") { this.names.jsonErrorStmt = stmtId; }
+        else if (clsText === "JsonValue") { this.names.jsonValueStmt = stmtId; }
+      }
+      if (it.kind === ItemKind.Class) {
+        const isOsClass = library === "std/os" && clsText === "Os";
+        const isTimeClass = (library === "std/time" || library.startsWith("std/time/")) && clsText === "Time";
+        const isJsonClass = isJsonLib && clsText === "Json";
+        if (isOsClass || isTimeClass || isJsonClass) {
+          for (let i: u32 = 0; i < it.f; i += 1) {
+            const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+            if (
+              m.kind === ClassMemberKind.Method &&
+              m.modifiers.isStatic &&
+              m.name.kind === PropertyNameKind.Name
+            ) {
+              const mText = this.tree.text(m.name.id);
+              if (isOsClass && mText === "exit") { this.names.osExitFn = m.a; }
+              else if (isTimeClass && mText === "timeout") { this.names.timeTimeoutFn = m.a; }
+              else if (isJsonClass && mText === "parse") { this.names.jsonClassParseFn = m.a; }
+              else if (isJsonClass && mText === "stringify") { this.names.jsonClassStringifyFn = m.a; }
+            }
+          }
+        }
       }
       const entry = emptyExported();
       entry.hasValue = true;
@@ -2663,7 +2696,7 @@ class Resolver {
   }
 }
 
-function closest(text: string, candidates: string[]): string? {
+export function closest(text: string, candidates: string[]): string? {
   let len: usize = 0;
   for (const _ of text) {
     len += 1;

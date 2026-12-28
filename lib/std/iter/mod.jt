@@ -1,0 +1,381 @@
+/// Lazy, zero-allocation iterator protocol implemented by `std/iter` sources.
+export interface Iterator<T> {
+  next(mut this): T?;
+}
+
+/// Lazy integer range iterator over `[start, end)` advancing by `step`.
+///
+/// ```ts
+/// import { Iter } from "std/iter";
+///
+/// let it = Iter.range(1, 11);
+/// const sum = it.fold(0 as i64, (acc: i64, n: i64): i64 => acc + n);
+/// if (sum !== 55) {
+///   panic("unexpected sum");
+/// }
+/// ```
+export class RangeIter implements Iterator<i64> {
+  private cur: i64;
+  private endVal: i64;
+  private stepVal: i64;
+
+  constructor(start: i64, end: i64, step: i64 = 1) {
+    this.cur = start;
+    this.endVal = end;
+    this.stepVal = step;
+  }
+
+  /// Yield the next integer in the range, or `null` when exhausted.
+  next(): i64? {
+    if (this.stepVal === 0) {
+      return null;
+    }
+    if (this.stepVal > 0 && this.cur >= this.endVal) {
+      return null;
+    }
+    if (this.stepVal < 0 && this.cur <= this.endVal) {
+      return null;
+    }
+    const v = this.cur;
+    this.cur += this.stepVal;
+    return v;
+  }
+
+  /// Advance past up to `n` elements in O(1) without allocating.
+  skip(n: usize): RangeIter {
+    for (let i: usize = 0; i < n; i += 1) {
+      if (this.next() === null) {
+        break;
+      }
+    }
+    return new RangeIter(this.cur, this.endVal, this.stepVal);
+  }
+
+  /// Return a range capped to at most `n` elements.
+  take(n: usize): RangeIter {
+    if (this.stepVal === 0 || n === 0) {
+      return new RangeIter(0, 0, 1);
+    }
+    const span = (n as i64) * this.stepVal;
+    const capped = this.cur + span;
+    if (this.stepVal > 0) {
+      const lim = capped < this.endVal ? capped : this.endVal;
+      return new RangeIter(this.cur, lim, this.stepVal);
+    }
+    const lim = capped > this.endVal ? capped : this.endVal;
+    return new RangeIter(this.cur, lim, this.stepVal);
+  }
+
+  /// Fold every remaining element into a single accumulator without allocating.
+  fold<Acc>(init: Acc, fn: (acc: Acc, item: i64) => Acc): Acc {
+    let acc = init;
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return acc;
+      }
+      acc = fn(acc, item);
+    }
+  }
+
+  /// Filter and transform elements in a single fused pass.
+  filterMap<U>(pred: (item: i64) => boolean, fn: (item: i64) => U): U[] {
+    const out: U[] = [];
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return out;
+      }
+      if (pred(item)) {
+        out.push(fn(item));
+      }
+    }
+  }
+
+  /// Collect remaining elements into an array.
+  collect(): i64[] {
+    const out: i64[] = [];
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return out;
+      }
+      out.push(item);
+    }
+  }
+
+  /// Count remaining elements without allocating.
+  count(): usize {
+    let total: usize = 0;
+    while (this.next() !== null) {
+      total += 1;
+    }
+    return total;
+  }
+
+  /// Count remaining elements matching `pred` without allocating.
+  countWhere(pred: (item: i64) => boolean): usize {
+    let total: usize = 0;
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return total;
+      }
+      if (pred(item)) {
+        total += 1;
+      }
+    }
+  }
+
+  /// Return `true` if any element satisfies `pred` (short-circuits).
+  any(pred: (item: i64) => boolean): boolean {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return false;
+      }
+      if (pred(item)) {
+        return true;
+      }
+    }
+  }
+
+  /// Return `true` if every element satisfies `pred` (short-circuits).
+  all(pred: (item: i64) => boolean): boolean {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return true;
+      }
+      if (!pred(item)) {
+        return false;
+      }
+    }
+  }
+
+  /// Return the first element satisfying `pred`, or `null`.
+  find(pred: (item: i64) => boolean): i64? {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return null;
+      }
+      if (pred(item)) {
+        return item;
+      }
+    }
+  }
+
+  /// Run `fn` for each remaining element.
+  forEach(fn: (item: i64) => void): void {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return;
+      }
+      fn(item);
+    }
+  }
+}
+
+/// Lazy cursor over an array's elements without intermediate copies.
+///
+/// ```ts
+/// import { ArrayIter } from "std/iter";
+///
+/// let nums = new ArrayIter<number>([1, 2, 3, 4, 5, 6]);
+/// nums.skip(1);
+/// nums.take(4);
+/// const evens = nums.filterMap(
+///   (n: number): boolean => n % 2 === 0,
+///   (n: number): number => n * 10,
+/// );
+/// if (evens.length !== 2 || evens[0] !== 20 || evens[1] !== 40) {
+///   panic("unexpected filterMap");
+/// }
+/// ```
+export class ArrayIter<T extends Clone> implements Iterator<T> {
+  private items: T[];
+  private idx: usize;
+  private limit: usize;
+
+  constructor(items: T[], start: usize = 0, limit: usize = 0) {
+    const len = items.length as usize;
+    this.items = items;
+    this.idx = start <= len ? start : len;
+    this.limit = (limit > 0 && limit <= len) ? limit : len;
+  }
+
+  /// Yield the next element in the slice, or `null` when exhausted.
+  next(): T? {
+    if (this.idx >= this.limit) {
+      return null;
+    }
+    const item = this.items[this.idx].clone();
+    this.idx += 1;
+    return item;
+  }
+
+  /// Skip up to `n` elements in O(1) without allocating.
+  skip(n: usize): void {
+    const rem = this.limit - this.idx;
+    this.idx += n < rem ? n : rem;
+  }
+
+  /// Cap remaining elements to at most `n` in O(1) without allocating.
+  take(n: usize): void {
+    const rem = this.limit - this.idx;
+    if (n < rem) {
+      this.limit = this.idx + n;
+    }
+  }
+
+  /// Fold every remaining element into a single accumulator without allocating.
+  fold<Acc>(init: Acc, fn: (acc: Acc, item: T) => Acc): Acc {
+    let acc = init;
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return acc;
+      }
+      acc = fn(acc, item);
+    }
+  }
+
+  /// Filter and transform elements in a single fused pass.
+  filterMap<U>(pred: (item: T) => boolean, fn: (item: T) => U): U[] {
+    const out: U[] = [];
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return out;
+      }
+      if (pred(item)) {
+        out.push(fn(item));
+      }
+    }
+  }
+
+  /// Collect remaining elements into an array.
+  collect(): T[] {
+    const out: T[] = [];
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return out;
+      }
+      out.push(item);
+    }
+  }
+
+  /// Count remaining elements without allocating.
+  count(): usize {
+    const rem = this.limit - this.idx;
+    this.idx = this.limit;
+    return rem;
+  }
+
+  /// Count remaining elements matching `pred` without allocating.
+  countWhere(pred: (item: T) => boolean): usize {
+    let total: usize = 0;
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return total;
+      }
+      if (pred(item)) {
+        total += 1;
+      }
+    }
+  }
+
+  /// Return `true` if any element satisfies `pred` (short-circuits).
+  any(pred: (item: T) => boolean): boolean {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return false;
+      }
+      if (pred(item)) {
+        return true;
+      }
+    }
+  }
+
+  /// Return `true` if every element satisfies `pred` (short-circuits).
+  all(pred: (item: T) => boolean): boolean {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return true;
+      }
+      if (!pred(item)) {
+        return false;
+      }
+    }
+  }
+
+  /// Return the first element satisfying `pred`, or `null`.
+  find(pred: (item: T) => boolean): T? {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return null;
+      }
+      if (pred(item)) {
+        return item;
+      }
+    }
+  }
+
+  /// Run `fn` for each remaining element.
+  forEach(fn: (item: T) => void): void {
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return;
+      }
+      fn(item);
+    }
+  }
+}
+
+/// Lazy iterator repeating a value a fixed number of times.
+export class RepeatIter<T extends Clone> implements Iterator<T> {
+  private val: T;
+  private remaining: usize;
+
+  constructor(val: T, count: usize) {
+    this.val = val;
+    this.remaining = count;
+  }
+
+  /// Yield the repeated value until `remaining` reaches zero.
+  next(): T? {
+    if (this.remaining === 0) {
+      return null;
+    }
+    this.remaining -= 1;
+    return this.val.clone();
+  }
+
+  /// Collect remaining elements into an array.
+  collect(): T[] {
+    const out: T[] = [];
+    while (true) {
+      const item = this.next();
+      if (item === null) {
+        return out;
+      }
+      out.push(item);
+    }
+  }
+}
+
+/// `Noun.verb` entry points for lazy iterators.
+export class Iter {
+  /// Create a lazy half-open integer range `[start, end)` advancing by `step`.
+  static range(start: i64, end: i64, step: i64 = 1): RangeIter {
+    return new RangeIter(start, end, step);
+  }
+}

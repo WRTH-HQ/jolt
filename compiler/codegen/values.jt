@@ -8,6 +8,7 @@ import {
   ExprId,
   ExprKind,
   FunctionId,
+  NO_ID,
   Name,
   PatternId,
   StmtId,
@@ -126,7 +127,13 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
-import { isSideEffectFreeExpr } from "./opt.jt";
+import {
+  isArithProvenNoOverflow,
+  isDivisorProvenNonZero,
+  isShiftProvenSafe,
+  isSignedDivProvenNoOverflow,
+  isSideEffectFreeExpr,
+} from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -511,6 +518,13 @@ export function widen(
     return eng.someValue(g, prog, widened, to);
   }
   if (
+    from.kind === TypeKind.Union &&
+    to.kind === TypeKind.Object &&
+    prog.types.interfaces.hasMethods(to.id)
+  ) {
+    return eng.unionToInterface(g, prog, val, from, to);
+  }
+  if (
     from.kind === TypeKind.Object &&
     to.kind === TypeKind.Object &&
     prog.types.interfaces.hasMethods(to.id)
@@ -695,16 +709,21 @@ export function integerOperator(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
   const signed = integerIsSigned(intTy);
   if (op === BinaryOp.Add) {
-    return checked(g, prog, "add", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "add", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.Subtract) {
-    return checked(g, prog, "sub", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "sub", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.Multiply) {
-    return checked(g, prog, "mul", written, intTy, left, right, span);
+    const safe = isArithProvenNoOverflow(prog, g.rangeFacts, op, intTy, leftExpr, rightExpr);
+    return checked(g, prog, "mul", written, intTy, left, right, span, safe);
   }
   if (op === BinaryOp.BitAnd) {
     return llvmBuildAnd(g.builder, left, right, "and");
@@ -716,7 +735,7 @@ export function integerOperator(
     return llvmBuildXor(g.builder, left, right, "xor");
   }
   if (op === BinaryOp.Remainder) {
-    return integerRemainder(g, prog, written, intTy, left, right, span);
+    return integerRemainder(g, prog, written, intTy, left, right, span, leftExpr, rightExpr);
   }
   if (op === BinaryOp.Power) {
     return integerPower(g, prog, written, intTy, left, right, span);
@@ -744,11 +763,14 @@ export function shift(
   amount: LlvmValue,
   amountTy: Integer,
   span: Span,
+  amountExpr: ExprId = NO_ID,
 ): LlvmValue {
-  const width = g.integerConstant(amountTy, integerBits(intTy) as u64);
-  const fine = llvmBuildICmp(g.builder, IntPredicate.Ult, amount, width, "fine");
-  const what = `\`${written}\` was asked to move the bits of ${integerDescribed(intTy)} by ${integerBits(intTy)} places or more`;
-  guard(g, prog, fine, Bug.ShiftTooFar, span, what);
+  if (!isShiftProvenSafe(prog, g.rangeFacts, intTy, amountExpr)) {
+    const width = g.integerConstant(amountTy, integerBits(intTy) as u64);
+    const fine = llvmBuildICmp(g.builder, IntPredicate.Ult, amount, width, "fine");
+    const what = `\`${written}\` was asked to move the bits of ${integerDescribed(intTy)} by ${integerBits(intTy)} places or more`;
+    guard(g, prog, fine, Bug.ShiftTooFar, span, what);
+  }
   const resized = resizeInteger(g, amount, amountTy, intTy);
   if (op === BinaryOp.ShiftLeft) {
     return llvmBuildShl(g.builder, left, resized, "shifted");
@@ -797,8 +819,9 @@ export function checked(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  provenSafe: boolean = false,
 ): LlvmValue {
-  if (g.optimize) {
+  if (g.optimize || provenSafe) {
     if (instruction === "add") {
       return llvmBuildAdd(g.builder, left, right, "added");
     }
@@ -898,10 +921,17 @@ function integerRemainder(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
-  guardDivisor(g, prog, written, right, span);
+  if (!isDivisorProvenNonZero(prog, g.rangeFacts, rightExpr)) {
+    guardDivisor(g, prog, written, right, span);
+  }
   if (!integerIsSigned(intTy)) {
     return llvmBuildURem(g.builder, left, right, "remainder");
+  }
+  if (isSignedDivProvenNoOverflow(prog, g.rangeFacts, intTy, leftExpr, rightExpr)) {
+    return llvmBuildSRem(g.builder, left, right, "remainder");
   }
   // Signed MIN % -1 traps on x86, though its mathematical remainder is 0.
   const ty = g.integerType(intTy);
@@ -919,17 +949,23 @@ export function divide(
   left: LlvmValue,
   right: LlvmValue,
   span: Span,
+  leftExpr: ExprId = NO_ID,
+  rightExpr: ExprId = NO_ID,
 ): LlvmValue {
-  guardDivisor(g, prog, "div", right, span.clone());
+  if (!isDivisorProvenNonZero(prog, g.rangeFacts, rightExpr)) {
+    guardDivisor(g, prog, "div", right, span.clone());
+  }
   if (!integerIsSigned(intTy)) {
     return llvmBuildUDiv(g.builder, left, right, "quotient");
   }
-  const lowest = integerMinConstant(g, intTy, intTy);
-  const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
-  const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
-  const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
-  const fine = llvmBuildOr(g.builder, notLowest, notByMinusOne, "fine");
-  guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage("div", intTy));
+  if (!isSignedDivProvenNoOverflow(prog, g.rangeFacts, intTy, leftExpr, rightExpr)) {
+    const lowest = integerMinConstant(g, intTy, intTy);
+    const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
+    const notLowest = llvmBuildICmp(g.builder, IntPredicate.Ne, left, lowest, "not_lowest");
+    const notByMinusOne = llvmBuildICmp(g.builder, IntPredicate.Ne, right, minusOne, "not_by_minus_one");
+    const fine = llvmBuildOr(g.builder, notLowest, notByMinusOne, "fine");
+    guard(g, prog, fine, Bug.IntegerOverflow, span, overflowMessage("div", intTy));
+  }
   return llvmBuildSDiv(g.builder, left, right, "quotient");
 }
 
@@ -1135,6 +1171,14 @@ export function runtimeCalled(
   const intrinsicName = prog.tree.text(prog.tree.fnNode(fnId).name.symbol);
   if (intrinsicName === "jolt_target_triple") {
     return { hasValue: true, value: stringConstant(g, g.targetSpec.triple) };
+  }
+  if (intrinsicName === "jolt_cttz_u64" && args.length === 1) {
+    const val = eng.value(g, prog, args[0].value);
+    const i64Ty = llvmInt64Type(g.context);
+    const cttzId = llvmLookupIntrinsicId("llvm.cttz");
+    const cttzFn = llvmGetIntrinsicDeclaration(g.module, cttzId, [i64Ty]);
+    const res = g.call(cttzFn, [val, llvmConstInt(llvmInt1Type(g.context), 1, false)], "cttz");
+    return { hasValue: true, value: res };
   }
   const ptrTy = g.ptrType();
   const byteTy = llvmInt8Type(g.context);
@@ -1707,11 +1751,60 @@ export function stringEqualInline(
   left: LlvmValue,
   right: LlvmValue,
 ): LlvmValue {
-  const leftParts = stringParts(g, prog, left);
-  const rightParts = stringParts(g, prog, right);
   const boolTy = llvmInt1Type(g.context);
   const fn = g.currentFunction();
-  const entry = llvmGetInsertBlock(g.builder);
+  const leftW0 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, left, 0, "l_w0"),
+    g.sizeType,
+    "l_w0_i",
+  );
+  const leftW1 = llvmBuildExtractValue(g.builder, left, 1, "l_w1");
+  const leftW2 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, left, 2, "l_w2"),
+    g.sizeType,
+    "l_w2_i",
+  );
+  const rightW0 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, right, 0, "r_w0"),
+    g.sizeType,
+    "r_w0_i",
+  );
+  const rightW1 = llvmBuildExtractValue(g.builder, right, 1, "r_w1");
+  const rightW2 = llvmBuildPtrToInt(
+    g.builder,
+    llvmBuildExtractValue(g.builder, right, 2, "r_w2"),
+    g.sizeType,
+    "r_w2_i",
+  );
+  const bothTag = llvmBuildAnd(g.builder, leftW2, rightW2, "both_sso_tag");
+  const bothSso = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Slt,
+    bothTag,
+    llvmConstNull(g.sizeType),
+    "both_sso",
+  );
+  const ssoBlk = llvmAppendBasicBlock(g.context, fn, "str.eq.sso");
+  const nonSsoBlk = llvmAppendBasicBlock(g.context, fn, "str.eq.non_sso");
+  const checkQuick = llvmAppendBasicBlock(g.context, fn, "str.eq.quick");
+  const cmpBytes = llvmAppendBasicBlock(g.context, fn, "str.eq.bytes");
+  const done = llvmAppendBasicBlock(g.context, fn, "str.eq.done");
+  llvmBuildCondBr(g.builder, bothSso, ssoBlk, nonSsoBlk);
+
+  llvmPositionAtEnd(g.builder, ssoBlk);
+  const d0 = llvmBuildXor(g.builder, leftW0, rightW0, "sso_d0");
+  const d1 = llvmBuildXor(g.builder, leftW1, rightW1, "sso_d1");
+  const d2 = llvmBuildXor(g.builder, leftW2, rightW2, "sso_d2");
+  const diff = llvmBuildOr(g.builder, llvmBuildOr(g.builder, d0, d1, "sso_d01"), d2, "sso_diff");
+  const ssoEq = llvmBuildICmp(g.builder, IntPredicate.Eq, diff, llvmConstNull(g.sizeType), "sso_eq");
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, nonSsoBlk);
+  const leftParts = stringParts(g, prog, left);
+  const rightParts = stringParts(g, prog, right);
   const sameLen = llvmBuildICmp(
     g.builder,
     IntPredicate.Eq,
@@ -1719,9 +1812,6 @@ export function stringEqualInline(
     rightParts.length,
     "same_len",
   );
-  const checkQuick = llvmAppendBasicBlock(g.context, fn, "str.eq.quick");
-  const cmpBytes = llvmAppendBasicBlock(g.context, fn, "str.eq.bytes");
-  const done = llvmAppendBasicBlock(g.context, fn, "str.eq.done");
   llvmBuildCondBr(g.builder, sameLen, checkQuick, done);
 
   llvmPositionAtEnd(g.builder, checkQuick);
@@ -1761,7 +1851,7 @@ export function stringEqualInline(
   const phi = llvmBuildPhi(g.builder, boolTy, "str_eq");
   const no = llvmConstNull(boolTy);
   const yes = llvmConstAllOnes(boolTy);
-  llvmAddIncoming(phi, [no, yes, bytesEq], [entry, checkQuick, cmpBytes]);
+  llvmAddIncoming(phi, [ssoEq, no, yes, bytesEq], [ssoBlk, nonSsoBlk, checkQuick, cmpBytes]);
   return phi;
 }
 
@@ -2971,8 +3061,16 @@ function countValue(
   ty: Ty,
 ): void {
   if (eng.isBoxedOptional(g, prog, ty.clone())) {
-    const change = mode === CountMode.OneMore ? g.runtime.boxRetain : g.runtime.boxRelease;
-    g.call(change, [val], "");
+    const inner = prog.types.optionals.inner(ty.id);
+    if (mode === CountMode.OneMore) {
+      const hdr = llvmConstInt(g.sizeType, g.tboxHeaderSize(prog.types, inner.id), false);
+      g.call(g.runtime.tboxRetain, [val, hdr], "");
+    } else {
+      const rel = g.tboxReleases.get(inner.id);
+      if (rel !== null) {
+        g.call(rel, [val], "");
+      }
+    }
     return;
   }
   switch (ty.kind) {

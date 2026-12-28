@@ -23,7 +23,7 @@ import {
   stringViewLen,
   stringViewPtr,
 } from "std/sys/libc";
-import { timeout } from "std/time";
+import { Time } from "std/time";
 import {
   AbortHandle,
   FetchOptions,
@@ -664,7 +664,7 @@ export async function fetchStream(
   const timeoutMs = options !== null ? options.timeoutMs : null;
 
   if (timeoutMs !== null && timeoutMs > 0) {
-    return await timeout(
+    return await Time.timeout(
       timeoutMs,
       openStreamWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects),
     ) catch (_) {

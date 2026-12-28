@@ -6,17 +6,21 @@ import { jolt_target_os_id } from "std/sys/platform";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import {
   TARGET_ARCH_AARCH64,
+  TARGET_ARCH_WASM32,
   TARGET_ARCH_X86_64,
   TARGET_OS_ANDROID,
   TARGET_OS_IOS,
   TARGET_OS_LINUX,
   TARGET_OS_MACOS,
+  TARGET_OS_WASI,
+  TARGET_OS_WASM,
   TARGET_OS_WINDOWS,
   TargetSpec,
 } from "./target.jt";
 
 type LinkerChoice = {
   program: string;
+  prefixArgs: string[];
   needsTargetFlag: boolean;
 };
 
@@ -92,25 +96,61 @@ function findAndroidNdkClang(targetSpec: TargetSpec): string? {
 function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   const fromEnv = env("JOLT_CC");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
-    return { program: fromEnv, needsTargetFlag: false };
+    return { program: fromEnv, prefixArgs: [], needsTargetFlag: false };
   }
   if (targetSpec.isNative) {
     if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
       const gcc = findInPath("gcc");
       if (gcc !== null) {
-        return { program: gcc, needsTargetFlag: false };
+        return { program: gcc, prefixArgs: [], needsTargetFlag: false };
       }
       const clang = findInPath("clang");
       if (clang !== null) {
-        return { program: clang, needsTargetFlag: false };
+        return { program: clang, prefixArgs: [], needsTargetFlag: false };
       }
       const cc = findInPath("cc");
       if (cc !== null) {
-        return { program: cc, needsTargetFlag: false };
+        return { program: cc, prefixArgs: [], needsTargetFlag: false };
       }
-      return { program: "gcc", needsTargetFlag: false };
+      return { program: "gcc", prefixArgs: [], needsTargetFlag: false };
     }
-    return { program: "cc", needsTargetFlag: false };
+    return { program: "cc", prefixArgs: [], needsTargetFlag: false };
+  }
+  if (
+    targetSpec.osId === TARGET_OS_LINUX &&
+    targetSpec.triple.includes("-musl")
+  ) {
+    if (targetSpec.archId === TARGET_ARCH_X86_64) {
+      const muslGcc = findInPath("musl-gcc");
+      if (muslGcc !== null) {
+        return { program: muslGcc, prefixArgs: [], needsTargetFlag: false };
+      }
+      const crossMusl = findInPath("x86_64-linux-musl-gcc");
+      if (crossMusl !== null) {
+        return { program: crossMusl, prefixArgs: [], needsTargetFlag: false };
+      }
+      const zig = findInPath("zig");
+      if (zig !== null) {
+        return {
+          program: zig,
+          prefixArgs: ["cc", "-target", "x86_64-linux-musl"],
+          needsTargetFlag: false,
+        };
+      }
+    } else if (targetSpec.archId === TARGET_ARCH_AARCH64) {
+      const crossMusl = findInPath("aarch64-linux-musl-gcc");
+      if (crossMusl !== null) {
+        return { program: crossMusl, prefixArgs: [], needsTargetFlag: false };
+      }
+      const zig = findInPath("zig");
+      if (zig !== null) {
+        return {
+          program: zig,
+          prefixArgs: ["cc", "-target", "aarch64-linux-musl"],
+          needsTargetFlag: false,
+        };
+      }
+    }
   }
   if (
     targetSpec.osId === TARGET_OS_LINUX &&
@@ -118,7 +158,32 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   ) {
     const cross = findInPath("aarch64-linux-gnu-gcc");
     if (cross !== null) {
-      return { program: cross, needsTargetFlag: false };
+      return { program: cross, prefixArgs: [], needsTargetFlag: false };
+    }
+    const zig = findInPath("zig");
+    if (zig !== null) {
+      return {
+        program: zig,
+        prefixArgs: ["cc", "-target", "aarch64-linux-gnu"],
+        needsTargetFlag: false,
+      };
+    }
+  }
+  if (
+    targetSpec.osId === TARGET_OS_LINUX &&
+    targetSpec.archId === TARGET_ARCH_X86_64
+  ) {
+    const cross = findInPath("x86_64-linux-gnu-gcc");
+    if (cross !== null) {
+      return { program: cross, prefixArgs: [], needsTargetFlag: false };
+    }
+    const zig = findInPath("zig");
+    if (zig !== null) {
+      return {
+        program: zig,
+        prefixArgs: ["cc", "-target", "x86_64-linux-gnu"],
+        needsTargetFlag: false,
+      };
     }
   }
   if (
@@ -128,16 +193,24 @@ function selectLinker(targetSpec: TargetSpec): LinkerChoice {
   ) {
     const mingw = findInPath("x86_64-w64-mingw32-gcc");
     if (mingw !== null) {
-      return { program: mingw, needsTargetFlag: false };
+      return { program: mingw, prefixArgs: [], needsTargetFlag: false };
+    }
+    const zig = findInPath("zig");
+    if (zig !== null) {
+      return {
+        program: zig,
+        prefixArgs: ["cc", "-target", "x86_64-windows-gnu"],
+        needsTargetFlag: false,
+      };
     }
   }
   if (targetSpec.osId === TARGET_OS_ANDROID) {
     const ndkClang = findAndroidNdkClang(targetSpec);
     if (ndkClang !== null) {
-      return { program: ndkClang, needsTargetFlag: false };
+      return { program: ndkClang, prefixArgs: [], needsTargetFlag: false };
     }
   }
-  return { program: "cc", needsTargetFlag: true };
+  return { program: "cc", prefixArgs: [], needsTargetFlag: true };
 }
 
 function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
@@ -276,6 +349,7 @@ function addTargetLinkerArgs(
   withRuntime: boolean,
   shared: boolean,
   needsTargetFlag: boolean,
+  staticLink: boolean,
 ): void {
   if (needsTargetFlag) {
     cmd.arg(`--target=${targetSpec.triple}`);
@@ -317,6 +391,14 @@ function addTargetLinkerArgs(
       }
     }
   } else {
+    if (
+      targetSpec.osId === TARGET_OS_LINUX &&
+      targetSpec.triple.includes("-musl") &&
+      !shared &&
+      !staticLink
+    ) {
+      cmd.arg("-static");
+    }
     if (withRuntime) {
       cmd.args(["-lm", "-lpthread", "-ldl"]);
     } else {
@@ -651,6 +733,125 @@ function linkWithBundledLld(
   return Err(`the bundled linker \`${lldPath}\` failed:\n${out.value.stderr}`);
 }
 
+function resolveWasmLinker(): { program: string; useFlavor: boolean }? {
+  const fromEnv = env("JOLT_WASM_LD");
+  if (fromEnv !== null && fromEnv.byteLength > 0) {
+    return { program: fromEnv, useFlavor: false };
+  }
+  const wasmLd = findInPath("wasm-ld");
+  if (wasmLd !== null) {
+    return { program: wasmLd, useFlavor: false };
+  }
+  const exe = resolveExecutablePath();
+  if (exe.byteLength > 0) {
+    const bundled = resolveBundledLld(dirname(exe));
+    if (bundled !== null) {
+      return { program: bundled, useFlavor: true };
+    }
+  }
+  const pathLld = findInPath("ld.lld");
+  if (pathLld !== null) {
+    return { program: pathLld, useFlavor: true };
+  }
+  const home = env("HOME");
+  if (home !== null && home.byteLength > 0) {
+    const seedLld = join(join(join(home, ".jolt-seed"), "bin"), "ld.lld");
+    if (exists(seedLld)) {
+      return { program: seedLld, useFlavor: true };
+    }
+  }
+  return null;
+}
+
+function linkWasm(
+  objectPaths: string[],
+  runtimePath: string?,
+  outputPath: string,
+  optimize: boolean,
+  extraArgs: string[],
+  targetSpec: TargetSpec,
+): Result<void, string> {
+  const linker = resolveWasmLinker();
+  if (linker === null) {
+    return Err(
+      "cannot locate a WebAssembly linker (`wasm-ld` or `ld.lld`; set `JOLT_WASM_LD` or install `lld`)",
+    );
+  }
+  const cmd = new Command(linker.program);
+  if (linker.useFlavor) {
+    cmd.args(["-flavor", "wasm"]);
+  }
+  let hasEntry = false;
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i] === "--entry" || extraArgs[i].startsWith("--entry=")) {
+      hasEntry = true;
+      break;
+    }
+  }
+  if (!hasEntry && targetSpec.osId === TARGET_OS_WASM) {
+    cmd.arg("--no-entry");
+  }
+  cmd.args(["--export-dynamic", "--allow-undefined"]);
+  if (optimize) {
+    cmd.arg("--strip-debug");
+  }
+  if (targetSpec.osId === TARGET_OS_WASI) {
+    const wasiSysroot = env("WASI_SYSROOT");
+    if (wasiSysroot !== null && wasiSysroot.byteLength > 0) {
+      const crt = join(wasiSysroot, join("lib", join("wasm32-wasi", "crt1.o")));
+      if (exists(crt)) {
+        cmd.arg(crt);
+      }
+      cmd.arg(`-L${join(wasiSysroot, join("lib", "wasm32-wasi"))}`);
+    }
+  }
+  for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
+    cmd.arg(objectPaths[i]);
+  }
+  if (runtimePath !== null) {
+    cmd.arg(runtimePath);
+  }
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    pushRawLinkerArg(cmd, extraArgs[i]);
+  }
+  cmd.args(["-o", outputPath]);
+  const out = cmd.output();
+  if (!out.ok) {
+    return Err(`cannot run the WebAssembly linker \`${linker.program}\`: ${out.error.message}`);
+  }
+  if (out.value.ok()) {
+    return Ok();
+  }
+  return Err(`the WebAssembly linker \`${linker.program}\` failed:\n${out.value.stderr}`);
+}
+
+function hasSanitizerArg(extraArgs: string[]): boolean {
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i].startsWith("-fsanitize=")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasPgoGenArg(extraArgs: string[]): boolean {
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i] === "-fprofile-instr-generate") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasStaticArg(extraArgs: string[]): boolean {
+  for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
+    if (extraArgs[i] === "-static") {
+      return true;
+    }
+  }
+  return false;
+}
+
 function runLinker(
   objectPaths: string[],
   runtimePath: string?,
@@ -661,22 +862,43 @@ function runLinker(
   extraArgs: string[],
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  const setup = findBundledLldSetup(targetSpec, shared);
-  if (setup !== null) {
-    return linkWithBundledLld(
-      setup,
-      objectPaths,
-      runtimePath,
-      outputPath,
-      optimize,
-      withRuntime,
-      shared,
-      extraArgs,
-      targetSpec,
-    );
+  if (targetSpec.archId === TARGET_ARCH_WASM32) {
+    return linkWasm(objectPaths, runtimePath, outputPath, optimize, extraArgs, targetSpec);
   }
-  const chosen = selectLinker(targetSpec);
+  const pgoGen = hasPgoGenArg(extraArgs);
+  const sanitized = hasSanitizerArg(extraArgs);
+  const staticLink = hasStaticArg(extraArgs);
+  if (!pgoGen && !sanitized && !staticLink) {
+    const setup = findBundledLldSetup(targetSpec, shared);
+    if (setup !== null) {
+      return linkWithBundledLld(
+        setup,
+        objectPaths,
+        runtimePath,
+        outputPath,
+        optimize,
+        withRuntime,
+        shared,
+        extraArgs,
+        targetSpec,
+      );
+    }
+  }
+  let chosen = selectLinker(targetSpec);
+  if (pgoGen && env("JOLT_CC") === null) {
+    const clang = findInPath("clang");
+    if (clang !== null) {
+      chosen = {
+        program: clang,
+        prefixArgs: [],
+        needsTargetFlag: chosen.needsTargetFlag,
+      };
+    }
+  }
   const cmd = new Command(chosen.program);
+  for (let i: usize = 0; i < (chosen.prefixArgs.length as usize); i += 1) {
+    cmd.arg(chosen.prefixArgs[i]);
+  }
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
     cmd.arg(objectPaths[i]);
   }
@@ -686,10 +908,11 @@ function runLinker(
   addTargetLinkerArgs(
     cmd,
     targetSpec,
-    optimize,
+    optimize && !sanitized,
     withRuntime,
     shared,
     chosen.needsTargetFlag,
+    staticLink,
   );
   for (let i: usize = 0; i < (extraArgs.length as usize); i += 1) {
     cmd.arg(extraArgs[i]);
@@ -697,12 +920,22 @@ function runLinker(
   cmd.args(["-o", outputPath]);
   const out = cmd.output();
   if (!out.ok) {
+    if (!targetSpec.isNative) {
+      return Err(
+        `cannot run the linker \`${chosen.program}\` for \`${targetSpec.triple}\`: ${out.error.message} (install a cross-linker, set \`JOLT_CC\`, or use \`--emit obj\`)`,
+      );
+    }
     return Err(
       `cannot run the linker \`${chosen.program}\`: ${out.error.message}`,
     );
   }
   if (out.value.ok()) {
     return Ok();
+  }
+  if (!targetSpec.isNative) {
+    return Err(
+      `the linker \`${chosen.program}\` failed for \`${targetSpec.triple}\`:\n${out.value.stderr}\nhint: install a cross-linker (e.g. \`musl-gcc\`, \`zig\`, or a target gcc), set \`JOLT_CC\`, or use \`--emit obj\``,
+    );
   }
   return Err(`the linker \`${chosen.program}\` failed:\n${out.value.stderr}`);
 }

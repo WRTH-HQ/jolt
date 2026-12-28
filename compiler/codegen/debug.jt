@@ -36,7 +36,6 @@ import {
   llvmGetInsertBlock,
   llvmGetValueName,
   llvmInt32Type,
-  llvmMetadataAsValue,
   llvmSetCurrentDebugLocation,
   llvmSetSubprogram,
   llvmValueAsMetadata,
@@ -387,6 +386,24 @@ export class DebugInfo {
         this.pointerBits as u32,
         0,
         "Pointer",
+      );
+    }
+    if (ty.kind === TypeKind.String) {
+      return llvmDiCreateBasicType(
+        this.builder,
+        "JoltString",
+        this.pointerBits * 3,
+        DwarfTypeEncoding.Unsigned,
+        DiFlags.Zero,
+      );
+    }
+    if (ty.kind === TypeKind.Array) {
+      return llvmDiCreateBasicType(
+        this.builder,
+        "JoltArray",
+        this.pointerBits,
+        DwarfTypeEncoding.Unsigned,
+        DiFlags.Zero,
       );
     }
     return null;

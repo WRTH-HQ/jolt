@@ -223,6 +223,7 @@ def replace_once(path: Path, pattern: str, replacement: str) -> None:
 
 
 def bump_version_files(version: str) -> None:
+    (ROOT / "VERSION").write_text(f"{version}\n", encoding="utf-8")
     replace_once(
         ROOT / "compiler/jolt.json",
         r'^(\s*"version"\s*:\s*")[^"]+(")',
@@ -231,16 +232,6 @@ def bump_version_files(version: str) -> None:
     replace_once(
         ROOT / "lib/core/jolt.json",
         r'^(\s*"version"\s*:\s*")[^"]+(")',
-        rf"\g<1>{version}\g<2>",
-    )
-    replace_once(
-        ROOT / "compiler/cli/main.jt",
-        r'^(const VERSION\s*=\s*")[^"]+(";)',
-        rf"\g<1>{version}\g<2>",
-    )
-    replace_once(
-        ROOT / "compiler/lsp/server.jt",
-        r'^(const SERVER_VERSION:\s*string\s*=\s*")[^"]+(";)',
         rf"\g<1>{version}\g<2>",
     )
     replace_once(
@@ -291,10 +282,9 @@ def upsert_release_pr(next_tag: str, notes: str) -> None:
         [
             "git",
             "add",
+            "VERSION",
             "compiler/jolt.json",
             "lib/core/jolt.json",
-            "compiler/cli/main.jt",
-            "compiler/lsp/server.jt",
             "editors/vscode/package.json",
             "CHANGELOG.md",
         ]

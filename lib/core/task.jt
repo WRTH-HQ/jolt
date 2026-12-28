@@ -42,6 +42,7 @@ import {
   hasStopWaiters,
   hasWorkWaiters,
   initWorkerDeques,
+  isolatedInheritIfNeeded,
   isolatedRemoveLocked,
   jolt_task_free,
   jolt_task_room,
@@ -63,6 +64,7 @@ import {
   schedulerUnlock,
   schedulerWaitLocked,
   schedulerWaitRelNsLocked,
+  setCurrentThreadTask,
   setCurrentWorkerId,
   setRootTask,
   taskHeaderPtr,
@@ -75,6 +77,7 @@ import {
   timersPopFirstLocked,
   timersRemoveLocked,
   whenStoppedLock,
+  workerLocalEmpty,
   workerPopLocal,
   workerPushLocal,
   workerStealAny,
@@ -524,7 +527,9 @@ function runPickedTask(
   } else if (kind === KIND_SET) {
     setRun(next);
   } else if (hasIso) {
+    setCurrentThreadTask(next);
     const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
+    setCurrentThreadTask(Pointer.null<u8>());
     if (ok === 0) {
       crashed = true;
     }
@@ -562,11 +567,23 @@ function runPickedTask(
     return;
   }
 
-  const prevBusy = schedBusyDecWorker(wid);
-  if (hasStopWaiters() || (prevBusy === 1 && hasWorkWaiters() && schedIoPendingFast() === 0 && schedBusyLocked() === 0)) {
+  const _prevBusy = schedBusyDecWorker(wid);
+  if (hasStopWaiters()) {
     schedulerLock();
     schedulerNotifyStop();
-    if (schedBusyLocked() === 0 && schedIoPendingFast() === 0) {
+    if (schedBusyLocked() === 0 && schedIoPendingFast() === 0 && allLocalDequesEmpty()) {
+      schedulerNotifyAll();
+    }
+    schedulerUnlock();
+  } else if (
+    hasWorkWaiters() &&
+    schedIoPendingFast() === 0 &&
+    (wid < 0 || workerLocalEmpty(wid as usize)) &&
+    schedBusyLocked() === 0 &&
+    allLocalDequesEmpty()
+  ) {
+    schedulerLock();
+    if (schedBusyLocked() === 0 && schedIoPendingFast() === 0 && allLocalDequesEmpty()) {
       schedulerNotifyAll();
     }
     schedulerUnlock();
@@ -575,6 +592,7 @@ function runPickedTask(
 
 function workLoop(until: Pointer<u8>, wid: usize): void {
   setCurrentWorkerId(wid);
+  let spinBudget: u32 = 48;
   while (true) {
     if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
       schedulerLock();
@@ -590,6 +608,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       next = workerStealAny(wid);
     }
     if (!next.isNull()) {
+      spinBudget = 48;
       const resumeFn = schedResumeFnFast();
       let isoOwner = Pointer.null<u8>();
       let isoOnCrash = Pointer.null<u8>();
@@ -607,6 +626,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       let directTask = Pointer.null<u8>();
       const polled = reactorPollOnce(wid, 0, until, Pointer.of(directTask));
       if (!directTask.isNull()) {
+        spinBudget = 48;
         const resumeFn = schedResumeFnFast();
         let isoOwner = Pointer.null<u8>();
         let isoOnCrash = Pointer.null<u8>();
@@ -620,9 +640,16 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
         continue;
       }
       if (polled > 0) {
+        spinBudget = 48;
         continue;
       }
     }
+
+    if (spinBudget > 0 && (schedBusyLocked() > 0 || reactorHasPending())) {
+      spinBudget -= 1;
+      continue;
+    }
+    spinBudget = 48;
 
     schedulerLock();
     if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
@@ -749,6 +776,7 @@ function startWorkerThreads(): void {
 
 @extern("C")
 export function jolt_task_later(task: Pointer<u8>): void {
+  isolatedInheritIfNeeded(task);
   const wid = currentWorkerId();
   if (wid >= 0) {
     workerPushLocal(wid as usize, task);

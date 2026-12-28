@@ -1,1 +1,1 @@
-export { Child, Command, Output, ProcessError, cwd, pid, run, setCwd } from "std/process/command";
+export { Child, Command, Output, Process, ProcessError, cwd, pid, run, setCwd } from "std/process/command";

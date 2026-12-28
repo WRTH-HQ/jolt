@@ -330,9 +330,20 @@ function matchesTestFilter(fullPtr: Pointer<u8>, fullLen: usize): boolean {
   return !sysMemmem(fullPtr, fullLen, filter, filterLen).isNull();
 }
 
-function writeTestLineTimed(prefix: string, appendTiming: boolean, elapsedNs: u64): void {
+function writeTestLineTimed(isFail: boolean, appendTiming: boolean, elapsedNs: u64): void {
+  const colored = envTruthy("JOLT_TEST_COLOR");
   let line = bufNew();
-  bufPushLit(Pointer.of(line), prefix);
+  if (colored) {
+    if (isFail) {
+      bufPushLit(Pointer.of(line), "\x1b[1;31mFAIL \x1b[0m");
+    } else {
+      bufPushLit(Pointer.of(line), "\x1b[1;32mok   \x1b[0m");
+    }
+  } else if (isFail) {
+    bufPushLit(Pointer.of(line), "FAIL ");
+  } else {
+    bufPushLit(Pointer.of(line), "ok   ");
+  }
   acquireTestLock();
   const ptrAddr = TEST_NAME_PTR.load();
   const len = TEST_NAME_LEN.load();
@@ -344,11 +355,19 @@ function writeTestLineTimed(prefix: string, appendTiming: boolean, elapsedNs: u6
     const tenths = Math.floor((elapsedNs as number) / 100000.0) as u64;
     const wholeMs = Math.floor((tenths as number) / 10.0) as u64;
     const frac = tenths - wholeMs * 10;
-    bufPushLit(Pointer.of(line), " (");
+    if (colored) {
+      bufPushLit(Pointer.of(line), "\x1b[2m (");
+    } else {
+      bufPushLit(Pointer.of(line), " (");
+    }
     bufPushU64(Pointer.of(line), wholeMs);
     bufPushLit(Pointer.of(line), ".");
     bufPushU64(Pointer.of(line), frac);
-    bufPushLit(Pointer.of(line), "ms)");
+    if (colored) {
+      bufPushLit(Pointer.of(line), "ms)\x1b[0m");
+    } else {
+      bufPushLit(Pointer.of(line), "ms)");
+    }
   }
   bufPushLit(Pointer.of(line), "\n");
   acquireOutLock();
@@ -455,7 +474,11 @@ export function jolt_test_skip(name: Pointer<u8>, length: usize): void {
   if (ok) {
     TEST_SKIPPED.add(1);
     let line = bufNew();
-    bufPushLit(Pointer.of(line), "skip ");
+    if (envTruthy("JOLT_TEST_COLOR")) {
+      bufPushLit(Pointer.of(line), "\x1b[1;33mskip \x1b[0m");
+    } else {
+      bufPushLit(Pointer.of(line), "skip ");
+    }
     if (full.len > 0) {
       bufPushBytes(Pointer.of(line), full.data, full.len);
     }
@@ -497,7 +520,7 @@ export function jolt_test_start(name: Pointer<u8>, length: usize): void {
 @extern("C")
 export function jolt_test_fail(): void {
   if (TEST_FAILING.exchange(1) === 0) {
-    writeTestLineTimed("FAIL ", false, 0);
+    writeTestLineTimed(true, false, 0);
   }
 }
 
@@ -510,6 +533,6 @@ export function jolt_test_end(): void {
   if (TEST_FAILING.load() !== 0) {
     TEST_FAILED.add(1);
   } else {
-    writeTestLineTimed("ok   ", envTruthy("JOLT_TEST_TIMING"), elapsed);
+    writeTestLineTimed(false, envTruthy("JOLT_TEST_TIMING"), elapsed);
   }
 }

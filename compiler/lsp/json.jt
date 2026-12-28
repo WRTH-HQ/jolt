@@ -1,4 +1,5 @@
 import { Utf8 } from "std/io";
+import { jsonEscape } from "../syntax/diagnostic.jt";
 import { decodeUtf8Lossy, pushUtf8Codepoint } from "../syntax/source.jt";
 
 export enum JsonKind {
@@ -109,45 +110,6 @@ export function cloneJson(j: Json): Json {
   return out;
 }
 
-function hexDigitLower(n: u8): u8 {
-  return n < 10 ? 48 + n : 87 + n;
-}
-
-function escapeJsonString(text: string): string {
-  const bytes = Utf8.encode(text);
-  const out: u8[] = [];
-  out.push(34);
-  for (let i: usize = 0; i < (bytes.length as usize); i += 1) {
-    const b = bytes[i];
-    if (b === 34) {
-      out.push(92); out.push(34);
-    } else if (b === 92) {
-      out.push(92); out.push(92);
-    } else if (b === 10) {
-      out.push(92); out.push(110);
-    } else if (b === 13) {
-      out.push(92); out.push(114);
-    } else if (b === 9) {
-      out.push(92); out.push(116);
-    } else if (b === 8) {
-      out.push(92); out.push(98);
-    } else if (b === 12) {
-      out.push(92); out.push(102);
-    } else if (b < 32) {
-      out.push(92);
-      out.push(117);
-      out.push(48);
-      out.push(48);
-      out.push(hexDigitLower((b >> 4) & 15));
-      out.push(hexDigitLower(b & 15));
-    } else {
-      out.push(b);
-    }
-  }
-  out.push(34);
-  return decodeUtf8Lossy(out);
-}
-
 function writeJsonInto(j: Json, mut out: string[]): void {
   switch (j.kind) {
     case JsonKind.Null:
@@ -169,7 +131,7 @@ function writeJsonInto(j: Json, mut out: string[]): void {
       return;
     }
     case JsonKind.String:
-      out.push(escapeJsonString(j.strVal));
+      out.push(`"${jsonEscape(j.strVal)}"`);
       return;
     case JsonKind.Array: {
       out.push("[");
@@ -184,7 +146,7 @@ function writeJsonInto(j: Json, mut out: string[]): void {
       out.push("{");
       for (let i: usize = 0; i < (j.keys.length as usize); i += 1) {
         if (i > 0) { out.push(","); }
-        out.push(escapeJsonString(j.keys[i]));
+        out.push(`"${jsonEscape(j.keys[i])}"`);
         out.push(":");
         writeJsonInto(j.items[i], out);
       }

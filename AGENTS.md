@@ -45,17 +45,17 @@ and follow its message rules. In this repository:
   - The project owner explicitly asks for a release.
 - When cutting a release, either merge the automated Release PR opened on
   `main` (by `.github/workflows/release-pr.yml`) or follow four steps:
-  1. Raise the version in `compiler/jolt.json`, `lib/core/jolt.json`,
-     `compiler/cli/main.jt` (`VERSION`), `compiler/lsp/server.jt`
-     (`SERVER_VERSION`), and `editors/vscode/package.json`
-     to the next `0.M.R` (see `docs/spec/roadmap.md`).
+  1. Raise the version in `VERSION` to the next `0.M.R` (see
+     `docs/spec/roadmap.md`) and run `make sync-version` to update
+     `compiler/jolt.json`, `lib/core/jolt.json`, and
+     `editors/vscode/package.json`.
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:
      - A description: two or three plain sentences on what the release
        adds and what can be done with it that could not be done before.
      - Every commit since the last release, one line each in the same
        style, grouped by type, with a clickable GitHub commit link at the
        end:
-       `- add jolt fmt ([`ec60822`](https://github.com/rink3y/jolt/commit/ec60822))`.
+       `- add jolt fmt ([`ec60822`](https://github.com/WRTH-HQ/jolt/commit/ec60822))`.
        Include a trailing `**Full Changelog**` compare link. No commit is left out.
   3. Commit as `chore(release): v0.M.R`.
   4. Push to `main`. The `Build and publish release artifacts` workflow

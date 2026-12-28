@@ -186,6 +186,7 @@ function findPrefixPtr(
   from: usize,
   prefPtr: Pointer<u8>,
   prefLen: usize,
+  rareIdx: usize,
 ): usize {
   if (prefLen === 0) {
     return from;
@@ -193,17 +194,17 @@ function findPrefixPtr(
   if (from + prefLen > len) {
     return NO_POS;
   }
-  const first = (unsafe prefPtr[0]) as i32;
+  const needle = (unsafe prefPtr[rareIdx]) as i32;
   const maxStart = len - prefLen;
   let cur = from;
   while (cur <= maxStart) {
     const searchLen = (maxStart - cur) + 1;
-    const found = unsafe memchr(ptr.add(cur), first, searchLen);
+    const found = unsafe memchr(ptr.add(cur + rareIdx), needle, searchLen);
     if (found.isNull()) {
       return NO_POS;
     }
-    const idx = found.address() - ptr.address();
-    if (prefLen === 1 || (unsafe memcmp(ptr.add(idx + 1), prefPtr.add(1), prefLen - 1) === 0)) {
+    const idx = (found.address() - ptr.address()) - rareIdx;
+    if (prefLen === 1 || (unsafe memcmp(ptr.add(idx), prefPtr, prefLen) === 0)) {
       return idx;
     }
     cur = idx + 1;
@@ -358,7 +359,7 @@ function findSpanDfa(
     const afterPref = prog.dfa.afterPrefixState;
     let cur = startPos;
     while (cur <= inputLen) {
-      const cand = findPrefixPtr(ptr, inputLen, cur, prefPtr, prefLen);
+      const cand = findPrefixPtr(ptr, inputLen, cur, prefPtr, prefLen, prog.prefixRareIdx);
       if (cand === NO_POS) {
         return { status: 0, start: 0, end: 0 };
       }
@@ -468,7 +469,7 @@ function findSpanFrom(
         break;
       }
       if (prefLen > 0) {
-        const hit = findPrefixPtr(ptr, inputLen, pos, prefPtr, prefLen);
+        const hit = findPrefixPtr(ptr, inputLen, pos, prefPtr, prefLen, prog.prefixRareIdx);
         if (hit === NO_POS) {
           break;
         }

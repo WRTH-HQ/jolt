@@ -78,8 +78,9 @@
 
   /* Install OS switcher */
   const installCmds = {
-    unix: "curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash",
-    windows: 'powershell -c "irm https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.ps1 | iex"',
+    unix: "curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash",
+    windows: 'powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.ps1 | iex"',
+    agent: "Install Jolt from https://github.com/WRTH-HQ/jolt and read docs/overview/getting-started.md and docs/overview/gotchas.md.",
   };
   const installTabs = document.querySelectorAll("[data-install-tab]");
   const installEl = document.getElementById("install-command");
@@ -92,13 +93,16 @@
         installEl.setAttribute("data-raw", installCmds[key]);
         installEl.textContent = installCmds[key];
       }
-      if (installPrompt) installPrompt.textContent = key === "windows" ? "PS>" : "$";
+      if (installPrompt) {
+        installPrompt.textContent = key === "windows" ? "PS>" : key === "agent" ? ">" : "$";
+      }
     });
   });
 
   /* Zed-style editor tabs + live Run */
   const editorTabs = document.querySelectorAll("[data-file-tab]");
   const editorPanels = document.querySelectorAll("[data-file-panel]");
+  const termArea = document.getElementById("term-area");
   const termCmd = document.getElementById("term-cmd");
   const termStatus = document.getElementById("term-status");
   const termOut = document.getElementById("term-out");
@@ -139,6 +143,7 @@
     const panel = getActivePanel(key);
     if (!panel) return;
     const fileName = panel.getAttribute("data-file") || "main.jt";
+    if (termArea) termArea.classList.add("is-collapsed");
     if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
     if (termStatus) {
       termStatus.setAttribute("data-state", "idle");
@@ -165,6 +170,7 @@
     const fileName = panel.getAttribute("data-file") || "main.jt";
     const lines = (panel.getAttribute("data-out") || "").split("\n");
 
+    if (termArea) termArea.classList.remove("is-collapsed");
     if (termCmd) termCmd.textContent = panel.getAttribute("data-cmd") || "";
     if (termStatus) {
       termStatus.setAttribute("data-state", "running");
@@ -232,25 +238,51 @@
     }
   }
 
-  /* Kinetic Benchmarks switcher */
-  const benchTabs = document.querySelectorAll("[data-bench-tab]");
-  const benchViews = document.querySelectorAll("[data-bench-view]");
-  benchTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const key = tab.getAttribute("data-bench-tab");
-      benchTabs.forEach((t) => t.setAttribute("aria-selected", t === tab ? "true" : "false"));
-      benchViews.forEach((v) => {
-        v.style.display = v.getAttribute("data-bench-view") === key ? "block" : "none";
+  /* Generic editorial tab switchers */
+  function wireTabs(tabAttr, viewAttr, onSwitch) {
+    const tabs = document.querySelectorAll("[" + tabAttr + "]");
+    const views = document.querySelectorAll("[" + viewAttr + "]");
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const key = tab.getAttribute(tabAttr);
+        tabs.forEach((t) => t.setAttribute("aria-selected", t === tab ? "true" : "false"));
+        views.forEach((v) => {
+          const active = v.getAttribute(viewAttr) === key;
+          v.style.display = active ? "block" : "none";
+          if (active && onSwitch) onSwitch(v);
+        });
       });
+    });
+  }
+
+  function replayLanes(container) {
+    container.querySelectorAll(".lane-bar").forEach((bar) => {
+      bar.style.animation = "none";
+      void bar.offsetWidth;
+      bar.style.animation = "";
+    });
+  }
+
+  wireTabs("data-bench-tab", "data-bench-view");
+  wireTabs("data-own-tab", "data-own-view");
+  wireTabs("data-err-tab", "data-err-view");
+  wireTabs("data-async-tab", "data-async-view", replayLanes);
+  wireTabs("data-std-tab", "data-std-view");
+
+  document.querySelectorAll("[data-replay-async]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const box = btn.closest("[data-async-view]");
+      if (box) replayLanes(box);
     });
   });
 
-  /* Interactive CLI & Stdlib chips */
+  /* Interactive CLI commands */
   const cliMap = {
-    build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (1.05 MB · stripped)",
-    test: "$ jolt test\n✓ 48 passed in 118ms",
+    build: "$ jolt build --release\n✓ compiled 14 modules in 0.42s\n✓ dist/app (102 KB · stripped)",
+    test: "$ jolt test --check-memory\n✓ 48 passed in 118ms (0 leaks)",
     fmt: "$ jolt fmt\n✓ formatted 14 files in 9ms",
     init: "$ jolt init my-api\n✓ created my-api/jolt.json\n✓ created my-api/src/main.jt",
+    check: "$ jolt check\n✓ checked 14 modules in 18ms (0 errors)",
   };
   const cliOut = document.getElementById("cli-out");
   document.querySelectorAll("[data-cli]").forEach((btn) => {
@@ -258,22 +290,6 @@
       const k = btn.getAttribute("data-cli");
       document.querySelectorAll("[data-cli]").forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
       if (cliOut && cliMap[k]) cliOut.textContent = cliMap[k];
-    });
-  });
-
-  const stdMap = {
-    http: 'import { serve, Response } from "std/http";\nawait serve(":8080", () => Response.text("hello"));',
-    json: 'import { parse, stringify } from "std/json";\nconst user = try parse<User>(raw);',
-    crypto: 'import { Sha256 } from "std/crypto";\nconst sig = Sha256.hmac(secret, payload);',
-    regex: 'import { Regex } from "std/regex";\nconst re = try Regex.compile("^[a-z0-9_]+$");',
-    fs: 'import { readText } from "std/fs";\nconst text = try readText("config.json");',
-  };
-  const stdOut = document.getElementById("std-out");
-  document.querySelectorAll("[data-std]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const k = btn.getAttribute("data-std");
-      document.querySelectorAll("[data-std]").forEach((b) => b.setAttribute("aria-selected", b === btn ? "true" : "false"));
-      if (stdOut && stdMap[k]) stdOut.textContent = stdMap[k];
     });
   });
 
@@ -420,24 +436,56 @@
     { capture: true },
   );
 
-  /* Docs TOC scroll-spy */
+  /* Docs scroll shell & TOC scroll-spy */
+  const docsScroll = document.getElementById("docs-scroll");
+  if (docsScroll) {
+    if (!document.activeElement || document.activeElement === document.body) {
+      docsScroll.focus({ preventScroll: true });
+    }
+    const activeSidebarLink = document.querySelector(".docs-sidebar a.active");
+    if (activeSidebarLink) {
+      activeSidebarLink.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   const tocLinks = Array.from(document.querySelectorAll(".toc-list a"));
-  if (tocLinks.length > 0 && "IntersectionObserver" in window) {
+  if (tocLinks.length > 0) {
     const headings = tocLinks
       .map((a) => document.getElementById(a.getAttribute("href").slice(1)))
       .filter(Boolean);
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const id = entry.target.id;
-            tocLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + id));
-          }
-        }
-      },
-      { rootMargin: "-72px 0px -70% 0px" },
-    );
-    headings.forEach((h) => observer.observe(h));
+    const setActiveToc = (id) => {
+      tocLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + id));
+    };
+    const updateActiveToc = () => {
+      if (headings.length === 0) return;
+      const topEdge = docsScroll ? docsScroll.getBoundingClientRect().top : 56;
+      const atBottom = docsScroll
+        ? docsScroll.scrollTop + docsScroll.clientHeight >= docsScroll.scrollHeight - 8
+        : window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 8;
+      if (atBottom) {
+        setActiveToc(headings[headings.length - 1].id);
+        return;
+      }
+      let current = headings[0].id;
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top <= topEdge + 96) current = h.id;
+        else break;
+      }
+      setActiveToc(current);
+    };
+    let tocRaf = 0;
+    const onTocScroll = () => {
+      if (tocRaf) return;
+      tocRaf = requestAnimationFrame(() => {
+        tocRaf = 0;
+        updateActiveToc();
+      });
+    };
+    (docsScroll || window).addEventListener("scroll", onTocScroll, { passive: true });
+    tocLinks.forEach((a) => {
+      a.addEventListener("click", () => setActiveToc(a.getAttribute("href").slice(1)));
+    });
+    updateActiveToc();
   }
 
   /* Workload Explorer */

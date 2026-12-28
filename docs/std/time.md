@@ -5,25 +5,20 @@ import {
   AbortController,
   AbortSignal,
   DateTime,
-  DateTimeError,
+  Time,
   TimeZone,
-  TimeoutError,
   ZoneOffset,
   ZonedDateTime,
-  monotonicMs,
-  nowMs,
-  sleep,
-  timeout,
 } from "std/time";
 ```
 
 `std/time` provides wall-clock and monotonic timestamps, UTC and timezone-aware calendar/ISO-8601 date-time handling, non-blocking async timers, task deadlines, and cooperative cancellation through `AbortController` and `AbortSignal`.
 
-## Clocks, `sleep`, and `timeout`
+## Clocks, `Time.sleep`, and `Time.timeout`
 
-Use `nowMs(): number` when you need the current Unix epoch timestamp in milliseconds for logs, expiration dates, or external APIs. Use `monotonicMs(): number` whenever you measure elapsed durations or intervals, because the monotonic clock never jumps backwards when the system clock adjusts.
+Use `Time.nowMs(): number` when you need the current Unix epoch timestamp in milliseconds for logs, expiration dates, or external APIs. Use `Time.monotonicMs(): number` whenever you measure elapsed durations or intervals, because the monotonic clock never jumps backwards when the system clock adjusts.
 
-`sleep(milliseconds: number): Promise<void>` suspends the current async task without blocking worker threads, yielding the core to other runnable tasks. `timeout<T>(milliseconds: number, task: Promise<T>): Promise<Result<T, TimeoutError>>` races `task` against a deadline; if the deadline expires first, `timeout` cancels `task` cleanly and returns `Err(new TimeoutError())`.
+`Time.sleep(milliseconds: number): Promise<void>` suspends the current async task without blocking worker threads, yielding the core to other runnable tasks. `Time.timeout<T>(milliseconds: number, task: Promise<T>): Promise<Result<T, TimeoutError>>` races `task` against a deadline; if the deadline expires first, `Time.timeout` cancels `task` cleanly and returns `Err(new TimeoutError())`.
 
 ## UTC `DateTime`, `TimeZone`, and `ZonedDateTime`
 
@@ -40,7 +35,7 @@ Format timestamps with `toIso()` (RFC 3339 UTC), `toIsoMs()` (always including m
 Tasks holding an `AbortSignal` can poll `signal.aborted: boolean` and `signal.reason: string?`, or await `signal.untilAborted(): Promise<void>` inside `Promise.race` to wake immediately upon cancellation. Both `AbortController` and `AbortSignal` implement `[Symbol.dispose]()` to release their underlying handle when leaving scope.
 
 ```ts
-import { AbortController, AbortSignal, DateTime, monotonicMs, sleep } from "std/time";
+import { AbortController, AbortSignal, DateTime, Time } from "std/time";
 
 async function worker(signal: AbortSignal): Promise<void> {
   await signal.untilAborted();
@@ -48,16 +43,16 @@ async function worker(signal: AbortSignal): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const start = monotonicMs();
+  const start = Time.monotonicMs();
   const stamp = DateTime.now().toIso();
   const controller = new AbortController();
   const task = worker(controller.signal);
 
-  await sleep(10);
+  await Time.sleep(10);
   controller.abort("shutdown");
   await task;
 
-  const elapsed = monotonicMs() - start;
+  const elapsed = Time.monotonicMs() - start;
   console.log(`stamp=${stamp} elapsed=${elapsed >= 0}`);
 }
 ```

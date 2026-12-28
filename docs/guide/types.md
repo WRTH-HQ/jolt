@@ -16,7 +16,7 @@ Jolt is statically typed. The compiler knows the exact type of every expression 
 | `usize` | 64-bit unsigned pointer-sized integer, used for byte sizes and addresses |
 | `null` | The single absent value, used with optional types (`T?`) |
 | `void` | Return type of a function that produces no value |
-| `never` | Type of an expression that never finishes (such as `panic` or `exit`) |
+| `never` | Type of an expression that never finishes (such as `panic` or `Os.exit`) |
 
 ```ts
 const name: string = "ada";
@@ -109,7 +109,7 @@ const junk = i32.parse("42px");
 
 Numbers format to the shortest decimal string that reads back as the exact same float (using scientific notation at `1e+21` and above or below `1e-6`, with `-0` printed as `-0`). Use `n.toString(radix)` for bases 2 through 36, and `n.toFixed(digits)` (0 to 100 digits, rounding halves away from zero, never using scientific notation).
 
-`Math` provides pure mathematical functions (`floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, `max`) and constants (`PI`, `E`, and others). `Math.round` rounds halves toward positive infinity (`Math.round(-2.5)` is `-2`). Because `Math` is strictly deterministic, random numbers live in `std/random` (`random`) and `std/crypto` (`randomBytes`).
+`Math` provides pure mathematical functions (`floor`, `ceil`, `round`, `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, `max`) and constants (`PI`, `E`, and others). `Math.round` rounds halves toward positive infinity (`Math.round(-2.5)` is `-2`). Because `Math` is strictly deterministic, random numbers live in `std/random` (`Random.float`) and `std/crypto` (`Crypto.randomBytes`).
 
 ## Strings
 
@@ -128,7 +128,7 @@ Internally, a string is three words: a start pointer, a byte length, and a refer
 `slice`, `trim`, `trimStart`, `trimEnd`, `first`, `last`, `charAt`, `split`, and `for...of` all return views into the existing buffer without copying bytes. Because a slice retains its parent buffer, call `.clone()` when keeping a small substring from a large document:
 
 ```ts
-const text = try readText(path);
+const text = try Fs.readText(path);
 const title = text.slice(text.start, end);
 const kept = title.clone();
 ```

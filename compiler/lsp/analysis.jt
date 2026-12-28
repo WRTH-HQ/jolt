@@ -1,13 +1,17 @@
 import { isDir, readDir, readText } from "std/fs";
 import { Utf8 } from "std/io";
 import { dirname, join } from "std/path";
-import { errorNameText } from "../syntax/diagnostic.jt";
+import { docCommentBefore } from "../doc/doc.jt";
+import { Diagnostic, ErrorName, cloneDiagnostic, errorNameText } from "../syntax/diagnostic.jt";
 import { parse } from "../syntax/parser.jt";
 import { RuntimeMode, findProject } from "../syntax/project.jt";
 import { SourceFile, Span, decodeUtf8Lossy, makeSpan } from "../syntax/source.jt";
+import { discoverStdModuleNames, isIdentByte } from "../syntax/sysroot.jt";
+import { deprecatedMessage, hostTargetFilter } from "../syntax/target.jt";
 import {
   ClassMemberKind,
   ExprId,
+  ExprKind,
   FunctionId,
   FunctionKind,
   ItemKind,
@@ -17,11 +21,11 @@ import {
   StmtId,
   StmtKind,
   Tree,
-  TypeId,
 } from "../syntax/tree.jt";
 import { formatSource } from "../fmt/format.jt";
-import { DefKind, Definition, Names, TypeDefKind, TypeDefinition, VariableId } from "../sema/names.jt";
-import { Analysis, analyze, stdModuleNames } from "../sema/pipeline.jt";
+import { lintAnalysis } from "../sema/lint.jt";
+import { DefKind, Definition, TypeDefKind, TypeDefinition, VariableId } from "../sema/names.jt";
+import { Analysis, analyze } from "../sema/pipeline.jt";
 import { Ty, TypeKind } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
 import {
@@ -35,7 +39,12 @@ import {
 } from "./json.jt";
 import { offsetToPosition, pathToUri, spanToRange, uriToPath } from "./protocol.jt";
 
-export function analyzeDocument(path: string, text: string): Analysis {
+export function analyzeDocument(
+  path: string,
+  text: string,
+  overlays: Map<string, string>? = null,
+  mut stdCache: Map<string, string>? = null,
+): Analysis {
   const startDir = dirname(path);
   const search = startDir.byteLength > 0 ? startDir : path;
   let runtime = RuntimeMode.Default;
@@ -44,14 +53,36 @@ export function analyzeDocument(path: string, text: string): Analysis {
     runtime = proj.value.config.runtime;
   }
   const source = new SourceFile(path, text);
-  return analyze(source, runtime);
+  return analyze(source, runtime, hostTargetFilter(), overlays, stdCache);
+}
+
+function allDiagnosticsForLsp(analysis: Analysis): Diagnostic[] {
+  const combined: Diagnostic[] = [];
+  const seen = new Set<u64>();
+  for (let i: usize = 0; i < (analysis.diagnostics.length as usize); i += 1) {
+    const d = analysis.diagnostics[i];
+    if (d.file !== null) { continue; }
+    const key = ((d.primary.span.start as u64) << 32) | (d.primary.span.end as u64);
+    seen.add(key);
+    combined.push(cloneDiagnostic(d));
+  }
+  const lints = lintAnalysis(analysis);
+  for (let i: usize = 0; i < (lints.length as usize); i += 1) {
+    const d = lints[i];
+    if (d.file !== null) { continue; }
+    const key = ((d.primary.span.start as u64) << 32) | (d.primary.span.end as u64);
+    if (seen.has(key)) { continue; }
+    seen.add(key);
+    combined.push(cloneDiagnostic(d));
+  }
+  return combined;
 }
 
 export function diagnosticsJson(text: string, analysis: Analysis): Json[] {
   const items: Json[] = [];
-  for (let i: usize = 0; i < (analysis.diagnostics.length as usize); i += 1) {
-    const diag = analysis.diagnostics[i];
-    if (diag.file !== null) { continue; }
+  const all = allDiagnosticsForLsp(analysis);
+  for (let i: usize = 0; i < (all.length as usize); i += 1) {
+    const diag = all[i];
     let msg = diag.message.clone();
     if (diag.primary.text.byteLength > 0 && diag.primary.text !== msg) {
       msg += "\n";
@@ -63,10 +94,19 @@ export function diagnosticsJson(text: string, analysis: Analysis): Json[] {
     }
     const obj = jsonObject();
     jsonSet(obj, "range", spanToRange(text, diag.primary.span));
-    jsonSet(obj, "severity", jsonNumber(1.0));
+    jsonSet(obj, "severity", jsonNumber(diag.isWarning() ? 2.0 : 1.0));
     jsonSet(obj, "code", jsonString(errorNameText(diag.name)));
     jsonSet(obj, "source", jsonString("jolt"));
     jsonSet(obj, "message", jsonString(msg));
+    if (diag.name === ErrorName.Deprecated) {
+      jsonSet(obj, "tags", jsonArray([jsonNumber(2.0)]));
+    } else if (
+      diag.name === ErrorName.UnusedImport ||
+      diag.name === ErrorName.UnusedVariable ||
+      diag.name === ErrorName.DeadFunction
+    ) {
+      jsonSet(obj, "tags", jsonArray([jsonNumber(1.0)]));
+    }
     items.push(obj);
   }
   return items;
@@ -137,6 +177,64 @@ function itemNameSpan(tree: Tree, stmt: StmtId): Span? {
   return tree.stmtSpan(stmt);
 }
 
+function appendDocAndDep(base: string, doc: string?, dep: string?): string {
+  let out = base;
+  if (dep !== null) {
+    out += dep.byteLength > 0
+      ? `\n\n**Deprecated:** ${dep}`
+      : "\n\n**Deprecated**";
+  }
+  if (doc !== null && doc.byteLength > 0) {
+    out += `\n\n${doc}`;
+  }
+  return out;
+}
+
+function docForStmt(analysis: Analysis, tree: Tree, stmt: StmtId): string? {
+  const sp = tree.stmtSpan(stmt);
+  return docCommentBefore(analysis.whole, tree.comments, sp.start);
+}
+
+function depForStmt(tree: Tree, stmt: StmtId): string? {
+  const st = tree.stmt(stmt);
+  if (st.kind === StmtKind.Item) {
+    return deprecatedMessage(tree, tree.itemNode(st.a).attributes);
+  }
+  return null;
+}
+
+function docForFunction(analysis: Analysis, tree: Tree, fnId: FunctionId): string? {
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Item) { continue; }
+    const it = tree.itemNode(st.a);
+    if (it.kind === ItemKind.Function && it.a === fnId) {
+      return docForStmt(analysis, tree, i as StmtId);
+    }
+    if (it.kind === ItemKind.Class) {
+      for (let m: u32 = 0; m < it.f; m += 1) {
+        const mem = tree.extraClassMembers[(it.e + m) as usize];
+        if (mem.kind === ClassMemberKind.Method && mem.a === fnId) {
+          return docCommentBefore(analysis.whole, tree.comments, mem.span.start);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function depForFunction(tree: Tree, fnId: FunctionId): string? {
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Item) { continue; }
+    const it = tree.itemNode(st.a);
+    if (it.kind === ItemKind.Function && it.a === fnId) {
+      return deprecatedMessage(tree, it.attributes);
+    }
+  }
+  return null;
+}
+
 export function hover(text: string, analysis: Analysis, offset: u32): Json? {
   const tree = analysis.tree;
   const names = analysis.names;
@@ -180,16 +278,36 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
     }
   }
   if (hasBest) {
-    const defn = names.definition(bestExpr);
+    let hoverExpr = bestExpr;
+    let hoverSpan = bestSpan.clone();
+    const exprNode = tree.expr(bestExpr);
+    if (exprNode.kind === ExprKind.Call) {
+      const calleeSpan = tree.exprSpan(exprNode.a);
+      if (offset >= calleeSpan.start && offset <= calleeSpan.end) {
+        hoverExpr = exprNode.a;
+        hoverSpan = calleeSpan;
+      }
+    }
+    const defn = names.definition(hoverExpr);
     let label = `\`\`\`ts\n${types.formatType(tree, bestTy)}\n\`\`\``;
     if (defn !== null && defn.kind === DefKind.Function) {
-      label = `\`\`\`ts\n${formatFunction(tree, types, defn.id)}\n\`\`\``;
+      label = appendDocAndDep(
+        `\`\`\`ts\n${formatFunction(tree, types, defn.id)}\n\`\`\``,
+        docForFunction(analysis, tree, defn.id),
+        depForFunction(tree, defn.id),
+      );
+    } else if (defn !== null && defn.kind === DefKind.Item) {
+      label = appendDocAndDep(
+        label,
+        docForStmt(analysis, tree, defn.id),
+        depForStmt(tree, defn.id),
+      );
     } else if (defn !== null && defn.kind === DefKind.Variable) {
       const v = names.variable(defn.id);
       const kw = v.isConst ? "const" : "let";
       label = `\`\`\`ts\n${kw} ${tree.text(v.name.symbol)}: ${types.formatType(tree, bestTy)}\n\`\`\``;
     }
-    return hoverCard(text, bestSpan, label);
+    return hoverCard(text, hoverSpan, label);
   }
 
   for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
@@ -200,9 +318,30 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
       if (item.kind === ItemKind.Function) {
         const fn = tree.fnNode(item.a);
         if (fn.hasName && fn.name.span.start < analysis.parts.fileEnd && offset >= fn.name.span.start && offset <= fn.name.span.end) {
-          const label = `\`\`\`ts\n${formatFunction(tree, types, item.a)}\n\`\`\``;
+          const label = appendDocAndDep(
+            `\`\`\`ts\n${formatFunction(tree, types, item.a)}\n\`\`\``,
+            docForStmt(analysis, tree, stmt),
+            depForStmt(tree, stmt),
+          );
           return hoverCard(text, fn.name.span.clone(), label);
         }
+      } else if (
+        (item.kind === ItemKind.Class || item.kind === ItemKind.Interface || item.kind === ItemKind.Enum || item.kind === ItemKind.TypeAlias) &&
+        item.name.span.start < analysis.parts.fileEnd &&
+        offset >= item.name.span.start &&
+        offset <= item.name.span.end
+      ) {
+        const kindLabel =
+          item.kind === ItemKind.Class ? "class"
+          : item.kind === ItemKind.Interface ? "interface"
+          : item.kind === ItemKind.Enum ? "enum"
+          : "type";
+        const label = appendDocAndDep(
+          `\`\`\`ts\n${kindLabel} ${tree.text(item.name.symbol)}\n\`\`\``,
+          docForStmt(analysis, tree, stmt),
+          depForStmt(tree, stmt),
+        );
+        return hoverCard(text, item.name.span.clone(), label);
       }
     }
   }
@@ -328,10 +467,6 @@ export function formatting(path: string, text: string): Json[]? {
   return [edit];
 }
 
-function isIdentByte(b: u8): boolean {
-  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b === 95;
-}
-
 function isStdImportContext(bytes: u8[], prefixLen: usize): boolean {
   let lineStart: usize = 0;
   for (let i: usize = 0; i < prefixLen; i += 1) {
@@ -441,7 +576,7 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
   const prefixLen = (offset as usize) < (bytes.length as usize) ? (offset as usize) : (bytes.length as usize);
 
   if (isStdImportContext(bytes, prefixLen)) {
-    const mods = stdModuleNames();
+    const mods = discoverStdModuleNames();
     const out: Json[] = [];
     for (let i: usize = 0; i < (mods.length as usize); i += 1) {
       out.push(completionItem(mods[i].clone(), 9, "Jolt standard library"));
@@ -532,7 +667,7 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
     }
   }
   const globals = [
-    "Array", "Bytes", "Channel", "Err", "Map", "Math", "Number", "Ok",
+    "Array", "Bytes", "Channel", "Err", "Error", "Map", "Math", "Number", "Ok",
     "Promise", "Result", "Set", "Shared", "TaskGroup", "View", "Weak",
     "blocking", "console", "isolate", "panic", "spawn",
   ];
@@ -543,7 +678,132 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
       out.push(completionItem(g, 6, "global"));
     }
   }
+  const stdNouns = stdNounEntries();
+  for (let i: usize = 0; i < (stdNouns.length as usize); i += 1) {
+    const entry = stdNouns[i];
+    if (seen.has(entry.name)) { continue; }
+    if (text.includes(`import {`) && text.includes(`"${entry.module}"`) && text.includes(entry.name)) {
+      continue;
+    }
+    seen.add(entry.name.clone());
+    const item = completionItem(entry.name.clone(), 7, `auto-import from "${entry.module}"`);
+    const impEdit = buildAutoImportEdit(text, entry.name, entry.module);
+    jsonSet(item, "additionalTextEdits", jsonArray([impEdit]));
+    out.push(item);
+  }
   return out;
+}
+
+type StdNounEntry = {
+  name: string;
+  module: string;
+};
+
+function stdNounEntries(): StdNounEntry[] {
+  return [
+    { name: "Fs", module: "std/fs" },
+    { name: "File", module: "std/fs" },
+    { name: "Symlink", module: "std/fs" },
+    { name: "Path", module: "std/path" },
+    { name: "Os", module: "std/os" },
+    { name: "Env", module: "std/os" },
+    { name: "Signal", module: "std/os" },
+    { name: "Process", module: "std/process" },
+    { name: "Command", module: "std/process" },
+    { name: "Io", module: "std/io" },
+    { name: "Utf8", module: "std/io" },
+    { name: "Stdin", module: "std/io" },
+    { name: "Stdout", module: "std/io" },
+    { name: "Stderr", module: "std/io" },
+    { name: "ByteBuffer", module: "std/io" },
+    { name: "Json", module: "std/json" },
+    { name: "JsonValue", module: "std/json" },
+    { name: "Http", module: "std/http" },
+    { name: "HttpClient", module: "std/http" },
+    { name: "HttpListener", module: "std/http" },
+    { name: "Router", module: "std/http" },
+    { name: "Request", module: "std/http" },
+    { name: "Response", module: "std/http" },
+    { name: "Cookie", module: "std/http" },
+    { name: "WebSocket", module: "std/http" },
+    { name: "Dns", module: "std/net" },
+    { name: "TcpListener", module: "std/net" },
+    { name: "TcpStream", module: "std/net" },
+    { name: "UdpSocket", module: "std/net" },
+    { name: "Time", module: "std/time" },
+    { name: "DateTime", module: "std/time" },
+    { name: "ZonedDateTime", module: "std/time" },
+    { name: "TimeZone", module: "std/time" },
+    { name: "AbortController", module: "std/time" },
+    { name: "Crypto", module: "std/crypto" },
+    { name: "Sha256", module: "std/crypto" },
+    { name: "Sha512", module: "std/crypto" },
+    { name: "AesGcm", module: "std/crypto" },
+    { name: "Ed25519", module: "std/crypto" },
+    { name: "X25519", module: "std/crypto" },
+    { name: "Hex", module: "std/crypto" },
+    { name: "Base64", module: "std/crypto" },
+    { name: "Gzip", module: "std/compress" },
+    { name: "Zlib", module: "std/compress" },
+    { name: "Deflate", module: "std/compress" },
+    { name: "Checksum", module: "std/compress" },
+    { name: "RegExp", module: "std/regex" },
+    { name: "Deque", module: "std/collections" },
+    { name: "Pool", module: "std/collections" },
+    { name: "PriorityQueue", module: "std/collections" },
+    { name: "Cli", module: "std/cli" },
+    { name: "Ansi", module: "std/cli" },
+    { name: "Log", module: "std/log" },
+    { name: "Logger", module: "std/log" },
+    { name: "LogLevel", module: "std/log" },
+    { name: "Float", module: "std/math" },
+    { name: "Int", module: "std/math" },
+    { name: "BigInt", module: "std/math" },
+    { name: "Mem", module: "std/mem" },
+    { name: "Pointer", module: "std/mem" },
+    { name: "Atomic", module: "std/mem" },
+    { name: "Arena", module: "std/mem" },
+    { name: "Random", module: "std/random" },
+    { name: "Assert", module: "std/test" },
+    { name: "Suite", module: "std/test" },
+  ];
+}
+
+function stdModuleForNoun(name: string): string? {
+  const entries = stdNounEntries();
+  for (let i: usize = 0; i < (entries.length as usize); i += 1) {
+    if (entries[i].name === name) {
+      return entries[i].module.clone();
+    }
+  }
+  return null;
+}
+
+function buildAutoImportEdit(text: string, symbol: string, modPath: string): Json {
+  const needle = `from "${modPath}"`;
+  const lines = text.split("\n");
+  let byteOff: u32 = 0;
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const line = lines[i];
+    if (line.startsWith("import {") && line.includes(needle)) {
+      const closePos = line.indexOf("}");
+      if (closePos !== null) {
+        const beforeClose = line.slice(line.start, closePos);
+        const trimmed = beforeClose.trim();
+        const insertOff = byteOff + (beforeClose.byteLength as u32);
+        const prefix = trimmed.endsWith("{") || trimmed.endsWith(",") ? " " : ", ";
+        const te = jsonObject();
+        jsonSet(te, "range", spanToRange(text, makeSpan(insertOff, insertOff)));
+        jsonSet(te, "newText", jsonString(`${prefix}${symbol} `));
+        return te;
+      }
+    }
+    byteOff += (line.byteLength as u32) + 1;
+  }
+  const te = jsonObject();
+  jsonSet(te, "range", spanToRange(text, makeSpan(0, 0)));
+  jsonSet(te, "newText", jsonString(`import { ${symbol} } from "${modPath}";\n`));
+  return te;
 }
 
 enum SymbolTargetKind {
@@ -788,30 +1048,50 @@ export function codeActions(
   endOffset: u32,
 ): Json[] {
   const actions: Json[] = [];
-  for (let i: usize = 0; i < (analysis.diagnostics.length as usize); i += 1) {
-    const diag = analysis.diagnostics[i];
-    if (diag.file !== null) { continue; }
+  const all = allDiagnosticsForLsp(analysis);
+  const autoImported = new Set<string>();
+  for (let i: usize = 0; i < (all.length as usize); i += 1) {
+    const diag = all[i];
     const dspan = diag.primary.span;
     if (dspan.end < startOffset || dspan.start > endOffset) { continue; }
-    if (diag.help === null || diag.help.edits.length === 0) { continue; }
-    const textEdits: Json[] = [];
-    for (let j: usize = 0; j < (diag.help.edits.length as usize); j += 1) {
-      const e = diag.help.edits[j];
-      const te = jsonObject();
-      jsonSet(te, "range", spanToRange(text, e.span.clone()));
-      jsonSet(te, "newText", jsonString(e.replacement.clone()));
-      textEdits.push(te);
+    if (diag.help !== null && diag.help.edits.length > 0) {
+      const textEdits: Json[] = [];
+      for (let j: usize = 0; j < (diag.help.edits.length as usize); j += 1) {
+        const e = diag.help.edits[j];
+        const te = jsonObject();
+        jsonSet(te, "range", spanToRange(text, e.span.clone()));
+        jsonSet(te, "newText", jsonString(e.replacement.clone()));
+        textEdits.push(te);
+      }
+      const changes = jsonObject();
+      jsonSet(changes, uri.clone(), jsonArray(textEdits));
+      const edit = jsonObject();
+      jsonSet(edit, "changes", changes);
+      const action = jsonObject();
+      jsonSet(action, "title", jsonString(diag.help.text.clone()));
+      jsonSet(action, "kind", jsonString("quickfix"));
+      jsonSet(action, "isPreferred", jsonBool(true));
+      jsonSet(action, "edit", edit);
+      actions.push(action);
     }
-    const changes = jsonObject();
-    jsonSet(changes, uri.clone(), jsonArray(textEdits));
-    const edit = jsonObject();
-    jsonSet(edit, "changes", changes);
-    const action = jsonObject();
-    jsonSet(action, "title", jsonString(diag.help.text.clone()));
-    jsonSet(action, "kind", jsonString("quickfix"));
-    jsonSet(action, "isPreferred", jsonBool(true));
-    jsonSet(action, "edit", edit);
-    actions.push(action);
+    if (diag.name === ErrorName.UnknownName || diag.name === ErrorName.UnknownType) {
+      const token = analysis.whole.slice(dspan).trim();
+      const modPath = stdModuleForNoun(token);
+      if (modPath !== null && !autoImported.has(token)) {
+        autoImported.add(token.clone());
+        const impEdit = buildAutoImportEdit(text, token, modPath);
+        const changes = jsonObject();
+        jsonSet(changes, uri.clone(), jsonArray([impEdit]));
+        const edit = jsonObject();
+        jsonSet(edit, "changes", changes);
+        const action = jsonObject();
+        jsonSet(action, "title", jsonString(`Import \`${token}\` from "${modPath}"`));
+        jsonSet(action, "kind", jsonString("quickfix"));
+        jsonSet(action, "isPreferred", jsonBool(true));
+        jsonSet(action, "edit", edit);
+        actions.push(action);
+      }
+    }
   }
   return actions;
 }

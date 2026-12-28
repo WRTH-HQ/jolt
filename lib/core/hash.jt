@@ -81,3 +81,19 @@ export function jolt_hash_both(first: u64, second: u64): u64 {
   const rotated: u64 = (first << 23) | (first >> 41);
   return mix(rotated ^ second ^ HASH_K2);
 }
+
+@extern("C")
+export function jolt_cttz_u64(x: u64): usize {
+  if (x === 0) {
+    return 64;
+  }
+  const lsb = x & ((~x) + 1);
+  let n: usize = 0;
+  if ((lsb & 0xffff_ffff_0000_0000) !== 0) { n |= 32; }
+  if ((lsb & 0xffff_0000_ffff_0000) !== 0) { n |= 16; }
+  if ((lsb & 0xff00_ff00_ff00_ff00) !== 0) { n |= 8; }
+  if ((lsb & 0xf0f0_f0f0_f0f0_f0f0) !== 0) { n |= 4; }
+  if ((lsb & 0xcccc_cccc_cccc_cccc) !== 0) { n |= 2; }
+  if ((lsb & 0xaaaa_aaaa_aaaa_aaaa) !== 0) { n |= 1; }
+  return n;
+}

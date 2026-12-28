@@ -1,4 +1,4 @@
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -108,7 +108,7 @@ function benchGraphAlgo(): void {
     }
   }
 
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
   // Part A: Dijkstra from vertex 0
   const INF = 1e15;
   const best: number[] = [];
@@ -148,7 +148,7 @@ function benchGraphAlgo(): void {
     const root = buildTree(18, r + 1);
     treeSum += sumTree(root);
   }
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
 
   const ops = (nVerts as number) + 5 * 524287;
   const errors = dijkstraCheck > 0 && treeSum > 0 ? 0 : 1;

@@ -1,12 +1,11 @@
 import {
+  Http,
   HttpClient,
-  HttpError,
   Request,
   Response,
-  serve,
 } from "std/http";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -84,9 +83,9 @@ async function httpStormClient(
   const lats: number[] = [];
   for (let i = 0; i < reqs; i += 1) {
     const sz = sizes[((clientId + i) % 4) as usize];
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const res = await client.fetch(`/payload?size=${sz}&i=${i}`);
-    lats.push((monotonicMs() - t0) * 1000.0);
+    lats.push((Time.monotonicMs() - t0) * 1000.0);
     if (!res.ok) {
       dropped += 1;
       errors += 1;
@@ -98,13 +97,13 @@ async function httpStormClient(
   return { errors, dropped, lats };
 }
 
-async function benchStressHttpStorm(): Promise<Result<void, HttpError>> {
+async function benchStressHttpStorm(): Promise<Result<void, Error>> {
   const p64 = "a".repeat(64);
   const p1k = "b".repeat(1024);
   const p4k = "c".repeat(4096);
   const p16k = "d".repeat(16384);
 
-  const server = try await serve({ port: 0 }, (req: Request): Response => {
+  const server = try await Http.serve({ port: 0 }, (req: Request): Response => {
     const sz = req.queryParams().get("size") ?? "64";
     if (sz === "16384") {
       return Response.text(p16k, 200);
@@ -123,13 +122,13 @@ async function benchStressHttpStorm(): Promise<Result<void, HttpError>> {
   const perClient = 100;
   const total = clients * perClient;
 
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   const tasks: Promise<{ errors: number; dropped: number; lats: number[] }>[] = [];
   for (let c = 0; c < clients; c += 1) {
     tasks.push(httpStormClient(base, c, perClient));
   }
   const results = await Promise.all(tasks);
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   await server.close();
 
   let errors = 0;
@@ -152,6 +151,6 @@ async function main(): Promise<void> {
   const r = await benchStressHttpStorm();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

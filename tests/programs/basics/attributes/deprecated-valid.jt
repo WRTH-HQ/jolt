@@ -1,0 +1,33 @@
+// basics #attributes: @deprecated on functions, classes, types, enums, and constants compiles and runs
+@deprecated("use greet instead")
+function oldGreet(name: string): string {
+  return `hi ${name}`;
+}
+
+@deprecated
+const OLD_LIMIT: i32 = 5;
+
+@deprecated("use NewBox")
+class OldBox {
+  value: i32;
+  constructor(value: i32) {
+    this.value = value;
+  }
+}
+
+@deprecated
+type OldId = i32;
+
+@deprecated
+enum OldFlag {
+  On,
+  Off,
+}
+
+function main(): void {
+  const id: OldId = OLD_LIMIT;
+  const b = new OldBox(id);
+  const f = OldFlag.On;
+  // prints: hi jolt 5 true
+  console.log(`${oldGreet("jolt")} ${b.value} ${f === OldFlag.On}`);
+}

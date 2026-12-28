@@ -23,13 +23,34 @@ function parseConfig(text: string): Result<Config, ParseError> {
 
 `Ok(...)` and `Err(...)` infer their full `Result<T, E>` type from context (the function return type or a variable type annotation). Writing `const r = Ok(1)` with no expected `Result` type is a compile error.
 
+## The built-in `Error` interface
+
+Every standard library error (`IoError`, `JsonError`, `HttpError`, `ProcessError`, `NetError`, `CryptoError`, `RegexError`, `CliError`, `BigIntError`, `DateTimeError`, `Utf8Error`, `TimeoutError`, `CompressError`, and `CrashError`) satisfies the built-in `Error` interface in the global prelude (`interface Error { readonly message: string; }`).
+
+When a function calls multiple fallible modules and does not need to distinguish concrete error fields, use `Result<T, Error>` so you never have to import or list every error class:
+
+```ts
+import { Fs } from "std/fs";
+import { Json } from "std/json";
+
+type Config = { host: string; port: number };
+
+function loadConfig(path: string): Result<Config, Error> {
+  const raw = try Fs.readText(path);
+  const cfg = try Json.parse<Config>(raw);
+  return Ok(cfg);
+}
+```
+
+Use concrete error types (`Result<T, IoError | ParseError>`) whenever callers need to inspect specific fields (`e.kind`, `e.offset`) or narrow with `instanceof`.
+
 ## Propagating errors with `try`
 
 Placing `try` in front of a `Result` expression unwraps `Ok(value)` or returns `Err(error)` immediately from the enclosing function:
 
 ```ts
 function readConfig(path: string): Result<Config, IoError | ParseError> {
-  const text = try fs.readText(path);
+  const text = try Fs.readText(path);
   const config = try parseConfig(text);
   return Ok(config);
 }
@@ -37,7 +58,7 @@ function readConfig(path: string): Result<Config, IoError | ParseError> {
 
 ### Rules for `try`
 
-- **Return type requirement.** Inside a `Result`-returning function, the error type of the `try` expression must fit the function's return error type (either the exact type or a member of a union such as `IoError | ParseError`). The function's return type must be written explicitly.
+- **Return type requirement.** Inside a `Result`-returning function, the error type of the `try` expression must fit the function's return error type (the exact type, a member of a union such as `IoError | ParseError`, or an interface such as `Error`). The function's return type must be written explicitly.
 - **Precedence.** `try` binds like `await`: it covers the call to its right and any chained property or method accesses, stopping at binary operators (`try f().g()` checks `g()`, while `try a() + b()` means `(try a()) + b()`). A fallible call passed as an argument needs its own `try`.
 - **With `await`.** Write `try await client.get(url)`: `await` resolves the `Promise` first, and `try` unwraps the resulting `Result` (or optional). Writing `try` directly on a `Promise` is a compile error.
 
@@ -85,7 +106,7 @@ function main(): void {
 When the fallible call returns `Result<void, E>`, no value needs to be supplied, so the block may finish without exiting early. An empty block ignores a void failure explicitly:
 
 ```ts
-removeFile(tempPath) catch {};
+Fs.remove(tempPath) catch {};
 ```
 
 ### Fallback arrow
@@ -136,9 +157,9 @@ const user = lookup(42) catch (e) {
 Calling a function that returns `Result` and discarding it is a compile error. Always handle it with `try` or `catch`:
 
 ```ts
-fs.remove(path);              // error: this can fail; add `try` or `catch`
-try fs.remove(path);
-fs.remove(path) catch {};
+Fs.remove(path);              // error: this can fail; add `try` or `catch`
+try Fs.remove(path);
+Fs.remove(path) catch {};
 ```
 
 ## `main`, callbacks, and cleanup

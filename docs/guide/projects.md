@@ -53,14 +53,14 @@ See the [CLI manual](../tooling/cli.md) for all subcommands, workspaces, lockfil
 `jolt fmt` rewrites source files into a single canonical layout with no style configuration:
 
 ```ts
-import {readText} from "std/fs"
+import {Fs} from "std/fs"
 function total(items:Item[],tax:number):number{
   let sum=0
   for(const item of items){sum+=item.price*(item.count)}
   return sum*(1+tax)
 }
 
-import { readText } from "std/fs";
+import { Fs } from "std/fs";
 function total(items: Item[], tax: number): number {
   let sum = 0;
   for (const item of items) {
@@ -97,7 +97,7 @@ export function parsePort(text: string): Result<u16, ParseError> { ... }
 ```ts
 // main.jt
 import { Config, parsePort } from "./config";
-import { readText, IoError } from "std/fs";
+import { Fs } from "std/fs";
 import { Server } from "http";
 ```
 
@@ -126,12 +126,12 @@ Module-level constants are deeply read-only (`CRC_TABLE[0] = 1` and `CONFIG.tags
 A program begins in `main`, which takes no parameters, may be `async`, and may return `void` or `Result<void, E>`. Returning `Err` from `main` prints the error to standard error and exits with status 1:
 
 ```ts
-import { readText, IoError } from "std/fs";
-import { args } from "std/os";
+import { Fs } from "std/fs";
+import { Os } from "std/os";
 
-function main(): Result<void, IoError> {
-  const path = args().at(0) ?? "README.md";
-  const text = try readText(path);
+function main(): Result<void, Error> {
+  const path = Os.args().at(0) ?? "README.md";
+  const text = try Fs.readText(path);
   console.log(`${text.byteLength} bytes`);
   return Ok();
 }
@@ -165,23 +165,23 @@ Arguments are always evaluated regardless of `JOLT_LOG`, and `console.trace` log
 OS interaction is imported explicitly from `std/os`:
 
 ```ts
-import { args, program, env, exit } from "std/os";
+import { Env, Os } from "std/os";
 
 function main() {
-  const given = args();
-  console.log(given.length, given.at(0) ?? "no argument", program());
-  const home = env("HOME") ?? "/";
+  const given = Os.args();
+  console.log(given.length, given.at(0) ?? "no argument", Os.program());
+  const home = Env.get("HOME") ?? "/";
   if (given.length === 0) {
-    exit(2);
+    Os.exit(2);
   }
   console.log(home);
 }
 ```
 
-- `args()` returns user arguments after the executable name as `string[]` (`args()[0]` is the first argument).
-- `program()` returns the executable path.
-- `env(name)` returns `string?` (`null` if unset).
-- `exit(code)` terminates the process immediately without running cleanups (prefer returning from `main`).
+- `Os.args()` returns user arguments after the executable name as `string[]` (`Os.args()[0]` is the first argument).
+- `Os.program()` returns the executable path.
+- `Env.get(name)` returns `string?` (`null` if unset).
+- `Os.exit(code)` terminates the process immediately without running cleanups (prefer returning from `main`).
 
 ## Tests
 
@@ -189,7 +189,7 @@ Tests live alongside source code in `*.test.jt` files and are excluded from norm
 
 ```ts
 import { test, expect } from "std/test";
-import { sleep, timeout } from "std/time";
+import { Time } from "std/time";
 import { parsePort } from "./config";
 
 test("accepts a valid port", () => {
@@ -201,7 +201,7 @@ test("rejects text", () => {
 });
 
 test("gives up after the time limit", async () => {
-  const r = await timeout(10, sleep(1000));
+  const r = await Time.timeout(10, Time.sleep(1000));
   expect(r.ok).toBe(false);
 });
 ```
@@ -225,26 +225,26 @@ FAIL rejects text
 
 | Module | Contents |
 | --- | --- |
-| built in | `string`, `T[]`, `Map`, `Set`, `Math`, `console`, `Result`, `Promise`, `Shared`, `Weak`, `Channel`, `spawn`, `blocking`, `TaskGroup`, `isolate`, `StringPos`, `View` |
-| `std/cli` | Command-line argument and flag parser |
+| built in | `string`, `T[]`, `Map`, `Set`, `Math`, `console`, `Result`, `Error`, `Promise`, `Shared`, `Weak`, `Channel`, `spawn`, `blocking`, `TaskGroup`, `isolate`, `StringPos`, `View` |
+| `std/cli` | Command-line argument and flag parser (`Cli`, `Ansi`) |
 | `std/collections` | `Deque<T>`, `PriorityQueue<T>`, `Pool<T>`, `Handle<T>` |
-| `std/compress` | `gzip`, `gunzip`, `deflate`, `inflate`, `zlib` |
-| `std/crypto` | `Sha256`, `Sha512`, `HmacSha256`, `AesGcm`, `Ed25519`, `Hex`, `Base64`, `randomBytes` |
-| `std/fs` | Files, `File`, directories, `Symlink`, metadata |
-| `std/http` | Async HTTP/1.1, HTTP/2, TLS, WebSockets, SSE (`fetch`, `serve`, `serveAsync`) |
-| `std/io` | `Reader`, `Writer`, `Buffer`, `readLine`, `readAll`, `writeStdout`, `writeStderr`, `Utf8` |
+| `std/compress` | `Gzip`, `Deflate`, `Zlib`, `Checksum` |
+| `std/crypto` | `Crypto`, `Sha256`, `Sha512`, `HmacSha256`, `AesGcm`, `Ed25519`, `Hex`, `Base64` |
+| `std/fs` | `Fs`, `File`, `Symlink`, `FileInfo` |
+| `std/http` | Async HTTP/1.1, HTTP/2, TLS, WebSockets, SSE (`Http`, `HttpClient`, `Request`, `Response`) |
+| `std/io` | `Io`, `Stdin`, `Stdout`, `Stderr`, `Reader`, `Writer`, `ByteBuffer`, `Utf8` |
 | `std/json` | Typed `Json.parse<T>` and `Json.stringify` |
-| `std/log` | Structured leveled logging |
+| `std/log` | Structured leveled logging (`Log`, `Logger`) |
 | `std/math` | `BigInt`, `wrap`, `clamp`, `safe` arithmetic helpers |
-| `std/mem` | `Pointer`, `Arena`, `Atomic`, `volatile`, `sizeOf`, `alignOf`, `alloc`, `realloc`, `free`, `asm` |
+| `std/mem` | `Mem`, `Pointer`, `Arena`, `Atomic`, `volatile`, `sizeOf`, `alignOf`, `alloc`, `realloc`, `free`, `asm` |
 | `std/net` | Async TCP, UDP, and TLS listeners and streams |
-| `std/os` | `args`, `program`, `env`, `setEnv`, `exit`, `os`, `arch`, `cpuCount` |
-| `std/path` | Cross-platform path joining, normalization, and splitting |
-| `std/process` | `Command`, child process spawning, `pid` |
-| `std/random` | [`random`](types.md#numbers) |
+| `std/os` | `Os`, `Env`, `Signal` |
+| `std/path` | Cross-platform `Path` joining, normalization, and splitting |
+| `std/process` | `Process`, `Command`, `Child`, `Output` |
+| `std/random` | [`Random`](types.md#numbers) |
 | `std/regex` | Linear-time `RegExp` matching, capture groups, and replacement |
-| `std/test` | `test`, `bench`, `expect` |
-| `std/time` | Clocks, `DateTime`, `TimeZone`, `sleep`, `timeout`, `AbortController`, `AbortSignal` |
+| `std/test` | `test`, `bench`, `expect`, `Assert` |
+| `std/time` | `Time`, `DateTime`, `TimeZone`, `AbortController`, `AbortSignal` |
 
 See the [Standard Library Reference](../std/README.md) for module details.
 

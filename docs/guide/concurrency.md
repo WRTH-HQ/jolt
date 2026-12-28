@@ -23,7 +23,7 @@ runs on the caller's task up to its first `await`; after that it may resume on
 any worker core.
 
 ```ts
-type Price = Result<number, HttpError>;
+type Price = Result<number, Error>;
 
 async function fetchPrice(client: HttpClient, sku: string): Promise<Price> {
   const res = try await client.get(`/price/${sku}`);
@@ -69,17 +69,17 @@ it starts a task the same way as an `async` function.
 - **Fast path on completed promises.** `await` on an already-finished promise
   takes the value immediately; otherwise the waiting task yields its core and
   resumes when the result is ready.
-- **Timers.** `sleep(milliseconds)` from `std/time` returns a promise that
-  completes after the delay. `await sleep(0)` yields to other ready tasks.
+- **Timers.** `Time.sleep(milliseconds)` from `std/time` returns a promise that
+  completes after the delay. `await Time.sleep(0)` yields to other ready tasks.
 - **Multi-core scheduling.** The runtime schedules ready tasks across all CPU
   cores. Worker threads start lazily on the first suspension in `main`.
 
 ```ts
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function report(name: string, wait: number): Promise<string> {
   console.log(name, "starts");
-  await sleep(wait);
+  await Time.sleep(wait);
   return `${name} is done`;
 }
 
@@ -143,7 +143,7 @@ const digest = await blocking(() => computeDigest(path));
 - **Bounded thread pool.** The runtime grows the blocking pool on demand up
   to its limit (at most 64 threads) and retires idle workers automatically.
 
-### Waiting on multiple tasks (`Promise.all`, `Promise.race`, `timeout`)
+### Waiting on multiple tasks (`Promise.all`, `Promise.race`, `Time.timeout`)
 
 Combinators coordinate multiple tasks together:
 
@@ -154,15 +154,15 @@ Combinators coordinate multiple tasks together:
   failed or not.
 - **`Promise.race`** waits for the first task to complete, returns its value,
   and cancels the remaining tasks. If two finish together, the first listed wins.
-- **`timeout(milliseconds, task)`** (from `std/time`) waits at most
+- **`Time.timeout(milliseconds, task)`** (from `std/time`) waits at most
   `milliseconds` for `task`, returning `Result<T, TimeoutError>` and cancelling
   the task if the deadline expires.
 
 ```ts
-import { sleep, timeout } from "std/time";
+import { Time } from "std/time";
 
 async function double(n: number, wait: number): Promise<number> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return n * 2;
 }
 
@@ -170,7 +170,7 @@ async function main() {
   const both = await Promise.all([double(1, 5), double(2, 1)]);
   console.log(both);
   console.log(await Promise.race([double(1, 50), double(2, 1)]));
-  const late = await timeout(5, double(1, 1000));
+  const late = await Time.timeout(5, double(1, 1000));
   console.log(late.ok);
 }
 ```
@@ -228,7 +228,7 @@ jobs.close();
   `closed-channel`. So is closing a channel while a task waits to send
   on it.
 - **`send` and `receive` each give a promise**, so both are waited for
-  with `await`, raced and given a `timeout` like any task. `receive`
+  with `await`, raced and given a `Time.timeout` like any task. `receive`
   gives a `T?`, so a `Channel<T?>` is a compile error: its `null` could
   not be told from the end.
 - **`sendNow` and `receiveNow` never suspend.** `ch.sendNow(value)` returns
@@ -373,7 +373,7 @@ expression the promise may be:
 
 - written directly: `await save(user)`;
 - placed in an array literal handed to `Promise.all`, `Promise.allSettled`
-  or `Promise.race`, or handed to `timeout`;
+  or `Promise.race`, or handed to `Time.timeout`;
 - produced by the callback of an array's own `map`, when the `map` call is
   itself the argument: `await Promise.all(users.map((u) => save(u)))`. This
   is the one place a callback may return something that holds a borrow, and
@@ -503,7 +503,7 @@ items.forEach(async (x) => { await save(x); });
   field optional and write `await this.job.take()!`.
 
 ```ts
-const body = try await timeout(5000, download(url));
+const body = try await Time.timeout(5000, download(url));
 
 try await Promise.all(files.map((f) => upload(f)));
 ```
@@ -517,7 +517,7 @@ A task can only stop at an `await`. This matters for safety: a task that
 borrows from its caller must be completely finished before the caller moves
 on and frees what was borrowed.
 
-- **Cancelling always waits.** `Promise.all`, `Promise.race`, `timeout`, and
+- **Cancelling always waits.** `Promise.all`, `Promise.race`, `Time.timeout`, and
   dropping a promise do not continue until every cancelled task has really
   stopped. No task is ever left running behind its owner. The one exception
   is a task that drops its own promise, for example by removing itself from
@@ -525,13 +525,13 @@ on and frees what was borrowed.
   cancelled and stops at its next `await`.
 - **An `async` task** stops at its next `await`, which is normally at once.
 - **A plain function run with `spawn` has no `await`, so it runs to its
-  end.** A `timeout` around it answers only when the function has finished.
+  end.** A `Time.timeout` around it answers only when the function has finished.
   One that has not had its turn yet is not started.
 
 ```ts
-const page = await timeout(1000, download(url));
+const page = await Time.timeout(1000, download(url));
 
-const small = await timeout(1000, spawn(() => resize(image)));
+const small = await Time.timeout(1000, spawn(() => resize(image)));
 ```
 
 Waiting for cancellation ensures that nothing a task borrows is ever freed
@@ -570,7 +570,7 @@ first. Losing tasks are cancelled, and a cancelled `receive` takes no message:
 ```ts
 const next = await Promise.race([urgent.receive(), normal.receive()]);
 
-const reply = await timeout(1000, inbox.receive()) catch null;
+const reply = await Time.timeout(1000, inbox.receive()) catch null;
 ```
 
 ## A complete example: a worker pool

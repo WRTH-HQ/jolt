@@ -1,4 +1,4 @@
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 
 function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
@@ -6,7 +6,7 @@ function fmt2(v: number): string {
 
 
 function benchCpuCompute(): void {
-  const t0 = monotonicMs();
+  const t0 = Time.monotonicMs();
 
   // Part A: 512x512 f64 dense matrix multiply (i-k-j)
   const n: usize = 512;
@@ -160,7 +160,7 @@ function benchCpuCompute(): void {
       energy -= (mass[i] * mass[j]) / Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
   }
-  const elapsedMs = monotonicMs() - t0;
+  const elapsedMs = Time.monotonicMs() - t0;
 
   const ops = 512 * 512 * 512 + 20000000 + 5000000;
   const matInt = Math.round(matSum);

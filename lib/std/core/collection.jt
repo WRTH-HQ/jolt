@@ -13,7 +13,13 @@
 // leads to, or in the first free one after it, so a key is looked for
 // from its slot on, up to a free one. The table has a power of two of
 // slots, and at most three in four are taken.
-declare function jolt_u32_array_alloc(length: usize): u32[];
+declare function jolt_u32_array_uninit(length: usize): u32[];
+declare function jolt_bytes_fill(length: usize, byte: u8): u8[];
+declare function jolt_array_compact_elems(elemsAddr: usize, aliveAddr: usize): void;
+declare function jolt_array_clear_len(elemsAddr: usize): void;
+declare function jolt_usize_lock(addr: usize): void;
+declare function jolt_usize_unlock(addr: usize): void;
+declare function jolt_cttz_u64(x: u64): usize;
 
 const SWISS_EMPTY: u8 = 0x80;
 const SWISS_DELETED: u8 = 0xfe;
@@ -42,24 +48,33 @@ function swissMatchEmptyOrDeleted(word: u64): u64 {
 }
 
 function swissFirstLane(mask: u64): usize {
-  const lsb = mask & ((~mask) + 1);
-  const b4: usize = (lsb & 0xffff_ffff_0000_0000) !== 0 ? 4 : 0;
-  const b2: usize = (lsb & 0xffff_0000_ffff_0000) !== 0 ? 2 : 0;
-  const b1: usize = (lsb & 0xff00_ff00_ff00_ff00) !== 0 ? 1 : 0;
-  return b4 | b2 | b1;
+  return jolt_cttz_u64(mask) >> 3;
 }
 
 function allocEmptyGroups(slotCap: usize): u32[] {
   const numGroups = slotCap >> 3;
-  const groups = jolt_u32_array_alloc(numGroups * GROUP_STRIDE);
+  const limit = numGroups * GROUP_STRIDE;
+  // Trailing 4 u32s hold [used: usize, compactLock: usize] at an 8-byte aligned offset.
+  const groups = jolt_u32_array_uninit(limit + 4);
   const gp = groups.pointer();
   let off: usize = 0;
-  const limit = numGroups * GROUP_STRIDE;
   while (off < limit) {
     unsafe gp.add(off).cast<u64>().write(SWISS_EMPTY_WORD);
     off += GROUP_STRIDE;
   }
+  unsafe {
+    gp.add(limit).cast<usize>()[0] = 0;
+    gp.add(limit).cast<usize>()[1] = 0;
+  }
   return groups;
+}
+
+function capacityToSlots(need: usize): usize {
+  let slots: usize = 16;
+  while (slots * 3 < need * 4) {
+    slots = slots * 2;
+  }
+  return slots;
 }
 
 const NO_SLOT: usize = 0xffff_ffff_ffff_ffff;
@@ -68,20 +83,95 @@ export class Map<K extends Hashable, V> {
   private held: K[] = [];
   private kept: V[] = [];
   private hashes: u64[] = [];
+  private alive: u8[] = [];
   private groups: u32[] = [];
   private cap: usize = 0;
-  private used: usize = 0;
+  private live: usize = 0;
 
   get size(): number {
-    return this.held.length;
+    return this.live as number;
+  }
+
+  private ensureDense(): void {
+    if (this.alive.length === 0) {
+      return;
+    }
+    const numGroups = this.cap >> 3;
+    const metaOff = numGroups * GROUP_STRIDE;
+    const gp = this.groups.pointer();
+    const lockAddr = unsafe gp.add(metaOff + 2).address();
+    jolt_usize_lock(lockAddr);
+    if (this.alive.length !== 0) {
+      const apAddr = this.alive.pointer().address();
+      jolt_array_compact_elems(this.held.pointer().address(), apAddr);
+      jolt_array_compact_elems(this.kept.pointer().address(), apAddr);
+      jolt_array_compact_elems(this.hashes.pointer().address(), apAddr);
+      const count = this.hashes.length as usize;
+      let off: usize = 0;
+      while (off < metaOff) {
+        unsafe gp.add(off).cast<u64>().write(SWISS_EMPTY_WORD);
+        off += GROUP_STRIDE;
+      }
+      const gMask = numGroups - 1;
+      const hs = this.hashes.pointer();
+      let at: usize = 0;
+      while (at < count) {
+        const hash = unsafe hs[at];
+        const h2 = swissH2(hash);
+        let g = (hash as usize) & gMask;
+        let step: usize = 0;
+        while (true) {
+          const gBase = g * GROUP_STRIDE;
+          const word = unsafe gp.add(gBase).cast<u64>().read();
+          const freeMask = swissMatchEmpty(word);
+          if (freeMask !== 0) {
+            const lane = swissFirstLane(freeMask);
+            unsafe {
+              gp.add(gBase).cast<u8>()[lane] = h2;
+              gp[gBase + 2 + lane] = at as u32;
+            }
+            break;
+          }
+          step += 1;
+          g = (g + step) & gMask;
+        }
+        at += 1;
+      }
+      unsafe gp.add(metaOff).cast<usize>().write(count);
+      jolt_array_clear_len(apAddr);
+    }
+    jolt_usize_unlock(lockAddr);
+  }
+
+  private compactStorage(): void {
+    if (this.alive.length === 0) {
+      return;
+    }
+    const apAddr = this.alive.pointer().address();
+    jolt_array_compact_elems(this.held.pointer().address(), apAddr);
+    jolt_array_compact_elems(this.kept.pointer().address(), apAddr);
+    jolt_array_compact_elems(this.hashes.pointer().address(), apAddr);
+    this.alive = [];
+    this.live = this.held.length as usize;
+  }
+
+  reserve(capacity: usize): void {
+    if (capacity === 0) {
+      return;
+    }
+    const target = capacityToSlots(capacity);
+    if (target > this.cap) {
+      this.rebuild(target);
+    }
   }
 
   private rebuild(nextSize: usize): void {
+    this.compactStorage();
     this.cap = nextSize;
-    this.used = 0;
     this.groups = allocEmptyGroups(nextSize);
     const count = this.hashes.length as usize;
-    const gMask = (nextSize >> 3) - 1;
+    const numGroups = nextSize >> 3;
+    const gMask = numGroups - 1;
     const gp = this.groups.pointer();
     const hs = this.hashes.pointer();
     let at: usize = 0;
@@ -107,7 +197,7 @@ export class Map<K extends Hashable, V> {
       }
       at += 1;
     }
-    this.used = count;
+    unsafe gp.add(numGroups * GROUP_STRIDE).cast<usize>().write(count);
   }
 
   private findSlotFor(at: usize, hash: u64): usize {
@@ -133,7 +223,7 @@ export class Map<K extends Hashable, V> {
     }
   }
 
-  private find(key: K, hash: u64): usize {
+  private findRaw(key: K, hash: u64): usize {
     if (this.cap === 0) {
       return NO_SLOT;
     }
@@ -162,6 +252,16 @@ export class Map<K extends Hashable, V> {
     }
   }
 
+  private find(key: K, hash: u64): usize {
+    if (this.cap === 0) {
+      return NO_SLOT;
+    }
+    if (this.alive.length !== 0) {
+      this.ensureDense();
+    }
+    return this.findRaw(key, hash);
+  }
+
   has(key: K): boolean {
     return this.find(key, key.hash()) !== NO_SLOT;
   }
@@ -180,7 +280,8 @@ export class Map<K extends Hashable, V> {
       this.held.push(key);
       this.kept.push(value);
       this.hashes.push(hash);
-      this.rebuild(8);
+      this.live = 1;
+      this.rebuild(16);
       return;
     }
     const gMask = (this.cap >> 3) - 1;
@@ -218,15 +319,21 @@ export class Map<K extends Hashable, V> {
     this.held.push(key);
     this.kept.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 4 > this.cap * 3) {
-      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
+    if (this.alive.length !== 0) {
+      this.alive.push(1);
+    }
+    this.live += 1;
+    const metaOff = (this.cap >> 3) * GROUP_STRIDE;
+    const curUsed = unsafe gp.add(metaOff).cast<usize>().read();
+    if ((curUsed + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = this.live * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
       return;
     }
     const fgBase = (firstFree >> 3) * GROUP_STRIDE;
     const fLane = firstFree & 7;
     if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
-      this.used += 1;
+      unsafe gp.add(metaOff).cast<usize>().write(curUsed + 1);
     }
     unsafe {
       gp.add(fgBase).cast<u8>()[fLane] = h2;
@@ -240,7 +347,8 @@ export class Map<K extends Hashable, V> {
       this.held.push(key);
       this.kept.push(value);
       this.hashes.push(hash);
-      this.rebuild(8);
+      this.live = 1;
+      this.rebuild(16);
       return this.kept[0];
     }
     const gMask = (this.cap >> 3) - 1;
@@ -277,15 +385,21 @@ export class Map<K extends Hashable, V> {
     this.held.push(key);
     this.kept.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 4 > this.cap * 3) {
-      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
+    if (this.alive.length !== 0) {
+      this.alive.push(1);
+    }
+    this.live += 1;
+    const metaOff = (this.cap >> 3) * GROUP_STRIDE;
+    const curUsed = unsafe gp.add(metaOff).cast<usize>().read();
+    if ((curUsed + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = this.live * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
-      return this.kept[idx];
+      return this.kept[(this.held.length as usize) - 1];
     }
     const fgBase = (firstFree >> 3) * GROUP_STRIDE;
     const fLane = firstFree & 7;
     if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
-      this.used += 1;
+      unsafe gp.add(metaOff).cast<usize>().write(curUsed + 1);
     }
     unsafe {
       gp.add(fgBase).cast<u8>()[fLane] = h2;
@@ -295,7 +409,7 @@ export class Map<K extends Hashable, V> {
   }
 
   delete(key: K): boolean {
-    const atU = this.find(key, key.hash());
+    const atU = this.findRaw(key, key.hash());
     if (atU === NO_SLOT) {
       return false;
     }
@@ -307,54 +421,37 @@ export class Map<K extends Hashable, V> {
     const sLane = slot & 7;
     const groupWord = unsafe gp.add(sgBase).cast<u64>().read();
     if (swissMatchEmpty(groupWord) !== 0) {
+      const metaOff = (this.cap >> 3) * GROUP_STRIDE;
       unsafe {
         gp.add(sgBase).cast<u8>()[sLane] = SWISS_EMPTY;
+        const curUsed = gp.add(metaOff).cast<usize>().read();
+        gp.add(metaOff).cast<usize>().write(curUsed - 1);
       }
-      this.used -= 1;
     } else {
       unsafe {
         gp.add(sgBase).cast<u8>()[sLane] = SWISS_DELETED;
       }
     }
 
-    const lastU = (this.hashes.length as usize) - 1;
-    if (atU === lastU) {
+    this.live -= 1;
+    const total = this.held.length as usize;
+    if (this.alive.length === 0 && atU + 1 === total) {
       this.hashes.pop();
-    } else {
-      const tail = lastU - atU;
-      if (tail * 16 < this.cap) {
-        let from = atU;
-        while (from < lastU) {
-          const nextHash = unsafe hs[from + 1];
-          unsafe {
-            hs[from] = nextHash;
-          }
-          const s = this.findSlotFor(from + 1, nextHash);
-          unsafe {
-            gp[(s >> 3) * GROUP_STRIDE + 2 + (s & 7)] = from as u32;
-          }
-          from += 1;
-        }
-        this.hashes.pop();
-      } else {
-        this.hashes.removeAt(atU as isize);
-        const numGroups = this.cap >> 3;
-        const cutoff = atU as u32;
-        let g: usize = 0;
-        while (g < numGroups) {
-          const base = g * GROUP_STRIDE + 2;
-          for (let lane: usize = 0; lane < 8; lane += 1) {
-            unsafe {
-              const v = gp[base + lane];
-              gp[base + lane] = v > cutoff ? v - 1 : v;
-            }
-          }
-          g += 1;
-        }
-      }
+      this.held.pop();
+      this.kept.pop();
+      return true;
     }
-    this.held.removeAt(atU as isize);
-    this.kept.removeAt(atU as isize);
+    if (this.alive.length === 0) {
+      this.alive = jolt_bytes_fill(total, 1);
+    }
+    unsafe {
+      this.alive.pointer()[atU] = 0;
+    }
+    if (this.live === 0) {
+      this.clear();
+    } else if (total >= 32 && this.live * 2 < total) {
+      this.rebuild(this.cap);
+    }
     return true;
   }
 
@@ -362,12 +459,14 @@ export class Map<K extends Hashable, V> {
     this.held = [];
     this.kept = [];
     this.hashes = [];
+    this.alive = [];
     this.groups = [];
     this.cap = 0;
-    this.used = 0;
+    this.live = 0;
   }
 
   forEach(each: (value: V, key: K) => void): void {
+    this.ensureDense();
     let at: usize = 0;
     for (const key of this.held) {
       each(this.kept[at], key);
@@ -376,10 +475,12 @@ export class Map<K extends Hashable, V> {
   }
 
   keys(): View<K> {
+    this.ensureDense();
     return this.held.slice(0);
   }
 
   values(): View<V> {
+    this.ensureDense();
     return this.kept.slice(0);
   }
 }
@@ -387,20 +488,93 @@ export class Map<K extends Hashable, V> {
 export class Set<T extends Hashable> {
   private held: T[] = [];
   private hashes: u64[] = [];
+  private alive: u8[] = [];
   private groups: u32[] = [];
   private cap: usize = 0;
-  private used: usize = 0;
+  private live: usize = 0;
 
   get size(): number {
-    return this.held.length;
+    return this.live as number;
+  }
+
+  private ensureDense(): void {
+    if (this.alive.length === 0) {
+      return;
+    }
+    const numGroups = this.cap >> 3;
+    const metaOff = numGroups * GROUP_STRIDE;
+    const gp = this.groups.pointer();
+    const lockAddr = unsafe gp.add(metaOff + 2).address();
+    jolt_usize_lock(lockAddr);
+    if (this.alive.length !== 0) {
+      const apAddr = this.alive.pointer().address();
+      jolt_array_compact_elems(this.held.pointer().address(), apAddr);
+      jolt_array_compact_elems(this.hashes.pointer().address(), apAddr);
+      const count = this.hashes.length as usize;
+      let off: usize = 0;
+      while (off < metaOff) {
+        unsafe gp.add(off).cast<u64>().write(SWISS_EMPTY_WORD);
+        off += GROUP_STRIDE;
+      }
+      const gMask = numGroups - 1;
+      const hs = this.hashes.pointer();
+      let at: usize = 0;
+      while (at < count) {
+        const hash = unsafe hs[at];
+        const h2 = swissH2(hash);
+        let g = (hash as usize) & gMask;
+        let step: usize = 0;
+        while (true) {
+          const gBase = g * GROUP_STRIDE;
+          const word = unsafe gp.add(gBase).cast<u64>().read();
+          const freeMask = swissMatchEmpty(word);
+          if (freeMask !== 0) {
+            const lane = swissFirstLane(freeMask);
+            unsafe {
+              gp.add(gBase).cast<u8>()[lane] = h2;
+              gp[gBase + 2 + lane] = at as u32;
+            }
+            break;
+          }
+          step += 1;
+          g = (g + step) & gMask;
+        }
+        at += 1;
+      }
+      unsafe gp.add(metaOff).cast<usize>().write(count);
+      jolt_array_clear_len(apAddr);
+    }
+    jolt_usize_unlock(lockAddr);
+  }
+
+  private compactStorage(): void {
+    if (this.alive.length === 0) {
+      return;
+    }
+    const apAddr = this.alive.pointer().address();
+    jolt_array_compact_elems(this.held.pointer().address(), apAddr);
+    jolt_array_compact_elems(this.hashes.pointer().address(), apAddr);
+    this.alive = [];
+    this.live = this.held.length as usize;
+  }
+
+  reserve(capacity: usize): void {
+    if (capacity === 0) {
+      return;
+    }
+    const target = capacityToSlots(capacity);
+    if (target > this.cap) {
+      this.rebuild(target);
+    }
   }
 
   private rebuild(nextSize: usize): void {
+    this.compactStorage();
     this.cap = nextSize;
-    this.used = 0;
     this.groups = allocEmptyGroups(nextSize);
     const count = this.hashes.length as usize;
-    const gMask = (nextSize >> 3) - 1;
+    const numGroups = nextSize >> 3;
+    const gMask = numGroups - 1;
     const gp = this.groups.pointer();
     const hs = this.hashes.pointer();
     let at: usize = 0;
@@ -426,7 +600,7 @@ export class Set<T extends Hashable> {
       }
       at += 1;
     }
-    this.used = count;
+    unsafe gp.add(numGroups * GROUP_STRIDE).cast<usize>().write(count);
   }
 
   private findSlotFor(at: usize, hash: u64): usize {
@@ -452,7 +626,7 @@ export class Set<T extends Hashable> {
     }
   }
 
-  private find(value: T, hash: u64): usize {
+  private findRaw(value: T, hash: u64): usize {
     if (this.cap === 0) {
       return NO_SLOT;
     }
@@ -481,6 +655,16 @@ export class Set<T extends Hashable> {
     }
   }
 
+  private find(value: T, hash: u64): usize {
+    if (this.cap === 0) {
+      return NO_SLOT;
+    }
+    if (this.alive.length !== 0) {
+      this.ensureDense();
+    }
+    return this.findRaw(value, hash);
+  }
+
   has(value: T): boolean {
     return this.find(value, value.hash()) !== NO_SLOT;
   }
@@ -490,7 +674,8 @@ export class Set<T extends Hashable> {
     if (this.cap === 0) {
       this.held.push(value);
       this.hashes.push(hash);
-      this.rebuild(8);
+      this.live = 1;
+      this.rebuild(16);
       return;
     }
     const gMask = (this.cap >> 3) - 1;
@@ -526,15 +711,21 @@ export class Set<T extends Hashable> {
     const idx = this.held.length as usize;
     this.held.push(value);
     this.hashes.push(hash);
-    if ((this.used + 1) * 4 > this.cap * 3) {
-      const nextSize: usize = (idx + 1) * 2 > this.cap ? this.cap * 2 : this.cap;
+    if (this.alive.length !== 0) {
+      this.alive.push(1);
+    }
+    this.live += 1;
+    const metaOff = (this.cap >> 3) * GROUP_STRIDE;
+    const curUsed = unsafe gp.add(metaOff).cast<usize>().read();
+    if ((curUsed + 1) * 4 > this.cap * 3) {
+      const nextSize: usize = this.live * 2 > this.cap ? this.cap * 2 : this.cap;
       this.rebuild(nextSize);
       return;
     }
     const fgBase = (firstFree >> 3) * GROUP_STRIDE;
     const fLane = firstFree & 7;
     if ((unsafe gp.add(fgBase).cast<u8>()[fLane]) === SWISS_EMPTY) {
-      this.used += 1;
+      unsafe gp.add(metaOff).cast<usize>().write(curUsed + 1);
     }
     unsafe {
       gp.add(fgBase).cast<u8>()[fLane] = h2;
@@ -543,7 +734,7 @@ export class Set<T extends Hashable> {
   }
 
   delete(value: T): boolean {
-    const atU = this.find(value, value.hash());
+    const atU = this.findRaw(value, value.hash());
     if (atU === NO_SLOT) {
       return false;
     }
@@ -555,71 +746,57 @@ export class Set<T extends Hashable> {
     const sLane = slot & 7;
     const groupWord = unsafe gp.add(sgBase).cast<u64>().read();
     if (swissMatchEmpty(groupWord) !== 0) {
+      const metaOff = (this.cap >> 3) * GROUP_STRIDE;
       unsafe {
         gp.add(sgBase).cast<u8>()[sLane] = SWISS_EMPTY;
+        const curUsed = gp.add(metaOff).cast<usize>().read();
+        gp.add(metaOff).cast<usize>().write(curUsed - 1);
       }
-      this.used -= 1;
     } else {
       unsafe {
         gp.add(sgBase).cast<u8>()[sLane] = SWISS_DELETED;
       }
     }
 
-    const lastU = (this.hashes.length as usize) - 1;
-    if (atU === lastU) {
+    this.live -= 1;
+    const total = this.held.length as usize;
+    if (this.alive.length === 0 && atU + 1 === total) {
       this.hashes.pop();
-    } else {
-      const tail = lastU - atU;
-      if (tail * 16 < this.cap) {
-        let from = atU;
-        while (from < lastU) {
-          const nextHash = unsafe hs[from + 1];
-          unsafe {
-            hs[from] = nextHash;
-          }
-          const s = this.findSlotFor(from + 1, nextHash);
-          unsafe {
-            gp[(s >> 3) * GROUP_STRIDE + 2 + (s & 7)] = from as u32;
-          }
-          from += 1;
-        }
-        this.hashes.pop();
-      } else {
-        this.hashes.removeAt(atU as isize);
-        const numGroups = this.cap >> 3;
-        const cutoff = atU as u32;
-        let g: usize = 0;
-        while (g < numGroups) {
-          const base = g * GROUP_STRIDE + 2;
-          for (let lane: usize = 0; lane < 8; lane += 1) {
-            unsafe {
-              const v = gp[base + lane];
-              gp[base + lane] = v > cutoff ? v - 1 : v;
-            }
-          }
-          g += 1;
-        }
-      }
+      this.held.pop();
+      return true;
     }
-    this.held.removeAt(atU as isize);
+    if (this.alive.length === 0) {
+      this.alive = jolt_bytes_fill(total, 1);
+    }
+    unsafe {
+      this.alive.pointer()[atU] = 0;
+    }
+    if (this.live === 0) {
+      this.clear();
+    } else if (total >= 32 && this.live * 2 < total) {
+      this.rebuild(this.cap);
+    }
     return true;
   }
 
   clear(): void {
     this.held = [];
     this.hashes = [];
+    this.alive = [];
     this.groups = [];
     this.cap = 0;
-    this.used = 0;
+    this.live = 0;
   }
 
   forEach(each: (value: T) => void): void {
+    this.ensureDense();
     for (const value of this.held) {
       each(value);
     }
   }
 
   values(): View<T> {
+    this.ensureDense();
     return this.held.slice(0);
   }
 }

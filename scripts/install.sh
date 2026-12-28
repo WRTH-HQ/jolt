@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="rink3y/jolt"
+REPO="WRTH-HQ/jolt"
 INSTALL_DIR="${JOLT_INSTALL:-${JOLT_HOME:-$HOME/.jolt}}"
 VERSION="${JOLT_VERSION:-}"
 DRY_RUN=0
@@ -47,7 +47,7 @@ usage() {
 Install Jolt (compiler, bundled LLVM, core runtime, and standard library).
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/rink3y/jolt/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/install.sh | bash
   install.sh [--version <tag>] [--dir <path>] [--no-modify-path] [--dry-run] [--help]
 
 Options:

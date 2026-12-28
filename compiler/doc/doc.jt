@@ -1,0 +1,777 @@
+import { createDir, isDir, readDir, readText, writeText } from "std/fs";
+import { basename, ext, join } from "std/path";
+import { parse } from "../syntax/parser.jt";
+import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
+import { deprecatedMessage } from "../syntax/target.jt";
+import {
+  ClassMemberKind,
+  FunctionId,
+  FunctionKind,
+  ItemKind,
+  NO_ID,
+  PatternKind,
+  PropertyNameKind,
+  StmtKind,
+  Tree,
+  Visibility,
+} from "../syntax/tree.jt";
+
+export type DocSummary = {
+  modules: usize;
+  symbols: usize;
+  outDir: string;
+};
+
+type DocMember = {
+  kind: string;
+  name: string;
+  signature: string;
+  doc: string;
+};
+
+type DocItem = {
+  kind: string;
+  name: string;
+  signature: string;
+  doc: string;
+  deprecated: string?;
+  members: DocMember[];
+};
+
+type DocModule = {
+  title: string;
+  relPath: string;
+  slug: string;
+  items: DocItem[];
+};
+
+function isWhitespaceOnly(text: string): boolean {
+  for (const ch of text) {
+    if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") {
+      return false;
+    }
+  }
+  return true;
+}
+
+function countNewlines(text: string): usize {
+  let n: usize = 0;
+  for (const ch of text) {
+    if (ch === "\n") {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+function stripLeadingPrefix(line: string, prefix: string): string {
+  if (!line.startsWith(prefix)) {
+    return line;
+  }
+  let pos = line.start;
+  for (const _ of prefix) {
+    pos = line.next(pos);
+  }
+  return line.slice(pos);
+}
+
+function cleanTripleSlash(raw: string): string {
+  let body = stripLeadingPrefix(raw, "///");
+  if (body.startsWith(" ")) {
+    body = body.slice(body.next(body.start));
+  }
+  return body;
+}
+
+function cleanBlockDoc(raw: string): string {
+  let inner = stripLeadingPrefix(raw, "/**");
+  if (inner.endsWith("*/")) {
+    let endPos = inner.start;
+    let prev1 = inner.start;
+    let prev2 = inner.start;
+    while (endPos !== inner.end) {
+      prev2 = prev1;
+      prev1 = endPos;
+      endPos = inner.next(endPos);
+    }
+    inner = inner.slice(inner.start, prev2);
+  }
+  const lines = inner.split("\n");
+  const cleaned: string[] = [];
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    let line = lines[i].trim();
+    if (line.startsWith("*")) {
+      line = line.slice(line.next(line.start));
+      if (line.startsWith(" ")) {
+        line = line.slice(line.next(line.start));
+      }
+    }
+    cleaned.push(line);
+  }
+  let first: usize = 0;
+  while (first < (cleaned.length as usize) && cleaned[first].byteLength === 0) {
+    first += 1;
+  }
+  let last: usize = cleaned.length as usize;
+  while (last > first && cleaned[last - 1].byteLength === 0) {
+    last -= 1;
+  }
+  const out: string[] = [];
+  for (let i: usize = first; i < last; i += 1) {
+    out.push(cleaned[i].clone());
+  }
+  return out.join("\n");
+}
+
+export function docCommentBefore(
+  source: SourceFile,
+  comments: Span[],
+  declStart: u32,
+): string? {
+  const count = comments.length as usize;
+  if (count === 0) {
+    return null;
+  }
+  let lo: usize = 0;
+  let hi: usize = count;
+  while (lo < hi) {
+    const mid: usize = lo + ((hi - lo) >> 1);
+    if (comments[mid].end <= declStart) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo === 0) {
+    return null;
+  }
+  let idx = lo - 1;
+  const lastSpan = comments[idx];
+  const gap = source.slice(makeSpan(lastSpan.end, declStart));
+  if (!isWhitespaceOnly(gap) || countNewlines(gap) > 2) {
+    return null;
+  }
+  const lastText = source.slice(lastSpan).trim();
+  if (lastText.startsWith("/**") && !lastText.startsWith("/***")) {
+    const cleaned = cleanBlockDoc(lastText);
+    return cleaned.byteLength > 0 ? cleaned : null;
+  }
+  if (!lastText.startsWith("///")) {
+    return null;
+  }
+  const revLines: string[] = [cleanTripleSlash(lastText)];
+  let nextStart = lastSpan.start;
+  while (idx > 0) {
+    idx -= 1;
+    const prevSpan = comments[idx];
+    const between = source.slice(makeSpan(prevSpan.end, nextStart));
+    if (!isWhitespaceOnly(between) || countNewlines(between) > 1) {
+      break;
+    }
+    const prevText = source.slice(prevSpan).trim();
+    if (!prevText.startsWith("///")) {
+      break;
+    }
+    revLines.push(cleanTripleSlash(prevText));
+    nextStart = prevSpan.start;
+  }
+  const lines: string[] = [];
+  let k = revLines.length as usize;
+  while (k > 0) {
+    k -= 1;
+    lines.push(revLines[k].clone());
+  }
+  const joined = lines.join("\n").trim();
+  return joined.byteLength > 0 ? joined : null;
+}
+
+function fnSignatureText(source: SourceFile, tree: Tree, fnId: FunctionId, isStatic: boolean): string {
+  const fn = tree.fnNode(fnId);
+  const name = fn.hasName ? tree.text(fn.name.symbol) : "<anonymous>";
+  let prefix = "";
+  if (isStatic) {
+    prefix += "static ";
+  }
+  if (fn.isAsync) {
+    prefix += "async ";
+  }
+  if (fn.kind === FunctionKind.Declaration) {
+    prefix += "function ";
+  } else if (fn.kind === FunctionKind.Getter) {
+    prefix += "get ";
+  } else if (fn.kind === FunctionKind.Setter) {
+    prefix += "set ";
+  }
+  let tparams = "";
+  if (fn.typeParams.len > 0) {
+    const tpParts: string[] = [];
+    for (let i: u32 = 0; i < fn.typeParams.len; i += 1) {
+      const tp = tree.extraTypeParams[(fn.typeParams.start + i) as usize];
+      let s = tree.text(tp.name.symbol);
+      if (tp.constraint !== NO_ID) {
+        s += ` extends ${source.slice(tree.typeSpan(tp.constraint)).trim()}`;
+      }
+      tpParts.push(s);
+    }
+    tparams = `<${tpParts.join(", ")}>`;
+  }
+  const pParts: string[] = [];
+  for (let i: u32 = 0; i < fn.params.len; i += 1) {
+    const p = tree.extraParams[(fn.params.start + i) as usize];
+    let ps = source.slice(tree.patternSpan(p.pattern)).trim();
+    if (p.ty !== NO_ID) {
+      ps += `: ${source.slice(tree.typeSpan(p.ty)).trim()}`;
+    }
+    pParts.push(ps);
+  }
+  let ret = "";
+  if (fn.hasResult && fn.resultType !== NO_ID) {
+    ret = `: ${source.slice(tree.typeSpan(fn.resultType)).trim()}`;
+  }
+  return `${prefix}${name}${tparams}(${pParts.join(", ")})${ret}`;
+}
+
+function collectSourceFiles(root: string, mut out: string[]): void {
+  const entries = readDir(root);
+  if (!entries.ok) {
+    return;
+  }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const name = entries.value[i];
+    if (
+      name === ".git" ||
+      name === "build" ||
+      name === "dist" ||
+      name === "node_modules" ||
+      name === "target" ||
+      name.startsWith(".")
+    ) {
+      continue;
+    }
+    const full = join(root, name);
+    if (isDir(full)) {
+      collectSourceFiles(full, out);
+    } else if (name.endsWith(".jt") && !name.endsWith(".test.jt") && !name.endsWith(".bench.jt")) {
+      out.push(full);
+    }
+  }
+}
+
+function slugifyPath(path: string): string {
+  let clean = path.clone();
+  if (clean.startsWith("./")) {
+    clean = clean.slice(clean.next(clean.next(clean.start)));
+  }
+  if (clean.endsWith(".jt")) {
+    let endPos = clean.start;
+    let p1 = clean.start;
+    let p2 = clean.start;
+    let p3 = clean.start;
+    while (endPos !== clean.end) {
+      p3 = p2;
+      p2 = p1;
+      p1 = endPos;
+      endPos = clean.next(endPos);
+    }
+    clean = clean.slice(clean.start, p3);
+  }
+  return clean.replaceAll("/", "_").replaceAll("\\", "_").replaceAll(".", "_");
+}
+
+function extractModule(path: string): DocModule? {
+  const rd = readText(path);
+  if (!rd.ok) {
+    return null;
+  }
+  const source = new SourceFile(path.clone(), rd.value);
+  const parsed = parse(source);
+  const tree = parsed.tree;
+  const items: DocItem[] = [];
+
+  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
+    const stmtId = tree.root[i];
+    const st = tree.stmt(stmtId);
+    if (st.kind !== StmtKind.Item) {
+      continue;
+    }
+    const it = tree.itemNode(st.a);
+    if (!it.exported) {
+      continue;
+    }
+    const stmtSpan = tree.stmtSpan(stmtId);
+    const doc = docCommentBefore(source, tree.comments, stmtSpan.start) ?? "";
+    const dep = deprecatedMessage(tree, it.attributes);
+
+    if (it.kind === ItemKind.Function) {
+      const fn = tree.fnNode(it.a);
+      if (!fn.hasName) { continue; }
+      items.push({
+        kind: "function",
+        name: tree.text(fn.name.symbol),
+        signature: fnSignatureText(source, tree, it.a, false),
+        doc,
+        deprecated: dep,
+        members: [],
+      });
+    } else if (it.kind === ItemKind.Class) {
+      const clsName = tree.text(it.name.symbol);
+      let sig = `class ${clsName}`;
+      if (it.b > 0) {
+        const tpParts: string[] = [];
+        for (let t: u32 = 0; t < it.b; t += 1) {
+          const tp = tree.extraTypeParams[(it.a + t) as usize];
+          tpParts.push(tree.text(tp.name.symbol));
+        }
+        sig += `<${tpParts.join(", ")}>`;
+      }
+      const members: DocMember[] = [];
+      for (let m: u32 = 0; m < it.f; m += 1) {
+        const mem = tree.extraClassMembers[(it.e + m) as usize];
+        if (mem.modifiers.visibility === Visibility.Private) {
+          continue;
+        }
+        const mDoc = docCommentBefore(source, tree.comments, mem.span.start) ?? "";
+        if (mem.kind === ClassMemberKind.Method) {
+          const fn = tree.fnNode(mem.a);
+          const mName = fn.kind === FunctionKind.Constructor
+            ? "constructor"
+            : mem.name.kind === PropertyNameKind.Name
+            ? tree.text(mem.name.id)
+            : "method";
+          members.push({
+            kind: mem.modifiers.isStatic ? "static method" : "method",
+            name: mName,
+            signature: fnSignatureText(source, tree, mem.a, mem.modifiers.isStatic),
+            doc: mDoc,
+          });
+        } else if (mem.name.kind === PropertyNameKind.Name) {
+          const fName = tree.text(mem.name.id);
+          let fSig = "";
+          if (mem.modifiers.isStatic) { fSig += "static "; }
+          if (mem.modifiers.readonly) { fSig += "readonly "; }
+          fSig += fName;
+          if (mem.a !== NO_ID) {
+            fSig += `: ${source.slice(tree.typeSpan(mem.a)).trim()}`;
+          }
+          members.push({
+            kind: mem.modifiers.isStatic ? "static field" : "field",
+            name: fName,
+            signature: fSig,
+            doc: mDoc,
+          });
+        }
+      }
+      items.push({
+        kind: "class",
+        name: clsName,
+        signature: sig,
+        doc,
+        deprecated: dep,
+        members,
+      });
+    } else if (it.kind === ItemKind.Interface) {
+      const iName = tree.text(it.name.symbol);
+      items.push({
+        kind: "interface",
+        name: iName,
+        signature: `interface ${iName}`,
+        doc,
+        deprecated: dep,
+        members: [],
+      });
+    } else if (it.kind === ItemKind.TypeAlias) {
+      const tName = tree.text(it.name.symbol);
+      const rhs = it.c !== NO_ID ? source.slice(tree.typeSpan(it.c)).trim() : "";
+      const sig = rhs.byteLength > 0 && rhs.byteLength <= 120
+        ? `type ${tName} = ${rhs}`
+        : `type ${tName}`;
+      items.push({
+        kind: "type",
+        name: tName,
+        signature: sig,
+        doc,
+        deprecated: dep,
+        members: [],
+      });
+    } else if (it.kind === ItemKind.Enum) {
+      const eName = tree.text(it.name.symbol);
+      const members: DocMember[] = [];
+      for (let m: u32 = 0; m < it.c; m += 1) {
+        const em = tree.extraEnumMembers[(it.b + m) as usize];
+        const vName = tree.text(em.name.symbol);
+        const mDoc = docCommentBefore(source, tree.comments, em.span.start) ?? "";
+        members.push({
+          kind: "variant",
+          name: vName,
+          signature: `${eName}.${vName}`,
+          doc: mDoc,
+        });
+      }
+      items.push({
+        kind: "enum",
+        name: eName,
+        signature: `enum ${eName}`,
+        doc,
+        deprecated: dep,
+        members,
+      });
+    } else if (it.kind === ItemKind.Variable) {
+      for (let d: u32 = 0; d < it.b; d += 1) {
+        const decl = tree.extraDeclarators[(it.a + d) as usize];
+        const pat = tree.pattern(decl.pattern);
+        if (pat.kind === PatternKind.Name) {
+          const vName = tree.text(tree.extraNames[pat.a as usize].symbol);
+          let sig = `const ${vName}`;
+          if (decl.ty !== NO_ID) {
+            sig += `: ${source.slice(tree.typeSpan(decl.ty)).trim()}`;
+          }
+          items.push({
+            kind: "const",
+            name: vName,
+            signature: sig,
+            doc,
+            deprecated: dep,
+            members: [],
+          });
+        }
+      }
+    }
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+  let rel = path.clone();
+  if (rel.startsWith("./")) {
+    rel = rel.slice(rel.next(rel.next(rel.start)));
+  }
+  return {
+    title: basename(rel),
+    relPath: rel.clone(),
+    slug: slugifyPath(rel),
+    items,
+  };
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\"", "&quot;");
+}
+
+function renderMarkdownModule(mod: DocModule): string {
+  let out = `# \`${mod.relPath}\`\n\n`;
+  for (let i: usize = 0; i < (mod.items.length as usize); i += 1) {
+    const it = mod.items[i];
+    out += `## \`${it.name}\` (${it.kind})\n\n`;
+    if (it.deprecated !== null) {
+      out += it.deprecated.byteLength > 0
+        ? `> **Deprecated:** ${it.deprecated}\n\n`
+        : "> **Deprecated**\n\n";
+    }
+    out += `\`\`\`ts\n${it.signature}\n\`\`\`\n\n`;
+    if (it.doc.byteLength > 0) {
+      out += `${it.doc}\n\n`;
+    }
+    if (it.members.length > 0) {
+      for (let j: usize = 0; j < (it.members.length as usize); j += 1) {
+        const m = it.members[j];
+        out += `- \`${m.signature}\``;
+        if (m.doc.byteLength > 0) {
+          out += ` — ${m.doc.replaceAll("\n", " ")}`;
+        }
+        out += "\n";
+      }
+      out += "\n";
+    }
+  }
+  return out;
+}
+
+function htmlPage(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(title)} — Jolt Docs</title>
+<style>
+:root{--bg:#0d0e11;--fg:#e6e8ec;--muted:#8f96a3;--card:#151820;--border:#262b36;--accent:#f59e0b;--code:#111319}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 "IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);color:var(--fg);padding:32px 24px}
+.wrap{max-width:920px;margin:0 auto}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+h1{font-size:24px;margin:0 0 16px}
+h2{font-size:16px;margin:28px 0 8px;border-bottom:1px solid var(--border);padding-bottom:6px}
+.nav{margin-bottom:24px;color:var(--muted)}
+.badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:4px;border:1px solid var(--border);color:var(--muted);margin-left:8px}
+.dep{border-color:#b45309;color:#fbbf24;background:#291a05}
+pre{background:var(--code);border:1px solid var(--border);padding:12px 14px;border-radius:6px;overflow-x:auto}
+.doc{color:#cfd4dc;white-space:pre-wrap;margin:8px 0 14px}
+.members{list-style:none;padding:0;margin:8px 0 0}
+.members li{padding:6px 10px;border-left:2px solid var(--border);margin:6px 0;background:var(--card)}
+input[type=search]{width:100%;padding:10px 12px;background:var(--card);color:var(--fg);border:1px solid var(--border);border-radius:6px;font:inherit;margin-bottom:20px}
+.mod-list{list-style:none;padding:0}
+.mod-list li{padding:10px 12px;border:1px solid var(--border);border-radius:6px;margin-bottom:8px;background:var(--card)}
+.sym-row{font-size:12px;color:var(--muted);margin-top:4px}
+</style>
+</head>
+<body><div class="wrap">${body}</div></body>
+</html>
+`;
+}
+
+function renderHtmlModule(mod: DocModule): string {
+  let body = `<div class="nav"><a href="index.html">← All modules</a></div>`;
+  body += `<h1>${escapeHtml(mod.relPath)}</h1>`;
+  for (let i: usize = 0; i < (mod.items.length as usize); i += 1) {
+    const it = mod.items[i];
+    body += `<section id="${escapeHtml(it.name)}"><h2>${escapeHtml(it.name)}<span class="badge">${escapeHtml(it.kind)}</span>`;
+    if (it.deprecated !== null) {
+      body += `<span class="badge dep">deprecated</span>`;
+    }
+    body += `</h2>`;
+    if (it.deprecated !== null && it.deprecated.byteLength > 0) {
+      body += `<div class="doc">Deprecated: ${escapeHtml(it.deprecated)}</div>`;
+    }
+    body += `<pre><code>${escapeHtml(it.signature)}</code></pre>`;
+    if (it.doc.byteLength > 0) {
+      body += `<div class="doc">${escapeHtml(it.doc)}</div>`;
+    }
+    if (it.members.length > 0) {
+      body += `<ul class="members">`;
+      for (let j: usize = 0; j < (it.members.length as usize); j += 1) {
+        const m = it.members[j];
+        body += `<li><code>${escapeHtml(m.signature)}</code>`;
+        if (m.doc.byteLength > 0) {
+          body += `<div class="doc">${escapeHtml(m.doc)}</div>`;
+        }
+        body += `</li>`;
+      }
+      body += `</ul>`;
+    }
+    body += `</section>`;
+  }
+  return htmlPage(mod.relPath, body);
+}
+
+function renderHtmlIndex(mods: DocModule[]): string {
+  let body = `<h1>API Documentation</h1>`;
+  body += `<input id="q" type="search" placeholder="Filter modules and symbols...">`;
+  body += `<ul class="mod-list" id="list">`;
+  for (let i: usize = 0; i < (mods.length as usize); i += 1) {
+    const m = mods[i];
+    const names: string[] = [];
+    for (let j: usize = 0; j < (m.items.length as usize); j += 1) {
+      names.push(m.items[j].name.clone());
+    }
+    const joined = names.join(", ");
+    body += `<li data-q="${escapeHtml(m.relPath.toLowerCase())} ${escapeHtml(joined.toLowerCase())}">`;
+    body += `<a href="${escapeHtml(m.slug)}.html"><strong>${escapeHtml(m.relPath)}</strong></a>`;
+    body += `<div class="sym-row">${escapeHtml(joined)}</div></li>`;
+  }
+  body += `</ul>`;
+  body += `<script>const q=document.getElementById("q"),items=[...document.querySelectorAll("#list li")];q.addEventListener("input",()=>{const v=q.value.trim().toLowerCase();for(const el of items){el.style.display=!v||el.dataset.q.includes(v)?"":"none";}});</script>`;
+  return htmlPage("API Index", body);
+}
+
+export function generateDocs(paths: string[], outDir: string, format: string): Result<DocSummary, string> {
+  const files: string[] = [];
+  const roots = paths.length === 0 ? ["."] : paths;
+  for (let i: usize = 0; i < (roots.length as usize); i += 1) {
+    const p = roots[i];
+    if (isDir(p)) {
+      collectSourceFiles(p, files);
+    } else if (ext(p) === ".jt") {
+      files.push(p.clone());
+    }
+  }
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  if (files.length === 0) {
+    return Err("no `.jt` source files found to document");
+  }
+  const mods: DocModule[] = [];
+  let totalSymbols: usize = 0;
+  for (let i: usize = 0; i < (files.length as usize); i += 1) {
+    const m = extractModule(files[i]);
+    if (m !== null) {
+      totalSymbols += m.items.length as usize;
+      mods.push(m);
+    }
+  }
+  if (mods.length === 0) {
+    return Err("no exported declarations found to document");
+  }
+  const mk = createDir(outDir);
+  if (!mk.ok) {
+    return Err(`cannot create output directory \`${outDir}\`: ${mk.error.message}`);
+  }
+  if (format === "md") {
+    let idx = "# API Documentation\n\n";
+    for (let i: usize = 0; i < (mods.length as usize); i += 1) {
+      const m = mods[i];
+      idx += `- [\`${m.relPath}\`](${m.slug}.md)\n`;
+      const wr = writeText(join(outDir, `${m.slug}.md`), renderMarkdownModule(m));
+      if (!wr.ok) {
+        return Err(`cannot write doc file: ${wr.error.message}`);
+      }
+    }
+    const wrIdx = writeText(join(outDir, "index.md"), idx);
+    if (!wrIdx.ok) {
+      return Err(`cannot write index.md: ${wrIdx.error.message}`);
+    }
+  } else {
+    for (let i: usize = 0; i < (mods.length as usize); i += 1) {
+      const m = mods[i];
+      const wr = writeText(join(outDir, `${m.slug}.html`), renderHtmlModule(m));
+      if (!wr.ok) {
+        return Err(`cannot write doc file: ${wr.error.message}`);
+      }
+    }
+    const wrIdx = writeText(join(outDir, "index.html"), renderHtmlIndex(mods));
+    if (!wrIdx.ok) {
+      return Err(`cannot write index.html: ${wrIdx.error.message}`);
+    }
+  }
+  return Ok({ modules: mods.length as usize, symbols: totalSymbols, outDir: outDir.clone() });
+}
+
+export type DocTest = {
+  file: string;
+  item: string;
+  index: usize;
+  code: string;
+  noRun: boolean;
+  ignore: boolean;
+  compileFail: boolean;
+};
+
+function isJoltFenceLang(lang: string): boolean {
+  return lang === "" || lang === "ts" || lang === "jt" || lang === "jolt";
+}
+
+function appendFenceTests(
+  file: string,
+  item: string,
+  doc: string,
+  mut out: DocTest[],
+): void {
+  if (doc.byteLength === 0 || !doc.includes("```")) {
+    return;
+  }
+  const lines = doc.split("\n");
+  let inFence = false;
+  let accept = false;
+  let noRun = false;
+  let ignore = false;
+  let compileFail = false;
+  let blockIndex: usize = 0;
+  let buf: string[] = [];
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const trimmed = lines[i].trim();
+    if (!inFence) {
+      if (trimmed.startsWith("```")) {
+        inFence = true;
+        buf = [];
+        const info = stripLeadingPrefix(trimmed, "```").trim().toLowerCase();
+        const rawTokens = info.replace(",", " ").split(" ");
+        let lang = "";
+        noRun = false;
+        ignore = false;
+        compileFail = false;
+        for (let k: usize = 0; k < (rawTokens.length as usize); k += 1) {
+          const tok = rawTokens[k].trim();
+          if (tok.byteLength === 0) {
+            continue;
+          }
+          if (tok === "no_run" || tok === "norun") {
+            noRun = true;
+          } else if (tok === "ignore" || tok === "skip") {
+            ignore = true;
+          } else if (tok === "compile_fail") {
+            compileFail = true;
+          } else if (lang.byteLength === 0) {
+            lang = tok;
+          }
+        }
+        accept = isJoltFenceLang(lang);
+      }
+    } else if (trimmed.startsWith("```")) {
+      inFence = false;
+      if (accept && buf.length > 0) {
+        blockIndex += 1;
+        out.push({
+          file: file.clone(),
+          item: item.clone(),
+          index: blockIndex,
+          code: `${buf.join("\n")}\n`,
+          noRun,
+          ignore,
+          compileFail,
+        });
+      }
+      buf = [];
+    } else if (accept) {
+      buf.push(lines[i].clone());
+    }
+  }
+}
+
+export function wrapDocTestSource(code: string): string {
+  if (code.includes("function main(") || code.includes("function main (")) {
+    return code;
+  }
+  const lines = code.split("\n");
+  const imports: string[] = [];
+  const body: string[] = [];
+  let needsAsync = false;
+  for (let i: usize = 0; i < (lines.length as usize); i += 1) {
+    const t = lines[i].trim();
+    if (t.startsWith("import ")) {
+      imports.push(lines[i].clone());
+    } else {
+      if (t.includes("await ")) {
+        needsAsync = true;
+      }
+      body.push(`  ${lines[i]}`);
+    }
+  }
+  const header = imports.length > 0 ? `${imports.join("\n")}\n\n` : "";
+  const fnSig = needsAsync
+    ? "async function main(): Promise<Result<void, Error>> {"
+    : "function main(): Result<void, Error> {";
+  return `${header}${fnSig}\n${body.join("\n")}\n  return Ok();\n}\n`;
+}
+
+export function extractDocTests(paths: string[]): Result<DocTest[], string> {
+  const files: string[] = [];
+  const roots = paths.length === 0 ? ["."] : paths;
+  for (let i: usize = 0; i < (roots.length as usize); i += 1) {
+    const p = roots[i];
+    if (isDir(p)) {
+      collectSourceFiles(p, files);
+    } else if (ext(p) === ".jt") {
+      files.push(p.clone());
+    }
+  }
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  const out: DocTest[] = [];
+  for (let i: usize = 0; i < (files.length as usize); i += 1) {
+    const m = extractModule(files[i]);
+    if (m === null) {
+      continue;
+    }
+    for (let j: usize = 0; j < (m.items.length as usize); j += 1) {
+      const it = m.items[j];
+      appendFenceTests(files[i], it.name, it.doc, out);
+      for (let k: usize = 0; k < (it.members.length as usize); k += 1) {
+        const mem = it.members[k];
+        appendFenceTests(files[i], `${it.name}.${mem.name}`, mem.doc, out);
+      }
+    }
+  }
+  return Ok(out);
+}

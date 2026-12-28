@@ -1,3 +1,13 @@
 export { BufReader, ByteBuffer, Io, Reader, Writer } from "std/io/buffer";
-export { IoError, readAll, readAllBytes, readLine, writeStderr, writeStdout } from "std/io/streams";
+export {
+  IoError,
+  Stderr,
+  Stdin,
+  Stdout,
+  readAll,
+  readAllBytes,
+  readLine,
+  writeStderr,
+  writeStdout,
+} from "std/io/streams";
 export { Utf8, Utf8Error } from "std/io/utf8";

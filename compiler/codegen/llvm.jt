@@ -1268,6 +1268,28 @@ declare function LLVMInitializeAArch64AsmPrinter(): void;
 declare function LLVMInitializeAArch64AsmParser(): void;
 
 @extern("C")
+declare function LLVMInitializeWebAssemblyTargetInfo(): void;
+
+@extern("C")
+declare function LLVMInitializeWebAssemblyTarget(): void;
+
+@extern("C")
+declare function LLVMInitializeWebAssemblyTargetMC(): void;
+
+@extern("C")
+declare function LLVMInitializeWebAssemblyAsmPrinter(): void;
+
+@extern("C")
+declare function LLVMInitializeWebAssemblyAsmParser(): void;
+
+@extern("C")
+declare function LLVMParseCommandLineOptions(
+  argc: i32,
+  argv: Pointer<Pointer<u8>>,
+  overview: Pointer<u8>,
+): void;
+
+@extern("C")
 declare function LLVMGetDefaultTargetTriple(): Pointer<u8>;
 
 @extern("C")
@@ -2940,9 +2962,34 @@ function llvmInitAArch64Target(): void {
   }
 }
 
+function llvmInitWebAssemblyTarget(): void {
+  unsafe {
+    LLVMInitializeWebAssemblyTargetInfo();
+    LLVMInitializeWebAssemblyTarget();
+    LLVMInitializeWebAssemblyTargetMC();
+    LLVMInitializeWebAssemblyAsmPrinter();
+    LLVMInitializeWebAssemblyAsmParser();
+  }
+}
+
 export function llvmInitNativeTarget(): void {
   llvmInitX86Target();
   llvmInitAArch64Target();
+  llvmInitWebAssemblyTarget();
+}
+
+export function llvmSetPgoProfileFile(profilePath: string): void {
+  const progName = toCString("jolt");
+  const flag = toCString(`-pgo-test-profile-file=${profilePath}`);
+  const argv = unsafe alloc<Pointer<u8>>(2);
+  unsafe {
+    argv[0] = progName;
+    argv[1] = flag;
+    LLVMParseCommandLineOptions(2, argv, Pointer.null<u8>());
+    free(argv);
+    free(flag);
+    free(progName);
+  }
 }
 
 export function llvmGetDefaultTargetTriple(): string {

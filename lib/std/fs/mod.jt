@@ -1,3 +1,23 @@
+import { createDir, createTempDir, readDir, removeDir, walk } from "std/fs/dir";
+import {
+  File,
+  FileInfo,
+  IoError,
+  appendBytes,
+  appendText,
+  copyFile,
+  exists,
+  isDir,
+  isFile,
+  readBytes,
+  readText,
+  removeFile,
+  rename,
+  stat,
+  writeBytes,
+  writeText,
+} from "std/fs/file";
+
 export { createDir, createTempDir, readDir, removeDir, walk } from "std/fs/dir";
 export {
   File,
@@ -18,3 +38,77 @@ export {
   writeText,
 } from "std/fs/file";
 export { Symlink } from "std/fs/symlink";
+
+export class Fs {
+  static readText(path: string): Result<string, IoError> {
+    return readText(path);
+  }
+
+  static writeText(path: string, text: string): Result<void, IoError> {
+    return writeText(path, text);
+  }
+
+  static appendText(path: string, text: string): Result<void, IoError> {
+    return appendText(path, text);
+  }
+
+  static readBytes(path: string): Result<Bytes, IoError> {
+    return readBytes(path);
+  }
+
+  static writeBytes(path: string, data: Bytes): Result<void, IoError> {
+    return writeBytes(path, data);
+  }
+
+  static appendBytes(path: string, data: Bytes): Result<void, IoError> {
+    return appendBytes(path, data);
+  }
+
+  static copy(fromPath: string, toPath: string): Result<void, IoError> {
+    return copyFile(fromPath, toPath);
+  }
+
+  static remove(path: string): Result<void, IoError> {
+    return removeFile(path);
+  }
+
+  static rename(fromPath: string, toPath: string): Result<void, IoError> {
+    return rename(fromPath, toPath);
+  }
+
+  static stat(path: string): Result<FileInfo, IoError> {
+    return stat(path);
+  }
+
+  static exists(path: string): boolean {
+    return exists(path);
+  }
+
+  static isFile(path: string): boolean {
+    return isFile(path);
+  }
+
+  static isDir(path: string): boolean {
+    return isDir(path);
+  }
+
+  static createDir(path: string): Result<void, IoError> {
+    return createDir(path);
+  }
+
+  static createTempDir(prefix: string = "jolt-"): Result<string, IoError> {
+    return createTempDir(prefix);
+  }
+
+  static readDir(path: string): Result<string[], IoError> {
+    return readDir(path);
+  }
+
+  static removeDir(path: string): Result<void, IoError> {
+    return removeDir(path);
+  }
+
+  static walk(path: string): Result<string[], IoError> {
+    return walk(path);
+  }
+}

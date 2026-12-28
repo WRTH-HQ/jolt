@@ -127,7 +127,7 @@ Calls must pass one argument of the expected type for every required parameter. 
 
 ### Return types and recursion
 
-If the return type is omitted, the compiler infers it from the function's `return` statements (`void` when there are none), and every `return` must agree with that type. In a non-`void` function, every reachable path must end with `return` (or diverge with `panic` or `exit`).
+If the return type is omitted, the compiler infers it from the function's `return` statements (`void` when there are none), and every `return` must agree with that type. In a non-`void` function, every reachable path must end with `return` (or diverge with `panic` or `Os.exit`).
 
 A recursive function (or group of mutually recursive functions) must declare an explicit return type whenever the recursive call's return value is used. A recursive call whose result is discarded, such as `walk(node.next);`, does not require one.
 

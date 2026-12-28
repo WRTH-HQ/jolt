@@ -50,6 +50,9 @@ import { jolt_target_os_id } from "std/sys/platform";
 import { TARGET_OS_ANDROID, TARGET_OS_IOS, TARGET_OS_LINUX, TARGET_OS_MACOS, TARGET_OS_WINDOWS, TargetSpec } from "./target.jt";
 
 @extern("C")
+declare function jolt_sys_mark_multithreaded(): void;
+
+@extern("C")
 declare function sysconf(name: i32): i64;
 
 @extern("C")
@@ -469,6 +472,7 @@ export function emitParallelCgus(
     }
   }
 
+  unsafe jolt_sys_mark_multithreaded();
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     const handles: Pointer<u8>[] = [];
     handles.push(Pointer.null<u8>());

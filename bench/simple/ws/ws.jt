@@ -1,12 +1,11 @@
 import {
   HttpContext,
-  HttpError,
   HttpListener,
   Response,
   WebSocket,
 } from "std/http";
-import { exit } from "std/os";
-import { monotonicMs } from "std/time";
+import { Os } from "std/os";
+import { Time } from "std/time";
 
 function quickSort(mut arr: number[], lo: isize, hi: isize): void {
   if (lo >= hi) {
@@ -118,7 +117,7 @@ async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> 
 }
 
 
-async function runWsClient(port: number): Promise<Result<void, HttpError>> {
+async function runWsClient(port: number): Promise<Result<void, Error>> {
   const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
   const payload = "0123456789abcdef".repeat(16);
 
@@ -131,9 +130,9 @@ async function runWsClient(port: number): Promise<Result<void, HttpError>> {
   let errors = 0;
   let dropped = 0;
   const lats: number[] = [];
-  const tStart = monotonicMs();
+  const tStart = Time.monotonicMs();
   for (let i = 0; i < total; i += 1) {
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const sRes = await ws.sendText(payload);
     if (!sRes.ok) {
       dropped += 1;
@@ -141,7 +140,7 @@ async function runWsClient(port: number): Promise<Result<void, HttpError>> {
       break;
     }
     const rRes = await ws.receive();
-    const dtUs = (monotonicMs() - t0) * 1000.0;
+    const dtUs = (Time.monotonicMs() - t0) * 1000.0;
     lats.push(dtUs);
     if (!rRes.ok || rRes.value === null) {
       dropped += 1;
@@ -152,13 +151,13 @@ async function runWsClient(port: number): Promise<Result<void, HttpError>> {
       errors += 1;
     }
   }
-  const elapsedMs = monotonicMs() - tStart;
+  const elapsedMs = Time.monotonicMs() - tStart;
   await ws.close();
   printLatencyJson("ws", total, errors, dropped, elapsedMs, lats);
   return Ok();
 }
 
-async function benchWs(): Promise<Result<void, HttpError>> {
+async function benchWs(): Promise<Result<void, Error>> {
   const listener = try await HttpListener.bind({ port: 0 });
   const port = listener.port;
   const serverTask = serveIncomingLoop(listener.incoming());
@@ -173,6 +172,6 @@ async function main(): Promise<void> {
   const r = await benchWs();
   if (!r.ok) {
     console.log(`ERR ${r.error.message}`);
-    exit(1);
+    Os.exit(1);
   }
 }

@@ -8,7 +8,6 @@ import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } fro
 import {
   bytesAlloc,
   bytesFromPtr,
-  malloc,
   memcpy,
   stringFromBytes,
   stringToBytes,
@@ -132,32 +131,38 @@ export function computeWebSocketAccept(clientKey: string): string {
   return Base64.encode(sha1Bytes(combined));
 }
 
-const WS_MASK_LOCK: Atomic<u32> = new Atomic<u32>(0);
-const WS_MASK_BUF: Atomic<usize> = new Atomic<usize>(0);
-const WS_MASK_POS: Atomic<usize> = new Atomic<usize>(256);
+const WS_MASK_INIT: Atomic<u32> = new Atomic<u32>(0);
+const WS_MASK_SEED: Atomic<u64> = new Atomic<u64>(0);
+const WS_MASK_SEQ: Atomic<u64> = new Atomic<u64>(1);
+
+function wsBaseSeed(): u64 {
+  if (WS_MASK_INIT.load() === 2) {
+    return WS_MASK_SEED.load();
+  }
+  if (WS_MASK_INIT.compareExchange(0, 1)) {
+    let raw: u64 = 0x9e37_79b9_7f4a_7c15;
+    const _n = platformFillRandom(unsafe Pointer.of(raw).cast<u8>(), 8);
+    if (raw === 0) {
+      raw = 0x9e37_79b9_7f4a_7c15;
+    }
+    WS_MASK_SEED.store(raw);
+    WS_MASK_INIT.store(2);
+    return raw;
+  }
+  while (WS_MASK_INIT.load() !== 2) {}
+  return WS_MASK_SEED.load();
+}
+
+function nextWsMaskSeed(): u64 {
+  let z = wsBaseSeed() ^ wrap.mul(WS_MASK_SEQ.add(1), 0x9e37_79b9_7f4a_7c15);
+  z = wrap.mul(z ^ (z >> 30), 0xbf58_476d_1ce4_e5b9);
+  z = wrap.mul(z ^ (z >> 27), 0x94d0_49bb_1331_11eb);
+  z = z ^ (z >> 31);
+  return z === 0 ? 0x2545_f491_4f6c_dd1d : z;
+}
 
 function nextWsMaskU32(): u32 {
-  while (!WS_MASK_LOCK.compareExchange(0, 1)) {}
-  let bufAddr = WS_MASK_BUF.load();
-  if (bufAddr === 0) {
-    const p = unsafe malloc(256);
-    if (p === null) {
-      WS_MASK_LOCK.store(0);
-      return 0x12345678;
-    }
-    bufAddr = p.address();
-    WS_MASK_BUF.store(bufAddr);
-  }
-  const bufPtr = unsafe Pointer.fromAddress<u8>(bufAddr);
-  let pos = WS_MASK_POS.load();
-  if (pos + 4 > 256) {
-    const _n = platformFillRandom(bufPtr, 256);
-    pos = 0;
-  }
-  const key = unsafe bufPtr.add(pos).cast<u32>().read();
-  WS_MASK_POS.store(pos + 4);
-  WS_MASK_LOCK.store(0);
-  return key;
+  return (nextWsMaskSeed() >> 32) as u32;
 }
 
 function xorMaskPtr(dst: Pointer<u8>, src: Pointer<u8>, len: usize, maskU32: u32): void {
@@ -239,6 +244,7 @@ export class WebSocket {
   private tls: TlsStream?;
   private isClient: boolean;
   private buf: Bytes;
+  private maskState: u64 = 0;
   public closed: boolean = false;
   public closeCode: u16 = 0;
 
@@ -252,6 +258,21 @@ export class WebSocket {
     this.tls = tls;
     this.isClient = isClient;
     this.buf = initialBuf;
+    if (isClient) {
+      this.maskState = nextWsMaskSeed();
+    }
+  }
+
+  private nextMaskU32(): u32 {
+    let x = this.maskState;
+    if (x === 0) {
+      x = nextWsMaskSeed();
+    }
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    this.maskState = x;
+    return (wrap.mul(x, 0x2545_f491_4f6c_dd1d) >> 32) as u32;
   }
 
   static fromAccepted(own tcp: TcpConn, own leftover: Bytes): WebSocket {
@@ -542,33 +563,48 @@ export class WebSocket {
     return Ok({ fin, opcode, payload });
   }
 
-  private async sendPtrTcpFast(opcode: u8, ptr: Pointer<u8>, len: usize): Promise<Result<void, HttpError>> {
-    if (this.tcp !== null && len <= 4080) {
-      let wireBuf: Array<u8, 4096> = Array.fill(0);
-      const base = Pointer.of(wireBuf[0]);
-      wireBuf[0] = (0x80 | (opcode & 0x0f)) as u8;
+  private writeWsFrameInto(
+    base: Pointer<u8>,
+    opcode: u8,
+    ptr: Pointer<u8>,
+    len: usize,
+  ): usize {
+    unsafe {
+      base[0] = (0x80 | (opcode & 0x0f)) as u8;
       const maskBit: u8 = this.isClient ? 0x80 : 0x00;
       let hdrLen: usize = 2;
       if (len < 126) {
-        wireBuf[1] = maskBit | (len as u8);
+        base[1] = maskBit | (len as u8);
       } else {
-        wireBuf[1] = maskBit | 126;
-        wireBuf[2] = ((len >> 8) & 0xff) as u8;
-        wireBuf[3] = (len & 0xff) as u8;
+        base[1] = maskBit | 126;
+        base[2] = ((len >> 8) & 0xff) as u8;
+        base[3] = (len & 0xff) as u8;
         hdrLen = 4;
       }
       if (this.isClient) {
-        const maskU32 = nextWsMaskU32();
-        unsafe base.add(hdrLen).cast<u32>().write(maskU32);
+        const maskU32 = this.nextMaskU32();
+        base.add(hdrLen).cast<u32>().write(maskU32);
         hdrLen += 4;
         if (len > 0) {
-          xorMaskPtr(unsafe base.add(hdrLen), ptr, len, maskU32);
+          xorMaskPtr(base.add(hdrLen), ptr, len, maskU32);
         }
       } else if (len > 0) {
-        const _c = unsafe memcpy(base.add(hdrLen), ptr, len);
+        const _c = memcpy(base.add(hdrLen), ptr, len);
       }
-      const total = hdrLen + len;
-      const fast = tcpWritePtrNow(this.tcp.fd, base, total);
+      return hdrLen + len;
+    }
+  }
+
+  private async sendPtrTcpFast(opcode: u8, ptr: Pointer<u8>, len: usize): Promise<Result<void, HttpError>> {
+    if (this.tcp !== null && len <= 240) {
+      let smallBuf: Array<u8, 256> = Array.fill(0);
+      const base = Pointer.of(smallBuf[0]);
+      const total = this.writeWsFrameInto(base, opcode, ptr, len);
+      const tcp = this.tcp;
+      if (tcp === null) {
+        return Err(new HttpError("other", "WebSocket is closed"));
+      }
+      const fast = tcpWritePtrNow(tcp.fd, base, total);
       if (!fast.ok) {
         return Err(new HttpError("network", fast.error.message));
       }
@@ -576,7 +612,29 @@ export class WebSocket {
         return Ok();
       }
       const rest = bytesFromPtr(unsafe base.add(fast.value), total - fast.value);
-      const res = await writeAllBytes(this.tcp, rest);
+      const res = await writeAllBytes(tcp, rest);
+      if (!res.ok) {
+        return Err(new HttpError("network", res.error.message));
+      }
+      return Ok();
+    }
+    if (this.tcp !== null && len <= 4080) {
+      let wireBuf: Array<u8, 4096> = Array.fill(0);
+      const base = Pointer.of(wireBuf[0]);
+      const total = this.writeWsFrameInto(base, opcode, ptr, len);
+      const tcp = this.tcp;
+      if (tcp === null) {
+        return Err(new HttpError("other", "WebSocket is closed"));
+      }
+      const fast = tcpWritePtrNow(tcp.fd, base, total);
+      if (!fast.ok) {
+        return Err(new HttpError("network", fast.error.message));
+      }
+      if (fast.value >= total) {
+        return Ok();
+      }
+      const rest = bytesFromPtr(unsafe base.add(fast.value), total - fast.value);
+      const res = await writeAllBytes(tcp, rest);
       if (!res.ok) {
         return Err(new HttpError("network", res.error.message));
       }

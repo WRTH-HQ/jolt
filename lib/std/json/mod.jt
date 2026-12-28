@@ -25,7 +25,7 @@ import {
   jsonWriterNew,
 } from "std/json/writer";
 
-export class JsonError {
+export class JsonError implements Error {
   constructor(
     public message: string,
     public offset: number,
@@ -281,3 +281,17 @@ export function parseValue(raw: string): Result<JsonValue, JsonError> {
 
 export declare function parse<T>(raw: string): Result<T, JsonError>;
 export declare function stringify<T>(value: T): string;
+
+export class Json {
+  static parse<T>(raw: string): Result<T, JsonError> {
+    return parse<T>(raw);
+  }
+
+  static stringify<T>(value: T): string {
+    return stringify<T>(value);
+  }
+
+  static parseValue(raw: string): Result<JsonValue, JsonError> {
+    return parseValue(raw);
+  }
+}

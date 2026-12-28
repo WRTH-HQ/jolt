@@ -10,9 +10,12 @@ export const TARGET_OS_MACOS: i32 = 1;
 export const TARGET_OS_WINDOWS: i32 = 2;
 export const TARGET_OS_ANDROID: i32 = 3;
 export const TARGET_OS_IOS: i32 = 4;
+export const TARGET_OS_WASI: i32 = 5;
+export const TARGET_OS_WASM: i32 = 6;
 
 export const TARGET_ARCH_X86_64: i32 = 0;
 export const TARGET_ARCH_AARCH64: i32 = 1;
+export const TARGET_ARCH_WASM32: i32 = 2;
 
 export type TargetSpec = {
   triple: string;
@@ -30,8 +33,14 @@ function expandAlias(raw: string): string {
   if (lower === "linux-x64" || lower === "linux-x86_64" || lower === "linux-amd64") {
     return "x86_64-unknown-linux-gnu";
   }
+  if (lower === "linux-x64-musl" || lower === "linux-x86_64-musl" || lower === "linux-amd64-musl") {
+    return "x86_64-unknown-linux-musl";
+  }
   if (lower === "linux-arm64" || lower === "linux-aarch64") {
     return "aarch64-unknown-linux-gnu";
+  }
+  if (lower === "linux-arm64-musl" || lower === "linux-aarch64-musl") {
+    return "aarch64-unknown-linux-musl";
   }
   if (lower === "macos-arm64" || lower === "macos-aarch64" || lower === "darwin-arm64") {
     return "arm64-apple-macos12.0";
@@ -63,6 +72,12 @@ function expandAlias(raw: string): string {
   if (lower === "windows-arm64" || lower === "windows-aarch64" || lower === "win-arm64") {
     return "aarch64-pc-windows-msvc";
   }
+  if (lower === "wasm32" || lower === "wasm" || lower === "wasm32-freestanding") {
+    return "wasm32-unknown-unknown";
+  }
+  if (lower === "wasm32-wasi" || lower === "wasi" || lower === "wasm32-wasip1") {
+    return "wasm32-unknown-wasi";
+  }
   return raw.clone();
 }
 
@@ -73,6 +88,9 @@ function parseArch(triple: string): { arch: string; archId: i32; cpu: string }? 
   }
   if (lower.startsWith("aarch64-") || lower.startsWith("arm64-")) {
     return { arch: "aarch64", archId: TARGET_ARCH_AARCH64, cpu: "generic" };
+  }
+  if (lower.startsWith("wasm32-") || lower === "wasm32") {
+    return { arch: "wasm32", archId: TARGET_ARCH_WASM32, cpu: "generic" };
   }
   return null;
 }
@@ -85,6 +103,12 @@ function parseOs(triple: string): { os: string; osId: i32 }? {
   }
   if (lower.includes("-ios")) {
     return { os: "ios", osId: TARGET_OS_IOS };
+  }
+  if (lower.includes("-wasi")) {
+    return { os: "wasi", osId: TARGET_OS_WASI };
+  }
+  if (lower.startsWith("wasm32-")) {
+    return { os: "wasm", osId: TARGET_OS_WASM };
   }
   if (lower.includes("-linux")) {
     return { os: "linux", osId: TARGET_OS_LINUX };
@@ -99,10 +123,16 @@ function parseOs(triple: string): { os: string; osId: i32 }? {
 }
 
 export function defaultExeSuffix(spec: TargetSpec): string {
+  if (spec.archId === TARGET_ARCH_WASM32) {
+    return ".wasm";
+  }
   return spec.osId === TARGET_OS_WINDOWS ? ".exe" : "";
 }
 
 export function defaultSharedSuffix(spec: TargetSpec): string {
+  if (spec.archId === TARGET_ARCH_WASM32) {
+    return ".wasm";
+  }
   if (spec.osId === TARGET_OS_WINDOWS) {
     return ".dll";
   }
@@ -123,20 +153,22 @@ export function resolveTarget(requested: string?, cpuOverride: string? = null): 
   const archInfo = parseArch(triple);
   if (archInfo === null) {
     return Err(
-      `unsupported target architecture in \`${raw}\` (supported: x86_64, aarch64)`,
+      `unsupported target architecture in \`${raw}\` (supported: x86_64, aarch64, wasm32)`,
     );
   }
   const osInfo = parseOs(triple);
   if (osInfo === null) {
     return Err(
-      `unsupported target OS in \`${raw}\` (supported: linux, macos, ios, android, windows)`,
+      `unsupported target OS in \`${raw}\` (supported: linux, macos, ios, android, windows, wasm, wasi)`,
     );
   }
   const hostArch = parseArch(hostTriple);
   const hostOs = parseOs(hostTriple);
+  const sameAbi = hostTriple.toLowerCase().includes("-musl") === triple.toLowerCase().includes("-musl");
   const isNative =
     useHost ||
-    (hostArch !== null &&
+    (sameAbi &&
+      hostArch !== null &&
       hostOs !== null &&
       hostArch.archId === archInfo.archId &&
       hostOs.osId === osInfo.osId);
