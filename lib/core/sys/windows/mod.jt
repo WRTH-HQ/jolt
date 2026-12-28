@@ -61,6 +61,12 @@ declare function TlsGetValue(dwTlsIndex: u32): Pointer<u8>?;
 declare function TlsSetValue(dwTlsIndex: u32, lpTlsValue: Pointer<u8>): i32;
 
 @extern("C")
+declare function GetLastError(): u32;
+
+@extern("C")
+declare function SetLastError(dwErrCode: u32): void;
+
+@extern("C")
 declare function CreateThread(
   lpThreadAttributes: Pointer<u8>,
   dwStackSize: usize,
@@ -292,23 +298,33 @@ export function winRealtimeNs(): u64 {
   return 0;
 }
 
+// Win32 TlsGetValue clears GetLastError/WSAGetLastError on success; preserve it
+// so runtime TLS reads (e.g. debug stack trace hooks) never wipe socket errors.
 export function winTlsCreate(): usize {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return (unsafe TlsAlloc()) as usize;
+    const saved = unsafe GetLastError();
+    const key = (unsafe TlsAlloc()) as usize;
+    unsafe SetLastError(saved);
+    return key;
   }
   return 0;
 }
 
 export function winTlsGet(key: usize): Pointer<u8>? {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe TlsGetValue(key as u32);
+    const saved = unsafe GetLastError();
+    const val = unsafe TlsGetValue(key as u32);
+    unsafe SetLastError(saved);
+    return val;
   }
   return null;
 }
 
 export function winTlsSet(key: usize, val: Pointer<u8>): void {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    const saved = unsafe GetLastError();
     const _rc = unsafe TlsSetValue(key as u32, val);
+    unsafe SetLastError(saved);
   }
 }
 
