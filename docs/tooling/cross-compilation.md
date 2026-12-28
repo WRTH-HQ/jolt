@@ -10,8 +10,10 @@ Pass either a short target alias or a full LLVM triple to `jolt build --target`:
 
 | Alias | LLVM target triple | Runtime backend |
 | --- | --- | --- |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | Linux (`epoll`, POSIX, `getrandom`) |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux (`epoll`, POSIX, `getrandom`) |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | Linux glibc (`epoll`, POSIX, `getrandom`) |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | Linux glibc (`epoll`, POSIX, `getrandom`) |
+| `linux-x64-musl` | `x86_64-unknown-linux-musl` | Linux musl static (`epoll`, POSIX, `getrandom`) |
+| `linux-arm64-musl` | `aarch64-unknown-linux-musl` | Linux musl static (`epoll`, POSIX, `getrandom`) |
 | `macos-arm64` | `arm64-apple-darwin` | Darwin (`kqueue`, POSIX, `arc4random_buf`) |
 | `macos-x64` | `x86_64-apple-darwin` | Darwin (`kqueue`, POSIX, `arc4random_buf`) |
 | `ios-arm64` | `arm64-apple-ios15.0` | Darwin / iOS |
@@ -27,9 +29,13 @@ Full LLVM triples such as `aarch64-linux-android28` are accepted directly whenev
 
 ## Building for another platform
 
-When linking a cross-compiled executable, Jolt looks for the matching cross-linker automatically (`aarch64-linux-gnu-gcc` for Linux ARM64, `x86_64-w64-mingw32-gcc` for Windows x64, and `ANDROID_NDK_HOME` or `ANDROID_NDK_LATEST_HOME` for Android):
+When linking a cross-compiled executable, Jolt automatically detects installed cross-linkers: `musl-gcc` / `x86_64-linux-musl-gcc` / `aarch64-linux-musl-gcc` for static musl Linux targets, `aarch64-linux-gnu-gcc` / `x86_64-linux-gnu-gcc` for glibc Linux targets, `x86_64-w64-mingw32-gcc` for Windows x64, `zig cc -target ...` as a zero-setup fallback whenever `zig` is on `PATH`, and `ANDROID_NDK_HOME` or `ANDROID_NDK_LATEST_HOME` for Android.
+
+`linux-*-musl` builds pass `-static` automatically for self-contained single-binary deployments (such as `FROM scratch` containers). You can also pass `--static` to `jolt build` on native Linux builds:
 
 ```bash
+jolt build --release --static src/main.jt -o app-static
+jolt build --release --target linux-x64-musl src/main.jt -o app-musl
 jolt build --release --target linux-arm64 src/main.jt -o app-arm64
 jolt build --release --target windows-x64 src/main.jt -o app.exe
 jolt build --release --target android-arm64 src/main.jt -o app-android

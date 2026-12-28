@@ -13,6 +13,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 - [`std/cli`](cli.md) provides a typed command-line flag/option parser (`Cli`, `ParsedArgs`), automatic `--help` formatting, and `Ansi` terminal color helpers.
 - [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, and the binary min-heap `PriorityQueue<T>`.
 - [`std/compress`](compress.md) implements pure-Jolt RFC 1951 `Deflate`, RFC 1950 `Zlib`, RFC 1952 `Gzip`, and `Checksum` (`crc32`, `adler32`).
+- [`std/iter`](iter.md) provides lazy, zero-intermediate-allocation iterators (`Iterator<T>`, `Iter.range`, `RangeIter`, `ArrayIter<T>`, `RepeatIter<T>`).
 - [`std/json`](json.md) provides compile-time typed `Json.parse<T>` and `Json.stringify` as well as dynamic `Json.parseValue` and `JsonValue`.
 - [`std/log`](log.md) provides a structured leveled `Logger` (`Log`, `LogLevel`, text and JSON output, `withFields`, `JOLT_LOG`). Requires the `io` permission for third-party dependencies.
 - [`std/regex`](regex.md) implements a linear-time PikeVM regular expression engine (`RegExp`, `Match`) that avoids catastrophic backtracking.
