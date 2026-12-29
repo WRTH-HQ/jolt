@@ -412,6 +412,50 @@ export function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
   unsafe free(block);
 }
 
+function rcRetain(block: Pointer<u8>, what: string): void {
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === FREED_MARK) {
+      memoryUsedAfterFree(what);
+    }
+    unsafe countPtr.write(cur + 1);
+    return;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  const prev = unsafe countPtr[0].add(1);
+  if (prev === FREED_MARK) {
+    memoryUsedAfterFree(what);
+  }
+}
+
+function rcRelease(block: Pointer<u8>, what: string): boolean {
+  if (!sysIsMultiThreaded()) {
+    const countPtr = unsafe block.cast<usize>();
+    const cur = unsafe countPtr.read();
+    if (cur === FREED_MARK) {
+      memoryUsedAfterFree(what);
+    }
+    if (cur !== 1) {
+      unsafe countPtr.write(cur - 1);
+      return false;
+    }
+    return true;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  const cur = unsafe countPtr[0].load();
+  if (cur === FREED_MARK) {
+    memoryUsedAfterFree(what);
+  }
+  if (cur !== 1) {
+    const prev = unsafe countPtr[0].sub(1);
+    if (prev !== 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 @extern("C")
 export function jolt_tbox_new(totalSize: usize, hdrSize: usize): Pointer<u8> {
   let storedSize: usize = totalSize;
@@ -428,11 +472,7 @@ export function jolt_tbox_retain(payload: Pointer<u8>, hdrSize: usize): void {
   if (payload.isNull()) {
     return;
   }
-  const countPtr = unsafe payload.sub(hdrSize).cast<Atomic<usize>>();
-  const prev = unsafe countPtr[0].add(1);
-  if (prev === FREED_MARK) {
-    memoryUsedAfterFree("boxed value");
-  }
+  rcRetain(unsafe payload.sub(hdrSize), "boxed value");
 }
 
 @extern("C")
@@ -455,13 +495,7 @@ export function jolt_tbox_release_slow(
   dropFn: Pointer<u8>,
 ): void {
   const block = unsafe payload.sub(hdrSize);
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
-  if (cur === FREED_MARK) {
-    memoryUsedAfterFree("boxed value");
-  }
-  const prev = unsafe countPtr[0].sub(1);
-  if (prev !== 1) {
+  if (!rcRelease(block, "boxed value")) {
     return;
   }
   if (!dropFn.isNull()) {
@@ -490,11 +524,7 @@ export function jolt_box_retain(payload: Pointer<u8>): void {
   if (payload.isNull()) {
     return;
   }
-  const countPtr = unsafe payload.sub(BOX_HEADER_SIZE).cast<Atomic<usize>>();
-  const prev = unsafe countPtr[0].add(1);
-  if (prev === FREED_MARK) {
-    memoryUsedAfterFree("boxed value");
-  }
+  rcRetain(unsafe payload.sub(BOX_HEADER_SIZE), "boxed value");
 }
 
 @extern("C")
@@ -503,16 +533,8 @@ export function jolt_box_release(payload: Pointer<u8>): void {
     return;
   }
   const block = unsafe payload.sub(BOX_HEADER_SIZE);
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
-  if (cur === FREED_MARK) {
-    memoryUsedAfterFree("boxed value");
-  }
-  if (cur !== 1) {
-    const prev = unsafe countPtr[0].sub(1);
-    if (prev !== 1) {
-      return;
-    }
+  if (!rcRelease(block, "boxed value")) {
+    return;
   }
   const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
   if (!dropFn.isNull()) {
@@ -520,6 +542,7 @@ export function jolt_box_release(payload: Pointer<u8>): void {
   }
   memoryFreed();
   if (isMemoryChecked()) {
+    const countPtr = unsafe block.cast<Atomic<usize>>();
     unsafe countPtr[0].store(FREED_MARK);
     return;
   }
@@ -555,11 +578,7 @@ export function jolt_closure_retain(block: Pointer<u8>): void {
   if (block.isNull()) {
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const prev = unsafe countPtr[0].add(1);
-  if (prev === FREED_MARK) {
-    memoryUsedAfterFree("closure");
-  }
+  rcRetain(block, "closure");
 }
 
 @extern("C")
@@ -567,16 +586,8 @@ export function jolt_closure_release(block: Pointer<u8>): void {
   if (block.isNull()) {
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
-  if (cur === FREED_MARK) {
-    memoryUsedAfterFree("closure");
-  }
-  if (cur !== 1) {
-    const prev = unsafe countPtr[0].sub(1);
-    if (prev !== 1) {
-      return;
-    }
+  if (!rcRelease(block, "closure")) {
+    return;
   }
   const dropFn = unsafe block.add(16).cast<Pointer<u8>>().read();
   if (!dropFn.isNull()) {
@@ -584,6 +595,7 @@ export function jolt_closure_release(block: Pointer<u8>): void {
   }
   memoryFreed();
   if (isMemoryChecked()) {
+    const countPtr = unsafe block.cast<Atomic<usize>>();
     unsafe countPtr[0].store(FREED_MARK);
     return;
   }
