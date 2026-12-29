@@ -14,7 +14,6 @@ import {
   free,
 } from "std/sys/libc";
 import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
 
 export { CompressError };
 
@@ -125,21 +124,29 @@ function getNativeZlib(): Pointer<NativeZlib> {
   return unsafe Pointer.fromAddress<NativeZlib>(ZLIB_PTR.load());
 }
 
+@target("windows")
 function zStreamSize(): i32 {
-  return unsafe jolt_target_os_id() === TARGET_OS_WINDOWS ? 88 : 112;
+  return 88;
 }
 
+@target("!windows")
+function zStreamSize(): i32 {
+  return 112;
+}
+
+@target("windows")
 function zWriteNextOut(zs: Pointer<u8>, ptr: Pointer<u8>, avail: u32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe {
-      zs.add(16).cast<Pointer<u8>>().write(ptr);
-      zs.add(24).cast<u32>().write(avail);
-    }
-  } else {
-    unsafe {
-      zs.add(24).cast<Pointer<u8>>().write(ptr);
-      zs.add(32).cast<u32>().write(avail);
-    }
+  unsafe {
+    zs.add(16).cast<Pointer<u8>>().write(ptr);
+    zs.add(24).cast<u32>().write(avail);
+  }
+}
+
+@target("!windows")
+function zWriteNextOut(zs: Pointer<u8>, ptr: Pointer<u8>, avail: u32): void {
+  unsafe {
+    zs.add(24).cast<Pointer<u8>>().write(ptr);
+    zs.add(32).cast<u32>().write(avail);
   }
 }
 
@@ -147,10 +154,13 @@ function zReadAvailIn(zs: Pointer<u8>): u32 {
   return unsafe zs.add(8).cast<u32>().read();
 }
 
+@target("windows")
 function zReadAvailOut(zs: Pointer<u8>): u32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe zs.add(24).cast<u32>().read();
-  }
+  return unsafe zs.add(24).cast<u32>().read();
+}
+
+@target("!windows")
+function zReadAvailOut(zs: Pointer<u8>): u32 {
   return unsafe zs.add(32).cast<u32>().read();
 }
 

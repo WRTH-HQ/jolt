@@ -1,13 +1,44 @@
 import { Pointer } from "std/mem";
 import { Env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
-import { jolt_target_os_id } from "std/sys/platform";
-import { TARGET_OS_WINDOWS } from "std/sys/target";
 
-@extern("C") declare function isatty(fd: i32): i32;
-@extern("C") declare function GetStdHandle(nStdHandle: i32): Pointer<u8>;
-@extern("C") declare function GetConsoleMode(hConsoleHandle: Pointer<u8>, lpMode: Pointer<u32>): i32;
-@extern("C") declare function SetConsoleMode(hConsoleHandle: Pointer<u8>, dwMode: u32): i32;
+@target("!windows")
+@extern("C")
+declare function isatty(fd: i32): i32;
+
+@target("windows")
+@extern("C")
+declare function GetStdHandle(nStdHandle: i32): Pointer<u8>;
+
+@target("windows")
+@extern("C")
+declare function GetConsoleMode(hConsoleHandle: Pointer<u8>, lpMode: Pointer<u32>): i32;
+
+@target("windows")
+@extern("C")
+declare function SetConsoleMode(hConsoleHandle: Pointer<u8>, dwMode: u32): i32;
+
+@target("windows")
+function platformIsTty(fd: i32): boolean {
+  const stdId: i32 = fd === 2 ? -12 : fd === 0 ? -10 : -11;
+  const handle = unsafe GetStdHandle(stdId);
+  if (handle.isNull() || handle.address() === (~(0 as usize))) {
+    return false;
+  }
+  let mode: u32 = 0;
+  if (unsafe GetConsoleMode(handle, Pointer.of(mode)) === 0) {
+    return false;
+  }
+  if ((mode & 4) === 0) {
+    const _ok = unsafe SetConsoleMode(handle, mode | 4);
+  }
+  return true;
+}
+
+@target("!windows")
+function platformIsTty(fd: i32): boolean {
+  return (unsafe isatty(fd)) !== 0;
+}
 
 export class CliError implements Error {
   constructor(public message: string) {}
@@ -384,22 +415,7 @@ export class Cli {
 
 export class Ansi {
   static isTty(fd: i32 = 1): boolean {
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-      const stdId: i32 = fd === 2 ? -12 : fd === 0 ? -10 : -11;
-      const handle = unsafe GetStdHandle(stdId);
-      if (handle.isNull() || handle.address() === (~(0 as usize))) {
-        return false;
-      }
-      let mode: u32 = 0;
-      if (unsafe GetConsoleMode(handle, Pointer.of(mode)) === 0) {
-        return false;
-      }
-      if ((mode & 4) === 0) {
-        const _ok = unsafe SetConsoleMode(handle, mode | 4);
-      }
-      return true;
-    }
-    return (unsafe isatty(fd)) !== 0;
+    return platformIsTty(fd);
   }
 
   static enabled(fd: i32 = 1): boolean {

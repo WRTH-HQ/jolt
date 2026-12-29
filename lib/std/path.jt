@@ -1,5 +1,9 @@
 // `std/path`: pure-Jolt path manipulation utilities.
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
+
+@target("windows")
+const IS_WINDOWS: boolean = true;
+@target("!windows")
+const IS_WINDOWS: boolean = false;
 
 function hasDrivePrefix(path: string): boolean {
   if (path.byteLength < 2) {
@@ -13,16 +17,19 @@ function hasDrivePrefix(path: string): boolean {
   return (c0 >= "A" && c0 <= "Z") || (c0 >= "a" && c0 <= "z");
 }
 
+@target("windows")
 function toPosixSlashes(path: string): string {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return path.replaceAll("\\", "/");
-  }
+  return path.replaceAll("\\", "/");
+}
+
+@target("!windows")
+function toPosixSlashes(path: string): string {
   return path;
 }
 
 export class Path {
   static isAbsolute(path: string): boolean {
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (IS_WINDOWS) {
       const clean = path.replaceAll("\\", "/");
       if (clean.startsWith("/")) {
         return true;
@@ -43,7 +50,7 @@ export class Path {
     const raw = toPosixSlashes(path);
     let drivePrefix = "";
     let rest = raw;
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (IS_WINDOWS) {
       if (hasDrivePrefix(raw)) {
         const p2 = raw.next(raw.next(raw.start));
         drivePrefix = raw.slice(raw.start, p2);
@@ -107,7 +114,7 @@ export class Path {
     if (clean === "/") {
       return "/";
     }
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (IS_WINDOWS) {
       if (hasDrivePrefix(clean) && clean.byteLength === 3 && clean.endsWith("/")) {
         return clean;
       }
@@ -131,7 +138,7 @@ export class Path {
     if (absolute) {
       return "/" + out;
     }
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
+    if (IS_WINDOWS) {
       if (hasDrivePrefix(out) && out.byteLength === 2) {
         return out + "/";
       }

@@ -39,7 +39,6 @@ import {
   platformSocketErrno,
   platformSolSocket,
 } from "std/sys/platform";
-import { TARGET_OS_IOS, TARGET_OS_MACOS, jolt_target_os_id } from "std/sys/target";
 
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
@@ -130,6 +129,21 @@ function writeU8Dec(dst: Pointer<u8>, pos: usize, v: u8): usize {
   return p + 1;
 }
 
+@target("macos", "ios")
+function writeIpv4SockaddrFamily(out: Pointer<u8>): void {
+  unsafe {
+    out.add(0).write(16);
+    out.add(1).write(AF_INET as u8);
+  }
+}
+
+@target("!macos", "!ios")
+function writeIpv4SockaddrFamily(out: Pointer<u8>): void {
+  unsafe {
+    out.cast<u16>().write(AF_INET as u16);
+  }
+}
+
 function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolean {
   const slot = unsafe Pointer.of(host).cast<u8>();
   const len = stringViewLen(slot);
@@ -169,13 +183,9 @@ function tryBuildIpv4Sockaddr(host: string, port: i32, out: Pointer<u8>): boolea
   unsafe {
     out.cast<u64>().write(0);
     out.add(8).cast<u64>().write(0);
-    const osId = jolt_target_os_id();
-    if (osId === TARGET_OS_MACOS || osId === TARGET_OS_IOS) {
-      out.add(0).write(16);
-      out.add(1).write(AF_INET as u8);
-    } else {
-      out.cast<u16>().write(AF_INET as u16);
-    }
+  }
+  writeIpv4SockaddrFamily(out);
+  unsafe {
     out.add(2).write(((port >> 8) & 0xff) as u8);
     out.add(3).write((port & 0xff) as u8);
     out.add(4).write(octets[0]);

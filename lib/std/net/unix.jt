@@ -17,10 +17,6 @@ import {
   stringToBytes,
 } from "std/sys/libc";
 import {
-  TARGET_OS_IOS,
-  TARGET_OS_MACOS,
-  TARGET_OS_WINDOWS,
-  jolt_target_os_id,
   platformBind,
   platformCloseSocket,
   platformConnect,
@@ -40,25 +36,31 @@ declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promis
 
 const AF_UNIX: i32 = 1;
 
-function isDarwin(): boolean {
-  const os = unsafe jolt_target_os_id();
-  return os === TARGET_OS_MACOS || os === TARGET_OS_IOS;
+@target("macos", "ios")
+const UNIX_MAX_PATH_LEN: usize = 103;
+@target("!macos", "!ios")
+const UNIX_MAX_PATH_LEN: usize = 107;
+
+@target("macos", "ios")
+function writeUnixAddrHeader(buf: Pointer<u8>, addrLen: u32): void {
+  unsafe {
+    buf.add(0).write(addrLen as u8);
+    buf.add(1).write(AF_UNIX as u8);
+  }
 }
 
-function unixMaxPathLen(): usize {
-  return isDarwin() ? 103 : 107;
+@target("!macos", "!ios")
+function writeUnixAddrHeader(buf: Pointer<u8>, _addrLen: u32): void {
+  unsafe {
+    buf.add(0).write(AF_UNIX as u8);
+    buf.add(1).write(0);
+  }
 }
 
 function fillUnixAddr(pathBytes: Bytes, buf: Pointer<u8>): u32 {
   const len = pathBytes.length as usize;
   const addrLen = (2 + len + 1) as u32;
-  if (isDarwin()) {
-    unsafe buf.add(0).write(addrLen as u8);
-    unsafe buf.add(1).write(AF_UNIX as u8);
-  } else {
-    unsafe buf.add(0).write(AF_UNIX as u8);
-    unsafe buf.add(1).write(0);
-  }
+  writeUnixAddrHeader(buf, addrLen);
   for (let i: usize = 0; i < len; i += 1) {
     unsafe buf.add(2 + i).write(pathBytes[i]);
   }
@@ -66,15 +68,18 @@ function fillUnixAddr(pathBytes: Bytes, buf: Pointer<u8>): u32 {
   return addrLen;
 }
 
+@target("windows")
+async function unixBindFd(_path: string): Promise<Result<i32, NetError>> {
+  return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+}
+
+@target("!windows")
 async function unixBindFd(path: string): Promise<Result<i32, NetError>> {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return Err(new NetError("other", "Unix sockets are not supported on Windows"));
-  }
   if (path.byteLength === 0) {
     return Err(new NetError("other", "Unix socket path must not be empty"));
   }
   const pathBytes = stringToBytes(path);
-  if ((pathBytes.length as usize) > unixMaxPathLen()) {
+  if ((pathBytes.length as usize) > UNIX_MAX_PATH_LEN) {
     return Err(new NetError("other", "Unix socket path exceeds maximum length"));
   }
   platformNetInit();
@@ -102,15 +107,18 @@ async function unixBindFd(path: string): Promise<Result<i32, NetError>> {
   return Ok(fd);
 }
 
+@target("windows")
+async function unixConnectFd(_path: string): Promise<Result<i32, NetError>> {
+  return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+}
+
+@target("!windows")
 async function unixConnectFd(path: string): Promise<Result<i32, NetError>> {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return Err(new NetError("other", "Unix sockets are not supported on Windows"));
-  }
   if (path.byteLength === 0) {
     return Err(new NetError("other", "Unix socket path must not be empty"));
   }
   const pathBytes = stringToBytes(path);
-  if ((pathBytes.length as usize) > unixMaxPathLen()) {
+  if ((pathBytes.length as usize) > UNIX_MAX_PATH_LEN) {
     return Err(new NetError("other", "Unix socket path exceeds maximum length"));
   }
   platformNetInit();
