@@ -1,7 +1,7 @@
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { ExprId, FunctionId, Tree } from "../../syntax/tree.jt";
 import { Names, VariableId } from "../names.jt";
-import { Path, pathEquals, pathIsWithin, pathText } from "../path.jt";
+import { Path, pathEquals, pathIsWithin, pathOverlaps, pathText } from "../path.jt";
 import { Flow, FlowCall, PassedArg, ToKind, ToTarget } from "../flowGraph.jt";
 import { ByKind, Done, FlowSource, Flows, doneLabel } from "../flow.jt";
 import { Types } from "../types/tables.jt";
@@ -12,10 +12,21 @@ function toTargetEquals(a: ToTarget, b: ToTarget): boolean {
   return a.kind === b.kind && a.owner === b.owner && a.index === b.index;
 }
 
-function inside(inner: FlowSource[], outer: FlowSource[]): boolean {
+function inside(tree: Tree, inner: FlowSource[], outer: FlowSource[]): boolean {
   for (let i: usize = 0; i < (inner.length as usize); i += 1) {
     for (let j: usize = 0; j < (outer.length as usize); j += 1) {
-      if (pathIsWithin(inner[i].path, outer[j].path)) {
+      if (pathIsWithin(tree, inner[i].path, outer[j].path)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function overlaps(tree: Tree, a: FlowSource[], b: FlowSource[]): boolean {
+  for (let i: usize = 0; i < (a.length as usize); i += 1) {
+    for (let j: usize = 0; j < (b.length as usize); j += 1) {
+      if (pathOverlaps(tree, a[i].path, b[j].path)) {
         return true;
       }
     }
@@ -76,7 +87,7 @@ export function passedTwice(
         if (toTargetEquals(call.passed[earlier].to, call.passed[later].to) || bothPicked) {
           continue;
         }
-        if (!inside(objects[later], objects[earlier]) && !inside(objects[earlier], objects[later])) {
+        if (!overlaps(tree, objects[later], objects[earlier])) {
           continue;
         }
         const d = together(tree, names, types, flows, modes, call, earlier, later, objects);
@@ -117,10 +128,7 @@ export function changedTogether(
         let reported = false;
         for (let one: usize = 0; one < (firstObjects.length as usize); one += 1) {
           for (let other: usize = 0; other < (secondObjects.length as usize); other += 1) {
-            if (
-              !inside(firstObjects[one], secondObjects[other]) &&
-              !inside(secondObjects[other], firstObjects[one])
-            ) {
+            if (!overlaps(tree, firstObjects[one], secondObjects[other])) {
               continue;
             }
             const d = changedByOne(
@@ -454,7 +462,7 @@ function together(
   const firstKnown = allExact(objects[first]);
   const secondKnown = allExact(objects[second]);
   const sameObjects = flowSourcesEquals(objects[first], objects[second]);
-  const firstInside = inside(objects[first], objects[second]);
+  const firstInside = inside(tree, objects[first], objects[second]);
   const inner = firstInside ? firstText : secondText;
   const outer = firstInside ? secondText : firstText;
   const doneToText = doneToFirst ? firstText : secondText;

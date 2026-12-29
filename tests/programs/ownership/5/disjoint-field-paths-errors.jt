@@ -1,0 +1,95 @@
+// ownership #5: overlapping indices and method/closure field paths stay rejected
+type Pair = { a: number[]; b: number[] };
+
+function both(a: number[], b: number[]): void {
+  a.push(1);
+  b.push(2);
+}
+
+class Holder {
+  a: number[] = [1];
+  b: number[] = [2];
+
+  pushA(x: number): void {
+    this.a.push(x);
+  }
+
+  readA(): number {
+    return this.a.length;
+  }
+}
+
+function caseArrayPushWhileSlotBorrowed() {
+  const arr: number[][] = [[1], [2]];
+  const a = arr[0];
+  // error: borrowed-while-changed
+  arr.push([3]);
+  console.log(a.length);
+}
+
+function caseDynamicIndexOverlapsConstSlot(i: usize) {
+  const arr: number[][] = [[1], [2]];
+  const a = arr[0];
+  // error: borrowed-while-changed
+  arr[i].push(3);
+  console.log(a.length);
+}
+
+function caseDynamicAndSameSlotPassedTwice(i: usize) {
+  const arr: number[][] = [[1], [2]];
+  // error: passed-twice
+  both(arr[0], arr[i]);
+  // error: passed-twice
+  both(arr[0], arr[0]);
+}
+
+function caseTupleSlotMutatedThroughBase() {
+  const pair: [number[], number[]] = [[1], [2]];
+  const [a, b] = pair;
+  // error: borrowed-while-changed
+  pair[0].push(3);
+  console.log(a.length, b.length);
+}
+
+function caseMethodTouchesBorrowedField() {
+  const h = new Holder();
+  const a = h.a;
+  // error: borrowed-while-changed
+  h.pushA(3);
+  console.log(a.length);
+}
+
+function caseMethodReadsExclusivelyBorrowedField() {
+  const h = new Holder();
+  const a = h.a;
+  a.push(10);
+  // error: used-while-borrowed
+  console.log(h.readA());
+  a.push(20);
+}
+
+function caseClosureTouchesBorrowedField() {
+  const p: Pair = { a: [1], b: [2] };
+  const a = p.a;
+  const bumpA = () => {
+    p.a.push(3);
+  };
+  // error: borrowed-while-changed
+  bumpA();
+  console.log(a.length);
+}
+
+function caseClosureReadsExclusivelyBorrowedField() {
+  const p: Pair = { a: [1], b: [2] };
+  const a = p.a;
+  a.push(10);
+  const readA = () => p.a.length;
+  // error: used-while-borrowed
+  console.log(readA());
+  a.push(20);
+}
+
+function main() {
+  const _a = caseDynamicIndexOverlapsConstSlot;
+  const _b = caseDynamicAndSameSlotPassedTwice;
+}

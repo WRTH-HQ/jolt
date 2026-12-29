@@ -2339,8 +2339,8 @@ export interface TypeEngine {
   checkGiven(mut c: TypeState, tree: Tree, names: Names, body: Body, id: ExprId): void;
   checkPattern(mut c: TypeState, tree: Tree, names: Names, flows: Flows, mut body: Body, pattern: PatternId, sourceTy: Ty, allowCleanupMove: boolean): void;
   checkedPath(c: TypeState, tree: Tree, names: Names, id: ExprId): Path?;
-  forgetWithin(c: TypeState, flows: Flows, mut body: Body, path: Path): void;
-  givenIfNull(c: TypeState, flows: Flows, mut body: Body, hasPath: boolean, path: Path, neverNull: boolean): void;
+  forgetWithin(c: TypeState, tree: Tree, flows: Flows, mut body: Body, path: Path): void;
+  givenIfNull(c: TypeState, tree: Tree, flows: Flows, mut body: Body, hasPath: boolean, path: Path, neverNull: boolean): void;
   isLentOrNull(c: TypeState, tree: Tree, names: Names, flows: Flows, id: ExprId): boolean;
   keptAs(c: TypeState, tree: Tree, names: Names, id: ExprId): Ty?;
   lasting(c: TypeState, names: Names, known: Known): Known;

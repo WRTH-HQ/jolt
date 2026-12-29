@@ -600,7 +600,7 @@ class Lowering {
         } else if (hasBase) {
           nextHas = true;
           nextBase = { root: base.root, fields: base.fields.clone() };
-          nextBase.fields.push(tree.elementSymbol());
+          nextBase.fields.push(tree.tupleSlot(i as usize));
         }
         this.bindPatternFlow(tree, names, methods, effects, el.pattern, nextHas, nextBase, at, bound);
       }

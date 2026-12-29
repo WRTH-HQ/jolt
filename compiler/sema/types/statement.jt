@@ -896,7 +896,7 @@ export function checkDeclaratorNode(
   if (binding !== null) {
     c.variables.set(binding, ty.clone());
     if (hasInit) {
-      given(c, flows, body, pathVariable(binding), ty, declarator.init);
+      given(c, tree, flows, body, pathVariable(binding), ty, declarator.init);
     }
   }
 }

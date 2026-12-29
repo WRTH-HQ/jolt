@@ -30,7 +30,45 @@ export function pathKey(p: Path): string {
   return out;
 }
 
-export function pathIsWithin(inner: Path, outer: Path): boolean {
+function indexSlotSymbol(tree: Tree, idx: ExprId): SymbolId {
+  const ie = tree.expr(idx);
+  if (ie.kind !== ExprKind.Number) {
+    return tree.elementSymbol();
+  }
+  return tree.tupleSlotFromText(tree.text(ie.a));
+}
+
+function segmentWithin(tree: Tree, elemSym: SymbolId, inner: SymbolId, outer: SymbolId): boolean {
+  if (inner === outer) {
+    return true;
+  }
+  return outer === elemSym && tree.isTupleSlot(inner);
+}
+
+function segmentOverlaps(tree: Tree, elemSym: SymbolId, a: SymbolId, b: SymbolId): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a === elemSym && tree.isTupleSlot(b)) {
+    return true;
+  }
+  return b === elemSym && tree.isTupleSlot(a);
+}
+
+export function suffixIsWithin(tree: Tree, inner: SymbolId[], outer: SymbolId[]): boolean {
+  if (inner.length < outer.length) {
+    return false;
+  }
+  const elemSym = tree.elementSymbol();
+  for (let i: usize = 0; i < (outer.length as usize); i += 1) {
+    if (!segmentWithin(tree, elemSym, inner[i], outer[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function pathHasPrefix(inner: Path, outer: Path): boolean {
   if (inner.root !== outer.root || inner.fields.length < outer.fields.length) {
     return false;
   }
@@ -42,8 +80,31 @@ export function pathIsWithin(inner: Path, outer: Path): boolean {
   return true;
 }
 
-export function pathOverlaps(a: Path, b: Path): boolean {
-  return pathIsWithin(a, b) || pathIsWithin(b, a);
+export function pathIsWithin(tree: Tree, inner: Path, outer: Path): boolean {
+  if (inner.root !== outer.root || inner.fields.length < outer.fields.length) {
+    return false;
+  }
+  const elemSym = tree.elementSymbol();
+  for (let i: usize = 0; i < (outer.fields.length as usize); i += 1) {
+    if (!segmentWithin(tree, elemSym, inner.fields[i], outer.fields[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function pathOverlaps(tree: Tree, a: Path, b: Path): boolean {
+  if (a.root !== b.root) {
+    return false;
+  }
+  const elemSym = tree.elementSymbol();
+  const limit = a.fields.length < b.fields.length ? (a.fields.length as usize) : (b.fields.length as usize);
+  for (let i: usize = 0; i < limit; i += 1) {
+    if (!segmentOverlaps(tree, elemSym, a.fields[i], b.fields[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function pathText(p: Path, tree: Tree, names: Names): string {
@@ -88,7 +149,7 @@ export function pathNamedBy(
   if (e.kind === ExprKind.Index && e.flags === 0) {
     const base = pathNamedBy(tree, names, calls, e.a);
     if (base === null) { return null; }
-    base.fields.push(tree.elementSymbol());
+    base.fields.push(indexSlotSymbol(tree, e.b));
     return base;
   }
   return null;
@@ -146,7 +207,7 @@ function pathReachedBy(
   if (e.kind === ExprKind.Index && e.flags === 0) {
     const base = pathReachedBy(tree, names, calls, e.a, inResults);
     if (base === null) { return null; }
-    base.fields.push(tree.elementSymbol());
+    base.fields.push(indexSlotSymbol(tree, e.b));
     return base;
   }
   return pathNamedBy(tree, names, calls, id);

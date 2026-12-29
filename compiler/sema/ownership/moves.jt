@@ -598,7 +598,7 @@ class MoveTracker {
     return { site, surely: surelyMoved.has(mr.place) };
   }
 
-  movedPath(reachedBy: Bits, surelyMoved: Bits, path: Path): MovedHit? {
+  movedPath(tree: Tree, reachedBy: Bits, surelyMoved: Bits, path: Path): MovedHit? {
     const mr = this.movesOf.get(path.root);
     if (mr === null) {
       return null;
@@ -612,7 +612,7 @@ class MoveTracker {
       const moved = this.sites[site];
       const conflicts =
         moved.into.kind === IntoKind.Await && moved.path.fields.length > 0
-          ? pathOverlaps(moved.path, path)
+          ? pathOverlaps(tree, moved.path, path)
           : true;
       if (conflicts) {
         return { site, surely: surelyMoved.has(mr.place) };
@@ -623,7 +623,7 @@ class MoveTracker {
   }
 
   // ownership #5
-  movedOutsideCall(reachedBy: Bits, surelyMoved: Bits, path: Path, passed: ExprId): MovedHit? {
+  movedOutsideCall(tree: Tree, reachedBy: Bits, surelyMoved: Bits, path: Path, passed: ExprId): MovedHit? {
     const mr = this.movesOf.get(path.root);
     if (mr === null) {
       return null;
@@ -643,7 +643,7 @@ class MoveTracker {
       const inCall = moved.into.kind === IntoKind.Function && sameCall;
       const conflicts =
         moved.into.kind === IntoKind.Await && moved.path.fields.length > 0
-          ? pathOverlaps(moved.path, path)
+          ? pathOverlaps(tree, moved.path, path)
           : true;
       if (!inCall && conflicts) {
         return { site, surely: surelyMoved.has(mr.place) };
@@ -765,14 +765,14 @@ class MoveTracker {
           s.kind === StepKind.Pass ||
           (s.kind === StepKind.Named && s.at !== NO_ID)
         ) {
-          hit = this.movedPath(reached, surely, s.path);
+          hit = this.movedPath(tree, reached, surely, s.path);
           hitAt = s.at;
         } else if (
           s.kind === StepKind.Called &&
           modes.passesObject(types, flows, s.path, s.at) &&
           modes.keptBy(flows, s.to) === null
         ) {
-          hit = this.movedOutsideCall(reached, surely, s.path, s.at);
+          hit = this.movedOutsideCall(tree, reached, surely, s.path, s.at);
           hitAt = s.at;
         } else if (
           s.kind === StepKind.Set &&

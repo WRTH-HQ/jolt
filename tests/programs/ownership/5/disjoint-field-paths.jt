@@ -1,0 +1,79 @@
+// ownership #5: disjoint tuple slots, constant indices, and method/closure field paths
+type Pair = { a: number[]; b: number[] };
+
+function both(a: number[], b: number[]): void {
+  a.push(1);
+  b.push(2);
+}
+
+class Holder {
+  a: number[] = [1];
+  b: number[] = [2];
+
+  pushB(x: number): void {
+    this.b.push(x);
+  }
+
+  readB(): number {
+    return this.b.length;
+  }
+}
+
+function caseTupleDestructure() {
+  const pair: [number[], number[]] = [[1], [2]];
+  const [a, b] = pair;
+  a.push(10);
+  b.push(20);
+  // prints: 2 2
+  console.log(a.length, b.length);
+}
+
+function caseConstantIndices() {
+  const pair: [number[], number[]] = [[1], [2]];
+  const p0 = pair[0];
+  pair[1].push(3);
+  // prints: 1 2
+  console.log(p0.length, pair[1].length);
+  both(pair[0], pair[1]);
+  // prints: 2 3
+  console.log(pair[0].length, pair[1].length);
+
+  const arr: number[][] = [[1], [2]];
+  const a0 = arr[0];
+  arr[1].push(3);
+  // prints: 1 2
+  console.log(a0.length, arr[1].length);
+  both(arr[0], arr[1]);
+  // prints: 2 3
+  console.log(arr[0].length, arr[1].length);
+}
+
+function caseClosureDisjointField() {
+  const p: Pair = { a: [1], b: [2] };
+  const a = p.a;
+  const bumpB = () => {
+    p.b.push(3);
+  };
+  bumpB();
+  // prints: 1 2
+  console.log(a.length, p.b.length);
+}
+
+function caseMethodDisjointField() {
+  const h = new Holder();
+  const a = h.a;
+  a.push(10);
+  h.pushB(3);
+  // prints: 2
+  console.log(h.readB());
+  a.push(20);
+  // prints: 3 2
+  console.log(a.length, h.b.length);
+}
+
+function main() {
+  caseTupleDestructure();
+  caseConstantIndices();
+  caseClosureDisjointField();
+  caseMethodDisjointField();
+}

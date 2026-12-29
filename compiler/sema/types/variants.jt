@@ -924,9 +924,9 @@ export function assignIfNull(
   eng.takes(c, tree, names, flows, value, inner, takerPlace());
   const rp = eng.readPath(c, tree, names, target);
   if (rp !== null) {
-    eng.givenIfNull(c, flows, body, true, rp, tyEquals(ty, inner));
+    eng.givenIfNull(c, tree, flows, body, true, rp, tyEquals(ty, inner));
   } else {
-    eng.givenIfNull(c, flows, body, false, pathVariable(0), tyEquals(ty, inner));
+    eng.givenIfNull(c, tree, flows, body, false, pathVariable(0), tyEquals(ty, inner));
   }
   return ty;
 }
@@ -1423,7 +1423,7 @@ export function optionalMethodCall(
   c.effects.set(callee, eff);
   const lp = eng.lentPath(c, tree, names, object);
   if (lp !== null) {
-    eng.forgetWithin(c, flows, body, lp);
+    eng.forgetWithin(c, tree, flows, body, lp);
   }
   return declared;
 }

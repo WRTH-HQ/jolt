@@ -1441,7 +1441,7 @@ function assign(
     if (fits) {
       takes(c, tree, names, flows, eng, valExpr, targetTy.clone(), takerPlace());
     }
-    given(c, flows, body, readPath(c, tree, names, target), declared, valExpr);
+    given(c, tree, flows, body, readPath(c, tree, names, target), declared, valExpr);
   } else if (op === BinaryOp.And || op === BinaryOp.Or) {
     condition(c, tree, names, flows, eng, body, target, { kind: AskedKind.Logical, op });
     const before = body.known.cloneKnown();
