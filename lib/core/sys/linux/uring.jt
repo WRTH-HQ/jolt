@@ -12,17 +12,24 @@ const SYS_IO_URING_SETUP: i64 = 425;
 const SYS_IO_URING_ENTER: i64 = 426;
 
 const IORING_SETUP_COOP_TASKRUN: u32 = 256;
+const IORING_SETUP_TASKRUN_FLAG: u32 = 512;
 const IORING_SETUP_SINGLE_ISSUER: u32 = 4096;
 const IORING_SETUP_DEFER_TASKRUN: u32 = 8192;
 const IORING_FEAT_SINGLE_MMAP: u32 = 1;
 
 const IORING_ENTER_GETEVENTS: u32 = 1;
 const IORING_ENTER_EXT_ARG: u32 = 8;
+const IORING_SQ_TASKRUN: u32 = 2;
 
 const IORING_OP_POLL_ADD: u8 = 6;
 const IORING_OP_POLL_REMOVE: u8 = 7;
+const IORING_OP_ASYNC_CANCEL: u8 = 14;
 const IORING_OP_READ: u8 = 22;
 const IORING_OP_WRITE: u8 = 23;
+const IORING_OP_SEND: u8 = 26;
+const IORING_OP_RECV: u8 = 27;
+
+const LINUX_MSG_NOSIGNAL: u32 = 0x4000;
 
 const IORING_POLL_ADD_MULTI: u32 = 1;
 const IORING_CQE_F_MORE: u32 = 2;
@@ -43,10 +50,21 @@ const POLL_RDHUP: u32 = 8192;
 
 const UD_REMOVE_BIT: u64 = 0x8000_0000_0000_0000;
 const UD_WAKE_BIT: u64 = 0x4000_0000_0000_0000;
+const UD_OP_BIT: u64 = 0x2000_0000_0000_0000;
+const UD_CANCEL_BIT: u64 = 0x1000_0000_0000_0000;
+const UD_OUT_BIT: u64 = 0x0800_0000_0000_0000;
 const ECANCELED_NEG: i32 = -125;
 
 const POLLER_ENTRIES: u32 = 512;
 const WORKER_ENTRIES: u32 = 64;
+
+const OP_POOL_CAP: usize = 256;
+const OP_BUF_SIZE: usize = 16384;
+const OP_STATE_FREE: u32 = 0;
+const OP_STATE_IN_FLIGHT: u32 = 1;
+const OP_STATE_DONE: u32 = 2;
+const OP_STATE_ABANDONED: u32 = 3;
+const OP_STATE_COMPLETING: u32 = 4;
 
 @extern("C")
 declare function calloc(count: usize, size: usize): Pointer<u8>;
@@ -56,6 +74,12 @@ declare function realloc(ptr: Pointer<u8>, size: usize): Pointer<u8>;
 
 @extern("C")
 declare function memset(dst: Pointer<u8>, val: i32, size: usize): Pointer<u8>;
+
+@extern("C")
+declare function memcpy(dst: Pointer<u8>, src: Pointer<u8>, size: usize): Pointer<u8>;
+
+@extern("C")
+declare function jolt_uring_complete_task(task: Pointer<u8>, res: i32): void;
 
 @extern("C")
 declare function getenv(name: Pointer<u8>): Pointer<u8>?;
@@ -85,6 +109,17 @@ declare function mmap(
 declare function munmap(addr: Pointer<u8>, length: usize): i32;
 
 @layout("C")
+type UringOpSlot = {
+  state: Atomic<u32>;
+  res: i32;
+  buf: Pointer<u8>;
+  bufCap: usize;
+  task: Pointer<u8>;
+  gen: u32;
+  pad0: u32;
+};
+
+@layout("C")
 type Uring = {
   fd: i32;
   wakeFd: i32;
@@ -99,6 +134,7 @@ type Uring = {
   sqHead: Pointer<u32>;
   sqTail: Pointer<u32>;
   sqMask: Pointer<u32>;
+  sqFlags: Pointer<u32>;
   sqArray: Pointer<u32>;
   cqHead: Pointer<u32>;
   cqTail: Pointer<u32>;
@@ -112,6 +148,10 @@ type Uring = {
 const POLLER_RING_PTR: Atomic<usize> = new Atomic<usize>(0);
 const POLLER_RING_FD: Atomic<i32> = new Atomic<i32>(-1);
 const POLLER_LOCK: Atomic<u32> = new Atomic<u32>(0);
+
+const OP_SLOTS_STATE: Atomic<u32> = new Atomic<u32>(0);
+const OP_SLOTS_PTR: Atomic<usize> = new Atomic<usize>(0);
+const OP_SLOTS_CURSOR: Atomic<usize> = new Atomic<usize>(0);
 
 const WORKER_RING_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
 const WORKER_RING_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
@@ -181,6 +221,7 @@ function createUring(entries: u32, flags: u32): Pointer<Uring> {
   const sqOffHead = unsafe p.add(40).cast<u32>().read() as usize;
   const sqOffTail = unsafe p.add(44).cast<u32>().read() as usize;
   const sqOffMask = unsafe p.add(48).cast<u32>().read() as usize;
+  const sqOffFlags = unsafe p.add(56).cast<u32>().read() as usize;
   const sqOffArray = unsafe p.add(64).cast<u32>().read() as usize;
   const cqOffHead = unsafe p.add(80).cast<u32>().read() as usize;
   const cqOffTail = unsafe p.add(84).cast<u32>().read() as usize;
@@ -259,6 +300,7 @@ function createUring(entries: u32, flags: u32): Pointer<Uring> {
     rv.sqHead = sqRingPtr.add(sqOffHead).cast<u32>();
     rv.sqTail = sqRingPtr.add(sqOffTail).cast<u32>();
     rv.sqMask = sqRingPtr.add(sqOffMask).cast<u32>();
+    rv.sqFlags = sqRingPtr.add(sqOffFlags).cast<u32>();
     rv.sqArray = sqRingPtr.add(sqOffArray).cast<u32>();
     rv.cqHead = cqRingPtr.add(cqOffHead).cast<u32>();
     rv.cqTail = cqRingPtr.add(cqOffTail).cast<u32>();
@@ -405,7 +447,10 @@ export function uringPollerCreate(): i32 {
   if (uringDisabledByEnv()) {
     return -1;
   }
-  const ring = createUring(POLLER_ENTRIES, IORING_SETUP_COOP_TASKRUN);
+  const ring = createUring(
+    POLLER_ENTRIES,
+    IORING_SETUP_COOP_TASKRUN | IORING_SETUP_TASKRUN_FLAG,
+  );
   if (ring.isNull()) {
     return -1;
   }
@@ -455,7 +500,7 @@ export function uringPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
   const ok = queuePollAddLocked(
     ring,
     fd,
-    POLL_IN | POLL_OUT | POLL_RDHUP,
+    POLL_IN | POLL_RDHUP,
     (fd as u32) as u64,
   );
   if (ok) {
@@ -463,6 +508,26 @@ export function uringPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
   }
   ringUnlock(ring);
   return ok;
+}
+
+export function uringPollerArmOut(pollerFd: i32, fd: i32): void {
+  if (!uringPollerActive(pollerFd) || fd < 0) {
+    return;
+  }
+  const ring = getPollerRing();
+  ringLock(ring);
+  const sqe = getSqeLocked(ring);
+  if (!sqe.isNull()) {
+    unsafe {
+      sqe.write(IORING_OP_POLL_ADD);
+      sqe.add(4).cast<i32>().write(fd);
+      sqe.add(24).cast<u32>().write(0);
+      sqe.add(28).cast<u32>().write(POLL_OUT | POLL_ERR | POLL_HUP);
+      sqe.add(32).cast<u64>().write(UD_OUT_BIT | ((fd as u32) as u64));
+    }
+    commitSqeLocked(ring);
+  }
+  ringUnlock(ring);
 }
 
 export function uringPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
@@ -481,6 +546,7 @@ export function uringPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
   if (ok) {
     setFdActiveLocked(ring, fd, 1);
   }
+  flushSqLocked(ring);
   ringUnlock(ring);
 }
 
@@ -493,8 +559,194 @@ export function uringPollerDelFd(pollerFd: i32, fd: i32): void {
   if (isFdActiveLocked(ring, fd)) {
     setFdActiveLocked(ring, fd, 0);
     queuePollRemoveLocked(ring, (fd as u32) as u64);
+    queuePollRemoveLocked(ring, UD_OUT_BIT | ((fd as u32) as u64));
+    flushSqLocked(ring);
   }
   ringUnlock(ring);
+}
+
+function getOpSlots(): Pointer<UringOpSlot> {
+  if (OP_SLOTS_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<UringOpSlot>(OP_SLOTS_PTR.load());
+  }
+  if (OP_SLOTS_STATE.compareExchange(0, 1)) {
+    const ptr = unsafe rawAllocZeroed(OP_POOL_CAP * sizeOf<UringOpSlot>()).cast<UringOpSlot>();
+    OP_SLOTS_PTR.store(ptr.address());
+    OP_SLOTS_STATE.store(2);
+    return ptr;
+  }
+  while (OP_SLOTS_STATE.load() !== 2) {}
+  return unsafe Pointer.fromAddress<UringOpSlot>(OP_SLOTS_PTR.load());
+}
+
+function opSlotStateAtom(slot: Pointer<UringOpSlot>): Pointer<Atomic<u32>> {
+  return unsafe slot.cast<Atomic<u32>>();
+}
+
+function acquireOpSlot(len: usize): i32 {
+  if (len > OP_BUF_SIZE) {
+    return -1;
+  }
+  const slots = getOpSlots();
+  const start = OP_SLOTS_CURSOR.add(1) % OP_POOL_CAP;
+  for (let probe: usize = 0; probe < OP_POOL_CAP; probe += 1) {
+    const idx = (start + probe) % OP_POOL_CAP;
+    const slot = unsafe slots.add(idx);
+    if (unsafe opSlotStateAtom(slot)[0].compareExchange(OP_STATE_FREE, OP_STATE_IN_FLIGHT)) {
+      let sv = unsafe slot.read();
+      if (sv.buf.isNull()) {
+        sv.buf = rawAllocZeroed(OP_BUF_SIZE);
+        sv.bufCap = OP_BUF_SIZE;
+      }
+      sv.gen = (sv.gen + 1) & 0xffff;
+      if (sv.gen === 0) {
+        sv.gen = 1;
+      }
+      sv.res = 0;
+      unsafe slot.write(sv);
+      return idx as i32;
+    }
+  }
+  return -1;
+}
+
+function submitAsyncOp(
+  op: u8,
+  fd: i32,
+  copyFrom: Pointer<u8>,
+  len: usize,
+  msgFlags: u32,
+  task: Pointer<u8>,
+  outGen: Pointer<u32>,
+): i32 {
+  if (POLLER_RING_FD.load() < 0) {
+    return -1;
+  }
+  const ring = getPollerRing();
+  if (ring.isNull()) {
+    return -1;
+  }
+  const slotIdx = acquireOpSlot(len);
+  if (slotIdx < 0) {
+    return -1;
+  }
+  const slots = getOpSlots();
+  const slot = unsafe slots.add(slotIdx as usize);
+  let sv = unsafe slot.read();
+  if (op === IORING_OP_SEND && len > 0 && !copyFrom.isNull()) {
+    const _m = unsafe memcpy(sv.buf, copyFrom, len);
+  }
+  sv.task = task;
+  const gen = sv.gen;
+  unsafe slot.write(sv);
+  unsafe outGen.write(gen);
+
+  const ud: u64 = UD_OP_BIT | ((gen as u64) << 16) | ((slotIdx as u32) as u64);
+  ringLock(ring);
+  const sqe = getSqeLocked(ring);
+  if (sqe.isNull()) {
+    ringUnlock(ring);
+    sv.task = Pointer.null<u8>();
+    unsafe slot.write(sv);
+    unsafe opSlotStateAtom(slot)[0].store(OP_STATE_FREE);
+    return -1;
+  }
+  unsafe {
+    sqe.write(op);
+    sqe.add(4).cast<i32>().write(fd);
+    sqe.add(8).cast<i64>().write(0);
+    sqe.add(16).cast<u64>().write(sv.buf.address() as u64);
+    sqe.add(24).cast<u32>().write(len as u32);
+    sqe.add(28).cast<u32>().write(msgFlags);
+    sqe.add(32).cast<u64>().write(ud);
+  }
+  commitSqeLocked(ring);
+  ringUnlock(ring);
+  return slotIdx;
+}
+
+export function uringOpSubmitRecv(
+  fd: i32,
+  len: usize,
+  task: Pointer<u8>,
+  outGen: Pointer<u32>,
+): i32 {
+  return submitAsyncOp(IORING_OP_RECV, fd, Pointer.null<u8>(), len, 0, task, outGen);
+}
+
+export function uringOpSubmitSend(
+  fd: i32,
+  src: Pointer<u8>,
+  len: usize,
+  task: Pointer<u8>,
+  outGen: Pointer<u32>,
+): i32 {
+  return submitAsyncOp(IORING_OP_SEND, fd, src, len, LINUX_MSG_NOSIGNAL, task, outGen);
+}
+
+export function uringOpTakeRecv(slotIdx: i32, dst: Pointer<u8>, maxLen: usize): i32 {
+  if (slotIdx < 0 || (slotIdx as usize) >= OP_POOL_CAP) {
+    return -22;
+  }
+  const slot = unsafe getOpSlots().add(slotIdx as usize);
+  let sv = unsafe slot.read();
+  const res = sv.res;
+  if (res > 0 && !dst.isNull()) {
+    const copyLen = (res as usize) < maxLen ? (res as usize) : maxLen;
+    if (copyLen > 0) {
+      const _m = unsafe memcpy(dst, sv.buf, copyLen);
+    }
+  }
+  sv.task = Pointer.null<u8>();
+  unsafe slot.write(sv);
+  unsafe opSlotStateAtom(slot)[0].store(OP_STATE_FREE);
+  return res;
+}
+
+export function uringOpReleaseSlot(slotIdx: i32): void {
+  if (slotIdx < 0 || (slotIdx as usize) >= OP_POOL_CAP) {
+    return;
+  }
+  const slot = unsafe getOpSlots().add(slotIdx as usize);
+  let sv = unsafe slot.read();
+  sv.task = Pointer.null<u8>();
+  unsafe slot.write(sv);
+  unsafe opSlotStateAtom(slot)[0].store(OP_STATE_FREE);
+}
+
+export function uringOpAbandon(slotIdx: i32, gen: u32): void {
+  if (slotIdx < 0 || (slotIdx as usize) >= OP_POOL_CAP) {
+    return;
+  }
+  const slot = unsafe getOpSlots().add(slotIdx as usize);
+  const stateAtom = opSlotStateAtom(slot);
+  if (unsafe stateAtom[0].compareExchange(OP_STATE_IN_FLIGHT, OP_STATE_ABANDONED)) {
+    const ring = getPollerRing();
+    if (!ring.isNull()) {
+      const targetUd: u64 = UD_OP_BIT | ((gen as u64) << 16) | ((slotIdx as u32) as u64);
+      ringLock(ring);
+      const sqe = getSqeLocked(ring);
+      if (!sqe.isNull()) {
+        unsafe {
+          sqe.write(IORING_OP_ASYNC_CANCEL);
+          sqe.add(16).cast<u64>().write(targetUd);
+          sqe.add(32).cast<u64>().write(UD_CANCEL_BIT);
+        }
+        commitSqeLocked(ring);
+        flushSqLocked(ring);
+      }
+      ringUnlock(ring);
+    }
+    return;
+  }
+  while ((unsafe stateAtom[0].load()) === OP_STATE_COMPLETING) {
+    const _y = unsafe sched_yield();
+  }
+  if (unsafe stateAtom[0].compareExchange(OP_STATE_DONE, OP_STATE_FREE)) {
+    let sv = unsafe slot.read();
+    sv.task = Pointer.null<u8>();
+    unsafe slot.write(sv);
+  }
 }
 
 export function uringPollerWait(
@@ -521,10 +773,12 @@ export function uringPollerWait(
   const cqHeadBefore = unsafe rv.cqHead.read();
   const cqTailBefore = unsafe rv.cqTail.cast<Atomic<u32>>()[0].load();
   const alreadyReady = cqTailBefore - cqHeadBefore;
+  const sqFlags = unsafe rv.sqFlags.cast<Atomic<u32>>()[0].load();
   ringUnlock(ring);
 
   const minComplete: i64 = timeoutMs === 0 || alreadyReady > 0 ? 0 : 1;
-  if (toSubmit > 0 || minComplete > 0 || alreadyReady === 0) {
+  const needTaskrun = (sqFlags & IORING_SQ_TASKRUN) !== 0;
+  if (toSubmit > 0 || minComplete > 0 || (alreadyReady === 0 && needTaskrun)) {
     if (timeoutMs > 0 && minComplete > 0) {
       let ts: Array<i64, 2> = [
         (timeoutMs as i64).div(1000),
@@ -554,6 +808,11 @@ export function uringPollerWait(
     }
   }
 
+  let doneTasks: Array<Pointer<u8>, 64> = Array.fill(Pointer.null<u8>());
+  let doneSlots: Array<i32, 64> = Array.fill(-1);
+  let doneRes: Array<i32, 64> = Array.fill(0);
+  let doneCount: usize = 0;
+
   ringLock(ring);
   const rv2 = unsafe ring.read();
   const mask = unsafe rv2.cqMask.read();
@@ -561,14 +820,38 @@ export function uringPollerWait(
   const tail = unsafe rv2.cqTail.cast<Atomic<u32>>()[0].load();
   let outCount: usize = 0;
   const maxOut = cap > 0 ? (cap as usize) : 0;
-  while (head !== tail && outCount < maxOut) {
+  while (head !== tail && outCount < maxOut && doneCount < 64) {
     const cqe = unsafe rv2.cqes.add(((head & mask) as usize) * 16);
     const ud = unsafe cqe.cast<u64>().read();
     const res = unsafe cqe.add(8).cast<i32>().read();
     const flags = unsafe cqe.add(12).cast<u32>().read();
     head += 1;
 
-    if ((ud & UD_REMOVE_BIT) !== 0) {
+    if ((ud & (UD_REMOVE_BIT | UD_CANCEL_BIT)) !== 0) {
+      continue;
+    }
+    if ((ud & UD_OP_BIT) !== 0) {
+      const slotIdx = (ud & 0xffff) as usize;
+      const udGen = ((ud >> 16) & 0xffff) as u32;
+      if (slotIdx < OP_POOL_CAP && OP_SLOTS_STATE.load() === 2) {
+        const slot = unsafe getOpSlots().add(slotIdx);
+        let sv = unsafe slot.read();
+        if (sv.gen === udGen) {
+          sv.res = res;
+          unsafe slot.write(sv);
+          const stateAtom = opSlotStateAtom(slot);
+          if (unsafe stateAtom[0].compareExchange(OP_STATE_IN_FLIGHT, OP_STATE_COMPLETING)) {
+            doneTasks[doneCount] = sv.task;
+            doneSlots[doneCount] = slotIdx as i32;
+            doneRes[doneCount] = res;
+            doneCount += 1;
+          } else {
+            sv.task = Pointer.null<u8>();
+            unsafe slot.write(sv);
+            unsafe stateAtom[0].store(OP_STATE_FREE);
+          }
+        }
+      }
       continue;
     }
     const isWake = (ud & UD_WAKE_BIT) !== 0;
@@ -592,10 +875,11 @@ export function uringPollerWait(
     if (res === ECANCELED_NEG) {
       continue;
     }
-    if (!hasMore && isFdActiveLocked(ring, fd)) {
-      const _ok = queuePollAddLocked(ring, fd, POLL_IN | POLL_OUT | POLL_RDHUP, ud);
+    const isOut = (ud & UD_OUT_BIT) !== 0;
+    if (!isOut && !hasMore && isFdActiveLocked(ring, fd)) {
+      const _ok = queuePollAddLocked(ring, fd, POLL_IN | POLL_RDHUP, ud);
     }
-    if (!isFdActiveLocked(ring, fd)) {
+    if (!isOut && !isFdActiveLocked(ring, fd)) {
       continue;
     }
     let rev: i16 = 0;
@@ -619,6 +903,16 @@ export function uringPollerWait(
   }
   unsafe rv2.cqHead.cast<Atomic<u32>>()[0].store(head);
   ringUnlock(ring);
+
+  for (let i: usize = 0; i < doneCount; i += 1) {
+    const task = doneTasks[i];
+    if (!task.isNull()) {
+      unsafe jolt_uring_complete_task(task, doneRes[i]);
+    }
+    const slot = unsafe getOpSlots().add(doneSlots[i] as usize);
+    unsafe opSlotStateAtom(slot)[0].store(OP_STATE_DONE);
+  }
+
   return outCount as i32;
 }
 
@@ -655,7 +949,7 @@ function getWorkerRing(): Pointer<Uring> {
   return ring;
 }
 
-function submitSingleWorkerOp(
+function submitWorkerOp(
   op: u8,
   fd: i32,
   buf: Pointer<u8>,
@@ -666,6 +960,68 @@ function submitSingleWorkerOp(
   if (ring.isNull()) {
     return -38;
   }
+  // Batch large explicit-offset transfers into multiple SQEs in one syscall.
+  const chunk: usize = 65536;
+  if (offset >= 0 && len > chunk) {
+    let submitted: u32 = 0;
+    let pos: usize = 0;
+    while (pos < len && submitted < 8) {
+      const rem = len - pos;
+      const take = rem < chunk ? rem : chunk;
+      const sqe = getSqeLocked(ring);
+      if (sqe.isNull()) {
+        break;
+      }
+      unsafe {
+        sqe.write(op);
+        sqe.add(4).cast<i32>().write(fd);
+        sqe.add(8).cast<i64>().write(offset + (pos as i64));
+        sqe.add(16).cast<u64>().write(buf.add(pos).address() as u64);
+        sqe.add(24).cast<u32>().write(take as u32);
+        sqe.add(32).cast<u64>().write((submitted as u64) + 1);
+      }
+      commitSqeLocked(ring);
+      pos += take;
+      submitted += 1;
+    }
+    if (submitted > 0) {
+      const rv = unsafe ring.read();
+      unsafe {
+        let mutRv = ring.read();
+        mutRv.sqPending = 0;
+        ring.write(mutRv);
+      }
+      const rc = unsafe syscall(
+        SYS_IO_URING_ENTER,
+        rv.fd as i64,
+        submitted as i64,
+        submitted as i64,
+        IORING_ENTER_GETEVENTS as i64,
+        0,
+        0,
+      );
+      if (rc < 0) {
+        return -5;
+      }
+      const mask = unsafe rv.cqMask.read();
+      let head = unsafe rv.cqHead.read();
+      let total: isize = 0;
+      let firstErr: i32 = 0;
+      for (let i: u32 = 0; i < submitted; i += 1) {
+        const cqe = unsafe rv.cqes.add(((head & mask) as usize) * 16);
+        const res = unsafe cqe.add(8).cast<i32>().read();
+        head += 1;
+        if (res < 0 && firstErr === 0) {
+          firstErr = res;
+        } else if (res > 0) {
+          total += res as isize;
+        }
+      }
+      unsafe rv.cqHead.cast<Atomic<u32>>()[0].store(head);
+      return firstErr < 0 && total === 0 ? (firstErr as isize) : total;
+    }
+  }
+
   const sqe = getSqeLocked(ring);
   if (sqe.isNull()) {
     return -11;
@@ -712,10 +1068,10 @@ export function jolt_linux_uring_active(): u8 {
 
 @extern("C")
 export function jolt_uring_read(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize {
-  return submitSingleWorkerOp(IORING_OP_READ, fd, buf, len, offset);
+  return submitWorkerOp(IORING_OP_READ, fd, buf, len, offset);
 }
 
 @extern("C")
 export function jolt_uring_write(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize {
-  return submitSingleWorkerOp(IORING_OP_WRITE, fd, buf, len, offset);
+  return submitWorkerOp(IORING_OP_WRITE, fd, buf, len, offset);
 }

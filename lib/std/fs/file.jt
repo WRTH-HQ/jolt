@@ -44,6 +44,55 @@ import {
 
 export { IoError };
 
+@target("linux")
+@extern("C")
+declare function jolt_uring_read(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize;
+
+@target("linux")
+@extern("C")
+declare function jolt_uring_write(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize;
+
+@target("linux")
+function readFileFd(fd: i32, dst: Pointer<u8>, len: usize): isize {
+  if (len >= 65536) {
+    const n = unsafe jolt_uring_read(fd, dst, len, -1);
+    if (n >= 0) {
+      return n;
+    }
+  }
+  return platformReadFd(fd, dst, len);
+}
+
+@target("!linux")
+function readFileFd(fd: i32, dst: Pointer<u8>, len: usize): isize {
+  return platformReadFd(fd, dst, len);
+}
+
+@target("linux")
+function writeAllFileFd(fd: i32, src: Pointer<u8>, len: usize): boolean {
+  if (len < 65536) {
+    return writeAllFd(fd, src, len);
+  }
+  let written: usize = 0;
+  while (written < len) {
+    const n = unsafe jolt_uring_write(fd, src.add(written), len - written, -1);
+    if (n > 0) {
+      written += n as usize;
+      continue;
+    }
+    if (n === 0) {
+      return false;
+    }
+    return writeAllFd(fd, unsafe src.add(written), len - written);
+  }
+  return true;
+}
+
+@target("!linux")
+function writeAllFileFd(fd: i32, src: Pointer<u8>, len: usize): boolean {
+  return writeAllFd(fd, src, len);
+}
+
 export class FileInfo {
   constructor(
     public size: number,
@@ -159,7 +208,7 @@ export class File implements Reader, Writer {
       const rem = target - (out.length as usize);
       const want: usize = rem < maxChunk ? rem : maxChunk;
       const dst = bytesReserveTail(out, want);
-      const n = platformReadFd(this.fd, dst, want);
+      const n = readFileFd(this.fd, dst, want);
       if (n < 0) {
         const err = errnoValue();
         if (err === ERR_EINTR) {
@@ -183,7 +232,7 @@ export class File implements Reader, Writer {
     const chunk: usize = 262144;
     while (true) {
       const dst = bytesReserveTail(out, chunk);
-      const n = platformReadFd(this.fd, dst, chunk);
+      const n = readFileFd(this.fd, dst, chunk);
       if (n < 0) {
         const err = errnoValue();
         if (err === ERR_EINTR) {
@@ -203,7 +252,7 @@ export class File implements Reader, Writer {
     if (this.fd < 0) {
       return Err(new IoError("other", "file is closed", this.path));
     }
-    if (data.length > 0 && !writeAllFd(this.fd, data.pointer(), data.length as usize)) {
+    if (data.length > 0 && !writeAllFileFd(this.fd, data.pointer(), data.length as usize)) {
       return Err(fsErrorFromErrno(this.path, errnoValue()));
     }
     return Ok();
@@ -215,7 +264,7 @@ export class File implements Reader, Writer {
     }
     const slot = unsafe Pointer.of(text).cast<u8>();
     const len = stringViewLen(slot);
-    if (len > 0 && !writeAllFd(this.fd, stringViewPtr(slot), len)) {
+    if (len > 0 && !writeAllFileFd(this.fd, stringViewPtr(slot), len)) {
       return Err(fsErrorFromErrno(this.path, errnoValue()));
     }
     return Ok();

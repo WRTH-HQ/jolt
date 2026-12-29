@@ -42,6 +42,15 @@ import {
   sysWakeSignal,
   sysYield,
 } from "./sys/mod.jt";
+@target("linux")
+import {
+  uringOpAbandon,
+  uringOpReleaseSlot,
+  uringOpSubmitRecv,
+  uringOpSubmitSend,
+  uringOpTakeRecv,
+  uringPollerArmOut,
+} from "./sys/linux/uring.jt";
 import {
   abortAttachIoTask,
   abortDetachIoTask,
@@ -1306,6 +1315,14 @@ export function jolt_reactor_forget_fd(fd: i32): void {
   reactorUnlock(r);
 }
 
+@target("linux")
+function armPollerOut(pollerFd: i32, fd: i32): void {
+  uringPollerArmOut(pollerFd, fd);
+}
+
+@target("!linux")
+function armPollerOut(_pollerFd: i32, _fd: i32): void {}
+
 @extern("C")
 export function jolt_reactor_wait_abortable(
   fd: i32,
@@ -1323,10 +1340,12 @@ export function jolt_reactor_wait_abortable(
     const rv = unsafe r.read();
     const slot = ensureFdStateLocked(r, fd);
     let st = unsafe slot.read();
+    let newlyRegistered = false;
     if ((st & FD_REG_BIT) === 0) {
       if (sysPollerAddPersistent(rv.pollerFd, fd)) {
         st = st | FD_REG_BIT;
         unsafe slot.write(st);
+        newlyRegistered = true;
       }
     }
     const wantIn = (events & POLLIN) !== 0;
@@ -1341,6 +1360,9 @@ export function jolt_reactor_wait_abortable(
       unsafe slot.write(st);
       reactorUnlock(r);
       return newDoneTaskI32(1);
+    }
+    if (wantOut) {
+      armPollerOut(rv.pollerFd, fd);
     }
     let hasDeadline: u8 = 0;
     let deadlineNs: u64 = 0;
@@ -1374,7 +1396,7 @@ export function jolt_reactor_wait_abortable(
         unsafe ioClaimedAtom(task)[0].store(CLAIM_DONE);
       }
     }
-    if (hasDeadline !== 0 && POLL_DRIVER_SLEEPING.load() !== 0) {
+    if ((hasDeadline !== 0 || newlyRegistered || wantOut) && POLL_DRIVER_SLEEPING.load() !== 0) {
       wakeReactor(r);
     }
     return task;
@@ -1415,6 +1437,158 @@ export function jolt_reactor_wait_abortable(
 @extern("C")
 export function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Pointer<u8> {
   return jolt_reactor_wait_abortable(fd, events, timeoutMs, 0);
+}
+
+@extern("C")
+export function jolt_uring_complete_task(task: Pointer<u8>, res: i32): void {
+  if (REACTOR_STATE.load() === 2 && (unsafe ioInPendingAtom(task)[0].load()) !== 0) {
+    const r = getReactor();
+    reactorLock(r);
+    if ((unsafe ioInPendingAtom(task)[0].load()) !== 0) {
+      const idx = unsafe ioPendingIdxPtr(task).read();
+      const rv = unsafe r.read();
+      if (idx < rv.pendingLen && (unsafe rv.pending.add(idx).read()).task.address() === task.address()) {
+        const _removed = pendingSwapRemoveLocked(r, idx);
+      }
+    }
+    reactorUnlock(r);
+  }
+  if (unsafe ioClaimedAtom(task)[0].compareExchange(CLAIM_ACTIVE, CLAIM_COMPLETING)) {
+    unsafe taskValuePtr(task).cast<i32>().write(res);
+    schedulerLock();
+    schedIoPendingDecLocked();
+    finishedInLocked(task);
+    schedulerUnlock();
+    unsafe ioClaimedAtom(task)[0].store(CLAIM_DONE);
+  }
+}
+
+@target("linux")
+@extern("C")
+function uringTimeoutComplete(_ctx: Pointer<u8>, valPtr: Pointer<u8>, timedOut: u8): u8 {
+  if (timedOut === 0) {
+    return 0;
+  }
+  unsafe valPtr.cast<i32>().write(-110);
+  return 1;
+}
+
+@target("linux")
+@extern("C")
+function uringCancelSlotCtx(ctx: Pointer<u8>): void {
+  const packed = ctx.address();
+  const slotIdx = (packed & 0xffff) as i32;
+  const gen = ((packed >> 16) & 0xffff) as u32;
+  uringOpAbandon(slotIdx, gen);
+}
+
+@target("linux")
+function submitUringTask(
+  isRecv: boolean,
+  fd: i32,
+  data: Pointer<u8>,
+  len: usize,
+  timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Pointer<u8> {
+  const r = getReactor();
+  let hasDeadline: u8 = 0;
+  let deadlineNs: u64 = 0;
+  if (timeoutMs >= 0) {
+    hasDeadline = 1;
+    deadlineNs = monotonicNs() + (timeoutMs as u64) * 1_000_000;
+  }
+  const task = allocIoTask(4, Pointer.null<u8>(), IO_KIND_REACTOR, Pointer.null<BlockingSlot>(), CLAIM_ACTIVE, 0);
+  schedIoPendingIncLocked();
+  let gen: u32 = 0;
+  const slot = isRecv
+    ? uringOpSubmitRecv(fd, len, task, Pointer.of(gen))
+    : uringOpSubmitSend(fd, data, len, task, Pointer.of(gen));
+  if (slot < 0) {
+    unsafe {
+      outSlot.write(-1);
+      outGen.write(0);
+    }
+    if (unsafe ioClaimedAtom(task)[0].compareExchange(CLAIM_ACTIVE, CLAIM_DONE)) {
+      schedIoPendingDecLocked();
+      unsafe {
+        taskValuePtr(task).cast<i32>().write(-38);
+        const h = taskHeaderPtr(task);
+        let hv = h.read();
+        hv.state = STATE_DONE;
+        h.write(hv);
+      }
+    }
+    return task;
+  }
+  unsafe {
+    outSlot.write(slot);
+    outGen.write(gen);
+  }
+  const ctxAddr: usize = ((gen as usize) << 16) | ((slot as u32) as usize);
+  reactorLock(r);
+  if ((unsafe ioClaimedAtom(task)[0].load()) === CLAIM_ACTIVE) {
+    pendingPushLocked(r, {
+      task,
+      fd: -1,
+      events: 0,
+      hasDeadline,
+      pad0: 0,
+      deadlineNs,
+      tryCompleteFn: unsafe Pointer.fnOf(uringTimeoutComplete),
+      dropCtxFn: unsafe Pointer.fnOf(uringCancelSlotCtx),
+      ctx: unsafe Pointer.fromAddress<u8>(ctxAddr),
+    });
+  }
+  reactorUnlock(r);
+  if (POLL_DRIVER_SLEEPING.load() !== 0) {
+    wakeReactor(r);
+  }
+  return task;
+}
+
+@target("linux")
+@extern("C")
+export function jolt_uring_recv_submit(
+  fd: i32,
+  maxLen: usize,
+  timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Pointer<u8> {
+  return submitUringTask(true, fd, Pointer.null<u8>(), maxLen, timeoutMs, outSlot, outGen);
+}
+
+@target("linux")
+@extern("C")
+export function jolt_uring_send_submit(
+  fd: i32,
+  data: Pointer<u8>,
+  len: usize,
+  timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Pointer<u8> {
+  return submitUringTask(false, fd, data, len, timeoutMs, outSlot, outGen);
+}
+
+@target("linux")
+@extern("C")
+export function jolt_uring_slot_take(slotIdx: i32, dst: Pointer<u8>, maxLen: usize): i32 {
+  return uringOpTakeRecv(slotIdx, dst, maxLen);
+}
+
+@target("linux")
+@extern("C")
+export function jolt_uring_slot_release(slotIdx: i32): void {
+  uringOpReleaseSlot(slotIdx);
+}
+
+@target("linux")
+@extern("C")
+export function jolt_uring_slot_abandon(slotIdx: i32, gen: u32): void {
+  uringOpAbandon(slotIdx, gen);
 }
 
 function slotMutex(slot: Pointer<BlockingSlot>): Pointer<u8> {
