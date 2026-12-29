@@ -1,5 +1,4 @@
 import { Pointer } from "std/mem";
-import { TARGET_OS_ANDROID, jolt_target_os_id } from "../target.jt";
 
 @extern("C")
 export declare function __errno(): Pointer<i32>;
@@ -19,8 +18,5 @@ export const ANDROID_ERR_ETIMEDOUT: i32 = 110;
 export const ANDROID_ERR_ECONNREFUSED: i32 = 111;
 
 export function androidErrno(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return unsafe __errno().read();
-  }
-  return 0;
+  return unsafe __errno().read();
 }

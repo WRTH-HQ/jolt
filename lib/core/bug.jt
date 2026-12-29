@@ -14,8 +14,9 @@ import {
 import { memoryNoteCrash } from "./memory.jt";
 import { JoltString, joltStringNew } from "./string.jt";
 import { sysTlsCreate, sysTlsGet, sysTlsSet } from "./sys/mod.jt";
+@target("!windows")
 import { _longjmp as posixLongjmp, _setjmp as posixSetjmp } from "./sys/posix/mod.jt";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "./sys/target.jt";
+@target("windows")
 import { setjmp as winSetjmp, longjmp as winLongjmp } from "./sys/windows/mod.jt";
 
 const BUG_EXIT_CODE: i32 = 70;
@@ -209,6 +210,16 @@ export function isIsolated(): boolean {
   return !getTopFrame().isNull();
 }
 
+@target("windows")
+function bugLongjmp(env: Pointer<u8>, val: i32): void {
+  unsafe winLongjmp(env, val);
+}
+
+@target("!windows")
+function bugLongjmp(env: Pointer<u8>, val: i32): void {
+  unsafe posixLongjmp(env, val);
+}
+
 export function isolateRaiseBytes(msg: Pointer<u8>, len: usize): void {
   const topRaw = getTopFrame();
   if (topRaw.isNull()) {
@@ -224,12 +235,8 @@ export function isolateRaiseBytes(msg: Pointer<u8>, len: usize): void {
     f.msgPtr = copy;
     f.msgLen = len;
     top.write(f);
-    if (jolt_target_os_id() === TARGET_OS_WINDOWS) {
-      winLongjmp(topRaw, 1);
-    } else {
-      posixLongjmp(topRaw, 1);
-    }
   }
+  bugLongjmp(topRaw, 1);
 }
 
 function firstLineTrimmed(msg: Pointer<u8>, len: usize, outStart: Pointer<usize>, outLen: Pointer<usize>): void {
@@ -290,12 +297,7 @@ export function jolt_failed(): void {
   unsafe exit(1);
 }
 
-export function runGuardedCall(
-  func: Pointer<u8>,
-  env: Pointer<u8>,
-  out: Pointer<u8>,
-  errOut: Pointer<JoltString>,
-): u8 {
+function beginIsolateFrame(): Pointer<u8> {
   const frameRaw = rawAllocZeroed(sizeOf<IsolateFrame>());
   const frame = unsafe frameRaw.cast<IsolateFrame>();
   const prev = getTopFrame();
@@ -313,22 +315,24 @@ export function runGuardedCall(
     frame.write(f);
   }
   setTopFrame(frameRaw);
-  const jumped = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
-    ? unsafe winSetjmp(frameRaw, Pointer.null<u8>())
-    : unsafe posixSetjmp(frameRaw);
-  if (jumped === 0) {
-    unsafe func.call<void>(env, out);
-    setTopFrame(prev);
-    setTraceHead(savedTrace);
-    unsafe free(frameRaw);
-    return 1;
-  }
-  setTopFrame(prev);
-  const f = unsafe frame.read();
+  return frameRaw;
+}
+
+function finishIsolateSuccess(frameRaw: Pointer<u8>): u8 {
+  const f = unsafe frameRaw.cast<IsolateFrame>().read();
+  setTopFrame(f.prev);
+  setTraceHead(f.traceHead);
+  unsafe free(frameRaw);
+  return 1;
+}
+
+function finishIsolateCatch(frameRaw: Pointer<u8>, errOut: Pointer<JoltString>): u8 {
+  const f = unsafe frameRaw.cast<IsolateFrame>().read();
+  setTopFrame(f.prev);
   setTraceHead(f.traceHead);
   const poisonAddr = SHARED_POISON_HOOK.load();
   if (poisonAddr !== 0) {
-    unsafe Pointer.fromAddress<u8>(poisonAddr).call<void>(sharedDepth);
+    unsafe Pointer.fromAddress<u8>(poisonAddr).call<void>(f.sharedDepth);
   }
   memoryNoteCrash();
   const text = joltStringNew(f.msgPtr, f.msgLen);
@@ -340,53 +344,62 @@ export function runGuardedCall(
   return 0;
 }
 
+@target("windows")
+export function runGuardedCall(
+  func: Pointer<u8>,
+  env: Pointer<u8>,
+  out: Pointer<u8>,
+  errOut: Pointer<JoltString>,
+): u8 {
+  const frameRaw = beginIsolateFrame();
+  if ((unsafe winSetjmp(frameRaw, Pointer.null<u8>())) === 0) {
+    unsafe func.call<void>(env, out);
+    return finishIsolateSuccess(frameRaw);
+  }
+  return finishIsolateCatch(frameRaw, errOut);
+}
+
+@target("!windows")
+export function runGuardedCall(
+  func: Pointer<u8>,
+  env: Pointer<u8>,
+  out: Pointer<u8>,
+  errOut: Pointer<JoltString>,
+): u8 {
+  const frameRaw = beginIsolateFrame();
+  if ((unsafe posixSetjmp(frameRaw)) === 0) {
+    unsafe func.call<void>(env, out);
+    return finishIsolateSuccess(frameRaw);
+  }
+  return finishIsolateCatch(frameRaw, errOut);
+}
+
+@target("windows")
 export function runGuardedResume(
   resumeFn: Pointer<u8>,
   task: Pointer<u8>,
   errOut: Pointer<JoltString>,
 ): u8 {
-  const frameRaw = rawAllocZeroed(sizeOf<IsolateFrame>());
-  const frame = unsafe frameRaw.cast<IsolateFrame>();
-  const prev = getTopFrame();
-  const savedTrace = getTraceHead();
-  let sharedDepth: usize = 0;
-  const depthAddr = SHARED_DEPTH_HOOK.load();
-  if (depthAddr !== 0) {
-    sharedDepth = unsafe Pointer.fromAddress<u8>(depthAddr).call<usize>();
-  }
-  unsafe {
-    let f = frame.read();
-    f.prev = prev;
-    f.traceHead = savedTrace;
-    f.sharedDepth = sharedDepth;
-    frame.write(f);
-  }
-  setTopFrame(frameRaw);
-  const jumped = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
-    ? unsafe winSetjmp(frameRaw, Pointer.null<u8>())
-    : unsafe posixSetjmp(frameRaw);
-  if (jumped === 0) {
+  const frameRaw = beginIsolateFrame();
+  if ((unsafe winSetjmp(frameRaw, Pointer.null<u8>())) === 0) {
     unsafe resumeFn.call<void>(task);
-    setTopFrame(prev);
-    setTraceHead(savedTrace);
-    unsafe free(frameRaw);
-    return 1;
+    return finishIsolateSuccess(frameRaw);
   }
-  setTopFrame(prev);
-  const f = unsafe frame.read();
-  setTraceHead(f.traceHead);
-  const poisonAddr = SHARED_POISON_HOOK.load();
-  if (poisonAddr !== 0) {
-    unsafe Pointer.fromAddress<u8>(poisonAddr).call<void>(sharedDepth);
+  return finishIsolateCatch(frameRaw, errOut);
+}
+
+@target("!windows")
+export function runGuardedResume(
+  resumeFn: Pointer<u8>,
+  task: Pointer<u8>,
+  errOut: Pointer<JoltString>,
+): u8 {
+  const frameRaw = beginIsolateFrame();
+  if ((unsafe posixSetjmp(frameRaw)) === 0) {
+    unsafe resumeFn.call<void>(task);
+    return finishIsolateSuccess(frameRaw);
   }
-  memoryNoteCrash();
-  const text = joltStringNew(f.msgPtr, f.msgLen);
-  if (!f.msgPtr.isNull()) {
-    unsafe free(f.msgPtr);
-  }
-  unsafe free(frameRaw);
-  unsafe errOut.write(text);
-  return 0;
+  return finishIsolateCatch(frameRaw, errOut);
 }
 
 @extern("C")

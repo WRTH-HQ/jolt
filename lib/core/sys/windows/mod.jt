@@ -1,5 +1,4 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "../target.jt";
 
 @extern("C")
 declare function malloc(size: usize): Pointer<u8>?;
@@ -180,46 +179,35 @@ function jolt_win_thread_trampoline(arg: Pointer<u8>): u32 {
 }
 
 function winEnsureWsa(): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    if (WIN_WSA_STATE.load() === 2) {
-      return;
-    }
-    if (WIN_WSA_STATE.compareExchange(0, 1)) {
-      let data: Array<u8, 408> = Array.fill(0);
-      const _rc = unsafe WSAStartup(0x0202, Pointer.of(data[0]));
-      WIN_WSA_STATE.store(2);
-      return;
-    }
-    while (WIN_WSA_STATE.load() !== 2) {}
+  if (WIN_WSA_STATE.load() === 2) {
+    return;
   }
+  if (WIN_WSA_STATE.compareExchange(0, 1)) {
+    let data: Array<u8, 408> = Array.fill(0);
+    const _rc = unsafe WSAStartup(0x0202, Pointer.of(data[0]));
+    WIN_WSA_STATE.store(2);
+    return;
+  }
+  while (WIN_WSA_STATE.load() !== 2) {}
 }
 
 export function winErrno(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe _errno().read();
-  }
-  return 0;
+  return unsafe _errno().read();
 }
 
 export function winWriteFd(fd: i32, ptr: Pointer<u8>, len: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const chunk: u32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as u32);
-    return (unsafe _write(fd, ptr, chunk)) as isize;
-  }
-  return -1;
+  const chunk: u32 = len > 0x7fff_ffff ? 0x7fff_ffff : (len as u32);
+  return (unsafe _write(fd, ptr, chunk)) as isize;
 }
 
-export function winAllocAligned(outPtr: Pointer<Pointer<u8>>, size: usize): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    // Win64 malloc guarantees 16-byte alignment and pairs directly with free().
-    const p = unsafe malloc(size === 0 ? 1 : size);
-    if (p === null) {
-      return -1;
-    }
-    unsafe outPtr.write(p);
-    return 0;
+export function winAllocAligned(outPtr: Pointer<Pointer<u8>>, _align: usize, size: usize): i32 {
+  // Win64 malloc guarantees 16-byte alignment and pairs directly with free().
+  const p = unsafe malloc(size === 0 ? 1 : size);
+  if (p === null) {
+    return -1;
   }
-  return -1;
+  unsafe outPtr.write(p);
+  return 0;
 }
 
 export function winMemmem(
@@ -251,111 +239,84 @@ export function winMemmem(
 }
 
 export function winYield(): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const _rc = unsafe SwitchToThread();
-  }
+  const _rc = unsafe SwitchToThread();
 }
 
 export function winCpuCount(): i64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let info: Array<u8, 64> = Array.fill(0);
-    unsafe GetSystemInfo(Pointer.of(info[0]));
-    const count = unsafe Pointer.of(info[0]).add(32).cast<u32>().read();
-    return count as i64;
-  }
-  return 2;
+  let info: Array<u8, 64> = Array.fill(0);
+  unsafe GetSystemInfo(Pointer.of(info[0]));
+  const count = unsafe Pointer.of(info[0]).add(32).cast<u32>().read();
+  return count as i64;
 }
 
 export function winMonotonicNs(): u64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let freq = WIN_QPC_FREQ.load();
-    if (freq === 0) {
-      let f: i64 = 0;
-      const _ok = unsafe QueryPerformanceFrequency(Pointer.of(f));
-      freq = f > 0 ? f : 10_000_000;
-      WIN_QPC_FREQ.store(freq);
-    }
-    let count: i64 = 0;
-    const _ok = unsafe QueryPerformanceCounter(Pointer.of(count));
-    const uCount = count as u64;
-    const uFreq = freq as u64;
-    const sec = uCount.div(uFreq);
-    const rem = uCount % uFreq;
-    return sec * 1_000_000_000 + (rem * 1_000_000_000).div(uFreq);
+  let freq = WIN_QPC_FREQ.load();
+  if (freq === 0) {
+    let f: i64 = 0;
+    const _ok = unsafe QueryPerformanceFrequency(Pointer.of(f));
+    freq = f > 0 ? f : 10_000_000;
+    WIN_QPC_FREQ.store(freq);
   }
-  return 0;
+  let count: i64 = 0;
+  const _ok = unsafe QueryPerformanceCounter(Pointer.of(count));
+  const uCount = count as u64;
+  const uFreq = freq as u64;
+  const sec = uCount.div(uFreq);
+  const rem = uCount % uFreq;
+  return sec * 1_000_000_000 + (rem * 1_000_000_000).div(uFreq);
 }
 
 export function winRealtimeNs(): u64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let ft: u64 = 0;
-    unsafe GetSystemTimeAsFileTime(Pointer.of(ft));
-    if (ft <= WIN_FILETIME_EPOCH_OFFSET) {
-      return 0;
-    }
-    return (ft - WIN_FILETIME_EPOCH_OFFSET) * 100;
+  let ft: u64 = 0;
+  unsafe GetSystemTimeAsFileTime(Pointer.of(ft));
+  if (ft <= WIN_FILETIME_EPOCH_OFFSET) {
+    return 0;
   }
-  return 0;
+  return (ft - WIN_FILETIME_EPOCH_OFFSET) * 100;
 }
 
 // Win32 TlsGetValue clears GetLastError/WSAGetLastError on success; preserve it
 // so runtime TLS reads (e.g. debug stack trace hooks) never wipe socket errors.
 export function winTlsCreate(): usize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const saved = unsafe GetLastError();
-    const key = (unsafe TlsAlloc()) as usize;
-    unsafe SetLastError(saved);
-    return key;
-  }
-  return 0;
+  const saved = unsafe GetLastError();
+  const key = (unsafe TlsAlloc()) as usize;
+  unsafe SetLastError(saved);
+  return key;
 }
 
 export function winTlsGet(key: usize): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const saved = unsafe GetLastError();
-    const val = unsafe TlsGetValue(key as u32);
-    unsafe SetLastError(saved);
-    return val;
-  }
-  return null;
+  const saved = unsafe GetLastError();
+  const val = unsafe TlsGetValue(key as u32);
+  unsafe SetLastError(saved);
+  return val;
 }
 
 export function winTlsSet(key: usize, val: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const saved = unsafe GetLastError();
-    const _rc = unsafe TlsSetValue(key as u32, val);
-    unsafe SetLastError(saved);
-  }
+  const saved = unsafe GetLastError();
+  const _rc = unsafe TlsSetValue(key as u32, val);
+  unsafe SetLastError(saved);
 }
 
 export function winMutexInit(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe InitializeSRWLock(mtx);
-  }
+  unsafe InitializeSRWLock(mtx);
 }
 
+export function winMutexDestroy(_mtx: Pointer<u8>): void {}
+
 export function winMutexLock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe AcquireSRWLockExclusive(mtx);
-  }
+  unsafe AcquireSRWLockExclusive(mtx);
 }
 
 export function winMutexUnlock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe ReleaseSRWLockExclusive(mtx);
-  }
+  unsafe ReleaseSRWLockExclusive(mtx);
 }
 
 export function winCondInit(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe InitializeConditionVariable(cond);
-  }
+  unsafe InitializeConditionVariable(cond);
 }
 
 export function winCondWait(cond: Pointer<u8>, mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const _rc = unsafe SleepConditionVariableSRW(cond, mtx, WIN_INFINITE, 0);
-  }
+  const _rc = unsafe SleepConditionVariableSRW(cond, mtx, WIN_INFINITE, 0);
 }
 
 export function winCondTimedWaitRelNs(
@@ -363,30 +324,23 @@ export function winCondTimedWaitRelNs(
   mtx: Pointer<u8>,
   relWaitNs: u64,
 ): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let ms = relWaitNs.div(1_000_000);
-    if (ms === 0 && relWaitNs > 0) {
-      ms = 1;
-    }
-    if (ms > 0xffff_fffe) {
-      ms = 0xffff_fffe;
-    }
-    const ok = unsafe SleepConditionVariableSRW(cond, mtx, ms as u32, 0);
-    return ok !== 0 ? 0 : 1;
+  let ms = relWaitNs.div(1_000_000);
+  if (ms === 0 && relWaitNs > 0) {
+    ms = 1;
   }
-  return 0;
+  if (ms > 0xffff_fffe) {
+    ms = 0xffff_fffe;
+  }
+  const ok = unsafe SleepConditionVariableSRW(cond, mtx, ms as u32, 0);
+  return ok !== 0 ? 0 : 1;
 }
 
 export function winCondSignal(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe WakeConditionVariable(cond);
-  }
+  unsafe WakeConditionVariable(cond);
 }
 
 export function winCondBroadcast(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe WakeAllConditionVariable(cond);
-  }
+  unsafe WakeAllConditionVariable(cond);
 }
 
 export function winSpawnDetached(
@@ -394,149 +348,137 @@ export function winSpawnDetached(
   arg: Pointer<u8>,
   stackSize: usize,
 ): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const raw = unsafe malloc(sizeOf<WinThreadStart>());
-    if (raw === null) {
-      return;
-    }
-    unsafe raw.cast<WinThreadStart>().write({ fnPtr, fnArg: arg });
-    let tid: u32 = 0;
-    const handle = unsafe CreateThread(
-      Pointer.null<u8>(),
-      stackSize,
-      Pointer.fnOf(jolt_win_thread_trampoline),
-      raw,
-      0,
-      Pointer.of(tid),
-    );
-    if (!handle.isNull()) {
-      const _c = unsafe CloseHandle(handle);
-    } else {
-      unsafe free(raw);
-    }
+  const raw = unsafe malloc(sizeOf<WinThreadStart>());
+  if (raw === null) {
+    return;
+  }
+  unsafe raw.cast<WinThreadStart>().write({ fnPtr, fnArg: arg });
+  let tid: u32 = 0;
+  const handle = unsafe CreateThread(
+    Pointer.null<u8>(),
+    stackSize,
+    Pointer.fnOf(jolt_win_thread_trampoline),
+    raw,
+    0,
+    Pointer.of(tid),
+  );
+  if (!handle.isNull()) {
+    const _c = unsafe CloseHandle(handle);
+  } else {
+    unsafe free(raw);
   }
 }
 
 export function winWakePairCreate(outRead: Pointer<i32>, outWrite: Pointer<i32>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winEnsureWsa();
-    const listener = unsafe socket(2, 1, 6);
-    if (listener === WIN_INVALID_SOCKET) {
-      return -1;
-    }
-    let addr: Array<u8, 16> = Array.fill(0);
-    addr[0] = 2;
-    addr[4] = 127;
-    addr[7] = 1;
-    if ((unsafe bind(listener, Pointer.of(addr[0]), 16)) !== 0) {
-      const _c = unsafe closesocket(listener);
-      return -1;
-    }
-    if ((unsafe listen(listener, 1)) !== 0) {
-      const _c = unsafe closesocket(listener);
-      return -1;
-    }
-    let bound: Array<u8, 16> = Array.fill(0);
-    let boundLen: i32 = 16;
-    if ((unsafe getsockname(listener, Pointer.of(bound[0]), Pointer.of(boundLen))) !== 0) {
-      const _c = unsafe closesocket(listener);
-      return -1;
-    }
-    const writer = unsafe socket(2, 1, 6);
-    if (writer === WIN_INVALID_SOCKET) {
-      const _c = unsafe closesocket(listener);
-      return -1;
-    }
-    if ((unsafe connect(writer, Pointer.of(bound[0]), 16)) !== 0) {
-      const _c1 = unsafe closesocket(writer);
-      const _c2 = unsafe closesocket(listener);
-      return -1;
-    }
-    const reader = unsafe accept(listener, Pointer.null<u8>(), Pointer.null<i32>());
-    const _cl = unsafe closesocket(listener);
-    if (reader === WIN_INVALID_SOCKET) {
-      const _cw = unsafe closesocket(writer);
-      return -1;
-    }
-    let nb: u32 = 1;
-    const _nb1 = unsafe ioctlsocket(reader, WIN_FIONBIO, Pointer.of(nb));
-    const _nb2 = unsafe ioctlsocket(writer, WIN_FIONBIO, Pointer.of(nb));
-    unsafe {
-      outRead.write(reader as i32);
-      outWrite.write(writer as i32);
-    }
-    return 0;
+  winEnsureWsa();
+  const listener = unsafe socket(2, 1, 6);
+  if (listener === WIN_INVALID_SOCKET) {
+    return -1;
   }
-  return -1;
+  let addr: Array<u8, 16> = Array.fill(0);
+  addr[0] = 2;
+  addr[4] = 127;
+  addr[7] = 1;
+  if ((unsafe bind(listener, Pointer.of(addr[0]), 16)) !== 0) {
+    const _c = unsafe closesocket(listener);
+    return -1;
+  }
+  if ((unsafe listen(listener, 1)) !== 0) {
+    const _c = unsafe closesocket(listener);
+    return -1;
+  }
+  let bound: Array<u8, 16> = Array.fill(0);
+  let boundLen: i32 = 16;
+  if ((unsafe getsockname(listener, Pointer.of(bound[0]), Pointer.of(boundLen))) !== 0) {
+    const _c = unsafe closesocket(listener);
+    return -1;
+  }
+  const writer = unsafe socket(2, 1, 6);
+  if (writer === WIN_INVALID_SOCKET) {
+    const _c = unsafe closesocket(listener);
+    return -1;
+  }
+  if ((unsafe connect(writer, Pointer.of(bound[0]), 16)) !== 0) {
+    const _c1 = unsafe closesocket(writer);
+    const _c2 = unsafe closesocket(listener);
+    return -1;
+  }
+  const reader = unsafe accept(listener, Pointer.null<u8>(), Pointer.null<i32>());
+  const _cl = unsafe closesocket(listener);
+  if (reader === WIN_INVALID_SOCKET) {
+    const _cw = unsafe closesocket(writer);
+    return -1;
+  }
+  let nb: u32 = 1;
+  const _nb1 = unsafe ioctlsocket(reader, WIN_FIONBIO, Pointer.of(nb));
+  const _nb2 = unsafe ioctlsocket(writer, WIN_FIONBIO, Pointer.of(nb));
+  unsafe {
+    outRead.write(reader as i32);
+    outWrite.write(writer as i32);
+  }
+  return 0;
 }
 
 export function winWakeSignal(fd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let b: u8 = 1;
-    const _s = unsafe send((fd as u32) as usize, Pointer.of(b), 1, 0);
-  }
+  let b: u8 = 1;
+  const _s = unsafe send((fd as u32) as usize, Pointer.of(b), 1, 0);
 }
 
 export function winWakeDrain(fd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    let b: u8 = 0;
-    const _r = unsafe recv((fd as u32) as usize, Pointer.of(b), 1, 0);
-  }
+  let b: u8 = 0;
+  const _r = unsafe recv((fd as u32) as usize, Pointer.of(b), 1, 0);
 }
 
 export function winPoll(fds: Pointer<u8>, count: usize, timeoutMs: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winEnsureWsa();
-    if (count === 0) {
-      return 0;
+  winEnsureWsa();
+  if (count === 0) {
+    return 0;
+  }
+  let stackBuf: Array<WsaPollFd, 64> = Array.fill({
+    fd: 0,
+    events: 0,
+    revents: 0,
+    pad: 0,
+  });
+  let wsaPtr = Pointer.of(stackBuf[0]);
+  let heapRaw = Pointer.null<u8>();
+  if (count > 64) {
+    const allocRaw = unsafe malloc(count * sizeOf<WsaPollFd>());
+    if (allocRaw === null) {
+      return -1;
     }
-    let stackBuf: Array<WsaPollFd, 64> = Array.fill({
-      fd: 0,
-      events: 0,
+    heapRaw = allocRaw;
+    wsaPtr = unsafe heapRaw.cast<WsaPollFd>();
+  }
+  for (let i: usize = 0; i < count; i += 1) {
+    const slot = unsafe fds.add(i * 8);
+    const fd = unsafe slot.cast<i32>().read();
+    const ev = unsafe slot.add(4).cast<i16>().read();
+    let wev: i16 = 0;
+    if ((ev & 1) !== 0) { wev = wev | WIN_POLLRDNORM; }
+    if ((ev & 4) !== 0) { wev = wev | WIN_POLLWRNORM; }
+    unsafe wsaPtr.add(i).write({
+      fd: (fd as u32) as usize,
+      events: wev,
       revents: 0,
       pad: 0,
     });
-    let wsaPtr = Pointer.of(stackBuf[0]);
-    let heapRaw = Pointer.null<u8>();
-    if (count > 64) {
-      const allocRaw = unsafe malloc(count * sizeOf<WsaPollFd>());
-      if (allocRaw === null) {
-        return -1;
-      }
-      heapRaw = allocRaw;
-      wsaPtr = unsafe heapRaw.cast<WsaPollFd>();
-    }
-    for (let i: usize = 0; i < count; i += 1) {
-      const slot = unsafe fds.add(i * 8);
-      const fd = unsafe slot.cast<i32>().read();
-      const ev = unsafe slot.add(4).cast<i16>().read();
-      let wev: i16 = 0;
-      if ((ev & 1) !== 0) { wev = wev | WIN_POLLRDNORM; }
-      if ((ev & 4) !== 0) { wev = wev | WIN_POLLWRNORM; }
-      unsafe wsaPtr.add(i).write({
-        fd: (fd as u32) as usize,
-        events: wev,
-        revents: 0,
-        pad: 0,
-      });
-    }
-    const rc = unsafe WSAPoll(wsaPtr.cast<u8>(), count as u32, timeoutMs);
-    if (rc > 0) {
-      for (let i: usize = 0; i < count; i += 1) {
-        const w = unsafe wsaPtr.add(i).read();
-        let rev: i16 = 0;
-        if ((w.revents & WIN_POLLRDNORM) !== 0) { rev = rev | 1; }
-        if ((w.revents & WIN_POLLWRNORM) !== 0) { rev = rev | 4; }
-        if ((w.revents & WIN_POLLERR) !== 0) { rev = rev | 8; }
-        if ((w.revents & WIN_POLLHUP) !== 0) { rev = rev | 16; }
-        if ((w.revents & WIN_POLLNVAL) !== 0) { rev = rev | 32; }
-        unsafe fds.add(i * 8 + 6).cast<i16>().write(rev);
-      }
-    }
-    if (!heapRaw.isNull()) {
-      unsafe free(heapRaw);
-    }
-    return rc;
   }
-  return -1;
+  const rc = unsafe WSAPoll(wsaPtr.cast<u8>(), count as u32, timeoutMs);
+  if (rc > 0) {
+    for (let i: usize = 0; i < count; i += 1) {
+      const w = unsafe wsaPtr.add(i).read();
+      let rev: i16 = 0;
+      if ((w.revents & WIN_POLLRDNORM) !== 0) { rev = rev | 1; }
+      if ((w.revents & WIN_POLLWRNORM) !== 0) { rev = rev | 4; }
+      if ((w.revents & WIN_POLLERR) !== 0) { rev = rev | 8; }
+      if ((w.revents & WIN_POLLHUP) !== 0) { rev = rev | 16; }
+      if ((w.revents & WIN_POLLNVAL) !== 0) { rev = rev | 32; }
+      unsafe fds.add(i * 8 + 6).cast<i16>().write(rev);
+    }
+  }
+  if (!heapRaw.isNull()) {
+    unsafe free(heapRaw);
+  }
+  return rc;
 }

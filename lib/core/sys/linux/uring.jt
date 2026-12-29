@@ -6,7 +6,6 @@ import {
   posixTlsSet,
   sched_yield,
 } from "../posix/mod.jt";
-import { TARGET_OS_LINUX, jolt_target_os_id } from "../target.jt";
 
 // Linux io_uring syscalls share the same numbers across x86_64 and aarch64.
 const SYS_IO_URING_SETUP: i64 = 425;
@@ -144,9 +143,6 @@ function rawRealloc(ptr: Pointer<u8>, size: usize): Pointer<u8> {
 }
 
 function createUring(entries: u32, flags: u32): Pointer<Uring> {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX) {
-    return Pointer.null<Uring>();
-  }
   let params: Array<u8, 120> = Array.fill(0);
   const p = Pointer.of(params[0]);
   unsafe {
@@ -402,14 +398,11 @@ function queuePollRemoveLocked(ring: Pointer<Uring>, targetUserData: u64): void 
 }
 
 export function uringPollerActive(pollerFd: i32): boolean {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX) {
-    return false;
-  }
   return pollerFd >= 0 && POLLER_RING_FD.load() === pollerFd;
 }
 
 export function uringPollerCreate(): i32 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX || uringDisabledByEnv()) {
+  if (uringDisabledByEnv()) {
     return -1;
   }
   const ring = createUring(POLLER_ENTRIES, IORING_SETUP_COOP_TASKRUN);
@@ -644,7 +637,7 @@ function getWorkerRingKey(): usize {
 }
 
 function getWorkerRing(): Pointer<Uring> {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX || uringDisabledByEnv()) {
+  if (uringDisabledByEnv()) {
     return Pointer.null<Uring>();
   }
   const key = getWorkerRingKey();
@@ -719,16 +712,10 @@ export function jolt_linux_uring_active(): u8 {
 
 @extern("C")
 export function jolt_uring_read(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX) {
-    return -38;
-  }
   return submitSingleWorkerOp(IORING_OP_READ, fd, buf, len, offset);
 }
 
 @extern("C")
 export function jolt_uring_write(fd: i32, buf: Pointer<u8>, len: usize, offset: i64): isize {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_LINUX) {
-    return -38;
-  }
   return submitSingleWorkerOp(IORING_OP_WRITE, fd, buf, len, offset);
 }

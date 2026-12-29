@@ -51,6 +51,7 @@ import {
   jolt_strings_join,
 } from "./stringMethod.jt";
 import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
+@target("linux")
 import { jolt_linux_uring_active, jolt_uring_read, jolt_uring_write } from "./sys/linux/uring.jt";
 import { jolt_task_release } from "./task.jt";
 import {
@@ -70,6 +71,24 @@ import {
   jolt_reactor_wait_abortable,
   jolt_task_later_blocking,
 } from "./taskIo.jt";
+
+@target("!linux")
+@extern("C")
+export function jolt_linux_uring_active(): u8 {
+  return 0;
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_read(_fd: i32, _buf: Pointer<u8>, _len: usize, _offset: i64): isize {
+  return -38;
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_write(_fd: i32, _buf: Pointer<u8>, _len: usize, _offset: i64): isize {
+  return -38;
+}
 
 function keepCoreModules(): usize {
   const _a = jolt_hash_integer(0) ^ (jolt_cttz_u64(1) as u64);

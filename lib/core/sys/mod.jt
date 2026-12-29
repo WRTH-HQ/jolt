@@ -1,36 +1,21 @@
 import { Atomic, Pointer } from "std/mem";
+
+@target("macos", "ios")
 import {
-  ANDROID_AF_INET6,
-  ANDROID_CLOCK_MONOTONIC,
-  ANDROID_ERR_EADDRINUSE,
-  ANDROID_ERR_EAGAIN,
-  ANDROID_ERR_ECONNABORTED,
-  ANDROID_ERR_ECONNREFUSED,
-  ANDROID_ERR_ECONNRESET,
-  ANDROID_ERR_ETIMEDOUT,
-  ANDROID_MSG_NOSIGNAL,
-  ANDROID_O_NONBLOCK,
-  ANDROID_SC_NPROCESSORS_ONLN,
-  ANDROID_SOL_SOCKET,
-  ANDROID_SO_REUSEADDR,
-  androidErrno,
-} from "./android/mod.jt";
-import {
-  DARWIN_AF_INET6,
-  DARWIN_CLOCK_MONOTONIC,
-  DARWIN_ERR_EADDRINUSE,
-  DARWIN_ERR_EAGAIN,
-  DARWIN_ERR_ECONNABORTED,
-  DARWIN_ERR_ECONNREFUSED,
-  DARWIN_ERR_ECONNRESET,
-  DARWIN_ERR_ETIMEDOUT,
-  DARWIN_MSG_NOSIGNAL,
-  DARWIN_O_NONBLOCK,
-  DARWIN_SC_NPROCESSORS_ONLN,
-  DARWIN_SOL_SOCKET,
-  DARWIN_SO_REUSEADDR,
+  DARWIN_AF_INET6 as OS_AF_INET6,
+  DARWIN_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  DARWIN_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  DARWIN_ERR_EAGAIN as OS_ERR_EAGAIN,
+  DARWIN_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  DARWIN_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  DARWIN_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  DARWIN_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  DARWIN_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  DARWIN_O_NONBLOCK as OS_O_NONBLOCK,
+  DARWIN_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  DARWIN_SOL_SOCKET as OS_SOL_SOCKET,
+  DARWIN_SO_REUSEADDR as OS_SO_REUSEADDR,
   darwinCondTimedWaitRelNs,
-  darwinErrno,
   darwinPollerAddPersistent,
   darwinPollerAddWake,
   darwinPollerCreate,
@@ -38,497 +23,241 @@ import {
   darwinPollerSetFd,
   darwinPollerWait,
 } from "./darwin/mod.jt";
+
+@target("windows")
 import {
-  LINUX_AF_INET6,
-  LINUX_CLOCK_MONOTONIC,
-  LINUX_ERR_EADDRINUSE,
-  LINUX_ERR_EAGAIN,
-  LINUX_ERR_ECONNABORTED,
-  LINUX_ERR_ECONNREFUSED,
-  LINUX_ERR_ECONNRESET,
-  LINUX_ERR_ETIMEDOUT,
-  LINUX_MSG_NOSIGNAL,
-  LINUX_O_NONBLOCK,
-  LINUX_SC_NPROCESSORS_ONLN,
-  LINUX_SOL_SOCKET,
-  LINUX_SO_REUSEADDR,
+  WIN_AF_INET6 as OS_AF_INET6,
+  WIN_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  WIN_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  WIN_ERR_EAGAIN as OS_ERR_EAGAIN,
+  WIN_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  WIN_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  WIN_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  WIN_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  WIN_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  WIN_O_NONBLOCK as OS_O_NONBLOCK,
+  WIN_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  WIN_SOL_SOCKET as OS_SOL_SOCKET,
+  WIN_SO_REUSEADDR as OS_SO_REUSEADDR,
+  winCondTimedWaitRelNs,
+  winSpawnDetached,
+} from "./windows/mod.jt";
+
+@target("android")
+import {
+  ANDROID_AF_INET6 as OS_AF_INET6,
+  ANDROID_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  ANDROID_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  ANDROID_ERR_EAGAIN as OS_ERR_EAGAIN,
+  ANDROID_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  ANDROID_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  ANDROID_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  ANDROID_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  ANDROID_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  ANDROID_O_NONBLOCK as OS_O_NONBLOCK,
+  ANDROID_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  ANDROID_SOL_SOCKET as OS_SOL_SOCKET,
+  ANDROID_SO_REUSEADDR as OS_SO_REUSEADDR,
+} from "./android/mod.jt";
+
+@target("!macos", "!ios", "!windows", "!android")
+import {
+  LINUX_AF_INET6 as OS_AF_INET6,
+  LINUX_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  LINUX_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  LINUX_ERR_EAGAIN as OS_ERR_EAGAIN,
+  LINUX_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  LINUX_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  LINUX_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  LINUX_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  LINUX_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  LINUX_O_NONBLOCK as OS_O_NONBLOCK,
+  LINUX_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  LINUX_SOL_SOCKET as OS_SOL_SOCKET,
+  LINUX_SO_REUSEADDR as OS_SO_REUSEADDR,
+} from "./linux/mod.jt";
+
+@target("linux", "android")
+import {
   epollPollerAddPersistent,
   epollPollerAddWake,
   epollPollerCreate,
   epollPollerDelFd,
   epollPollerSetFd,
   epollPollerWait,
-  linuxCondInitMonotonic,
-  linuxErrno,
 } from "./linux/mod.jt";
+
+@target("!windows")
 import {
   POSIX_CLOCK_REALTIME,
-  posixAllocAligned,
   posixClockNs,
-  posixCondBroadcast,
-  posixCondInitDefault,
-  posixCondSignal,
   posixCondTimedWaitAbsNs,
-  posixCondWait,
   posixCpuCount,
-  posixMemmem,
-  posixMutexDestroy,
-  posixMutexInit,
-  posixMutexLock,
-  posixMutexUnlock,
-  posixPoll,
   posixSpawnDetached,
-  posixTlsCreate,
-  posixTlsGet,
-  posixTlsSet,
-  posixWakeDrain,
-  posixWakePairCreate,
-  posixWakeSignal,
-  posixWriteFd,
-  posixYield,
 } from "./posix/mod.jt";
-import {
-  TARGET_OS_ANDROID,
-  TARGET_OS_IOS,
-  TARGET_OS_LINUX,
-  TARGET_OS_MACOS,
-  TARGET_OS_WINDOWS,
-  jolt_target_os_id,
-} from "./target.jt";
-import {
-  WIN_AF_INET6,
-  WIN_CLOCK_MONOTONIC,
-  WIN_ERR_EADDRINUSE,
-  WIN_ERR_EAGAIN,
-  WIN_ERR_ECONNABORTED,
-  WIN_ERR_ECONNREFUSED,
-  WIN_ERR_ECONNRESET,
-  WIN_ERR_ETIMEDOUT,
-  WIN_MSG_NOSIGNAL,
-  WIN_O_NONBLOCK,
-  WIN_SC_NPROCESSORS_ONLN,
-  WIN_SOL_SOCKET,
-  WIN_SO_REUSEADDR,
-  winAllocAligned,
-  winCondBroadcast,
-  winCondInit,
-  winCondSignal,
-  winCondTimedWaitRelNs,
-  winCondWait,
-  winCpuCount,
-  winErrno,
-  winMemmem,
-  winMonotonicNs,
-  winMutexInit,
-  winMutexLock,
-  winMutexUnlock,
-  winPoll,
-  winRealtimeNs,
-  winSpawnDetached,
-  winTlsCreate,
-  winTlsGet,
-  winTlsSet,
-  winWakeDrain,
-  winWakePairCreate,
-  winWakeSignal,
-  winWriteFd,
-  winYield,
-} from "./windows/mod.jt";
 
-export function sysErrno(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinErrno();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winErrno();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return androidErrno();
-  }
-  return linuxErrno();
-}
+@target("macos", "ios")
+export { darwinErrno as sysErrno } from "./darwin/mod.jt";
+
+@target("windows")
+export { winErrno as sysErrno } from "./windows/mod.jt";
+
+@target("android")
+export { androidErrno as sysErrno } from "./android/mod.jt";
+
+@target("!macos", "!ios", "!windows", "!android")
+export { linuxErrno as sysErrno } from "./linux/mod.jt";
 
 export function sysClockMonotonic(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_CLOCK_MONOTONIC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_CLOCK_MONOTONIC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_CLOCK_MONOTONIC;
-  }
-  return LINUX_CLOCK_MONOTONIC;
+  return OS_CLOCK_MONOTONIC;
 }
 
 export function sysScNprocessorsOnln(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SC_NPROCESSORS_ONLN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SC_NPROCESSORS_ONLN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SC_NPROCESSORS_ONLN;
-  }
-  return LINUX_SC_NPROCESSORS_ONLN;
+  return OS_SC_NPROCESSORS_ONLN;
 }
 
 export function sysONonblock(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_O_NONBLOCK;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_O_NONBLOCK;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_O_NONBLOCK;
-  }
-  return LINUX_O_NONBLOCK;
+  return OS_O_NONBLOCK;
 }
 
 export function sysAfInet6(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_AF_INET6;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_AF_INET6;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_AF_INET6;
-  }
-  return LINUX_AF_INET6;
+  return OS_AF_INET6;
 }
 
 export function sysSolSocket(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SOL_SOCKET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SOL_SOCKET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SOL_SOCKET;
-  }
-  return LINUX_SOL_SOCKET;
+  return OS_SOL_SOCKET;
 }
 
 export function sysSoReuseaddr(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SO_REUSEADDR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SO_REUSEADDR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SO_REUSEADDR;
-  }
-  return LINUX_SO_REUSEADDR;
+  return OS_SO_REUSEADDR;
 }
 
 export function sysMsgNosignal(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_MSG_NOSIGNAL;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_MSG_NOSIGNAL;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_MSG_NOSIGNAL;
-  }
-  return LINUX_MSG_NOSIGNAL;
+  return OS_MSG_NOSIGNAL;
 }
 
 export function sysErrEagain(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_EAGAIN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_EAGAIN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_EAGAIN;
-  }
-  return LINUX_ERR_EAGAIN;
+  return OS_ERR_EAGAIN;
 }
 
 export function sysErrEaddrinuse(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_EADDRINUSE;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_EADDRINUSE;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_EADDRINUSE;
-  }
-  return LINUX_ERR_EADDRINUSE;
+  return OS_ERR_EADDRINUSE;
 }
 
 export function sysErrEconnaborted(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNABORTED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNABORTED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNABORTED;
-  }
-  return LINUX_ERR_ECONNABORTED;
+  return OS_ERR_ECONNABORTED;
 }
 
 export function sysErrEconnreset(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNRESET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNRESET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNRESET;
-  }
-  return LINUX_ERR_ECONNRESET;
+  return OS_ERR_ECONNRESET;
 }
 
 export function sysErrEtimedout(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ETIMEDOUT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ETIMEDOUT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ETIMEDOUT;
-  }
-  return LINUX_ERR_ETIMEDOUT;
+  return OS_ERR_ETIMEDOUT;
 }
 
 export function sysErrEconnrefused(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNREFUSED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNREFUSED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNREFUSED;
-  }
-  return LINUX_ERR_ECONNREFUSED;
+  return OS_ERR_ECONNREFUSED;
 }
 
-export function sysWriteFd(fd: i32, ptr: Pointer<u8>, len: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winWriteFd(fd, ptr, len);
-  }
-  return posixWriteFd(fd, ptr, len);
-}
+@target("windows")
+export {
+  winAllocAligned as sysAllocAligned,
+  winCondBroadcast as sysCondBroadcast,
+  winCondInit as sysCondInit,
+  winCondInit as sysCondInitMonotonic,
+  winCondSignal as sysCondSignal,
+  winCondWait as sysCondWait,
+  winCpuCount as sysCpuCount,
+  winMemmem as sysMemmem,
+  winMonotonicNs as sysMonotonicNs,
+  winMutexDestroy as sysMutexDestroy,
+  winMutexInit as sysMutexInit,
+  winMutexLock as sysMutexLock,
+  winMutexUnlock as sysMutexUnlock,
+  winPoll as sysPollFallback,
+  winRealtimeNs as sysRealtimeNs,
+  winTlsCreate as sysTlsCreate,
+  winTlsGet as sysTlsGet,
+  winTlsSet as sysTlsSet,
+  winWakeDrain as sysWakeDrain,
+  winWakePairCreate as sysWakePairCreate,
+  winWakeSignal as sysWakeSignal,
+  winWriteFd as sysWriteFd,
+  winYield as sysYield,
+} from "./windows/mod.jt";
 
-export function sysAllocAligned(outPtr: Pointer<Pointer<u8>>, align: usize, size: usize): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winAllocAligned(outPtr, size);
-  }
-  return posixAllocAligned(outPtr, align, size);
-}
+@target("!windows")
+export {
+  posixAllocAligned as sysAllocAligned,
+  posixCondBroadcast as sysCondBroadcast,
+  posixCondInitDefault as sysCondInit,
+  posixCondSignal as sysCondSignal,
+  posixCondWait as sysCondWait,
+  posixMemmem as sysMemmem,
+  posixMutexDestroy as sysMutexDestroy,
+  posixMutexInit as sysMutexInit,
+  posixMutexLock as sysMutexLock,
+  posixMutexUnlock as sysMutexUnlock,
+  posixPoll as sysPollFallback,
+  posixTlsCreate as sysTlsCreate,
+  posixTlsGet as sysTlsGet,
+  posixTlsSet as sysTlsSet,
+  posixWakeDrain as sysWakeDrain,
+  posixWakePairCreate as sysWakePairCreate,
+  posixWakeSignal as sysWakeSignal,
+  posixWriteFd as sysWriteFd,
+  posixYield as sysYield,
+} from "./posix/mod.jt";
 
-export function sysMemmem(
-  haystack: Pointer<u8>,
-  haystackLen: usize,
-  needle: Pointer<u8>,
-  needleLen: usize,
-): Pointer<u8> {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winMemmem(haystack, haystackLen, needle, needleLen);
-  }
-  return posixMemmem(haystack, haystackLen, needle, needleLen);
-}
+@target("macos", "ios")
+export { posixCondInitDefault as sysCondInitMonotonic } from "./posix/mod.jt";
 
-export function sysYield(): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winYield();
-    return;
-  }
-  posixYield();
-}
+@target("!windows", "!macos", "!ios")
+export { linuxCondInitMonotonic as sysCondInitMonotonic } from "./linux/mod.jt";
 
+@target("!windows")
 export function sysCpuCount(): i64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCpuCount();
-  }
-  return posixCpuCount(sysScNprocessorsOnln());
+  return posixCpuCount(OS_SC_NPROCESSORS_ONLN);
 }
 
+@target("!windows")
 export function sysMonotonicNs(): u64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winMonotonicNs();
-  }
-  return posixClockNs(sysClockMonotonic());
+  return posixClockNs(OS_CLOCK_MONOTONIC);
 }
 
+@target("!windows")
 export function sysRealtimeNs(): u64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRealtimeNs();
-  }
   return posixClockNs(POSIX_CLOCK_REALTIME);
 }
 
-export function sysTlsCreate(): usize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winTlsCreate();
-  }
-  return posixTlsCreate();
+@target("windows")
+export function sysCondTimedWaitRelNs(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  _absMonotonicNs: u64,
+  relWaitNs: u64,
+): i32 {
+  return winCondTimedWaitRelNs(cond, mutex, relWaitNs);
 }
 
-export function sysTlsGet(key: usize): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winTlsGet(key);
-  }
-  return posixTlsGet(key);
+@target("macos", "ios")
+export function sysCondTimedWaitRelNs(
+  cond: Pointer<u8>,
+  mutex: Pointer<u8>,
+  _absMonotonicNs: u64,
+  relWaitNs: u64,
+): i32 {
+  return darwinCondTimedWaitRelNs(cond, mutex, relWaitNs);
 }
 
-export function sysTlsSet(key: usize, val: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winTlsSet(key, val);
-    return;
-  }
-  posixTlsSet(key, val);
-}
-
-export function sysMutexInit(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winMutexInit(mtx);
-    return;
-  }
-  posixMutexInit(mtx);
-}
-
-export function sysMutexDestroy(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return;
-  }
-  posixMutexDestroy(mtx);
-}
-
-export function sysMutexLock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winMutexLock(mtx);
-    return;
-  }
-  posixMutexLock(mtx);
-}
-
-export function sysMutexUnlock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winMutexUnlock(mtx);
-    return;
-  }
-  posixMutexUnlock(mtx);
-}
-
-export function sysCondInit(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winCondInit(cond);
-    return;
-  }
-  posixCondInitDefault(cond);
-}
-
-export function sysCondInitMonotonic(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winCondInit(cond);
-    return;
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    posixCondInitDefault(cond);
-    return;
-  }
-  linuxCondInitMonotonic(cond);
-}
-
-export function sysCondWait(cond: Pointer<u8>, mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winCondWait(cond, mtx);
-    return;
-  }
-  posixCondWait(cond, mtx);
-}
-
-export function sysCondSignal(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winCondSignal(cond);
-    return;
-  }
-  posixCondSignal(cond);
-}
-
-export function sysCondBroadcast(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winCondBroadcast(cond);
-    return;
-  }
-  posixCondBroadcast(cond);
-}
-
+@target("!windows", "!macos", "!ios")
 export function sysCondTimedWaitRelNs(
   cond: Pointer<u8>,
   mutex: Pointer<u8>,
   absMonotonicNs: u64,
-  relWaitNs: u64,
+  _relWaitNs: u64,
 ): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCondTimedWaitRelNs(cond, mutex, relWaitNs);
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinCondTimedWaitRelNs(cond, mutex, relWaitNs);
-  }
   return posixCondTimedWaitAbsNs(cond, mutex, absMonotonicNs);
 }
 
@@ -543,146 +272,132 @@ export function jolt_sys_mark_multithreaded(): void {
   SYS_MULTI_THREADED.store(1);
 }
 
+@target("windows")
 export function sysSpawnDetached(
   fnPtr: Pointer<u8>,
   arg: Pointer<u8>,
   stackSize: usize,
 ): void {
   SYS_MULTI_THREADED.store(1);
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winSpawnDetached(fnPtr, arg, stackSize);
-    return;
-  }
+  winSpawnDetached(fnPtr, arg, stackSize);
+}
+
+@target("!windows")
+export function sysSpawnDetached(
+  fnPtr: Pointer<u8>,
+  arg: Pointer<u8>,
+  stackSize: usize,
+): void {
+  SYS_MULTI_THREADED.store(1);
   posixSpawnDetached(fnPtr, arg, stackSize);
 }
 
-export function sysWakePairCreate(outRead: Pointer<i32>, outWrite: Pointer<i32>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winWakePairCreate(outRead, outWrite);
-  }
-  return posixWakePairCreate(outRead, outWrite);
-}
-
-export function sysWakeSignal(fd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winWakeSignal(fd);
-    return;
-  }
-  posixWakeSignal(fd);
-}
-
-export function sysWakeDrain(fd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winWakeDrain(fd);
-    return;
-  }
-  posixWakeDrain(fd);
-}
-
-export function sysPollFallback(fds: Pointer<u8>, count: usize, timeoutMs: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winPoll(fds, count, timeoutMs);
-  }
-  return posixPoll(fds, count, timeoutMs);
-}
-
+@target("linux", "android")
 export function sysPollerCreate(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
-    return epollPollerCreate();
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinPollerCreate();
-  }
+  return epollPollerCreate();
+}
+
+@target("macos", "ios")
+export function sysPollerCreate(): i32 {
+  return darwinPollerCreate();
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerCreate(): i32 {
   return -1;
 }
 
+@target("linux", "android")
 export function sysPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
   if (pollerFd < 0) {
     return false;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
-    return epollPollerAddWake(pollerFd, wakeFd);
+  return epollPollerAddWake(pollerFd, wakeFd);
+}
+
+@target("macos", "ios")
+export function sysPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
+  if (pollerFd < 0) {
+    return false;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinPollerAddWake(pollerFd, wakeFd);
-  }
+  return darwinPollerAddWake(pollerFd, wakeFd);
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerAddWake(_pollerFd: i32, _wakeFd: i32): boolean {
   return false;
 }
 
+@target("linux", "android", "macos", "ios")
 export function sysPollerSupportsPersistent(): boolean {
-  const os = unsafe jolt_target_os_id();
-  return (
-    os === TARGET_OS_LINUX ||
-    os === TARGET_OS_ANDROID ||
-    os === TARGET_OS_MACOS ||
-    os === TARGET_OS_IOS
-  );
+  return true;
 }
 
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerSupportsPersistent(): boolean {
+  return false;
+}
+
+@target("linux", "android")
 export function sysPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
   if (pollerFd < 0 || fd < 0) {
     return false;
   }
-  const os = unsafe jolt_target_os_id();
-  if (os === TARGET_OS_LINUX || os === TARGET_OS_ANDROID) {
-    return epollPollerAddPersistent(pollerFd, fd);
+  return epollPollerAddPersistent(pollerFd, fd);
+}
+
+@target("macos", "ios")
+export function sysPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
+  if (pollerFd < 0 || fd < 0) {
+    return false;
   }
-  if (os === TARGET_OS_MACOS || os === TARGET_OS_IOS) {
-    return darwinPollerAddPersistent(pollerFd, fd);
-  }
+  return darwinPollerAddPersistent(pollerFd, fd);
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerAddPersistent(_pollerFd: i32, _fd: i32): boolean {
   return false;
 }
 
+@target("linux", "android")
 export function sysPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
   if (pollerFd < 0 || fd < 0) {
     return;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
-    epollPollerSetFd(pollerFd, fd, pollMask);
-    return;
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    darwinPollerSetFd(pollerFd, fd, pollMask);
-  }
+  epollPollerSetFd(pollerFd, fd, pollMask);
 }
 
+@target("macos", "ios")
+export function sysPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
+  if (pollerFd < 0 || fd < 0) {
+    return;
+  }
+  darwinPollerSetFd(pollerFd, fd, pollMask);
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerSetFd(_pollerFd: i32, _fd: i32, _pollMask: i16): void {}
+
+@target("linux", "android")
 export function sysPollerDelFd(pollerFd: i32, fd: i32): void {
   if (pollerFd < 0 || fd < 0) {
     return;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
-    epollPollerDelFd(pollerFd, fd);
-    return;
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    darwinPollerDelFd(pollerFd, fd);
-  }
+  epollPollerDelFd(pollerFd, fd);
 }
 
+@target("macos", "ios")
+export function sysPollerDelFd(pollerFd: i32, fd: i32): void {
+  if (pollerFd < 0 || fd < 0) {
+    return;
+  }
+  darwinPollerDelFd(pollerFd, fd);
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerDelFd(_pollerFd: i32, _fd: i32): void {}
+
+@target("linux", "android")
 export function sysPollerWait(
   pollerFd: i32,
   outFds: Pointer<i32>,
@@ -691,17 +406,28 @@ export function sysPollerWait(
   timeoutMs: i32,
 ): i32 {
   const cap: i32 = maxEvents > 256 ? 256 : maxEvents;
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_LINUX ||
-    unsafe jolt_target_os_id() === TARGET_OS_ANDROID
-  ) {
-    return epollPollerWait(pollerFd, outFds, outRevents, cap, timeoutMs);
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinPollerWait(pollerFd, outFds, outRevents, cap, timeoutMs);
-  }
+  return epollPollerWait(pollerFd, outFds, outRevents, cap, timeoutMs);
+}
+
+@target("macos", "ios")
+export function sysPollerWait(
+  pollerFd: i32,
+  outFds: Pointer<i32>,
+  outRevents: Pointer<i16>,
+  maxEvents: i32,
+  timeoutMs: i32,
+): i32 {
+  const cap: i32 = maxEvents > 256 ? 256 : maxEvents;
+  return darwinPollerWait(pollerFd, outFds, outRevents, cap, timeoutMs);
+}
+
+@target("!linux", "!android", "!macos", "!ios")
+export function sysPollerWait(
+  _pollerFd: i32,
+  _outFds: Pointer<i32>,
+  _outRevents: Pointer<i16>,
+  _maxEvents: i32,
+  _timeoutMs: i32,
+): i32 {
   return -1;
 }

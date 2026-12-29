@@ -1,5 +1,4 @@
 import { Pointer } from "std/mem";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "../target.jt";
 
 @extern("C")
 export declare function read(fd: i32, buf: Pointer<u8>, count: usize): isize;
@@ -118,17 +117,11 @@ type PosixTimespec = {
 };
 
 export function posixWriteFd(fd: i32, ptr: Pointer<u8>, len: usize): isize {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe write(fd, ptr, len);
-  }
-  return -1;
+  return unsafe write(fd, ptr, len);
 }
 
 export function posixAllocAligned(outPtr: Pointer<Pointer<u8>>, align: usize, size: usize): i32 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe posix_memalign(outPtr, align, size);
-  }
-  return -1;
+  return unsafe posix_memalign(outPtr, align, size);
 }
 
 export function posixMemmem(
@@ -137,102 +130,67 @@ export function posixMemmem(
   needle: Pointer<u8>,
   needleLen: usize,
 ): Pointer<u8> {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe memmem(haystack, haystackLen, needle, needleLen);
-  }
-  return Pointer.null<u8>();
+  return unsafe memmem(haystack, haystackLen, needle, needleLen);
 }
 
 export function posixYield(): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe sched_yield();
-  }
+  const _rc = unsafe sched_yield();
 }
 
 export function posixClockNs(clockId: i32): u64 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let ts: PosixTimespec = { sec: 0, nsec: 0 };
-    const _rc = unsafe clock_gettime(clockId, Pointer.of(ts).cast<u8>());
-    return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
-  }
-  return 0;
+  let ts: PosixTimespec = { sec: 0, nsec: 0 };
+  const _rc = unsafe clock_gettime(clockId, Pointer.of(ts).cast<u8>());
+  return (ts.sec as u64) * 1_000_000_000 + (ts.nsec as u64);
 }
 
 export function posixCpuCount(scName: i32): i64 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe sysconf(scName);
-  }
-  return 2;
+  return unsafe sysconf(scName);
 }
 
 export function posixTlsCreate(): usize {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let key: usize = 0;
-    const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
-    return key;
-  }
-  return 0;
+  let key: usize = 0;
+  const _rc = unsafe pthread_key_create(Pointer.of(key), Pointer.null<u8>());
+  return key;
 }
 
 export function posixTlsGet(key: usize): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe pthread_getspecific(key);
-  }
-  return null;
+  return unsafe pthread_getspecific(key);
 }
 
 export function posixTlsSet(key: usize, val: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_setspecific(key, val);
-  }
+  const _rc = unsafe pthread_setspecific(key, val);
 }
 
 export function posixMutexInit(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_mutex_init(mtx, Pointer.null<u8>());
-  }
+  const _rc = unsafe pthread_mutex_init(mtx, Pointer.null<u8>());
 }
 
 export function posixMutexDestroy(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_mutex_destroy(mtx);
-  }
+  const _rc = unsafe pthread_mutex_destroy(mtx);
 }
 
 export function posixMutexLock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_mutex_lock(mtx);
-  }
+  const _rc = unsafe pthread_mutex_lock(mtx);
 }
 
 export function posixMutexUnlock(mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_mutex_unlock(mtx);
-  }
+  const _rc = unsafe pthread_mutex_unlock(mtx);
 }
 
 export function posixCondInitDefault(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_cond_init(cond, Pointer.null<u8>());
-  }
+  const _rc = unsafe pthread_cond_init(cond, Pointer.null<u8>());
 }
 
 export function posixCondWait(cond: Pointer<u8>, mtx: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_cond_wait(cond, mtx);
-  }
+  const _rc = unsafe pthread_cond_wait(cond, mtx);
 }
 
 export function posixCondSignal(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_cond_signal(cond);
-  }
+  const _rc = unsafe pthread_cond_signal(cond);
 }
 
 export function posixCondBroadcast(cond: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    const _rc = unsafe pthread_cond_broadcast(cond);
-  }
+  const _rc = unsafe pthread_cond_broadcast(cond);
 }
 
 export function posixCondTimedWaitAbsNs(
@@ -240,14 +198,11 @@ export function posixCondTimedWaitAbsNs(
   mtx: Pointer<u8>,
   absMonotonicNs: u64,
 ): i32 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let absTs: PosixTimespec = {
-      sec: absMonotonicNs.div(1_000_000_000) as i64,
-      nsec: (absMonotonicNs % 1_000_000_000) as i64,
-    };
-    return unsafe pthread_cond_timedwait(cond, mtx, Pointer.of(absTs).cast<u8>());
-  }
-  return 0;
+  let absTs: PosixTimespec = {
+    sec: absMonotonicNs.div(1_000_000_000) as i64,
+    nsec: (absMonotonicNs % 1_000_000_000) as i64,
+  };
+  return unsafe pthread_cond_timedwait(cond, mtx, Pointer.of(absTs).cast<u8>());
 }
 
 export function posixSpawnDetached(
@@ -255,54 +210,42 @@ export function posixSpawnDetached(
   arg: Pointer<u8>,
   stackSize: usize,
 ): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let tid: usize = 0;
-    if (stackSize > 0) {
-      let attr: Array<u8, 64> = Array.fill(0);
-      const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
-      const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), stackSize);
-      const _rc = unsafe pthread_create(Pointer.of(tid), Pointer.of(attr[0]), fnPtr, arg);
-      const _d = unsafe pthread_detach(tid);
-      const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
-      return;
-    }
-    const _rc = unsafe pthread_create(Pointer.of(tid), Pointer.null<u8>(), fnPtr, arg);
+  let tid: usize = 0;
+  if (stackSize > 0) {
+    let attr: Array<u8, 64> = Array.fill(0);
+    const _a1 = unsafe pthread_attr_init(Pointer.of(attr[0]));
+    const _a2 = unsafe pthread_attr_setstacksize(Pointer.of(attr[0]), stackSize);
+    const _rc = unsafe pthread_create(Pointer.of(tid), Pointer.of(attr[0]), fnPtr, arg);
     const _d = unsafe pthread_detach(tid);
+    const _a3 = unsafe pthread_attr_destroy(Pointer.of(attr[0]));
+    return;
   }
+  const _rc = unsafe pthread_create(Pointer.of(tid), Pointer.null<u8>(), fnPtr, arg);
+  const _d = unsafe pthread_detach(tid);
 }
 
 export function posixWakePairCreate(outRead: Pointer<i32>, outWrite: Pointer<i32>): i32 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let fds: Array<i32, 2> = [-1, -1];
-    const rc = unsafe pipe(Pointer.of(fds[0]));
-    if (rc === 0) {
-      unsafe {
-        outRead.write(fds[0]);
-        outWrite.write(fds[1]);
-      }
+  let fds: Array<i32, 2> = [-1, -1];
+  const rc = unsafe pipe(Pointer.of(fds[0]));
+  if (rc === 0) {
+    unsafe {
+      outRead.write(fds[0]);
+      outWrite.write(fds[1]);
     }
-    return rc;
   }
-  return -1;
+  return rc;
 }
 
 export function posixWakeSignal(fd: i32): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let b: u8 = 1;
-    const _w = unsafe write(fd, Pointer.of(b), 1);
-  }
+  let b: u8 = 1;
+  const _w = unsafe write(fd, Pointer.of(b), 1);
 }
 
 export function posixWakeDrain(fd: i32): void {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    let b: u8 = 0;
-    const _r = unsafe read(fd, Pointer.of(b), 1);
-  }
+  let b: u8 = 0;
+  const _r = unsafe read(fd, Pointer.of(b), 1);
 }
 
 export function posixPoll(fds: Pointer<u8>, count: usize, timeoutMs: i32): i32 {
-  if (unsafe jolt_target_os_id() !== TARGET_OS_WINDOWS) {
-    return unsafe poll(fds, count as u64, timeoutMs);
-  }
-  return -1;
+  return unsafe poll(fds, count as u64, timeoutMs);
 }
