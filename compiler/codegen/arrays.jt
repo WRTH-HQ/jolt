@@ -787,6 +787,7 @@ function holdsArraySeen(
   }
   switch (ty.kind) {
     case TypeKind.Array:
+    case TypeKind.MultiArray:
       return true;
     case TypeKind.FixedArray:
       return holdsArraySeen(g, prog, eng, prog.types.fixedArrays.element(ty.id), seen);
@@ -951,6 +952,16 @@ export function copied(
     }
     case TypeKind.FixedArray:
       return copyFixedArray(g, prog, eng, val, ty.id);
+    case TypeKind.MultiArray: {
+      const cols = prog.types.multiArrays[ty.id as usize].columns;
+      let out = llvmGetUndef(g.multiArrayType(prog.types, ty.id));
+      for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+        const col = llvmBuildExtractValue(g.builder, val, i as u32, "ma_col");
+        const cloned = copied(g, prog, eng, col, tyArray(cols[i]));
+        out = llvmBuildInsertValue(g.builder, out, cloned, i as u32, "ma_cloned");
+      }
+      return out;
+    }
     case TypeKind.Object: {
       if (prog.types.interfaces.hasMethods(ty.id)) {
         return eng.cloneInterfaceValue(g, prog, val);
@@ -2891,4 +2902,276 @@ export function forOfView(
 
   llvmPositionAtEnd(g.builder, end);
   eng.leaveScope(g, prog);
+}
+
+export function multiArrayMade(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {
+  const maTy = prog.types.of(id);
+  return llvmConstNull(g.multiArrayType(prog.types, maTy.id));
+}
+
+export function multiArrayMember(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: ExprId,
+  name: Name,
+): LlvmValue {
+  const objTy = prog.types.of(obj);
+  const maLlvm = g.multiArrayType(prog.types, objTy.id);
+  const ptrTy = g.ptrType();
+  if (objTy.extra === 1) {
+    const maExpr = prog.tree.expr(obj).a;
+    const place = objectPlace(g, prog, eng, maExpr);
+    const elem = prog.types.multiArrays[objTy.id as usize].element;
+    const fields = prog.types.objects.fields(elem.id);
+    let fieldIndex: u32 = 0;
+    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+      if (fields[i].name === name.symbol) {
+        fieldIndex = i as u32;
+        break;
+      }
+    }
+    const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, fieldIndex, "ma_col_ptr");
+    const block = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
+    const count = arrayLengthVal(g, prog, block);
+    const first = g.optimize
+      ? arrayElements(g, prog, block)
+      : g.call(g.runtime.arrayElements, [block], "");
+    if (place.temp.present) {
+      eng.ownOnceMade(g, prog, place.temp.place, place.temp.ty);
+    }
+    return viewMade(g, first, count);
+  }
+  const place = objectPlace(g, prog, eng, obj);
+  const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+  const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+  const len = arrayLengthVal(g, prog, block0);
+  if (place.temp.present) {
+    eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+  }
+  return llvmBuildUIToFP(g.builder, len, llvmDoubleType(g.context), "length");
+}
+
+export function multiArrayMethod(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  objExpr: ExprId,
+  name: Name,
+  args: Argument[],
+): CallValueResult {
+  const objTy = prog.types.of(objExpr);
+  const maLlvm = g.multiArrayType(prog.types, objTy.id);
+  const info = prog.types.multiArrays[objTy.id as usize];
+  const elemTy = info.element.clone();
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+  const fields = prog.types.objects.fields(elemTy.id);
+  const cols = info.columns;
+  const ptrTy = g.ptrType();
+  const headerTy = arrayHeaderType(g);
+  const text = prog.tree.text(name.symbol);
+  const place = objectPlace(g, prog, eng, objExpr);
+
+  if (text === "isEmpty") {
+    const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+    const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+    const len = arrayLengthVal(g, prog, block0);
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    const empty = llvmBuildICmp(g.builder, IntPredicate.Eq, len, llvmConstNull(g.sizeType), "is_empty");
+    return { hasValue: true, value: empty };
+  }
+
+  if (text === "clear") {
+    for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+      const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+      const old = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_old");
+      llvmBuildStore(g.builder, llvmConstPointerNull(ptrTy), colPtr);
+      g.call(g.runtime.arrayRelease, [old], "");
+    }
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    return { hasValue: false, value: Pointer.null<u8>() };
+  }
+
+  if (text === "push") {
+    const itemVal = eng.value(g, prog, args[0].value);
+    for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+      const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+      const fieldVal = llvmBuildExtractValue(g.builder, itemVal, i as u32, "ma_field");
+      push(g, prog, eng, colPtr, tyArray(cols[i]), fieldVal, false);
+    }
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    return { hasValue: false, value: Pointer.null<u8>() };
+  }
+
+  if (text === "pop") {
+    const resultTy = prog.types.of(id);
+    const fn = g.currentFunction();
+    const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+    const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+    const len = arrayLengthVal(g, prog, block0);
+    const nonEmpty = llvmBuildICmp(g.builder, IntPredicate.Ne, len, llvmConstNull(g.sizeType), "non_empty");
+    const takeBb = llvmAppendBasicBlock(g.context, fn, "ma.pop.take");
+    const emptyBb = llvmAppendBasicBlock(g.context, fn, "ma.pop.empty");
+    const mergeBb = llvmAppendBasicBlock(g.context, fn, "ma.pop.done");
+    llvmBuildCondBr(g.builder, nonEmpty, takeBb, emptyBb);
+
+    llvmPositionAtEnd(g.builder, takeBb);
+    const nextLen = llvmBuildSub(g.builder, len, llvmConstInt(g.sizeType, 1, false), "next_len");
+    let item = llvmGetUndef(elemLlvm);
+    for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+      const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+      const colBlock = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
+      const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, colBlock, 1, "len_ptr");
+      const lenStore = llvmBuildStore(g.builder, nextLen, lenPtr);
+      g.tagArrayHeader(lenStore);
+      const elems = arrayElementsNonNull(g, colBlock);
+      const fieldLlvm = g.llvmType(prog.types, fields[i].ty.clone());
+      const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [nextLen], "slot");
+      const val = llvmBuildLoad2(g.builder, fieldLlvm, slot, "val");
+      item = llvmBuildInsertValue(g.builder, item, val, i as u32, "item");
+    }
+    const someVal = eng.someValue(g, prog, item, resultTy.clone());
+    const takeEnd = llvmGetInsertBlock(g.builder);
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, emptyBb);
+    const nullVal = eng.nullValue(g, prog, resultTy.clone());
+    const emptyEnd = llvmGetInsertBlock(g.builder);
+    llvmBuildBr(g.builder, mergeBb);
+
+    llvmPositionAtEnd(g.builder, mergeBb);
+    const res = llvmBuildPhi(g.builder, g.llvmType(prog.types, resultTy), "popped");
+    llvmAddIncoming(res, [someVal, nullVal], [takeEnd, emptyEnd]);
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    return { hasValue: true, value: res };
+  }
+
+  if (text === "get") {
+    const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+    const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+    const len = arrayLengthVal(g, prog, block0);
+    const idx = checkedIndex(g, prog, eng, args[0].value, len, prog.tree.exprSpan(id));
+    let item = llvmGetUndef(elemLlvm);
+    for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+      const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+      const colBlock = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
+      const elems = arrayElementsNonNull(g, colBlock);
+      const fieldTy = fields[i].ty.clone();
+      const fieldLlvm = g.llvmType(prog.types, fieldTy.clone());
+      const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [idx], "slot");
+      const raw = llvmBuildLoad2(g.builder, fieldLlvm, slot, "val");
+      eng.retain(g, prog, raw, fieldTy.clone());
+      const val = holdsArray(g, prog, eng, fieldTy.clone())
+        ? copied(g, prog, eng, raw, fieldTy)
+        : raw;
+      item = llvmBuildInsertValue(g.builder, item, val, i as u32, "item");
+    }
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    return { hasValue: true, value: item };
+  }
+
+  if (text === "set") {
+    const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+    const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+    const len = arrayLengthVal(g, prog, block0);
+    const idx = checkedIndex(g, prog, eng, args[0].value, len, prog.tree.exprSpan(id));
+    const itemVal = eng.value(g, prog, args[1].value);
+    for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+      const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+      const colBlock = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
+      const elems = arrayElementsNonNull(g, colBlock);
+      const fieldTy = fields[i].ty.clone();
+      const fieldLlvm = g.llvmType(prog.types, fieldTy.clone());
+      const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [idx], "slot");
+      const old = llvmBuildLoad2(g.builder, fieldLlvm, slot, "old");
+      eng.endValue(g, prog, old, fieldTy);
+      const newVal = llvmBuildExtractValue(g.builder, itemVal, i as u32, "new_val");
+      const store = llvmBuildStore(g.builder, newVal, slot);
+      g.tagData(store);
+    }
+    if (place.temp.present) {
+      eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+    }
+    return { hasValue: false, value: Pointer.null<u8>() };
+  }
+
+  const resultTy = prog.types.of(id);
+  const fn = g.currentFunction();
+  const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+  const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+  const len = arrayLengthVal(g, prog, block0);
+  const idxExpr = args[0].value;
+  const idxTy = prog.types.usedAs(idxExpr);
+  const rawIdx = eng.value(g, prog, idxExpr);
+  let idxVal = Pointer.null<u8>();
+  let inBounds = Pointer.null<u8>();
+  if (idxTy.kind === TypeKind.Integer) {
+    const intTy = integerFromId(idxTy.id);
+    idxVal = integerIsSigned(intTy)
+      ? llvmBuildSExtOrBitCast(g.builder, rawIdx, g.sizeType, "index")
+      : llvmBuildZExtOrBitCast(g.builder, rawIdx, g.sizeType, "index");
+    inBounds = llvmBuildICmp(g.builder, IntPredicate.Ult, idxVal, len, "in_bounds");
+  } else {
+    const f64Ty = llvmDoubleType(g.context);
+    const limit = llvmBuildUIToFP(g.builder, len, f64Ty, "limit");
+    const notBelow = llvmBuildFCmp(g.builder, RealPredicate.Oge, rawIdx, llvmConstReal(f64Ty, 0.0), "not_below");
+    const below = llvmBuildFCmp(g.builder, RealPredicate.Olt, rawIdx, limit, "below");
+    const inRange = llvmBuildAnd(g.builder, notBelow, below, "in_range");
+    const safeF = llvmBuildSelect(g.builder, inRange, rawIdx, llvmConstReal(f64Ty, 0.0), "safe_f");
+    idxVal = llvmBuildFPToUI(g.builder, safeF, g.sizeType, "index");
+    const back = llvmBuildUIToFP(g.builder, idxVal, f64Ty, "back");
+    const isWhole = llvmBuildFCmp(g.builder, RealPredicate.Oeq, rawIdx, back, "is_whole");
+    inBounds = llvmBuildAnd(g.builder, inRange, isWhole, "in_bounds");
+  }
+  const takeBb = llvmAppendBasicBlock(g.context, fn, "ma.swap.take");
+  const emptyBb = llvmAppendBasicBlock(g.context, fn, "ma.swap.empty");
+  const mergeBb = llvmAppendBasicBlock(g.context, fn, "ma.swap.done");
+  llvmBuildCondBr(g.builder, inBounds, takeBb, emptyBb);
+
+  llvmPositionAtEnd(g.builder, takeBb);
+  const last = llvmBuildSub(g.builder, len, llvmConstInt(g.sizeType, 1, false), "last");
+  let item = llvmGetUndef(elemLlvm);
+  for (let i: usize = 0; i < (cols.length as usize); i += 1) {
+    const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
+    const colBlock = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
+    const elems = arrayElementsNonNull(g, colBlock);
+    const fieldLlvm = g.llvmType(prog.types, fields[i].ty.clone());
+    const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [idxVal], "slot");
+    const removed = llvmBuildLoad2(g.builder, fieldLlvm, slot, "removed");
+    item = llvmBuildInsertValue(g.builder, item, removed, i as u32, "item");
+    const lastSlot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [last], "last_slot");
+    const lastVal = llvmBuildLoad2(g.builder, fieldLlvm, lastSlot, "last_val");
+    const store = llvmBuildStore(g.builder, lastVal, slot);
+    g.tagData(store);
+    const lenPtr = llvmBuildStructGEP2(g.builder, headerTy, colBlock, 1, "len_ptr");
+    const lenStore = llvmBuildStore(g.builder, last, lenPtr);
+    g.tagArrayHeader(lenStore);
+  }
+  const someVal = eng.someValue(g, prog, item, resultTy.clone());
+  const takeEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, mergeBb);
+
+  llvmPositionAtEnd(g.builder, emptyBb);
+  const nullVal = eng.nullValue(g, prog, resultTy.clone());
+  const emptyEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, mergeBb);
+
+  llvmPositionAtEnd(g.builder, mergeBb);
+  const res = llvmBuildPhi(g.builder, g.llvmType(prog.types, resultTy), "removed_opt");
+  llvmAddIncoming(res, [someVal, nullVal], [takeEnd, emptyEnd]);
+  if (place.temp.present) {
+    eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+  }
+  return { hasValue: true, value: res };
 }

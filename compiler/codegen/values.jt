@@ -2866,6 +2866,7 @@ function holdsCountedSeen(
     case TypeKind.Arena:
       return !g.noRuntime;
     case TypeKind.Array:
+    case TypeKind.MultiArray:
     case TypeKind.Promise:
     case TypeKind.Channel:
     case TypeKind.Shared:
@@ -2971,6 +2972,7 @@ export function nothingHeld(
     case TypeKind.Array:
     case TypeKind.Atomic:
     case TypeKind.Arena:
+    case TypeKind.MultiArray:
       return llvmConstNull(g.llvmType(prog.types, ty));
     case TypeKind.String:
       return stringConstant(g, "");
@@ -3302,6 +3304,17 @@ function countValue(
         ? g.runtime.arrayRetain
         : g.runtime.arrayRelease;
       g.call(change, [val], "");
+      return;
+    }
+    case TypeKind.MultiArray: {
+      const cols = prog.types.multiArrays[ty.id as usize].columns.length as usize;
+      const change = mode === CountMode.OneMore
+        ? g.runtime.arrayRetain
+        : g.runtime.arrayRelease;
+      for (let i: usize = 0; i < cols; i += 1) {
+        const col = llvmBuildExtractValue(g.builder, val, i as u32, "ma_col");
+        g.call(change, [col], "");
+      }
       return;
     }
     case TypeKind.FixedArray: {

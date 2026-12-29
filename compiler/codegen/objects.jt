@@ -867,11 +867,15 @@ export function declaredPlace(
     return null;
   }
   if (e.kind === ExprKind.Member && e.flags === 0 && !stopsAtNull(prog, e.a)) {
+    const objTy = prog.types.of(e.a);
+    if (objTy.kind === TypeKind.MultiArray) {
+      return null;
+    }
     const getter = prog.types.methodsCalled.get(id);
     if (getter === null) {
       const obj = objectPlace(g, prog, eng, e.a);
       const name = prog.tree.extraNames[e.b as usize].clone();
-      const fp = fieldPlace(g, prog, eng, obj.place, prog.types.of(e.a), name);
+      const fp = fieldPlace(g, prog, eng, obj.place, objTy, name);
       return { place: fp.place, ty: fp.ty, temp: obj.temp };
     }
     if (prog.types.returnsPlace(getter)) {

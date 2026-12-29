@@ -263,6 +263,9 @@ import {
   fixedArrayMethod,
   fixedArraysEqual,
   forOf,
+  multiArrayMade,
+  multiArrayMember,
+  multiArrayMethod,
   push,
   spreadInto,
   viewLength,
@@ -469,6 +472,9 @@ export function ownValueOpt(
       }
       if (ty.kind === TypeKind.Arena) {
         return someResult(arenaMade(g, prog, eng, args));
+      }
+      if (ty.kind === TypeKind.MultiArray) {
+        return someResult(multiArrayMade(g, prog, id));
       }
       return someResult(newObject(g, prog, eng, id, args));
     }
@@ -752,6 +758,9 @@ export function ownValueOpt(
       }
       if (objTy.kind === TypeKind.Arena) {
         return someResult(arenaMember(g, prog, eng, obj, name));
+      }
+      if (objTy.kind === TypeKind.MultiArray) {
+        return someResult(multiArrayMember(g, prog, eng, obj, name));
       }
       return someResult(member(g, prog, eng, id, obj, name));
     }
@@ -1753,6 +1762,9 @@ function call(
     }
     if (objTy.kind === TypeKind.FixedArray && nameText !== "clone" && !hasMethod) {
       return fixedArrayMethod(g, prog, eng, id, obj, name, args);
+    }
+    if (objTy.kind === TypeKind.MultiArray && nameText !== "clone" && !hasMethod) {
+      return multiArrayMethod(g, prog, eng, id, obj, name, args);
     }
     if (objTy.kind === TypeKind.View && !hasMethod) {
       return viewMethod(g, prog, eng, id, obj, name, args);

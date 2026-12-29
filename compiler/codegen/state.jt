@@ -1350,6 +1350,16 @@ export class CodegenState {
     return llvmStructType(this.context, [llvmInt32Type(this.context), room], false);
   }
 
+  multiArrayType(types: Types, id: u32): LlvmType {
+    const cols = types.multiArrays[id as usize].columns.length as usize;
+    const ptr = this.ptrType();
+    const fields: LlvmType[] = [];
+    for (let i: usize = 0; i < cols; i += 1) {
+      fields.push(ptr);
+    }
+    return llvmStructType(this.context, fields, false);
+  }
+
   llvmType(types: Types, ty: Ty): LlvmType {
     switch (ty.kind) {
       case TypeKind.Number:
@@ -1397,6 +1407,8 @@ export class CodegenState {
         return this.atomicStorageType(types, ty.id);
       case TypeKind.Arena:
         return this.arenaType();
+      case TypeKind.MultiArray:
+        return this.multiArrayType(types, ty.id);
       default:
         return llvmInt8Type(this.context);
     }
@@ -1409,7 +1421,8 @@ export class CodegenState {
       ty.kind === TypeKind.Array ||
       ty.kind === TypeKind.FixedArray ||
       ty.kind === TypeKind.Atomic ||
-      ty.kind === TypeKind.Arena
+      ty.kind === TypeKind.Arena ||
+      ty.kind === TypeKind.MultiArray
     ) {
       return true;
     }
