@@ -70,7 +70,7 @@ export function wholeProgram(
   overlays: Map<string, string>? = null,
   mut stdCache: Map<string, string>? = null,
 ): Result<WholeProgram, Diagnostic[]> {
-  const loaded = loadProgramModules(source, target, overlays);
+  const loaded = loadProgramModules(source, target.clone(), overlays);
   if (!loaded.ok) {
     const unread = loaded.error;
     const diags: Diagnostic[] = [];
@@ -106,7 +106,7 @@ export function wholeProgram(
     files.push({ offset: start, source: others[i].source.clone() });
   }
   const modules: ModuleOffset[] = [];
-  const loadedStd = loadStdModules(stdImports, stdCache);
+  const loadedStd = loadStdModules(stdImports, target, stdCache);
   for (let i: usize = 0; i < (loadedStd.length as usize); i += 1) {
     offset += 1;
     modules.push({ name: loadedStd[i].name.clone(), offset });

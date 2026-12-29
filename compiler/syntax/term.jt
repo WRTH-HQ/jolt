@@ -1,19 +1,29 @@
 // Terminal capability detection and ANSI color styling for compiler and CLI output.
 import { Atomic, Pointer } from "std/mem";
 import { Env } from "std/os";
-import { jolt_target_os_id } from "std/sys/platform";
-import { TARGET_OS_WINDOWS } from "std/sys/target";
 
-@extern("C") declare function isatty(fd: i32): i32;
-@extern("C") declare function GetStdHandle(nStdHandle: i32): Pointer<u8>;
-@extern("C") declare function GetConsoleMode(hConsoleHandle: Pointer<u8>, lpMode: Pointer<u32>): i32;
-@extern("C") declare function SetConsoleMode(hConsoleHandle: Pointer<u8>, dwMode: u32): i32;
+@target("!windows")
+@extern("C")
+declare function isatty(fd: i32): i32;
+
+@target("windows")
+@extern("C")
+declare function GetStdHandle(nStdHandle: i32): Pointer<u8>;
+
+@target("windows")
+@extern("C")
+declare function GetConsoleMode(hConsoleHandle: Pointer<u8>, lpMode: Pointer<u32>): i32;
+
+@target("windows")
+@extern("C")
+declare function SetConsoleMode(hConsoleHandle: Pointer<u8>, dwMode: u32): i32;
 
 const COLOR_AUTO: u32 = 0;
 const COLOR_ALWAYS: u32 = 1;
 const COLOR_NEVER: u32 = 2;
 
 const colorModeState = new Atomic<u32>(COLOR_AUTO);
+@target("windows")
 const winVtEnabled = new Atomic<u32>(0);
 
 export enum ColorMode {
@@ -45,6 +55,7 @@ export function parseColorMode(value: string): ColorMode? {
   return null;
 }
 
+@target("windows")
 function enableWindowsVt(handle: Pointer<u8>): boolean {
   let mode: u32 = 0;
   const ok = unsafe GetConsoleMode(handle, Pointer.of(mode));
@@ -59,15 +70,29 @@ function enableWindowsVt(handle: Pointer<u8>): boolean {
   return true;
 }
 
-export function isTtyFd(fd: i32): boolean {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const stdId: i32 = fd === 2 ? -12 : fd === 0 ? -10 : -11;
-    const handle = unsafe GetStdHandle(stdId);
-    if (handle.isNull() || handle.address() === (~(0 as usize))) {
-      return false;
-    }
-    return enableWindowsVt(handle);
+@target("windows")
+function ensureAlwaysVt(): void {
+  if (winVtEnabled.exchange(1) === 0) {
+    const _a = enableWindowsVt(unsafe GetStdHandle(-11));
+    const _b = enableWindowsVt(unsafe GetStdHandle(-12));
   }
+}
+
+@target("!windows")
+function ensureAlwaysVt(): void {}
+
+@target("windows")
+export function isTtyFd(fd: i32): boolean {
+  const stdId: i32 = fd === 2 ? -12 : fd === 0 ? -10 : -11;
+  const handle = unsafe GetStdHandle(stdId);
+  if (handle.isNull() || handle.address() === (~(0 as usize))) {
+    return false;
+  }
+  return enableWindowsVt(handle);
+}
+
+@target("!windows")
+export function isTtyFd(fd: i32): boolean {
   return (unsafe isatty(fd)) !== 0;
 }
 
@@ -77,10 +102,7 @@ export function colorEnabledForFd(fd: i32): boolean {
     return false;
   }
   if (mode === COLOR_ALWAYS) {
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS && winVtEnabled.exchange(1) === 0) {
-      const _a = enableWindowsVt(unsafe GetStdHandle(-11));
-      const _b = enableWindowsVt(unsafe GetStdHandle(-12));
-    }
+    ensureAlwaysVt();
     return true;
   }
   const noColor = Env.get("NO_COLOR");

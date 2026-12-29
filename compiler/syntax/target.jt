@@ -155,6 +155,49 @@ function matchesSingleTarget(name: string, target: TargetFilter): boolean {
   return target.arch === name;
 }
 
+export function targetConditionsMatch(conds: string[], target: TargetFilter): boolean {
+  if (conds.length === 0) {
+    return true;
+  }
+  let hasOsPos = false;
+  let osPosMatched = false;
+  let hasArchPos = false;
+  let archPosMatched = false;
+  let negMatched = true;
+  for (let i: usize = 0; i < (conds.length as usize); i += 1) {
+    const raw = conds[i];
+    const negated = raw.startsWith("!");
+    const name = negated ? raw.slice(raw.next(raw.start), raw.end) : raw;
+    const dim = classifyTargetName(name);
+    if (dim === TargetDim.Invalid) {
+      return true;
+    }
+    const hit = matchesSingleTarget(name, target);
+    if (negated) {
+      if (hit) {
+        negMatched = false;
+      }
+    } else if (dim === TargetDim.Os) {
+      hasOsPos = true;
+      if (hit) {
+        osPosMatched = true;
+      }
+    } else {
+      hasArchPos = true;
+      if (hit) {
+        archPosMatched = true;
+      }
+    }
+  }
+  if (hasOsPos && !osPosMatched) {
+    return false;
+  }
+  if (hasArchPos && !archPosMatched) {
+    return false;
+  }
+  return negMatched;
+}
+
 function evalTargetAttr(
   tree: Tree,
   attr: Attribute,
@@ -170,11 +213,7 @@ function evalTargetAttr(
     ));
     return true;
   }
-  let hasOsPos = false;
-  let osPosMatched = false;
-  let hasArchPos = false;
-  let archPosMatched = false;
-  let negMatched = true;
+  const conds: string[] = [];
   let hasError = false;
   for (let i: u32 = 0; i < attr.args.len; i += 1) {
     const arg = tree.extraArgs[(attr.args.start + i) as usize].clone();
@@ -204,8 +243,7 @@ function evalTargetAttr(
     const raw = decoded.value;
     const negated = raw.startsWith("!");
     const name = negated ? raw.slice(raw.next(raw.start), raw.end) : raw;
-    const dim = classifyTargetName(name);
-    if (dim === TargetDim.Invalid) {
+    if (classifyTargetName(name) === TargetDim.Invalid) {
       diagnostics.push(new Diagnostic(
         ErrorName.InvalidAttribute,
         `unknown \`@target\` condition \`"${raw}"\``,
@@ -215,33 +253,12 @@ function evalTargetAttr(
       hasError = true;
       continue;
     }
-    const hit = matchesSingleTarget(name, target);
-    if (negated) {
-      if (hit) {
-        negMatched = false;
-      }
-    } else if (dim === TargetDim.Os) {
-      hasOsPos = true;
-      if (hit) {
-        osPosMatched = true;
-      }
-    } else {
-      hasArchPos = true;
-      if (hit) {
-        archPosMatched = true;
-      }
-    }
+    conds.push(raw);
   }
   if (hasError) {
     return true;
   }
-  if (hasOsPos && !osPosMatched) {
-    return false;
-  }
-  if (hasArchPos && !archPosMatched) {
-    return false;
-  }
-  return negMatched;
+  return targetConditionsMatch(conds, target);
 }
 
 export function stmtMatchesTarget(
