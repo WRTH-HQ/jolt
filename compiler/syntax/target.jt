@@ -1,4 +1,4 @@
-import { arch, os } from "std/os";
+import { Os } from "std/os";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { decodeStringLiteral } from "./literal.jt";
 import { Attribute, ExprKind, Range, StmtId, StmtKind, Tree, emptyRange } from "./tree.jt";
@@ -9,7 +9,7 @@ export type TargetFilter = {
 };
 
 export function hostTargetFilter(): TargetFilter {
-  return { os: os(), arch: arch() };
+  return { os: Os.name(), arch: Os.arch() };
 }
 
 export function isTargetAttr(tree: Tree, attr: Attribute): boolean {

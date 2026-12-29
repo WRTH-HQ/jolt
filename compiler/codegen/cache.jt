@@ -1,9 +1,9 @@
 import { Hex, Sha256 } from "std/crypto";
-import { createDir, exists, readBytes, readText, removeFile, stat, writeBytes, writeText } from "std/fs";
+import { Fs } from "std/fs";
 import { Atomic, Pointer, free } from "std/mem";
-import { env } from "std/os";
-import { join } from "std/path";
-import { pid } from "std/process";
+import { Env } from "std/os";
+import { Path } from "std/path";
+import { Process } from "std/process";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
 import { semanticTokenFingerprint } from "../syntax/lexer.jt";
@@ -27,7 +27,7 @@ function compilerFingerprint(): string {
   if (exe.byteLength === 0) {
     return "unknown";
   }
-  const info = stat(exe) catch {
+  const info = Fs.stat(exe) catch {
     return exe;
   };
   return `${info.size}:${info.modifiedMs}`;
@@ -63,15 +63,15 @@ export function cacheDirectory(disabled: boolean): string? {
   if (disabled) {
     return null;
   }
-  const noCache = env("JOLT_NO_CACHE");
+  const noCache = Env.get("JOLT_NO_CACHE");
   if (noCache !== null && (noCache === "1" || noCache === "true")) {
     return null;
   }
-  const fromEnv = env("JOLT_CACHE_DIR");
+  const fromEnv = Env.get("JOLT_CACHE_DIR");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return fromEnv;
   }
-  return join(".jolt", "cache");
+  return Path.join(".jolt", "cache");
 }
 
 export function computeEmbeddedFingerprint(embedded: EmbeddedFile[]): string {
@@ -105,14 +105,14 @@ export function computeBuildCacheKey(
 ): string {
   let coreSig = "none";
   if (coreBcPath !== null) {
-    const rd = readBytes(coreBcPath);
+    const rd = Fs.readBytes(coreBcPath);
     if (rd.ok) {
       coreSig = Hex.encode(Sha256.bytes(rd.value));
     }
   }
   let pgoSig = pgoGen ? "gen" : "none";
   if (pgoUse !== null) {
-    const prd = readBytes(pgoUse);
+    const prd = Fs.readBytes(pgoUse);
     if (prd.ok) {
       pgoSig = `use:${Hex.encode(Sha256.bytes(prd.value))}`;
     } else {
@@ -160,30 +160,30 @@ export function computeCheckCacheKey(
 }
 
 export function lookupCachedCheck(cacheDir: string, key: string): boolean {
-  const cachedPath = join(join(cacheDir, "check"), `${key}.ok`);
-  return exists(cachedPath);
+  const cachedPath = Path.join(Path.join(cacheDir, "check"), `${key}.ok`);
+  return Fs.exists(cachedPath);
 }
 
 export function storeCachedCheck(cacheDir: string, key: string): void {
-  createDir(cacheDir) catch {};
-  const checkDir = join(cacheDir, "check");
-  createDir(checkDir) catch {
-    if (!exists(checkDir)) {
+  Fs.createDir(cacheDir) catch {};
+  const checkDir = Path.join(cacheDir, "check");
+  Fs.createDir(checkDir) catch {
+    if (!Fs.exists(checkDir)) {
       return;
     }
   };
-  const finalPath = join(checkDir, `${key}.ok`);
-  if (exists(finalPath)) {
+  const finalPath = Path.join(checkDir, `${key}.ok`);
+  if (Fs.exists(finalPath)) {
     return;
   }
-  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
-  const tmpPath = join(checkDir, `${key}.${tag}.tmp`);
-  writeText(tmpPath, "ok\n") catch {
-    removeFile(tmpPath) catch {};
+  const tag = `${Process.pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = Path.join(checkDir, `${key}.${tag}.tmp`);
+  Fs.writeText(tmpPath, "ok\n") catch {
+    Fs.remove(tmpPath) catch {};
     return;
   };
   if (!atomicRename(tmpPath, finalPath)) {
-    removeFile(tmpPath) catch {};
+    Fs.remove(tmpPath) catch {};
   }
 }
 
@@ -213,39 +213,39 @@ export function computeTestPassKey(
 }
 
 export function lookupCachedTestPass(cacheDir: string, key: string): string? {
-  const cachedPath = join(join(cacheDir, "test-pass"), `${key}.ok`);
-  if (!exists(cachedPath)) {
+  const cachedPath = Path.join(Path.join(cacheDir, "test-pass"), `${key}.ok`);
+  if (!Fs.exists(cachedPath)) {
     return null;
   }
-  const rd = readText(cachedPath);
+  const rd = Fs.readText(cachedPath);
   return rd.ok ? rd.value : null;
 }
 
 export function storeCachedTestPass(cacheDir: string, key: string, output: string): void {
-  const dir = join(cacheDir, "test-pass");
-  createDir(dir) catch {
-    if (!exists(dir)) {
+  const dir = Path.join(cacheDir, "test-pass");
+  Fs.createDir(dir) catch {
+    if (!Fs.exists(dir)) {
       return;
     }
   };
-  const finalPath = join(dir, `${key}.ok`);
-  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
-  const tmpPath = join(dir, `${key}.${tag}.tmp`);
-  writeText(tmpPath, output) catch {
-    removeFile(tmpPath) catch {};
+  const finalPath = Path.join(dir, `${key}.ok`);
+  const tag = `${Process.pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = Path.join(dir, `${key}.${tag}.tmp`);
+  Fs.writeText(tmpPath, output) catch {
+    Fs.remove(tmpPath) catch {};
     return;
   };
   if (!atomicRename(tmpPath, finalPath)) {
-    removeFile(tmpPath) catch {};
+    Fs.remove(tmpPath) catch {};
   }
 }
 
 export function loadLastFailedTests(cacheDir: string): string[] {
-  const path = join(cacheDir, "last-failed-tests.txt");
-  if (!exists(path)) {
+  const path = Path.join(cacheDir, "last-failed-tests.txt");
+  if (!Fs.exists(path)) {
     return [];
   }
-  const rd = readText(path);
+  const rd = Fs.readText(path);
   if (!rd.ok) {
     return [];
   }
@@ -261,31 +261,31 @@ export function loadLastFailedTests(cacheDir: string): string[] {
 }
 
 export function saveLastFailedTests(cacheDir: string, failedPaths: string[]): void {
-  createDir(cacheDir) catch {
-    if (!exists(cacheDir)) {
+  Fs.createDir(cacheDir) catch {
+    if (!Fs.exists(cacheDir)) {
       return;
     }
   };
-  const finalPath = join(cacheDir, "last-failed-tests.txt");
+  const finalPath = Path.join(cacheDir, "last-failed-tests.txt");
   const content = failedPaths.length === 0 ? "" : `${failedPaths.join("\n")}\n`;
-  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
-  const tmpPath = join(cacheDir, `last-failed.${tag}.tmp`);
-  writeText(tmpPath, content) catch {
-    removeFile(tmpPath) catch {};
+  const tag = `${Process.pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = Path.join(cacheDir, `last-failed.${tag}.tmp`);
+  Fs.writeText(tmpPath, content) catch {
+    Fs.remove(tmpPath) catch {};
     return;
   };
   if (!atomicRename(tmpPath, finalPath)) {
-    removeFile(tmpPath) catch {};
+    Fs.remove(tmpPath) catch {};
   }
 }
 
 export function lookupCachedBuild(cacheDir: string, key: string): CachedBuild? {
-  const entryDir = join(cacheDir, key);
-  const manifestPath = join(entryDir, "manifest.txt");
-  if (!exists(manifestPath)) {
+  const entryDir = Path.join(cacheDir, key);
+  const manifestPath = Path.join(entryDir, "manifest.txt");
+  if (!Fs.exists(manifestPath)) {
     return null;
   }
-  const rd = readText(manifestPath);
+  const rd = Fs.readText(manifestPath);
   if (!rd.ok) {
     return null;
   }
@@ -301,8 +301,8 @@ export function lookupCachedBuild(cacheDir: string, key: string): CachedBuild? {
   const inlinedCore = lines[1] === "1";
   const objectPaths: string[] = [];
   for (let i: usize = 0; i < count; i += 1) {
-    const objPath = join(entryDir, `obj_${i}.o`);
-    if (!exists(objPath)) {
+    const objPath = Path.join(entryDir, `obj_${i}.o`);
+    if (!Fs.exists(objPath)) {
       return null;
     }
     objectPaths.push(objPath);
@@ -319,51 +319,51 @@ export function storeCachedBuild(
   if (objectPaths.length === 0) {
     return;
   }
-  const entryDir = join(cacheDir, key);
-  const made = createDir(entryDir);
+  const entryDir = Path.join(cacheDir, key);
+  const made = Fs.createDir(entryDir);
   if (!made.ok) {
     return;
   }
-  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tag = `${Process.pid() as i64}-${TEMP_SEQ.add(1)}`;
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
-    const finalPath = join(entryDir, `obj_${i}.o`);
-    if (exists(finalPath)) {
+    const finalPath = Path.join(entryDir, `obj_${i}.o`);
+    if (Fs.exists(finalPath)) {
       continue;
     }
     if (tryHardLink(objectPaths[i], finalPath)) {
       continue;
     }
-    const rd = readBytes(objectPaths[i]);
+    const rd = Fs.readBytes(objectPaths[i]);
     if (!rd.ok) {
       return;
     }
-    const tmpPath = join(entryDir, `obj_${i}.${tag}.tmp`);
-    const wr = writeBytes(tmpPath, rd.value);
+    const tmpPath = Path.join(entryDir, `obj_${i}.${tag}.tmp`);
+    const wr = Fs.writeBytes(tmpPath, rd.value);
     if (!wr.ok) {
-      removeFile(tmpPath) catch {};
+      Fs.remove(tmpPath) catch {};
       return;
     }
     if (!atomicRename(tmpPath, finalPath)) {
-      removeFile(tmpPath) catch {};
+      Fs.remove(tmpPath) catch {};
       return;
     }
   }
-  const manifestFinal = join(entryDir, "manifest.txt");
-  const manifestTmp = join(entryDir, `manifest.${tag}.tmp`);
+  const manifestFinal = Path.join(entryDir, "manifest.txt");
+  const manifestTmp = Path.join(entryDir, `manifest.${tag}.tmp`);
   const content = `${objectPaths.length}\n${inlinedCore ? "1" : "0"}\n`;
-  const wr = writeText(manifestTmp, content);
+  const wr = Fs.writeText(manifestTmp, content);
   if (!wr.ok) {
-    removeFile(manifestTmp) catch {};
+    Fs.remove(manifestTmp) catch {};
     return;
   }
   if (!atomicRename(manifestTmp, manifestFinal)) {
-    removeFile(manifestTmp) catch {};
+    Fs.remove(manifestTmp) catch {};
   }
 }
 
 export function prepareCguCacheDir(cacheDir: string): boolean {
-  const cguDir = join(cacheDir, "cgu");
-  return createDir(cguDir).ok;
+  const cguDir = Path.join(cacheDir, "cgu");
+  return Fs.createDir(cguDir).ok;
 }
 
 export function computeCguCacheKey(
@@ -393,42 +393,42 @@ export function computeCguCacheKey(
 }
 
 export function lookupCachedCgu(cacheDir: string, key: string, outPath: string): boolean {
-  const cachedPath = join(join(cacheDir, "cgu"), `${key}.o`);
-  if (!exists(cachedPath)) {
+  const cachedPath = Path.join(Path.join(cacheDir, "cgu"), `${key}.o`);
+  if (!Fs.exists(cachedPath)) {
     return false;
   }
   if (tryHardLink(cachedPath, outPath)) {
     return true;
   }
-  const rd = readBytes(cachedPath);
+  const rd = Fs.readBytes(cachedPath);
   if (!rd.ok) {
     return false;
   }
-  const wr = writeBytes(outPath, rd.value);
+  const wr = Fs.writeBytes(outPath, rd.value);
   return wr.ok;
 }
 
 export function storeCachedCgu(cacheDir: string, key: string, objPath: string): void {
-  const cguDir = join(cacheDir, "cgu");
-  const finalPath = join(cguDir, `${key}.o`);
-  if (exists(finalPath)) {
+  const cguDir = Path.join(cacheDir, "cgu");
+  const finalPath = Path.join(cguDir, `${key}.o`);
+  if (Fs.exists(finalPath)) {
     return;
   }
   if (tryHardLink(objPath, finalPath)) {
     return;
   }
-  const rd = readBytes(objPath);
+  const rd = Fs.readBytes(objPath);
   if (!rd.ok) {
     return;
   }
-  const tag = `${pid() as i64}-${TEMP_SEQ.add(1)}`;
-  const tmpPath = join(cguDir, `${key}.${tag}.tmp`);
-  const wr = writeBytes(tmpPath, rd.value);
+  const tag = `${Process.pid() as i64}-${TEMP_SEQ.add(1)}`;
+  const tmpPath = Path.join(cguDir, `${key}.${tag}.tmp`);
+  const wr = Fs.writeBytes(tmpPath, rd.value);
   if (!wr.ok) {
-    removeFile(tmpPath) catch {};
+    Fs.remove(tmpPath) catch {};
     return;
   }
   if (!atomicRename(tmpPath, finalPath)) {
-    removeFile(tmpPath) catch {};
+    Fs.remove(tmpPath) catch {};
   }
 }

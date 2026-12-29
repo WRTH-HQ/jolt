@@ -1,8 +1,8 @@
-import { createDir, exists, isDir, readDir, removeDir, removeFile } from "std/fs";
+import { Fs } from "std/fs";
 import { Atomic } from "std/mem";
-import { env } from "std/os";
-import { join } from "std/path";
-import { pid } from "std/process";
+import { Env } from "std/os";
+import { Path } from "std/path";
+import { Process } from "std/process";
 import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { RuntimeMode } from "../syntax/project.jt";
 import { SourceFile, makeSpan } from "../syntax/source.jt";
@@ -112,9 +112,9 @@ const scratchBuilds = new Atomic<u32>(0);
 function scratchDirectory(): Result<string, string> {
   const n = scratchBuilds.add(1);
   let base = "/tmp";
-  const tmpdir = env("TMPDIR");
-  const temp = env("TEMP");
-  const tmp = env("TMP");
+  const tmpdir = Env.get("TMPDIR");
+  const temp = Env.get("TEMP");
+  const tmp = Env.get("TMP");
   if (tmpdir !== null && tmpdir.byteLength > 0) {
     base = tmpdir;
   } else if (temp !== null && temp.byteLength > 0) {
@@ -122,8 +122,8 @@ function scratchDirectory(): Result<string, string> {
   } else if (tmp !== null && tmp.byteLength > 0) {
     base = tmp;
   }
-  const dir = join(base, `jolt-${pid() as i64}-${n}`);
-  const made = createDir(dir);
+  const dir = Path.join(base, `jolt-${Process.pid() as i64}-${n}`);
+  const made = Fs.createDir(dir);
   if (!made.ok) {
     return Err(`cannot make \`${dir}\`: ${made.error.message}`);
   }
@@ -131,18 +131,18 @@ function scratchDirectory(): Result<string, string> {
 }
 
 export function removeDirTree(path: string): void {
-  const entries = readDir(path);
+  const entries = Fs.readDir(path);
   if (entries.ok) {
     for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
-      const child = join(path, entries.value[i]);
-      if (isDir(child)) {
+      const child = Path.join(path, entries.value[i]);
+      if (Fs.isDir(child)) {
         removeDirTree(child);
       } else {
-        removeFile(child) catch {};
+        Fs.remove(child) catch {};
       }
     }
   }
-  removeDir(path) catch {};
+  Fs.removeDir(path) catch {};
 }
 
 function noMainDiagnostic(source: SourceFile): Diagnostic {
@@ -244,7 +244,7 @@ export function buildProgram(
   output: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+  if (options.pgoUse !== null && !Fs.exists(options.pgoUse)) {
     return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
   }
   const targetRes = resolveTarget(options.target, options.cpu);
@@ -392,7 +392,7 @@ export function buildObject(
   objectPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+  if (options.pgoUse !== null && !Fs.exists(options.pgoUse)) {
     return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
   }
   const targetRes = resolveTarget(options.target, options.cpu);
@@ -427,7 +427,7 @@ export function buildBitcode(
   bitcodePath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+  if (options.pgoUse !== null && !Fs.exists(options.pgoUse)) {
     return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
   }
   const targetRes = resolveTarget(options.target, options.cpu);
@@ -462,7 +462,7 @@ export function buildShared(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+  if (options.pgoUse !== null && !Fs.exists(options.pgoUse)) {
     return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
   }
   const targetRes = resolveTarget(options.target, options.cpu);
@@ -537,7 +537,7 @@ export function buildStatic(
   outputPath: string,
   options: BuildOptions,
 ): Result<void, BuildError> {
-  if (options.pgoUse !== null && !exists(options.pgoUse)) {
+  if (options.pgoUse !== null && !Fs.exists(options.pgoUse)) {
     return Err(failedError(`PGO profile file \`${options.pgoUse}\` does not exist`));
   }
   const targetRes = resolveTarget(options.target, options.cpu);
@@ -557,7 +557,7 @@ export function buildStatic(
     return Err(failedError(dirRes.error));
   }
   const dir = dirRes.value;
-  const objPath = join(dir, "lib.o");
+  const objPath = Path.join(dir, "lib.o");
   const written = writeObject(
     prep.value,
     objPath,

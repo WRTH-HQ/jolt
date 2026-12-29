@@ -1,6 +1,6 @@
 import { Utf8 } from "std/io";
 import { Pointer, alloc, free } from "std/mem";
-import { cwd } from "std/process";
+import { Process } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
 import { Span, decodeUtf8At, decodeUtf8Lossy, utf8CharWidth } from "../syntax/source.jt";
 import { Json, jsonNumber, jsonObject, jsonSet, parseJson } from "./json.jt";
@@ -250,7 +250,7 @@ export function uriToPath(uri: string): string {
 export function pathToUri(path: string): string {
   let abs = path;
   if (!path.startsWith("/")) {
-    const dir = cwd();
+    const dir = Process.cwd();
     if (dir.ok) {
       abs = `${dir.value}/${path}`;
     }

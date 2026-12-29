@@ -1,5 +1,5 @@
 import { Pointer } from "std/mem";
-import { basename, dirname } from "std/path";
+import { Path } from "std/path";
 import { SourceFile } from "../syntax/source.jt";
 import { Parts } from "../sema/parts.jt";
 import { Integer, Ty, TypeKind, integerFromId } from "../sema/types/ty.jt";
@@ -74,8 +74,8 @@ type PathSplit = {
 };
 
 function splitPath(path: string): PathSplit {
-  const f = basename(path);
-  const d = dirname(path);
+  const f = Path.basename(path);
+  const d = Path.dirname(path);
   return {
     dir: d.byteLength > 0 ? d : ".",
     file: f.byteLength > 0 ? f : path.clone(),

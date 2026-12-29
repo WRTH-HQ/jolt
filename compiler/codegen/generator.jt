@@ -130,7 +130,7 @@ import {
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
-import { join } from "std/path";
+import { Path } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
 import {
   TARGET_ARCH_WASM32,
@@ -1844,7 +1844,7 @@ export function writeProgramObjects(
   if (targetSpec.osId === TARGET_OS_LINUX || targetSpec.osId === TARGET_OS_ANDROID) {
     llvmAssignFunctionSections(mod);
   }
-  const objPath = join(dir, "program.o");
+  const objPath = Path.join(dir, "program.o");
   const emitErr = llvmEmitObjectFile(machine, mod, objPath);
   llvmModuleDispose(mod);
   llvmDisposeTargetData(targetData);

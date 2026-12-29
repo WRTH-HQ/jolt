@@ -1,6 +1,6 @@
-import { isDir, readDir, readText } from "std/fs";
+import { Fs } from "std/fs";
 import { Utf8 } from "std/io";
-import { dirname, join } from "std/path";
+import { Path } from "std/path";
 import { docCommentBefore } from "../doc/doc.jt";
 import { Diagnostic, ErrorName, cloneDiagnostic, errorNameText } from "../syntax/diagnostic.jt";
 import { parse } from "../syntax/parser.jt";
@@ -45,7 +45,7 @@ export function analyzeDocument(
   overlays: Map<string, string>? = null,
   mut stdCache: Map<string, string>? = null,
 ): Analysis {
-  const startDir = dirname(path);
+  const startDir = Path.dirname(path);
   const search = startDir.byteLength > 0 ? startDir : path;
   let runtime = RuntimeMode.Default;
   const proj = findProject(search);
@@ -366,7 +366,7 @@ function locateSpanRange(
   if (loc.path === entryPath) {
     text = entryText.clone();
   } else {
-    const rd = readText(loc.path);
+    const rd = Fs.readText(loc.path);
     if (!rd.ok) { return null; }
     text = rd.value;
   }
@@ -1282,7 +1282,7 @@ function appendFileWorkspaceSymbols(
 
 function collectWorkspaceFiles(dir: string, mut files: string[], maxFiles: usize): void {
   if ((files.length as usize) >= maxFiles) { return; }
-  const entries = readDir(dir);
+  const entries = Fs.readDir(dir);
   if (!entries.ok) { return; }
   for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
     if ((files.length as usize) >= maxFiles) { return; }
@@ -1295,8 +1295,8 @@ function collectWorkspaceFiles(dir: string, mut files: string[], maxFiles: usize
     ) {
       continue;
     }
-    const full = join(dir, name);
-    if (isDir(full)) {
+    const full = Path.join(dir, name);
+    if (Fs.isDir(full)) {
       collectWorkspaceFiles(full, files, maxFiles);
     } else if (name.endsWith(".jt")) {
       files.push(full);
@@ -1319,13 +1319,13 @@ export function workspaceSymbols(
     visited.add(path.clone());
     appendFileWorkspaceSymbols(uri, path, openTexts[i], queryLower, out);
   }
-  if (rootDir !== null && rootDir.byteLength > 0 && isDir(rootDir)) {
+  if (rootDir !== null && rootDir.byteLength > 0 && Fs.isDir(rootDir)) {
     const files: string[] = [];
     collectWorkspaceFiles(rootDir, files, 512);
     for (let i: usize = 0; i < (files.length as usize); i += 1) {
       const path = files[i];
       if (visited.has(path)) { continue; }
-      const rd = readText(path);
+      const rd = Fs.readText(path);
       if (!rd.ok) { continue; }
       appendFileWorkspaceSymbols(pathToUri(path), path, rd.value, queryLower, out);
     }

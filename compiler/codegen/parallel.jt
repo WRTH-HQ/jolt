@@ -1,7 +1,7 @@
 import { Utf8 } from "std/io";
 import { wrap } from "std/math";
 import { Pointer, alloc, free } from "std/mem";
-import { join } from "std/path";
+import { Path } from "std/path";
 import {
   computeCguCacheKey,
   lookupCachedCgu,
@@ -442,7 +442,7 @@ export function emitParallelCgus(
   const jobs = unsafe alloc<CguJob>(cguCount);
 
   for (let i: usize = 0; i < cguCount; i += 1) {
-    const outPath = join(dir, `cgu_${i}.o`);
+    const outPath = Path.join(dir, `cgu_${i}.o`);
     const outRaw = allocRawBytes(outPath);
     outPaths.push(outPath);
     outRawPtrs.push(outRaw.ptr);

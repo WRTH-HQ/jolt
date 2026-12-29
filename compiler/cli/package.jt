@@ -1,20 +1,9 @@
 import { Hex, Sha256 } from "std/crypto";
-import {
-  createDir,
-  exists,
-  isDir,
-  isFile,
-  readBytes,
-  readDir,
-  readText,
-  removeFile,
-  writeBytes,
-  writeText,
-} from "std/fs";
-import { JsonValue, parseValue } from "std/json";
-import { env } from "std/os";
-import { basename, dirname, join } from "std/path";
-import { Command, cwd, pid } from "std/process";
+import { Fs } from "std/fs";
+import { Json, JsonValue } from "std/json";
+import { Env } from "std/os";
+import { Path } from "std/path";
+import { Command, Process } from "std/process";
 import { removeDirTree } from "../codegen/compile.jt";
 import { jsonEscape } from "../syntax/diagnostic.jt";
 import {
@@ -168,11 +157,11 @@ function jsonStringField(obj: JsonValue, key: string): string? {
 }
 
 function parseLockfile(lockPath: string): Result<Map<string, LockedPackage>, string> {
-  const rd = readText(lockPath);
+  const rd = Fs.readText(lockPath);
   if (!rd.ok) {
     return Err(`cannot read \`${lockPath}\`: ${rd.error.message}`);
   }
-  const parsed = parseValue(rd.value);
+  const parsed = Json.parseValue(rd.value);
   if (!parsed.ok) {
     return Err(`invalid \`jolt.lock\`: ${parsed.error.message}`);
   }
@@ -203,15 +192,15 @@ function parseLockfile(lockPath: string): Result<Map<string, LockedPackage>, str
 }
 
 function ensureDirAll(dir: string): Result<void, string> {
-  if (dir.byteLength === 0 || dir === "." || dir === "/" || isDir(dir)) {
+  if (dir.byteLength === 0 || dir === "." || dir === "/" || Fs.isDir(dir)) {
     return Ok();
   }
-  const parent = dirname(dir);
+  const parent = Path.dirname(dir);
   if (parent !== dir && parent.byteLength > 0 && parent !== ".") {
     try ensureDirAll(parent);
   }
-  createDir(dir) catch (e) {
-    if (!isDir(dir)) {
+  Fs.createDir(dir) catch (e) {
+    if (!Fs.isDir(dir)) {
       return Err(e.message);
     }
   };
@@ -225,14 +214,14 @@ function syncGitDep(
   target: string,
   pullLatest: boolean,
 ): Result<void, string> {
-  const parent = dirname(target);
+  const parent = Path.dirname(target);
   if (parent.byteLength > 0 && parent !== ".") {
     const mk = ensureDirAll(parent);
     if (!mk.ok) {
       return Err(`cannot create \`${parent}\`: ${mk.error}`);
     }
   }
-  const existed = exists(join(target, ".git"));
+  const existed = Fs.exists(Path.join(target, ".git"));
   if (existed) {
     const cmd = new Command("git");
     cmd.args(["fetch", "--all", "--tags", "--quiet"]);
@@ -315,7 +304,7 @@ function registryLocalRoot(registryUrl: string): string? {
 }
 
 function resolveRegistryUrl(override: string?, depRegistry: string?, projectRegistry: string?): string? {
-  const candidates: string?[] = [override, depRegistry, projectRegistry, env("JOLT_REGISTRY")];
+  const candidates: string?[] = [override, depRegistry, projectRegistry, Env.get("JOLT_REGISTRY")];
   for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
     const cur = candidates[i];
     if (cur !== null && cur.byteLength > 0) {
@@ -332,11 +321,11 @@ function fetchRegistryIndex(
   const localDir = registryLocalRoot(registryUrl);
   let text = "";
   if (localDir !== null) {
-    const idxPath = join(join(localDir, "index"), `${pkgName}.json`);
-    if (!exists(idxPath)) {
+    const idxPath = Path.join(Path.join(localDir, "index"), `${pkgName}.json`);
+    if (!Fs.exists(idxPath)) {
       return Err(`package \`${pkgName}\` was not found in registry \`${registryUrl}\``);
     }
-    text = readText(idxPath) catch (e) {
+    text = Fs.readText(idxPath) catch (e) {
       return Err(`cannot read registry index \`${idxPath}\`: ${e.message}`);
     };
   } else {
@@ -351,7 +340,7 @@ function fetchRegistryIndex(
     }
     text = out.stdout;
   }
-  const parsed = parseValue(text) catch {
+  const parsed = Json.parseValue(text) catch {
     return Err(`invalid registry index for \`${pkgName}\``);
   };
   if (parsed.kind !== "object") {
@@ -384,32 +373,32 @@ function fetchRegistryTarballBytes(
 ): Result<Bytes, string> {
   const localDir = registryLocalRoot(registryUrl);
   if (localDir !== null) {
-    const srcPath = tarballRel.startsWith("/") ? tarballRel : join(localDir, tarballRel);
-    const bytes = readBytes(srcPath) catch (e) {
+    const srcPath = tarballRel.startsWith("/") ? tarballRel : Path.join(localDir, tarballRel);
+    const bytes = Fs.readBytes(srcPath) catch (e) {
       return Err(`cannot read package tarball \`${srcPath}\`: ${e.message}`);
     };
     return Ok(bytes);
   }
   try ensureDirAll(tmpDir);
-  const tmpTar = join(tmpDir, `.dl-${pid() as i64}.tar.gz`);
+  const tmpTar = Path.join(tmpDir, `.dl-${Process.pid() as i64}.tar.gz`);
   const tarUrl = (tarballRel.startsWith("http://") || tarballRel.startsWith("https://"))
     ? tarballRel
     : `${trimTrailingSlash(registryUrl)}/${tarballRel}`;
   const cmd = new Command("curl");
   cmd.args(["-fsSL", "-o", tmpTar, tarUrl]);
   const out = cmd.output() catch {
-    removeFile(tmpTar) catch {};
+    Fs.remove(tmpTar) catch {};
     return Err(`failed to download package tarball \`${tarUrl}\``);
   };
   if (!out.ok()) {
-    removeFile(tmpTar) catch {};
+    Fs.remove(tmpTar) catch {};
     return Err(`failed to download package tarball \`${tarUrl}\``);
   }
-  const bytes = readBytes(tmpTar) catch (e) {
-    removeFile(tmpTar) catch {};
+  const bytes = Fs.readBytes(tmpTar) catch (e) {
+    Fs.remove(tmpTar) catch {};
     return Err(`cannot read downloaded tarball \`${tarUrl}\`: ${e.message}`);
   };
-  removeFile(tmpTar) catch {};
+  Fs.remove(tmpTar) catch {};
   return Ok(bytes);
 }
 
@@ -457,7 +446,7 @@ function syncRegistryDep(
     );
   }
 
-  const parent = dirname(target);
+  const parent = Path.dirname(target);
   const tarBytes = try fetchRegistryTarballBytes(
     registryUrl,
     chosen.tarball,
@@ -469,7 +458,7 @@ function syncRegistryDep(
       `sha256 verification failed for \`${name}@${chosen.version}\`: expected \`${chosen.sha256}\`, got \`${actualSha}\``,
     );
   }
-  if (isDir(target)) {
+  if (Fs.isDir(target)) {
     removeDirTree(target);
   }
   try ensureDirAll(target);
@@ -478,11 +467,11 @@ function syncRegistryDep(
 }
 
 function loadManifestIfPresent(dir: string): ProjectConfig? {
-  const manifestPath = join(dir, "jolt.json");
-  if (!exists(manifestPath) || !isFile(manifestPath)) {
+  const manifestPath = Path.join(dir, "jolt.json");
+  if (!Fs.exists(manifestPath) || !Fs.isFile(manifestPath)) {
     return null;
   }
-  const rd = readText(manifestPath);
+  const rd = Fs.readText(manifestPath);
   if (!rd.ok) {
     return null;
   }
@@ -519,7 +508,7 @@ function installDepList(
       case DepSourceKind.Workspace: {
         const kind = dep.sourceKind === DepSourceKind.Path ? "path" : "workspace";
         const targetDir = dependencyPackageDir(dep, declaringDir);
-        if (!isDir(targetDir)) {
+        if (!Fs.isDir(targetDir)) {
           const detail = dep.sourceKind === DepSourceKind.Path
             ? `does not exist at \`${targetDir}\``
             : "was not found in workspace";
@@ -652,9 +641,9 @@ function installConfig(
   pullLatest: boolean = false,
   onlyName: string? = null,
 ): i32 {
-  const lockPath = join(root, "jolt.lock");
+  const lockPath = Path.join(root, "jolt.lock");
   let existingLock: Map<string, LockedPackage>? = null;
-  if (exists(lockPath)) {
+  if (Fs.exists(lockPath)) {
     const parsedLock = parseLockfile(lockPath);
     if (parsedLock.ok) {
       existingLock = parsedLock.value;
@@ -724,7 +713,7 @@ function installConfig(
     console.log(`verified and installed ${locked.length} locked package(s)`);
     return 0;
   }
-  const w = writeText(lockPath, formatLockfile(locked));
+  const w = Fs.writeText(lockPath, formatLockfile(locked));
   if (!w.ok) {
     console.error(`error: cannot write \`${lockPath}\`: ${w.error.message}`);
     return 1;
@@ -739,14 +728,14 @@ export function initCommand(args: string[]): i32 {
     console.error("usage: jolt init [<name>]");
     return 2;
   }
-  const cwdRes = cwd();
+  const cwdRes = Process.cwd();
   if (!cwdRes.ok) {
     console.error(`error: cannot read current directory: ${cwdRes.error.message}`);
     return 1;
   }
   const dir = cwdRes.value;
-  const manifest = join(dir, "jolt.json");
-  if (exists(manifest)) {
+  const manifest = Path.join(dir, "jolt.json");
+  if (Fs.exists(manifest)) {
     console.error("error: `jolt.json` already exists in this directory");
     return 1;
   }
@@ -754,13 +743,13 @@ export function initCommand(args: string[]): i32 {
   if (args.length === 1) {
     name = args[0].clone();
   } else {
-    const base = basename(dir);
+    const base = Path.basename(dir);
     if (base.byteLength > 0) { name = base; }
   }
   const config: ProjectConfig = {
     name: name.clone(),
     version: "0.1.0",
-    entry: join(dir, "src/main.jt"),
+    entry: Path.join(dir, "src/main.jt"),
     registry: null,
     runtime: RuntimeMode.Default,
     allowUnsafe: false,
@@ -768,21 +757,21 @@ export function initCommand(args: string[]): i32 {
     workspaces: [],
     dependencies: [],
   };
-  const wm = writeText(manifest, formatManifest(config, dir));
+  const wm = Fs.writeText(manifest, formatManifest(config, dir));
   if (!wm.ok) {
     console.error(`error: cannot write \`jolt.json\`: ${wm.error.message}`);
     return 1;
   }
-  const srcDir = join(dir, "src");
-  const mainFile = join(srcDir, "main.jt");
-  if (!exists(mainFile)) {
+  const srcDir = Path.join(dir, "src");
+  const mainFile = Path.join(srcDir, "main.jt");
+  if (!Fs.exists(mainFile)) {
     const mk = ensureDirAll(srcDir);
     if (!mk.ok) {
       console.error(`error: cannot create \`src/\`: ${mk.error}`);
       return 1;
     }
     const starter = `function main() {\n  console.log("hello from ${jsonEscape(name)}");\n}\n`;
-    const wf = writeText(mainFile, starter);
+    const wf = Fs.writeText(mainFile, starter);
     if (!wf.ok) {
       console.error(`error: cannot write \`src/main.jt\`: ${wf.error.message}`);
       return 1;
@@ -869,7 +858,7 @@ function isPathSpec(spec: string, rootDir: string): boolean {
   ) {
     return true;
   }
-  return isDir(join(rootDir, spec));
+  return Fs.isDir(Path.join(rootDir, spec));
 }
 
 function inferNameFromUrl(url: string): string {
@@ -891,15 +880,15 @@ function inferNameFromUrl(url: string): string {
 }
 
 function readManifestName(dir: string): string? {
-  const manifestPath = join(dir, "jolt.json");
-  if (!exists(manifestPath)) {
+  const manifestPath = Path.join(dir, "jolt.json");
+  if (!Fs.exists(manifestPath)) {
     return null;
   }
-  const rd = readText(manifestPath);
+  const rd = Fs.readText(manifestPath);
   if (!rd.ok) {
     return null;
   }
-  const parsed = parseValue(rd.value);
+  const parsed = Json.parseValue(rd.value);
   if (!parsed.ok || parsed.value.kind !== "object") {
     return null;
   }
@@ -1011,7 +1000,7 @@ export function addCommand(args: string[]): i32 {
   }
   const manifestPath = found.manifestPath.clone();
   const config = found.config;
-  const root = dirname(manifestPath);
+  const root = Path.dirname(manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
 
   let explicitName: string? = null;
@@ -1081,7 +1070,7 @@ export function addCommand(args: string[]): i32 {
     return 2;
   } else if (pathArg !== null) {
     sourceKind = DepSourceKind.Path;
-    depPath = join(rootDir, pathArg);
+    depPath = Path.join(rootDir, pathArg);
   } else if (gitArg !== null) {
     sourceKind = DepSourceKind.Git;
     gitUrl = gitArg;
@@ -1121,15 +1110,15 @@ export function addCommand(args: string[]): i32 {
   } else if (sourceKind === DepSourceKind.Registry && regPkgName !== null) {
     depName = regPkgName;
   } else if (sourceKind === DepSourceKind.Path) {
-    if (!isDir(depPath)) {
+    if (!Fs.isDir(depPath)) {
       console.error(`error: path dependency does not exist at \`${depPath}\``);
       return 1;
     }
     const fromManifest = readManifestName(depPath);
-    depName = fromManifest !== null ? fromManifest : basename(depPath);
+    depName = fromManifest !== null ? fromManifest : Path.basename(depPath);
   } else {
-    const probeDir = join(join(join(rootDir, ".jolt"), "deps"), ".probe");
-    if (isDir(probeDir)) {
+    const probeDir = Path.join(Path.join(Path.join(rootDir, ".jolt"), "deps"), ".probe");
+    if (Fs.isDir(probeDir)) {
       removeDirTree(probeDir);
     }
     const sync = syncGitDep(inferNameFromUrl(gitUrl), gitUrl, revArg, probeDir, false);
@@ -1140,8 +1129,8 @@ export function addCommand(args: string[]): i32 {
     }
     const fromManifest = readManifestName(probeDir);
     depName = fromManifest !== null ? fromManifest : inferNameFromUrl(gitUrl);
-    const finalTarget = join(join(join(rootDir, ".jolt"), "deps"), depName);
-    if (!isDir(finalTarget)) {
+    const finalTarget = Path.join(Path.join(Path.join(rootDir, ".jolt"), "deps"), depName);
+    if (!Fs.isDir(finalTarget)) {
       if (!moveDir(probeDir, finalTarget)) {
         removeDirTree(probeDir);
       }
@@ -1172,7 +1161,7 @@ export function addCommand(args: string[]): i32 {
   } else {
     config.dependencies.push(dep);
   }
-  const wm = writeText(manifestPath, formatManifest(config, rootDir));
+  const wm = Fs.writeText(manifestPath, formatManifest(config, rootDir));
   if (!wm.ok) {
     console.error(`error: cannot write \`${manifestPath}\`: ${wm.error.message}`);
     return 1;
@@ -1198,7 +1187,7 @@ export function removeCommand(args: string[]): i32 {
   }
   const manifestPath = found.manifestPath.clone();
   const config = found.config;
-  const root = dirname(manifestPath);
+  const root = Path.dirname(manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
 
   const remaining: Dependency[] = [];
@@ -1220,12 +1209,12 @@ export function removeCommand(args: string[]): i32 {
     return 1;
   }
   config.dependencies = remaining;
-  const wm = writeText(manifestPath, formatManifest(config, rootDir));
+  const wm = Fs.writeText(manifestPath, formatManifest(config, rootDir));
   if (!wm.ok) {
     console.error(`error: cannot write \`${manifestPath}\`: ${wm.error.message}`);
     return 1;
   }
-  if (removedGitDir !== null && isDir(removedGitDir)) {
+  if (removedGitDir !== null && Fs.isDir(removedGitDir)) {
     removeDirTree(removedGitDir);
   }
   const code = installConfig(rootDir, config, false);
@@ -1256,7 +1245,7 @@ export function installCommand(args: string[]): i32 {
     console.error("error: no `jolt.json` found");
     return 1;
   }
-  const root = dirname(found.manifestPath);
+  const root = Path.dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   return installConfig(rootDir, found.config, frozen, false, null);
 }
@@ -1277,7 +1266,7 @@ export function updateCommand(args: string[]): i32 {
     console.error("error: no `jolt.json` found");
     return 1;
   }
-  const root = dirname(found.manifestPath);
+  const root = Path.dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   return installConfig(rootDir, found.config, false, true, targetName);
 }
@@ -1362,10 +1351,10 @@ export function treeCommand(args: string[]): i32 {
     console.error("error: no `jolt.json` found");
     return 1;
   }
-  const root = dirname(found.manifestPath);
+  const root = Path.dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   const cfg = found.config;
-  const rootName = cfg.name ?? basename(rootDir);
+  const rootName = cfg.name ?? Path.basename(rootDir);
   const rootHeader = cfg.version !== null ? `${rootName} v${cfg.version}` : rootName;
 
   if (cfg.workspaces.length > 0) {
@@ -1494,14 +1483,14 @@ export function auditCommand(args: string[]): i32 {
     console.error("error: no `jolt.json` found");
     return 1;
   }
-  const root = dirname(found.manifestPath);
+  const root = Path.dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   const cfg = found.config;
-  const lockPath = join(rootDir, "jolt.lock");
-  const hasLockfile = exists(lockPath);
+  const lockPath = Path.join(rootDir, "jolt.lock");
+  const hasLockfile = Fs.exists(lockPath);
   const lockNames = new Set<string>();
   if (hasLockfile) {
-    const lockText = readText(lockPath) catch "";
+    const lockText = Fs.readText(lockPath) catch "";
     const lines = lockText.split("\n");
     for (let i: usize = 0; i < (lines.length as usize); i += 1) {
       const trimmed = lines[i].trim();
@@ -1570,7 +1559,7 @@ export function auditCommand(args: string[]): i32 {
     return findings.length === 0 ? 0 : 1;
   }
 
-  const rootName = cfg.name ?? basename(rootDir);
+  const rootName = cfg.name ?? Path.basename(rootDir);
   console.log(`audit: ${rootName} (${entries.length} dependencies, lockfile: ${hasLockfile ? "present" : "none"})`);
   for (let i: usize = 0; i < (entries.length as usize); i += 1) {
     const e = entries[i];
@@ -1591,8 +1580,8 @@ export function auditCommand(args: string[]): i32 {
 }
 
 function collectPublishFiles(root: string, relDir: string, mut out: string[]): void {
-  const dirPath = relDir.byteLength === 0 ? root : join(root, relDir);
-  const entries = readDir(dirPath) catch {
+  const dirPath = relDir.byteLength === 0 ? root : Path.join(root, relDir);
+  const entries = Fs.readDir(dirPath) catch {
     return;
   };
   for (let i: usize = 0; i < (entries.length as usize); i += 1) {
@@ -1606,8 +1595,8 @@ function collectPublishFiles(root: string, relDir: string, mut out: string[]): v
       continue;
     }
     const rel = relDir.byteLength === 0 ? name.clone() : `${relDir}/${name}`;
-    const full = join(root, rel);
-    if (isDir(full)) {
+    const full = Path.join(root, rel);
+    if (Fs.isDir(full)) {
       collectPublishFiles(root, rel, out);
     } else if (
       name === "jolt.json" ||
@@ -1640,16 +1629,16 @@ function publishToLocalRegistry(
   tarBytes: Bytes,
   sha: string,
 ): Result<void, string> {
-  const indexDir = join(localDir, "index");
-  const tarballsDir = join(localDir, "tarballs");
+  const indexDir = Path.join(localDir, "index");
+  const tarballsDir = Path.join(localDir, "tarballs");
   try ensureDirAll(indexDir);
   try ensureDirAll(tarballsDir);
   const entries = fetchRegistryIndex(regUrl, pkgName) catch [];
   if (findVersionMeta(entries, pkgVersion) !== null) {
     return Err(`\`${pkgName}@${pkgVersion}\` is already published in \`${regUrl}\``);
   }
-  const dstTar = join(tarballsDir, tarName);
-  writeBytes(dstTar, tarBytes) catch (e) {
+  const dstTar = Path.join(tarballsDir, tarName);
+  Fs.writeBytes(dstTar, tarBytes) catch (e) {
     return Err(`cannot write \`${dstTar}\`: ${e.message}`);
   };
   entries.push({
@@ -1657,8 +1646,8 @@ function publishToLocalRegistry(
     tarball: `tarballs/${tarName}`,
     sha256: sha.clone(),
   });
-  const idxPath = join(indexDir, `${pkgName}.json`);
-  writeText(idxPath, formatRegistryIndex(pkgName, entries)) catch (e) {
+  const idxPath = Path.join(indexDir, `${pkgName}.json`);
+  Fs.writeText(idxPath, formatRegistryIndex(pkgName, entries)) catch (e) {
     return Err(`cannot write \`${idxPath}\`: ${e.message}`);
   };
   return Ok();
@@ -1673,10 +1662,10 @@ function publishToHttpRegistry(
   tarBytes: Bytes,
   sha: string,
 ): Result<void, string> {
-  const tmpDir = join(rootDir, ".jolt");
+  const tmpDir = Path.join(rootDir, ".jolt");
   try ensureDirAll(tmpDir);
-  const tarPath = join(tmpDir, `.publish-${pid() as i64}-${tarName}`);
-  writeBytes(tarPath, tarBytes) catch (e) {
+  const tarPath = Path.join(tmpDir, `.publish-${Process.pid() as i64}-${tarName}`);
+  Fs.writeBytes(tarPath, tarBytes) catch (e) {
     return Err(`cannot write temporary archive \`${tarPath}\`: ${e.message}`);
   };
   const uploadUrl = `${trimTrailingSlash(regUrl)}/packages/${pkgName}/${pkgVersion}`;
@@ -1689,7 +1678,7 @@ function publishToHttpRegistry(
     "-H",
     `X-Jolt-Sha256: ${sha}`,
   ];
-  const token = env("JOLT_REGISTRY_TOKEN");
+  const token = Env.get("JOLT_REGISTRY_TOKEN");
   if (token !== null && token.byteLength > 0) {
     curlArgs.push("-H");
     curlArgs.push(`Authorization: Bearer ${token}`);
@@ -1700,10 +1689,10 @@ function publishToHttpRegistry(
   const upload = new Command("curl");
   upload.args(curlArgs);
   const upOut = upload.output() catch {
-    removeFile(tarPath) catch {};
+    Fs.remove(tarPath) catch {};
     return Err(`failed to publish \`${pkgName}@${pkgVersion}\` to \`${uploadUrl}\``);
   };
-  removeFile(tarPath) catch {};
+  Fs.remove(tarPath) catch {};
   if (!upOut.ok()) {
     return Err(`failed to publish \`${pkgName}@${pkgVersion}\` to \`${uploadUrl}\``);
   }
@@ -1740,7 +1729,7 @@ export function publishCommand(args: string[]): i32 {
     console.error("error: no `jolt.json` found");
     return 1;
   }
-  const root = dirname(found.manifestPath);
+  const root = Path.dirname(found.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   const cfg = found.config;
   const pkgName = cfg.name;

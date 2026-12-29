@@ -1,21 +1,21 @@
 // Packs and unpacks gzip-compressed POSIX ustar archives for Jolt packages.
-import { gunzip, gzip } from "std/compress";
-import { createDir, isDir, readBytes, writeBytes } from "std/fs";
+import { Gzip } from "std/compress";
+import { Fs } from "std/fs";
 import { Utf8 } from "std/io";
-import { dirname, join } from "std/path";
+import { Path } from "std/path";
 
 const BLOCK_SIZE: usize = 512;
 
 function ensureDir(dir: string): Result<void, string> {
-  if (dir.byteLength === 0 || dir === "." || dir === "/" || isDir(dir)) {
+  if (dir.byteLength === 0 || dir === "." || dir === "/" || Fs.isDir(dir)) {
     return Ok();
   }
-  const parent = dirname(dir);
+  const parent = Path.dirname(dir);
   if (parent !== dir && parent.byteLength > 0 && parent !== ".") {
     try ensureDir(parent);
   }
-  createDir(dir) catch (e) {
-    if (!isDir(dir)) {
+  Fs.createDir(dir) catch (e) {
+    if (!Fs.isDir(dir)) {
       return Err(e.message);
     }
   };
@@ -178,8 +178,8 @@ export function packTarGz(rootDir: string, relFiles: string[]): Result<Bytes, st
   const tar: Bytes = [];
   for (let fi: usize = 0; fi < (relFiles.length as usize); fi += 1) {
     const rel = relFiles[fi];
-    const full = join(rootDir, rel);
-    const content = readBytes(full) catch (e) {
+    const full = Path.join(rootDir, rel);
+    const content = Fs.readBytes(full) catch (e) {
       return Err(`cannot read \`${full}\`: ${e.message}`);
     };
     const parts = try splitUstarPath(rel);
@@ -223,11 +223,11 @@ export function packTarGz(rootDir: string, relFiles: string[]): Result<Bytes, st
   for (let i: usize = 0; i < BLOCK_SIZE * 2; i += 1) {
     tar.push(0);
   }
-  return Ok(gzip(tar));
+  return Ok(Gzip.compress(tar));
 }
 
 export function unpackTarGz(gzBytes: Bytes, targetDir: string): Result<void, string> {
-  const tar = gunzip(gzBytes) catch (e) {
+  const tar = Gzip.decompress(gzBytes) catch (e) {
     return Err(`invalid gzip archive: ${e.message}`);
   };
   const len = tar.length as usize;
@@ -290,7 +290,7 @@ export function unpackTarGz(gzBytes: Bytes, targetDir: string): Result<void, str
         if (rel === null) {
           return Err(`unsafe directory path \`${rawPath}\` in archive`);
         }
-        try ensureDir(join(targetDir, rel));
+        try ensureDir(Path.join(targetDir, rel));
         continue;
       }
       case 0:
@@ -301,9 +301,9 @@ export function unpackTarGz(gzBytes: Bytes, targetDir: string): Result<void, str
         if (rel === null) {
           return Err(`unsafe file path \`${rawPath}\` in archive`);
         }
-        const outPath = join(targetDir, rel);
-        try ensureDir(dirname(outPath));
-        writeBytes(outPath, payload) catch (e) {
+        const outPath = Path.join(targetDir, rel);
+        try ensureDir(Path.dirname(outPath));
+        Fs.writeBytes(outPath, payload) catch (e) {
           return Err(`cannot write \`${outPath}\`: ${e.message}`);
         };
         continue;

@@ -1,8 +1,8 @@
-import { parseValue } from "std/json";
+import { Json } from "std/json";
 import COMPILER_MANIFEST from "./jolt.json" with { type: "text" };
 
 export function compilerVersion(): string {
-  const parsed = parseValue(COMPILER_MANIFEST);
+  const parsed = Json.parseValue(COMPILER_MANIFEST);
   if (parsed.ok) {
     const version = parsed.value.get("version");
     if (version !== null) {

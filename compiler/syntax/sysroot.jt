@@ -1,8 +1,8 @@
-import { exists, isDir, readDir, readText } from "std/fs";
+import { Fs } from "std/fs";
 import { Utf8 } from "std/io";
 import { Pointer } from "std/mem";
-import { env, program } from "std/os";
-import { dirname, join } from "std/path";
+import { Env, Os } from "std/os";
+import { Path } from "std/path";
 import { jolt_target_os_id } from "std/sys/platform";
 import { stdModuleNames as fallbackStdModuleNames, stdPrelude } from "./stdSources.jt";
 
@@ -48,11 +48,11 @@ export function resolveExecutablePath(): string {
       }
     }
   }
-  const exe = program();
+  const exe = Os.program();
   if (exe.byteLength === 0 || exe.includes("/") || exe.includes("\\")) {
     return exe;
   }
-  const pathEnv = env("PATH");
+  const pathEnv = Env.get("PATH");
   if (pathEnv !== null && pathEnv.byteLength > 0) {
     const sep = (unsafe jolt_target_os_id() === SYSROOT_TARGET_OS_WINDOWS) ? ";" : ":";
     const dirs = pathEnv.split(sep);
@@ -60,13 +60,13 @@ export function resolveExecutablePath(): string {
       if (dirs[i].byteLength === 0) {
         continue;
       }
-      const candidate = join(dirs[i], exe);
-      if (exists(candidate)) {
+      const candidate = Path.join(dirs[i], exe);
+      if (Fs.exists(candidate)) {
         return candidate;
       }
       if (unsafe jolt_target_os_id() === SYSROOT_TARGET_OS_WINDOWS) {
         const withExe = `${candidate}.exe`;
-        if (exists(withExe)) {
+        if (Fs.exists(withExe)) {
           return withExe;
         }
       }
@@ -76,29 +76,29 @@ export function resolveExecutablePath(): string {
 }
 
 export function locateStdDir(): string? {
-  const fromEnv = env("JOLT_STD_DIR");
-  if (fromEnv !== null && fromEnv.byteLength > 0 && isDir(fromEnv)) {
+  const fromEnv = Env.get("JOLT_STD_DIR");
+  if (fromEnv !== null && fromEnv.byteLength > 0 && Fs.isDir(fromEnv)) {
     return fromEnv;
   }
   const exe = resolveExecutablePath();
   if (exe.byteLength > 0) {
-    const exeDir = dirname(exe);
+    const exeDir = Path.dirname(exe);
     const candidates: string[] = [
-      join(join(exeDir, ".."), join("lib", "std")),
-      join(exeDir, join("lib", "std")),
-      join(join(exeDir, ".."), join("..", join("lib", "std"))),
-      join(join(exeDir, ".."), "std"),
+      Path.join(Path.join(exeDir, ".."), Path.join("lib", "std")),
+      Path.join(exeDir, Path.join("lib", "std")),
+      Path.join(Path.join(exeDir, ".."), Path.join("..", Path.join("lib", "std"))),
+      Path.join(Path.join(exeDir, ".."), "std"),
     ];
     for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-      if (isDir(candidates[i])) {
+      if (Fs.isDir(candidates[i])) {
         return candidates[i].clone();
       }
     }
   }
-  if (isDir("lib/std")) {
+  if (Fs.isDir("lib/std")) {
     return "lib/std";
   }
-  if (isDir("../lib/std")) {
+  if (Fs.isDir("../lib/std")) {
     return "../lib/std";
   }
   return null;
@@ -185,12 +185,12 @@ function moduleFilePath(stdDir: string, name: string): string? {
   pos = name.next(pos);
   pos = name.next(pos);
   const sub = name.slice(pos, name.end);
-  const dirMod = join(join(stdDir, sub), "mod.jt");
-  if (exists(dirMod)) {
+  const dirMod = Path.join(Path.join(stdDir, sub), "mod.jt");
+  if (Fs.exists(dirMod)) {
     return dirMod;
   }
-  const direct = join(stdDir, `${sub}.jt`);
-  if (exists(direct)) {
+  const direct = Path.join(stdDir, `${sub}.jt`);
+  if (Fs.exists(direct)) {
     return direct;
   }
   return null;
@@ -205,10 +205,10 @@ function loadPreludeText(stdDir: string?, mut stdCache: Map<string, string>?): s
     }
   }
   if (stdDir !== null) {
-    const arrPath = join(join(stdDir, "core"), "array.jt");
-    const colPath = join(join(stdDir, "core"), "collection.jt");
-    const arr = readText(arrPath);
-    const col = readText(colPath);
+    const arrPath = Path.join(Path.join(stdDir, "core"), "array.jt");
+    const colPath = Path.join(Path.join(stdDir, "core"), "collection.jt");
+    const arr = Fs.readText(arrPath);
+    const col = Fs.readText(colPath);
     if (arr.ok && col.ok) {
       const combined = `${arr.value}\n${col.value}\n`;
       if (stdCache !== null) {
@@ -249,7 +249,7 @@ function visitStdModule(
       visited.add(name.clone());
       return;
     }
-    const rd = readText(filePath);
+    const rd = Fs.readText(filePath);
     if (!rd.ok) {
       visited.add(name.clone());
       return;
@@ -297,7 +297,7 @@ export function discoverStdModuleNames(): string[] {
   if (stdDir === null) {
     return fallbackStdModuleNames();
   }
-  const entries = readDir(stdDir);
+  const entries = Fs.readDir(stdDir);
   if (!entries.ok) {
     return fallbackStdModuleNames();
   }
@@ -307,8 +307,8 @@ export function discoverStdModuleNames(): string[] {
     if (entry === "core" || entry === "sys" || entry.startsWith(".")) {
       continue;
     }
-    const full = join(stdDir, entry);
-    if (isDir(full) && exists(join(full, "mod.jt"))) {
+    const full = Path.join(stdDir, entry);
+    if (Fs.isDir(full) && Fs.exists(Path.join(full, "mod.jt"))) {
       out.push(`std/${entry}`);
     } else if (entry.endsWith(".jt") && entry.byteLength > 3) {
       const stem = entry.slice(entry.start, entry.prev(entry.prev(entry.prev(entry.end))));

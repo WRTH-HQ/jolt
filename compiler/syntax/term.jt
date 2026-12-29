@@ -1,6 +1,6 @@
 // Terminal capability detection and ANSI color styling for compiler and CLI output.
 import { Atomic, Pointer } from "std/mem";
-import { env } from "std/os";
+import { Env } from "std/os";
 import { jolt_target_os_id } from "std/sys/platform";
 import { TARGET_OS_WINDOWS } from "std/sys/target";
 
@@ -83,19 +83,19 @@ export function colorEnabledForFd(fd: i32): boolean {
     }
     return true;
   }
-  const noColor = env("NO_COLOR");
+  const noColor = Env.get("NO_COLOR");
   if (noColor !== null && noColor.byteLength > 0) {
     return false;
   }
-  const forceColor = env("CLICOLOR_FORCE");
+  const forceColor = Env.get("CLICOLOR_FORCE");
   if (forceColor !== null && forceColor.byteLength > 0 && forceColor !== "0") {
     return true;
   }
-  const forceColor2 = env("FORCE_COLOR");
+  const forceColor2 = Env.get("FORCE_COLOR");
   if (forceColor2 !== null && forceColor2.byteLength > 0 && forceColor2 !== "0") {
     return true;
   }
-  const term = env("TERM");
+  const term = Env.get("TERM");
   if (term !== null && term === "dumb") {
     return false;
   }
