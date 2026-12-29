@@ -10,43 +10,43 @@
     {
       "lang": "Jolt",
       "w1": 7,
-      "w2": 8,
-      "w3": 8,
+      "w2": 9,
+      "w3": 7,
       "w4": 0,
       "top3": "23 / 23",
-      "geomean": "67.5%",
+      "geomean": "62.9%",
       "lowest_rss": "4 / 23",
       "rank": 1
     },
     {
       "lang": "C (gcc -O3)",
       "w1": 7,
-      "w2": 2,
-      "w3": 9,
-      "w4": 5,
-      "top3": "18 / 23",
-      "geomean": "45.7%",
+      "w2": 4,
+      "w3": 8,
+      "w4": 4,
+      "top3": "19 / 23",
+      "geomean": "47.8%",
       "lowest_rss": "17 / 23",
       "rank": 2
     },
     {
       "lang": "Rust (Tokio/Hyper)",
-      "w1": 5,
-      "w2": 9,
-      "w3": 3,
+      "w1": 4,
+      "w2": 7,
+      "w3": 6,
       "w4": 6,
       "top3": "17 / 23",
-      "geomean": "44.4%",
+      "geomean": "45.9%",
       "lowest_rss": "2 / 23",
       "rank": 3
     },
     {
       "lang": "Go (1.24)",
-      "w1": 4,
-      "w2": 4,
-      "w3": 3,
-      "w4": 12,
-      "top3": "11 / 23",
+      "w1": 5,
+      "w2": 3,
+      "w3": 2,
+      "w4": 13,
+      "top3": "10 / 23",
       "geomean": "43.0%",
       "lowest_rss": "1 / 23",
       "rank": 4
@@ -56,38 +56,38 @@
     "simple": [
       {
         "lang": "Jolt",
-        "w1": 5,
-        "w2": 5,
+        "w1": 4,
+        "w2": 6,
         "w3": 2,
         "w4": 0,
-        "geomean": "66.4%",
+        "geomean": "55.8%",
         "rank": 1
       },
       {
         "lang": "Go (1.24)",
-        "w1": 3,
-        "w2": 3,
-        "w3": 2,
-        "w4": 4,
-        "geomean": "46.3%",
+        "w1": 4,
+        "w2": 2,
+        "w3": 1,
+        "w4": 5,
+        "geomean": "46.2%",
         "rank": 2
       },
       {
         "lang": "C (gcc -O3)",
         "w1": 3,
-        "w2": 0,
-        "w3": 7,
-        "w4": 2,
-        "geomean": "40.2%",
+        "w2": 2,
+        "w3": 6,
+        "w4": 1,
+        "geomean": "45.3%",
         "rank": 3
       },
       {
         "lang": "Rust (Tokio/Hyper)",
         "w1": 1,
-        "w2": 4,
-        "w3": 1,
+        "w2": 2,
+        "w3": 3,
         "w4": 6,
-        "geomean": "32.8%",
+        "geomean": "33.6%",
         "rank": 4
       }
     ],
@@ -98,7 +98,7 @@
         "w2": 1,
         "w3": 2,
         "w4": 0,
-        "geomean": "83.5%",
+        "geomean": "81.0%",
         "rank": 1
       },
       {
@@ -107,7 +107,7 @@
         "w2": 2,
         "w3": 3,
         "w4": 0,
-        "geomean": "77.9%",
+        "geomean": "75.2%",
         "rank": 2
       },
       {
@@ -116,7 +116,7 @@
         "w2": 3,
         "w3": 1,
         "w4": 0,
-        "geomean": "72.1%",
+        "geomean": "74.0%",
         "rank": 3
       },
       {
@@ -125,27 +125,27 @@
         "w2": 0,
         "w3": 0,
         "w4": 6,
-        "geomean": "36.9%",
+        "geomean": "34.8%",
         "rank": 4
       }
     ],
     "stress": [
       {
         "lang": "Jolt",
-        "w1": 1,
+        "w1": 2,
         "w2": 1,
-        "w3": 3,
+        "w3": 2,
         "w4": 0,
-        "geomean": "59.4%",
+        "geomean": "67.6%",
         "rank": 1
       },
       {
         "lang": "Rust (Tokio/Hyper)",
-        "w1": 2,
+        "w1": 1,
         "w2": 2,
-        "w3": 1,
+        "w3": 2,
         "w4": 0,
-        "geomean": "51.3%",
+        "geomean": "54.4%",
         "rank": 2
       },
       {
@@ -154,7 +154,7 @@
         "w2": 1,
         "w3": 1,
         "w4": 2,
-        "geomean": "43.2%",
+        "geomean": "46.9%",
         "rank": 3
       },
       {
@@ -163,7 +163,7 @@
         "w2": 1,
         "w3": 0,
         "w4": 3,
-        "geomean": "30.1%",
+        "geomean": "28.8%",
         "rank": 4
       }
     ]
@@ -178,7 +178,7 @@
     {
       "lang": "Jolt",
       "simple": "104.1 KB",
-      "advanced": "74.1 KB",
+      "advanced": "72.1 KB",
       "memory_model": "Inferred ownership + RC"
     },
     {
@@ -203,44 +203,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 138.39,
-          "throughput": "14,452.0 ops/s",
-          "latency": "60.1 / 102.7 / 233.8 us",
-          "ram_mb": 0.62,
-          "cpu": "95.0% (4.4ms / 135.9ms)",
+          "time_ms": 135.34,
+          "throughput": "14,778.0 ops/s",
+          "latency": "59.5 / 107.6 / 165.4 us",
+          "ram_mb": 0.5,
+          "cpu": "95.4% (9.7ms / 129.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 173.71,
-          "throughput": "11,513.3 ops/s",
-          "latency": "79.0 / 125.5 / 248.9 us",
-          "ram_mb": 1.52,
-          "cpu": "105.7% (63.6ms / 116.4ms)",
+          "time_ms": 177.66,
+          "throughput": "11,257.3 ops/s",
+          "latency": "72.9 / 143.2 / 386.1 us",
+          "ram_mb": 1.5,
+          "cpu": "105.1% (70.5ms / 128.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Go (1.24)",
-          "time_ms": 201.94,
-          "throughput": "9,904.2 ops/s",
-          "latency": "55.8 / 253.9 / 424.1 us",
-          "ram_mb": 12.8,
-          "cpu": "117.2% (148.8ms / 126.2ms)",
+          "time_ms": 291.8,
+          "throughput": "6,854.0 ops/s",
+          "latency": "128.4 / 307.5 / 407.6 us",
+          "ram_mb": 12.85,
+          "cpu": "134.8% (198.6ms / 227.3ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 310.44,
-          "throughput": "6,442.5 ops/s",
-          "latency": "129.9 / 251.0 / 545.1 us",
-          "ram_mb": 2.13,
-          "cpu": "98.0% (67.7ms / 258.3ms)",
+          "time_ms": 306.78,
+          "throughput": "6,519.3 ops/s",
+          "latency": "127.6 / 226.2 / 359.0 us",
+          "ram_mb": 2.06,
+          "cpu": "99.5% (68.2ms / 252.2ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -254,44 +254,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 56.89,
-          "throughput": "35,153.8 ops/s",
-          "latency": "212.3 / 309.2 / 419.7 us",
-          "ram_mb": 0.88,
-          "cpu": "132.0% (8.5ms / 75.8ms)",
+          "time_ms": 57.48,
+          "throughput": "34,797.1 ops/s",
+          "latency": "223.3 / 327.0 / 376.4 us",
+          "ram_mb": 0.75,
+          "cpu": "134.4% (27.9ms / 60.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
-          "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 95.21,
-          "throughput": "21,007.0 ops/s",
-          "latency": "368.1 / 541.8 / 699.9 us",
-          "ram_mb": 2.8,
-          "cpu": "133.9% (71.4ms / 71.8ms)",
+          "lang": "Jolt",
+          "time_ms": 91.09,
+          "throughput": "21,956.2 ops/s",
+          "latency": "348.5 / 492.6 / 679.6 us",
+          "ram_mb": 2.33,
+          "cpu": "147.0% (63.8ms / 75.2ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
-          "lang": "Jolt",
-          "time_ms": 100.36,
-          "throughput": "19,928.7 ops/s",
-          "latency": "362.8 / 607.8 / 929.7 us",
-          "ram_mb": 2.62,
-          "cpu": "136.2% (86.7ms / 65.4ms)",
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 103.62,
+          "throughput": "19,300.6 ops/s",
+          "latency": "393.2 / 610.6 / 826.3 us",
+          "ram_mb": 2.8,
+          "cpu": "168.4% (82.8ms / 107.3ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 210.1,
-          "throughput": "9,519.2 ops/s",
-          "latency": "699.7 / 1985.8 / 3064.6 us",
-          "ram_mb": 14.19,
-          "cpu": "167.0% (224.5ms / 146.6ms)",
+          "time_ms": 173.22,
+          "throughput": "11,545.7 ops/s",
+          "latency": "659.6 / 1067.6 / 1689.9 us",
+          "ram_mb": 14.01,
+          "cpu": "193.5% (244.3ms / 141.6ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -305,44 +305,44 @@
         {
           "rank": 1,
           "lang": "Go (1.24)",
-          "time_ms": 44.31,
-          "throughput": "45,132.2 ops/s",
-          "latency": "18.4 / 32.0 / 81.9 us",
-          "ram_mb": 9.18,
-          "cpu": "101.5% (17.2ms / 42.7ms)",
+          "time_ms": 44.06,
+          "throughput": "45,391.7 ops/s",
+          "latency": "18.3 / 38.8 / 73.4 us",
+          "ram_mb": 9.28,
+          "cpu": "103.3% (27.5ms / 35.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
-          "lang": "Jolt",
-          "time_ms": 44.67,
-          "throughput": "44,777.2 ops/s",
-          "latency": "18.0 / 36.2 / 113.3 us",
-          "ram_mb": 1.46,
-          "cpu": "96.6% (22.1ms / 38.0ms)",
+          "lang": "C (gcc -O3)",
+          "time_ms": 51.02,
+          "throughput": "39,196.6 ops/s",
+          "latency": "21.3 / 27.2 / 60.1 us",
+          "ram_mb": 3.0,
+          "cpu": "94.7% (23.8ms / 31.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
-          "lang": "C (gcc -O3)",
-          "time_ms": 74.76,
-          "throughput": "26,752.9 ops/s",
-          "latency": "29.5 / 42.1 / 107.0 us",
-          "ram_mb": 2.95,
-          "cpu": "90.6% (31.7ms / 44.3ms)",
+          "lang": "Jolt",
+          "time_ms": 94.87,
+          "throughput": "21,081.5 ops/s",
+          "latency": "41.9 / 71.8 / 149.1 us",
+          "ram_mb": 1.46,
+          "cpu": "107.6% (33.6ms / 86.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 163.15,
-          "throughput": "12,258.4 ops/s",
-          "latency": "72.4 / 127.7 / 234.7 us",
+          "time_ms": 158.25,
+          "throughput": "12,638.4 ops/s",
+          "latency": "71.2 / 123.2 / 194.7 us",
           "ram_mb": 1.93,
-          "cpu": "93.9% (22.8ms / 129.5ms)",
+          "cpu": "96.0% (40.6ms / 125.3ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -356,44 +356,44 @@
         {
           "rank": 1,
           "lang": "Go (1.24)",
-          "time_ms": 2.66,
-          "throughput": "752,467.5 ops/s",
+          "time_ms": 2.41,
+          "throughput": "830,602.7 ops/s",
           "latency": "-",
-          "ram_mb": 7.2,
-          "cpu": "109.0% (4.5ms / 9.2ms)",
+          "ram_mb": 7.48,
+          "cpu": "117.5% (8.6ms / 8.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 3.39,
-          "throughput": "589,626.6 ops/s",
+          "time_ms": 3.34,
+          "throughput": "598,320.9 ops/s",
           "latency": "-",
           "ram_mb": 1.38,
-          "cpu": "100.4% (8.7ms / 4.2ms)",
+          "cpu": "103.9% (7.7ms / 3.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 6.48,
-          "throughput": "308,818.7 ops/s",
+          "time_ms": 6.78,
+          "throughput": "295,018.4 ops/s",
           "latency": "-",
-          "ram_mb": 0.75,
-          "cpu": "101.7% (2.7ms / 10.6ms)",
+          "ram_mb": 0.62,
+          "cpu": "114.7% (0.0ms / 13.2ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 139.96,
-          "throughput": "14,290.2 ops/s",
+          "time_ms": 141.39,
+          "throughput": "14,145.4 ops/s",
           "latency": "-",
-          "ram_mb": 2.19,
-          "cpu": "99.6% (28.4ms / 118.9ms)",
+          "ram_mb": 2.07,
+          "cpu": "101.0% (31.6ms / 121.4ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -406,45 +406,45 @@
       "rows": [
         {
           "rank": 1,
-          "lang": "Jolt",
-          "time_ms": 80.87,
-          "throughput": "61,830.1 ops/s",
-          "latency": "13.7 / 21.7 / 77.0 us",
-          "ram_mb": 1.0,
-          "cpu": "97.3% (46.9ms / 40.2ms)",
+          "lang": "Go (1.24)",
+          "time_ms": 81.4,
+          "throughput": "61,426.7 ops/s",
+          "latency": "14.4 / 20.0 / 52.4 us",
+          "ram_mb": 3.82,
+          "cpu": "100.0% (33.9ms / 58.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
-          "lang": "Go (1.24)",
-          "time_ms": 85.39,
-          "throughput": "58,556.4 ops/s",
-          "latency": "14.4 / 27.4 / 71.1 us",
-          "ram_mb": 3.94,
-          "cpu": "100.8% (41.5ms / 58.1ms)",
+          "lang": "Jolt",
+          "time_ms": 309.56,
+          "throughput": "16,152.1 ops/s",
+          "latency": "55.6 / 91.3 / 158.6 us",
+          "ram_mb": 1.0,
+          "cpu": "115.3% (98.0ms / 271.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 352.53,
-          "throughput": "14,183.1 ops/s",
-          "latency": "57.5 / 120.3 / 296.2 us",
+          "time_ms": 318.26,
+          "throughput": "15,710.2 ops/s",
+          "latency": "56.6 / 101.9 / 153.1 us",
           "ram_mb": 0.62,
-          "cpu": "89.7% (35.3ms / 283.9ms)",
+          "cpu": "93.3% (13.9ms / 285.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 374.86,
-          "throughput": "13,338.3 ops/s",
-          "latency": "66.9 / 119.6 / 212.7 us",
+          "time_ms": 364.8,
+          "throughput": "13,706.0 ops/s",
+          "latency": "63.7 / 105.7 / 160.1 us",
           "ram_mb": 1.6,
-          "cpu": "97.3% (78.6ms / 297.4ms)",
+          "cpu": "94.4% (48.2ms / 314.8ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -458,44 +458,44 @@
         {
           "rank": 1,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 28.23,
-          "throughput": "442.2 MB/s",
+          "time_ms": 26.95,
+          "throughput": "463.3 MB/s",
           "latency": "-",
           "ram_mb": 1.59,
-          "cpu": "90.9% (30.8ms / 0.0ms)",
+          "cpu": "90.7% (29.9ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 49.72,
-          "throughput": "251.2 MB/s",
+          "time_ms": 49.77,
+          "throughput": "250.9 MB/s",
           "latency": "-",
           "ram_mb": 1.25,
-          "cpu": "94.7% (44.0ms / 8.0ms)",
+          "cpu": "93.4% (43.9ms / 7.4ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 53.67,
-          "throughput": "232.7 MB/s",
+          "time_ms": 55.01,
+          "throughput": "227.0 MB/s",
           "latency": "-",
           "ram_mb": 1.0,
-          "cpu": "94.7% (52.2ms / 4.1ms)",
+          "cpu": "93.9% (53.4ms / 4.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 94.71,
-          "throughput": "131.8 MB/s",
+          "time_ms": 81.26,
+          "throughput": "153.7 MB/s",
           "latency": "-",
-          "ram_mb": 11.04,
-          "cpu": "134.5% (85.2ms / 56.1ms)",
+          "ram_mb": 8.61,
+          "cpu": "137.7% (87.7ms / 52.5ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -509,44 +509,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 92.99,
-          "throughput": "SHA 261.7 MB/s | HMAC 295,899/s | UUID 6,825,869/s",
+          "time_ms": 87.76,
+          "throughput": "SHA 275.8 MB/s | HMAC 323,558/s | UUID 6,743,834/s",
           "latency": "-",
-          "ram_mb": 4.35,
-          "cpu": "95.0% (92.0ms / 3.9ms)",
+          "ram_mb": 4.39,
+          "cpu": "96.3% (86.4ms / 3.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Go (1.24)",
-          "time_ms": 97.35,
-          "throughput": "SHA 273.8 MB/s | HMAC 340,966/s | UUID 881,531/s",
+          "time_ms": 101.53,
+          "throughput": "SHA 269.4 MB/s | HMAC 295,750/s | UUID 824,437/s",
           "latency": "-",
-          "ram_mb": 6.66,
-          "cpu": "101.9% (100.8ms / 4.2ms)",
+          "ram_mb": 6.54,
+          "cpu": "101.2% (100.7ms / 8.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 122.31,
-          "throughput": "SHA 273.1 MB/s | HMAC 249,521/s | UUID 325,053/s",
+          "time_ms": 118.14,
+          "throughput": "SHA 280.1 MB/s | HMAC 261,879/s | UUID 341,104/s",
           "latency": "-",
-          "ram_mb": 4.5,
-          "cpu": "95.7% (118.6ms / 4.0ms)",
+          "ram_mb": 4.46,
+          "cpu": "97.4% (113.4ms / 8.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 162.75,
-          "throughput": "SHA 148.4 MB/s | HMAC 272,221/s | UUID 782,080/s",
+          "time_ms": 164.49,
+          "throughput": "SHA 143.7 MB/s | HMAC 302,133/s | UUID 833,043/s",
           "latency": "-",
-          "ram_mb": 0.96,
-          "cpu": "95.6% (155.1ms / 8.2ms)",
+          "ram_mb": 0.95,
+          "cpu": "96.4% (156.5ms / 7.9ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -560,44 +560,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 1017.5,
-          "throughput": "223.6 MB/s",
+          "time_ms": 992.73,
+          "throughput": "229.2 MB/s",
           "latency": "-",
-          "ram_mb": 606.42,
-          "cpu": "98.0% (955.0ms / 630.9ms)",
+          "ram_mb": 606.29,
+          "cpu": "98.0% (1001.5ms / 621.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 1354.42,
-          "throughput": "168.0 MB/s",
+          "time_ms": 1458.45,
+          "throughput": "156.0 MB/s",
           "latency": "-",
-          "ram_mb": 610.1,
-          "cpu": "99.6% (1197.6ms / 440.2ms)",
+          "ram_mb": 610.08,
+          "cpu": "96.4% (1185.3ms / 427.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 5495.74,
-          "throughput": "41.4 MB/s",
+          "time_ms": 4633.89,
+          "throughput": "49.1 MB/s",
           "latency": "-",
-          "ram_mb": 1433.62,
-          "cpu": "98.5% (4841.8ms / 1269.2ms)",
+          "ram_mb": 1433.5,
+          "cpu": "98.2% (4620.2ms / 1056.5ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 6774.75,
-          "throughput": "33.6 MB/s",
+          "time_ms": 7019.83,
+          "throughput": "32.4 MB/s",
           "latency": "-",
-          "ram_mb": 773.82,
-          "cpu": "137.4% (6775.3ms / 4268.9ms)",
+          "ram_mb": 773.32,
+          "cpu": "141.2% (6854.4ms / 5319.3ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -611,44 +611,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 3.33,
-          "throughput": "30,343,871.1 ops/s",
+          "time_ms": 3.4,
+          "throughput": "29,691,368.6 ops/s",
           "latency": "-",
           "ram_mb": 1.71,
-          "cpu": "69.5% (6.3ms / 0.0ms)",
+          "cpu": "70.9% (6.3ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Go (1.24)",
-          "time_ms": 6.5,
-          "throughput": "15,527,494.3 ops/s",
+          "time_ms": 5.39,
+          "throughput": "18,749,027.7 ops/s",
           "latency": "-",
           "ram_mb": 4.22,
-          "cpu": "80.9% (12.7ms / 0.0ms)",
+          "cpu": "96.0% (7.6ms / 4.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 7.79,
-          "throughput": "12,968,789.6 ops/s",
+          "time_ms": 7.65,
+          "throughput": "13,207,757.6 ops/s",
           "latency": "-",
           "ram_mb": 2.15,
-          "cpu": "80.2% (7.8ms / 3.8ms)",
+          "cpu": "79.9% (11.6ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 8.94,
-          "throughput": "11,291,662.2 ops/s",
+          "time_ms": 7.9,
+          "throughput": "12,792,062.7 ops/s",
           "latency": "-",
           "ram_mb": 2.78,
-          "cpu": "72.9% (8.6ms / 4.3ms)",
+          "cpu": "77.6% (11.4ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -662,44 +662,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 2.02,
-          "throughput": "9,882,150.4 ops/s",
+          "time_ms": 1.96,
+          "throughput": "10,181,003.0 ops/s",
           "latency": "-",
           "ram_mb": 0.88,
-          "cpu": "65.8% (3.6ms / 3.6ms)",
+          "cpu": "63.7% (4.5ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 5.04,
-          "throughput": "3,971,444.5 ops/s",
+          "time_ms": 4.8,
+          "throughput": "4,162,466.0 ops/s",
           "latency": "-",
           "ram_mb": 0.88,
-          "cpu": "73.7% (3.9ms / 3.9ms)",
+          "cpu": "73.2% (7.4ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 9.22,
-          "throughput": "2,169,782.2 ops/s",
+          "time_ms": 6.22,
+          "throughput": "3,214,925.0 ops/s",
           "latency": "-",
-          "ram_mb": 2.61,
-          "cpu": "83.4% (14.3ms / 0.0ms)",
+          "ram_mb": 2.66,
+          "cpu": "75.7% (9.7ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 77.25,
-          "throughput": "258,887.7 ops/s",
+          "time_ms": 61.91,
+          "throughput": "323,026.4 ops/s",
           "latency": "-",
-          "ram_mb": 5.16,
-          "cpu": "97.3% (76.7ms / 6.1ms)",
+          "ram_mb": 5.04,
+          "cpu": "99.3% (63.5ms / 4.3ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -713,44 +713,44 @@
         {
           "rank": 1,
           "lang": "Go (1.24)",
-          "time_ms": 3.59,
-          "throughput": "11,150,752.0 ops/s",
+          "time_ms": 3.92,
+          "throughput": "10,197,268.7 ops/s",
           "latency": "-",
           "ram_mb": 2.35,
-          "cpu": "90.0% (3.7ms / 4.3ms)",
+          "cpu": "93.3% (8.7ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 23.8,
-          "throughput": "1,680,908.0 ops/s",
+          "time_ms": 23.15,
+          "throughput": "1,728,014.1 ops/s",
           "latency": "-",
-          "ram_mb": 1.4,
-          "cpu": "148.0% (26.8ms / 22.0ms)",
+          "ram_mb": 1.41,
+          "cpu": "155.9% (29.5ms / 14.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 39.34,
-          "throughput": "1,016,710.9 ops/s",
+          "time_ms": 40.32,
+          "throughput": "992,143.8 ops/s",
           "latency": "-",
           "ram_mb": 0.75,
-          "cpu": "196.8% (68.4ms / 12.8ms)",
+          "cpu": "298.9% (126.7ms / 11.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "C (gcc -O3)",
-          "time_ms": 331.17,
-          "throughput": "120,783.5 ops/s",
+          "time_ms": 141.0,
+          "throughput": "283,690.8 ops/s",
           "latency": "-",
-          "ram_mb": 0.5,
-          "cpu": "133.2% (35.2ms / 418.7ms)",
+          "ram_mb": 0.38,
+          "cpu": "134.7% (13.4ms / 172.8ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -764,44 +764,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 134.96,
-          "throughput": "370.5 MB/s",
+          "time_ms": 120.71,
+          "throughput": "414.2 MB/s",
           "latency": "-",
           "ram_mb": 1.23,
-          "cpu": "22.1% (3.1ms / 28.2ms)",
+          "cpu": "21.7% (0.0ms / 27.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
-          "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 137.88,
-          "throughput": "362.6 MB/s",
+          "lang": "C (gcc -O3)",
+          "time_ms": 121.56,
+          "throughput": "411.3 MB/s",
           "latency": "-",
-          "ram_mb": 1.55,
-          "cpu": "19.5% (4.7ms / 23.8ms)",
+          "ram_mb": 1.12,
+          "cpu": "24.4% (3.8ms / 26.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
-          "lang": "Go (1.24)",
-          "time_ms": 140.07,
-          "throughput": "357.0 MB/s",
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 125.32,
+          "throughput": "399.0 MB/s",
           "latency": "-",
-          "ram_mb": 7.73,
-          "cpu": "81.6% (49.7ms / 64.6ms)",
+          "ram_mb": 1.56,
+          "cpu": "20.1% (0.0ms / 26.4ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
-          "lang": "C (gcc -O3)",
-          "time_ms": 145.13,
-          "throughput": "344.5 MB/s",
+          "lang": "Go (1.24)",
+          "time_ms": 159.45,
+          "throughput": "313.6 MB/s",
           "latency": "-",
-          "ram_mb": 1.12,
-          "cpu": "23.9% (5.0ms / 30.0ms)",
+          "ram_mb": 7.81,
+          "cpu": "76.8% (55.6ms / 93.6ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -815,44 +815,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 217.94,
-          "throughput": "4,588,503.7 ops/s",
+          "time_ms": 212.6,
+          "throughput": "4,703,598.0 ops/s",
           "latency": "-",
           "ram_mb": 32.12,
-          "cpu": "99.1% (536.0ms / 23.8ms)",
+          "cpu": "97.3% (558.1ms / 27.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 304.53,
-          "throughput": "3,283,721.5 ops/s",
+          "time_ms": 294.77,
+          "throughput": "3,392,493.1 ops/s",
           "latency": "-",
-          "ram_mb": 32.36,
-          "cpu": "97.7% (502.9ms / 24.0ms)",
+          "ram_mb": 32.33,
+          "cpu": "98.2% (490.7ms / 28.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 312.51,
-          "throughput": "3,199,906.6 ops/s",
+          "time_ms": 302.79,
+          "throughput": "3,302,618.0 ops/s",
           "latency": "-",
           "ram_mb": 138.88,
-          "cpu": "97.0% (642.0ms / 125.6ms)",
+          "cpu": "97.8% (595.8ms / 99.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 383.09,
-          "throughput": "2,610,338.4 ops/s",
+          "time_ms": 588.03,
+          "throughput": "1,700,602.6 ops/s",
           "latency": "-",
-          "ram_mb": 104.13,
-          "cpu": "105.6% (998.4ms / 106.6ms)",
+          "ram_mb": 104.76,
+          "cpu": "108.0% (1456.5ms / 162.8ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -866,44 +866,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 161.44,
-          "throughput": "247,769.4 ops/s",
+          "time_ms": 158.99,
+          "throughput": "251,584.5 ops/s",
           "latency": "-",
           "ram_mb": 17.88,
-          "cpu": "98.0% (186.5ms / 8.0ms)",
+          "cpu": "97.8% (179.2ms / 15.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 252.1,
-          "throughput": "158,667.6 ops/s",
+          "time_ms": 255.02,
+          "throughput": "156,850.1 ops/s",
           "latency": "-",
           "ram_mb": 19.96,
-          "cpu": "97.8% (297.9ms / 23.7ms)",
+          "cpu": "97.7% (317.0ms / 8.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 293.59,
-          "throughput": "136,242.9 ops/s",
+          "time_ms": 327.93,
+          "throughput": "121,978.2 ops/s",
           "latency": "-",
-          "ram_mb": 25.51,
-          "cpu": "98.3% (333.2ms / 27.3ms)",
+          "ram_mb": 25.5,
+          "cpu": "98.8% (377.6ms / 27.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 370.4,
-          "throughput": "107,990.4 ops/s",
+          "time_ms": 377.99,
+          "throughput": "105,824.2 ops/s",
           "latency": "-",
           "ram_mb": 45.76,
-          "cpu": "108.2% (411.5ms / 64.8ms)",
+          "cpu": "110.5% (444.2ms / 45.1ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -917,44 +917,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 1046.65,
-          "throughput": "19,567.2 ops/s",
-          "latency": "3172.0 / 4403.7 / 5757.4 us",
-          "ram_mb": 11.01,
-          "cpu": "265.1% (1586.9ms / 1223.2ms)",
+          "time_ms": 1121.58,
+          "throughput": "18,259.9 ops/s",
+          "latency": "3354.4 / 4925.0 / 5968.3 us",
+          "ram_mb": 10.86,
+          "cpu": "328.1% (1906.7ms / 1886.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "C (gcc -O3)",
-          "time_ms": 1597.8,
-          "throughput": "12,817.7 ops/s",
-          "latency": "2895.6 / 9214.1 / 14883.3 us",
-          "ram_mb": 11.14,
-          "cpu": "378.6% (2103.7ms / 4044.4ms)",
+          "time_ms": 1918.1,
+          "throughput": "10,677.2 ops/s",
+          "latency": "3815.4 / 11953.0 / 17950.8 us",
+          "ram_mb": 10.43,
+          "cpu": "387.1% (2482.2ms / 4981.4ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 2890.2,
-          "throughput": "7,086.0 ops/s",
-          "latency": "8631.5 / 13117.5 / 15767.0 us",
-          "ram_mb": 7.42,
-          "cpu": "273.0% (3344.4ms / 4631.8ms)",
+          "time_ms": 2572.7,
+          "throughput": "7,960.5 ops/s",
+          "latency": "7670.7 / 11864.5 / 14751.9 us",
+          "ram_mb": 7.27,
+          "cpu": "346.6% (3772.7ms / 5181.3ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 10893.75,
-          "throughput": "1,880.0 ops/s",
-          "latency": "18859.7 / 89363.8 / 137232.5 us",
-          "ram_mb": 63.45,
-          "cpu": "258.6% (14917.0ms / 13837.8ms)",
+          "time_ms": 9960.65,
+          "throughput": "2,056.1 ops/s",
+          "latency": "18339.5 / 84691.6 / 130471.6 us",
+          "ram_mb": 62.86,
+          "cpu": "337.7% (16944.7ms / 16646.7ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -968,44 +968,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 240.9,
-          "throughput": "11,919,797.7 ops/s",
+          "time_ms": 236.93,
+          "throughput": "12,119,118.3 ops/s",
           "latency": "-",
           "ram_mb": 27.88,
-          "cpu": "97.8% (253.4ms / 15.2ms)",
+          "cpu": "98.4% (235.9ms / 19.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 284.74,
-          "throughput": "10,084,358.9 ops/s",
+          "time_ms": 283.01,
+          "throughput": "10,146,066.5 ops/s",
           "latency": "-",
           "ram_mb": 28.23,
-          "cpu": "97.1% (263.4ms / 28.0ms)",
+          "cpu": "97.2% (274.4ms / 17.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 370.71,
-          "throughput": "7,745,668.6 ops/s",
+          "time_ms": 369.59,
+          "throughput": "7,769,336.5 ops/s",
           "latency": "-",
           "ram_mb": 36.12,
-          "cpu": "97.3% (360.2ms / 19.7ms)",
+          "cpu": "98.2% (357.0ms / 23.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 433.62,
-          "throughput": "6,622,055.8 ops/s",
+          "time_ms": 419.74,
+          "throughput": "6,841,055.9 ops/s",
           "latency": "-",
-          "ram_mb": 26.35,
-          "cpu": "133.5% (539.0ms / 69.5ms)",
+          "ram_mb": 26.53,
+          "cpu": "130.4% (539.3ms / 44.1ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1019,44 +1019,44 @@
         {
           "rank": 1,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 578.57,
-          "throughput": "275,194,143.1 ops/s",
+          "time_ms": 533.66,
+          "throughput": "298,352,152.9 ops/s",
           "latency": "-",
-          "ram_mb": 26.06,
-          "cpu": "99.4% (566.7ms / 16.0ms)",
+          "ram_mb": 25.98,
+          "cpu": "96.4% (498.8ms / 15.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 582.46,
-          "throughput": "273,352,978.0 ops/s",
+          "time_ms": 610.53,
+          "throughput": "260,785,899.7 ops/s",
           "latency": "-",
           "ram_mb": 26.0,
-          "cpu": "99.4% (574.3ms / 8.0ms)",
+          "cpu": "97.1% (584.7ms / 14.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 871.24,
-          "throughput": "182,748,169.0 ops/s",
+          "time_ms": 847.36,
+          "throughput": "187,897,926.1 ops/s",
           "latency": "-",
           "ram_mb": 25.75,
-          "cpu": "99.4% (863.9ms / 16.0ms)",
+          "cpu": "98.6% (818.7ms / 20.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 1040.69,
-          "throughput": "152,992,164.7 ops/s",
+          "time_ms": 914.0,
+          "throughput": "174,199,224.1 ops/s",
           "latency": "-",
           "ram_mb": 27.53,
-          "cpu": "99.9% (989.1ms / 32.0ms)",
+          "cpu": "100.0% (889.0ms / 32.4ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1070,44 +1070,44 @@
         {
           "rank": 1,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 74.19,
-          "throughput": "404,394,332.1 ops/s",
+          "time_ms": 73.84,
+          "throughput": "406,306,015.6 ops/s",
           "latency": "-",
-          "ram_mb": 8.78,
-          "cpu": "95.6% (71.6ms / 4.0ms)",
+          "ram_mb": 8.85,
+          "cpu": "95.3% (69.9ms / 7.7ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 82.15,
-          "throughput": "365,193,904.6 ops/s",
+          "time_ms": 77.74,
+          "throughput": "385,924,772.9 ops/s",
           "latency": "-",
-          "ram_mb": 8.61,
-          "cpu": "96.3% (77.4ms / 7.8ms)",
+          "ram_mb": 8.6,
+          "cpu": "96.0% (71.8ms / 8.1ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "C (gcc -O3)",
-          "time_ms": 95.38,
-          "throughput": "314,530,042.4 ops/s",
+          "time_ms": 96.61,
+          "throughput": "310,536,355.7 ops/s",
           "latency": "-",
           "ram_mb": 8.51,
-          "cpu": "96.8% (94.1ms / 4.1ms)",
+          "cpu": "96.5% (88.6ms / 11.4ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 216.84,
-          "throughput": "138,351,152.6 ops/s",
+          "time_ms": 236.49,
+          "throughput": "126,856,924.3 ops/s",
           "latency": "-",
-          "ram_mb": 18.66,
-          "cpu": "113.9% (201.3ms / 54.5ms)",
+          "ram_mb": 18.53,
+          "cpu": "119.6% (220.0ms / 77.8ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1121,44 +1121,44 @@
         {
           "rank": 1,
           "lang": "C (gcc -O3)",
-          "time_ms": 146.59,
-          "throughput": "87,320.2 ops/s",
-          "latency": "489.2 / 1436.6 / 6606.0 us",
-          "ram_mb": 4.24,
-          "cpu": "325.1% (84.5ms / 409.7ms)",
+          "time_ms": 146.16,
+          "throughput": "87,574.5 ops/s",
+          "latency": "547.8 / 1436.0 / 5332.9 us",
+          "ram_mb": 3.88,
+          "cpu": "334.8% (113.0ms / 404.3ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 186.64,
-          "throughput": "68,582.9 ops/s",
-          "latency": "1344.0 / 2269.0 / 3192.4 us",
-          "ram_mb": 10.1,
-          "cpu": "213.4% (164.3ms / 262.3ms)",
+          "time_ms": 150.94,
+          "throughput": "84,801.3 ops/s",
+          "latency": "974.9 / 1596.6 / 2225.2 us",
+          "ram_mb": 9.53,
+          "cpu": "257.2% (171.3ms / 252.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 245.23,
-          "throughput": "52,196.1 ops/s",
-          "latency": "2182.2 / 3437.6 / 6949.4 us",
-          "ram_mb": 12.12,
-          "cpu": "252.4% (338.1ms / 303.7ms)",
+          "time_ms": 188.61,
+          "throughput": "67,866.4 ops/s",
+          "latency": "1639.3 / 2292.6 / 8772.8 us",
+          "ram_mb": 11.25,
+          "cpu": "312.3% (305.6ms / 315.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 694.19,
-          "throughput": "18,438.8 ops/s",
-          "latency": "3360.2 / 18869.7 / 29358.8 us",
-          "ram_mb": 21.7,
-          "cpu": "256.5% (1216.5ms / 586.6ms)",
+          "time_ms": 547.08,
+          "throughput": "23,396.9 ops/s",
+          "latency": "3652.4 / 13514.8 / 23327.4 us",
+          "ram_mb": 21.64,
+          "cpu": "321.7% (1173.3ms / 623.5ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1172,44 +1172,44 @@
         {
           "rank": 1,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 73.27,
-          "throughput": "109,189.1 ops/s",
-          "latency": "817.3 / 1622.6 / 1835.9 us",
+          "time_ms": 56.11,
+          "throughput": "142,579.3 ops/s",
+          "latency": "656.3 / 1013.6 / 1207.3 us",
           "ram_mb": 3.94,
-          "cpu": "133.8% (63.8ms / 119.8ms)",
+          "cpu": "187.1% (67.0ms / 158.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Go (1.24)",
-          "time_ms": 90.23,
-          "throughput": "88,659.0 ops/s",
-          "latency": "749.7 / 3043.1 / 5226.8 us",
-          "ram_mb": 15.02,
-          "cpu": "181.5% (145.0ms / 226.4ms)",
+          "time_ms": 69.19,
+          "throughput": "115,620.1 ops/s",
+          "latency": "662.7 / 2048.4 / 3864.3 us",
+          "ram_mb": 15.54,
+          "cpu": "201.0% (121.8ms / 204.6ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Jolt",
-          "time_ms": 97.71,
-          "throughput": "81,875.8 ops/s",
-          "latency": "1088.9 / 1919.2 / 2400.4 us",
-          "ram_mb": 4.3,
-          "cpu": "202.4% (99.4ms / 180.4ms)",
+          "time_ms": 73.18,
+          "throughput": "109,318.0 ops/s",
+          "latency": "906.2 / 1134.9 / 1316.5 us",
+          "ram_mb": 4.28,
+          "cpu": "261.5% (111.6ms / 153.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "C (gcc -O3)",
-          "time_ms": 103.81,
-          "throughput": "77,066.1 ops/s",
-          "latency": "851.9 / 1693.9 / 3309.8 us",
+          "time_ms": 93.6,
+          "throughput": "85,470.4 ops/s",
+          "latency": "660.6 / 1403.2 / 2389.0 us",
           "ram_mb": 2.25,
-          "cpu": "217.0% (71.9ms / 331.9ms)",
+          "cpu": "225.2% (61.1ms / 321.5ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1223,44 +1223,44 @@
         {
           "rank": 1,
           "lang": "Go (1.24)",
-          "time_ms": 33.6,
-          "throughput": "4,762,377.6 ops/s",
+          "time_ms": 37.5,
+          "throughput": "4,266,605.8 ops/s",
           "latency": "-",
-          "ram_mb": 2.1,
-          "cpu": "113.9% (41.3ms / 5.2ms)",
+          "ram_mb": 2.22,
+          "cpu": "184.4% (65.1ms / 12.3ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Jolt",
-          "time_ms": 139.82,
-          "throughput": "1,144,330.1 ops/s",
+          "time_ms": 158.28,
+          "throughput": "1,010,868.9 ops/s",
           "latency": "-",
           "ram_mb": 0.88,
-          "cpu": "284.7% (389.3ms / 24.4ms)",
+          "cpu": "378.6% (549.0ms / 58.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 334.76,
-          "throughput": "477,959.7 ops/s",
+          "time_ms": 333.19,
+          "throughput": "480,208.9 ops/s",
           "latency": "-",
-          "ram_mb": 1.46,
-          "cpu": "115.5% (215.4ms / 183.8ms)",
+          "ram_mb": 1.4,
+          "cpu": "143.4% (267.0ms / 213.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "C (gcc -O3)",
-          "time_ms": 3285.32,
-          "throughput": "48,701.5 ops/s",
+          "time_ms": 3875.01,
+          "throughput": "41,290.2 ops/s",
           "latency": "-",
-          "ram_mb": 0.5,
-          "cpu": "198.5% (864.1ms / 5587.9ms)",
+          "ram_mb": 0.62,
+          "cpu": "230.7% (977.7ms / 7973.9ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1274,44 +1274,44 @@
         {
           "rank": 1,
           "lang": "Jolt",
-          "time_ms": 96.98,
-          "throughput": "5,155,551.6 ops/s",
+          "time_ms": 97.21,
+          "throughput": "5,143,726.8 ops/s",
           "latency": "-",
           "ram_mb": 4.05,
-          "cpu": "95.9% (89.1ms / 7.6ms)",
+          "cpu": "95.9% (93.9ms / 7.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 215.22,
-          "throughput": "2,323,243.2 ops/s",
+          "time_ms": 208.6,
+          "throughput": "2,396,976.1 ops/s",
           "latency": "-",
-          "ram_mb": 3.53,
-          "cpu": "97.5% (205.8ms / 12.0ms)",
+          "ram_mb": 3.56,
+          "cpu": "97.7% (197.8ms / 11.8ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
           "lang": "Go (1.24)",
-          "time_ms": 233.43,
-          "throughput": "2,141,941.2 ops/s",
+          "time_ms": 225.97,
+          "throughput": "2,212,700.6 ops/s",
           "latency": "-",
-          "ram_mb": 8.41,
-          "cpu": "142.8% (269.2ms / 82.4ms)",
+          "ram_mb": 7.68,
+          "cpu": "148.2% (285.4ms / 54.9ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "C (gcc -O3)",
-          "time_ms": 267.38,
-          "throughput": "1,869,995.9 ops/s",
+          "time_ms": 283.28,
+          "throughput": "1,765,037.5 ops/s",
           "latency": "-",
           "ram_mb": 2.38,
-          "cpu": "98.3% (219.0ms / 44.0ms)",
+          "cpu": "98.0% (220.5ms / 50.6ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1324,45 +1324,45 @@
       "rows": [
         {
           "rank": 1,
-          "lang": "Rust (Tokio/Hyper)",
-          "time_ms": 52.09,
-          "throughput": "7,678,282.1 ops/s",
+          "lang": "Jolt",
+          "time_ms": 49.8,
+          "throughput": "8,032,175.8 ops/s",
           "latency": "-",
-          "ram_mb": 1.05,
-          "cpu": "94.3% (54.2ms / 0.0ms)",
+          "ram_mb": 0.62,
+          "cpu": "94.9% (51.9ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 2,
           "lang": "C (gcc -O3)",
-          "time_ms": 54.97,
-          "throughput": "7,276,431.6 ops/s",
+          "time_ms": 50.07,
+          "throughput": "7,989,180.2 ops/s",
           "latency": "-",
           "ram_mb": 0.5,
-          "cpu": "90.8% (55.0ms / 0.0ms)",
+          "cpu": "92.7% (50.9ms / 0.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 3,
-          "lang": "Jolt",
-          "time_ms": 76.05,
-          "throughput": "5,259,985.1 ops/s",
+          "lang": "Rust (Tokio/Hyper)",
+          "time_ms": 52.89,
+          "throughput": "7,562,870.8 ops/s",
           "latency": "-",
-          "ram_mb": 0.62,
-          "cpu": "94.9% (74.0ms / 0.0ms)",
+          "ram_mb": 0.97,
+          "cpu": "93.5% (51.4ms / 4.0ms)",
           "dropped": "0",
           "errors": 0
         },
         {
           "rank": 4,
           "lang": "Go (1.24)",
-          "time_ms": 245.85,
-          "throughput": "1,627,027.7 ops/s",
+          "time_ms": 205.2,
+          "throughput": "1,949,361.6 ops/s",
           "latency": "-",
-          "ram_mb": 10.87,
-          "cpu": "139.2% (253.6ms / 104.0ms)",
+          "ram_mb": 8.01,
+          "cpu": "132.5% (218.3ms / 74.5ms)",
           "dropped": "0",
           "errors": 0
         }
@@ -1376,8 +1376,8 @@
       "ops": "2,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 8.04,
-      "wall_ms": 88.1
+      "ram_mb": 7.99,
+      "wall_ms": 96.3
     },
     {
       "workload": "http2",
@@ -1385,8 +1385,8 @@
       "ops": "2,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 16.76,
-      "wall_ms": 168.7
+      "ram_mb": 16.73,
+      "wall_ms": 157.7
     },
     {
       "workload": "ws",
@@ -1394,8 +1394,8 @@
       "ops": "2,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 3.58,
-      "wall_ms": 109.8
+      "ram_mb": 3.57,
+      "wall_ms": 102.9
     },
     {
       "workload": "sse",
@@ -1404,7 +1404,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 1.74,
-      "wall_ms": 9.9
+      "wall_ms": 10.6
     },
     {
       "workload": "udp",
@@ -1413,7 +1413,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 2.25,
-      "wall_ms": 336.9
+      "wall_ms": 89.1
     },
     {
       "workload": "gzip",
@@ -1422,7 +1422,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 38.25,
-      "wall_ms": 82.5
+      "wall_ms": 84.3
     },
     {
       "workload": "crypto",
@@ -1430,8 +1430,8 @@
       "ops": "20,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 5.86,
-      "wall_ms": 96.6
+      "ram_mb": 5.74,
+      "wall_ms": 96.0
     },
     {
       "workload": "json",
@@ -1440,7 +1440,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 835.12,
-      "wall_ms": 1574.6
+      "wall_ms": 1661.3
     },
     {
       "workload": "map",
@@ -1449,7 +1449,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 3.62,
-      "wall_ms": 10.9
+      "wall_ms": 11.8
     },
     {
       "workload": "regex",
@@ -1458,7 +1458,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 3.62,
-      "wall_ms": 12.5
+      "wall_ms": 12.7
     },
     {
       "workload": "concurrency",
@@ -1467,7 +1467,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 0.88,
-      "wall_ms": 29.3
+      "wall_ms": 43.9
     },
     {
       "workload": "io",
@@ -1475,8 +1475,8 @@
       "ops": "100",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 70.36,
-      "wall_ms": 153.5
+      "ram_mb": 70.23,
+      "wall_ms": 137.8
     },
     {
       "workload": "etl_agg",
@@ -1485,7 +1485,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 330.75,
-      "wall_ms": 927.0
+      "wall_ms": 1433.5
     },
     {
       "workload": "text_index",
@@ -1494,7 +1494,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 281.88,
-      "wall_ms": 620.2
+      "wall_ms": 1130.5
     },
     {
       "workload": "api_service",
@@ -1502,8 +1502,8 @@
       "ops": "20,480",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 223.0,
-      "wall_ms": 1105.6
+      "ram_mb": 223.09,
+      "wall_ms": 1780.2
     },
     {
       "workload": "graph_algo",
@@ -1512,7 +1512,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 143.12,
-      "wall_ms": 532.9
+      "wall_ms": 581.5
     },
     {
       "workload": "cpu_compute",
@@ -1521,7 +1521,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 63.88,
-      "wall_ms": 602.3
+      "wall_ms": 634.4
     },
     {
       "workload": "soa_sim",
@@ -1530,7 +1530,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 16.38,
-      "wall_ms": 94.5
+      "wall_ms": 97.3
     },
     {
       "workload": "stress_http_storm",
@@ -1538,8 +1538,8 @@
       "ops": "12,800",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 248.8,
-      "wall_ms": 449.0
+      "ram_mb": 248.61,
+      "wall_ms": 434.0
     },
     {
       "workload": "stress_ws_fanout",
@@ -1547,8 +1547,8 @@
       "ops": "8,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 7.94,
-      "wall_ms": 120.2
+      "ram_mb": 7.95,
+      "wall_ms": 113.7
     },
     {
       "workload": "stress_pipeline",
@@ -1557,7 +1557,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 0.88,
-      "wall_ms": 175.6
+      "wall_ms": 180.7
     },
     {
       "workload": "stress_mem_churn",
@@ -1565,8 +1565,8 @@
       "ops": "500,000",
       "dropped": 0,
       "errors": 0,
-      "ram_mb": 162.75,
-      "wall_ms": 254.7
+      "ram_mb": 162.88,
+      "wall_ms": 269.7
     },
     {
       "workload": "stress_arena_burst",
@@ -1575,7 +1575,7 @@
       "dropped": 0,
       "errors": 0,
       "ram_mb": 0.62,
-      "wall_ms": 91.8
+      "wall_ms": 56.6
     }
   ]
 }
