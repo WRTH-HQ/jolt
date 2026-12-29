@@ -1,22 +1,12 @@
-import {
-  createDir,
-  exists,
-  isDir,
-  isFile,
-  readDir,
-  readText,
-  removeFile,
-  stat,
-  writeText,
-} from "std/fs";
-import { writeStderr, writeStdout } from "std/io";
-import { parseValue } from "std/json";
+import { Fs } from "std/fs";
+import { Stderr, Stdout } from "std/io";
+import { Json } from "std/json";
 import { Atomic, Pointer, alloc, free } from "std/mem";
-import { args, env, exit, removeEnv, setEnv } from "std/os";
-import { basename, dirname, ext, join } from "std/path";
-import { Command, pid } from "std/process";
+import { Env, Os } from "std/os";
+import { Path } from "std/path";
+import { Command, Process } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
-import { monotonicMs } from "std/time";
+import { Time } from "std/time";
 import {
   cacheDirectory,
   computeTestPassKey,
@@ -115,7 +105,7 @@ const USAGE =
   "                                              build the program and run it\n" +
   "       jolt build [--release] [--static] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
-  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
+  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--deterministic] [--seed <n>] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
   "       jolt bench [-p <pkg>] [-k|--filter <pat>] [--save <file>] [--compare <file>] [path]...\n" +
   "                                              run release benchmarks and compare baselines\n" +
@@ -197,8 +187,8 @@ function parseRuntimeFlag(value: string): RuntimeMode? {
 }
 
 function fileStem(path: string): string {
-  const name = basename(path);
-  const suffix = ext(name);
+  const name = Path.basename(path);
+  const suffix = Path.ext(name);
   if (suffix.byteLength === 0) {
     return name;
   }
@@ -214,15 +204,15 @@ function fileStem(path: string): string {
 }
 
 function tempDir(): string {
-  const tmpdir = env("TMPDIR");
+  const tmpdir = Env.get("TMPDIR");
   if (tmpdir !== null && tmpdir.byteLength > 0) {
     return tmpdir;
   }
-  const temp = env("TEMP");
+  const temp = Env.get("TEMP");
   if (temp !== null && temp.byteLength > 0) {
     return temp;
   }
-  const tmp = env("TMP");
+  const tmp = Env.get("TMP");
   if (tmp !== null && tmp.byteLength > 0) {
     return tmp;
   }
@@ -285,7 +275,7 @@ function resolveProjectSettings(path: string, overrideMode: RuntimeMode?): Proje
 }
 
 function readSource(path: string): SourceFile? {
-  const rd = readText(path);
+  const rd = Fs.readText(path);
   if (!rd.ok) {
     console.error(`error: cannot read \`${path}\`: ${rd.error.message}`);
     return null;
@@ -365,10 +355,10 @@ function execInherited(programPath: string, arguments: string[]): i32 {
       return 1;
     }
     if (out.value.stdout.byteLength > 0) {
-      writeStdout(out.value.stdout) catch {};
+      Stdout.write(out.value.stdout) catch {};
     }
     if (out.value.stderr.byteLength > 0) {
-      writeStderr(out.value.stderr) catch {};
+      Stderr.write(out.value.stderr) catch {};
     }
     return out.value.status as i32;
   } else {
@@ -425,15 +415,15 @@ function execInherited(programPath: string, arguments: string[]): i32 {
 
 function runProgram(path: string, arguments: string[], options: BuildOptions): i32 {
   const n = runCounter.add(1);
-  const dir = join(tempDir(), `jolt-run-${pid() as i64}-${n}`);
-  const made = createDir(dir);
+  const dir = Path.join(tempDir(), `jolt-run-${Process.pid() as i64}-${n}`);
+  const made = Fs.createDir(dir);
   if (!made.ok) {
     console.error(`error: cannot make \`${dir}\`: ${made.error.message}`);
     return 1;
   }
   const stem = fileStem(path);
   const suffix = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ".exe" : "";
-  const programPath = join(dir, `${stem.byteLength > 0 ? stem : "program"}${suffix}`);
+  const programPath = Path.join(dir, `${stem.byteLength > 0 ? stem : "program"}${suffix}`);
   const builtCode = buildTo(path, programPath, options);
   let exitCode = builtCode;
   if (builtCode === 0) {
@@ -634,7 +624,7 @@ function findWorkspaceMember(pkgName: string): Result<WorkspaceMember, string> {
   if (found.value === null) {
     return Err("no `jolt.json` found");
   }
-  const root = dirname(found.value.manifestPath);
+  const root = Path.dirname(found.value.manifestPath);
   const rootDir = root.byteLength > 0 ? root : ".";
   if (found.value.config.workspaces.length === 0) {
     if (found.value.config.name !== null && found.value.config.name === pkgName) {
@@ -665,8 +655,8 @@ function memberEntryPath(mem: WorkspaceMember): string? {
   }
   const candidates = ["src/main.jt", "src/lib.jt", "index.jt", "lib.jt"];
   for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-    const p = join(mem.dir, candidates[i]);
-    if (exists(p) && isFile(p)) {
+    const p = Path.join(mem.dir, candidates[i]);
+    if (Fs.exists(p) && Fs.isFile(p)) {
       return p;
     }
   }
@@ -1000,7 +990,7 @@ function checkCommand(rest: string[]): i32 {
   if (idx >= len) {
     const found = findProject(".");
     if (found.ok && found.value !== null && found.value.config.workspaces.length > 0 && found.value.config.entry === null) {
-      const root = dirname(found.value.manifestPath);
+      const root = Path.dirname(found.value.manifestPath);
       const rootDir = root.byteLength > 0 ? root : ".";
       const memRes = resolveWorkspaceMembers(rootDir, found.value.config.workspaces);
       if (!memRes.ok) {
@@ -1263,7 +1253,7 @@ function fixPaths(
         if (dryRun) {
           console.log(`${styleBoldGreen("would fix", outColor)} ${batches[b].path} (${res.appliedCount} edit${res.appliedCount === 1 ? "" : "s"})`);
         } else {
-          const wr = writeText(batches[b].path, res.text);
+          const wr = Fs.writeText(batches[b].path, res.text);
           if (!wr.ok) {
             printCliError(`cannot write \`${batches[b].path}\`: ${wr.error.message}`);
             return 1;
@@ -1361,14 +1351,14 @@ function fixCommand(rest: string[]): i32 {
 }
 
 function collectTestFiles(folder: string, mut files: string[]): void {
-  const entries = readDir(folder);
+  const entries = Fs.readDir(folder);
   if (!entries.ok) {
     return;
   }
   for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
     const name = entries.value[i];
-    const full = folder === "." ? name.clone() : join(folder, name);
-    if (isDir(full)) {
+    const full = folder === "." ? name.clone() : Path.join(folder, name);
+    if (Fs.isDir(full)) {
       if (!name.startsWith(".") && name !== "target" && name !== "node_modules") {
         collectTestFiles(full, files);
       }
@@ -1379,14 +1369,14 @@ function collectTestFiles(folder: string, mut files: string[]): void {
 }
 
 function collectBenchFiles(folder: string, mut files: string[]): void {
-  const entries = readDir(folder);
+  const entries = Fs.readDir(folder);
   if (!entries.ok) {
     return;
   }
   for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
     const name = entries.value[i];
-    const full = folder === "." ? name.clone() : join(folder, name);
-    if (isDir(full)) {
+    const full = folder === "." ? name.clone() : Path.join(folder, name);
+    if (Fs.isDir(full)) {
       if (!name.startsWith(".") && name !== "target" && name !== "node_modules" && name !== "build") {
         collectBenchFiles(full, files);
       }
@@ -1472,15 +1462,15 @@ function listTestsInFile(path: string, filterOpt: string?): string[] {
 
 function runTestProgram(path: string, options: BuildOptions, captureOutput: boolean): TestRunCapture {
   const n = runCounter.add(1);
-  const dir = join(tempDir(), `jolt-run-${pid() as i64}-${n}`);
-  const made = createDir(dir);
+  const dir = Path.join(tempDir(), `jolt-run-${Process.pid() as i64}-${n}`);
+  const made = Fs.createDir(dir);
   if (!made.ok) {
     console.error(`error: cannot make \`${dir}\`: ${made.error.message}`);
     return { code: 1, stdout: "" };
   }
   const stem = fileStem(path);
   const suffix = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ".exe" : "";
-  const programPath = join(dir, `${stem.byteLength > 0 ? stem : "program"}${suffix}`);
+  const programPath = Path.join(dir, `${stem.byteLength > 0 ? stem : "program"}${suffix}`);
   const builtCode = buildTo(path, programPath, options);
   let exitCode = builtCode;
   let capturedStdout = "";
@@ -1494,10 +1484,10 @@ function runTestProgram(path: string, options: BuildOptions, captureOutput: bool
       } else {
         if (out.value.stdout.byteLength > 0) {
           capturedStdout = out.value.stdout.clone();
-          writeStdout(out.value.stdout) catch {};
+          Stdout.write(out.value.stdout) catch {};
         }
         if (out.value.stderr.byteLength > 0) {
-          writeStderr(out.value.stderr) catch {};
+          Stderr.write(out.value.stderr) catch {};
         }
         exitCode = out.value.status as i32;
       }
@@ -1548,10 +1538,10 @@ function runDocTests(
       continue;
     }
     const wrapped = wrapDocTestSource(dt.code);
-    const parent = dirname(dt.file);
+    const parent = Path.dirname(dt.file);
     const baseDir = parent.byteLength > 0 ? parent : ".";
-    const scratchJt = join(baseDir, `.jolt-doctest-${pid() as i64}-${runCounter.add(1)}.jt`);
-    const wr = writeText(scratchJt, wrapped);
+    const scratchJt = Path.join(baseDir, `.jolt-doctest-${Process.pid() as i64}-${runCounter.add(1)}.jt`);
+    const wr = Fs.writeText(scratchJt, wrapped);
     if (!wr.ok) {
       failed += 1;
       console.error(`  ${styleBoldRed("FAILED", outColor)} ${label}: cannot write scratch file`);
@@ -1561,7 +1551,7 @@ function runDocTests(
     const src = new SourceFile(scratchJt.clone(), wrapped);
     if (dt.compileFail) {
       const diags = checkSourceWith(src, RuntimeMode.Default, true, hostTarget.clone());
-      removeFile(scratchJt) catch {};
+      Fs.remove(scratchJt) catch {};
       let hasErr = false;
       for (let d: usize = 0; d < (diags.length as usize); d += 1) {
         if (!diags[d].isWarning()) { hasErr = true; break; }
@@ -1578,7 +1568,7 @@ function runDocTests(
     }
     if (dt.noRun) {
       const diags = checkSourceWith(src, RuntimeMode.Default, true, hostTarget.clone());
-      removeFile(scratchJt) catch {};
+      Fs.remove(scratchJt) catch {};
       let hasErr = false;
       for (let d: usize = 0; d < (diags.length as usize); d += 1) {
         if (!diags[d].isWarning()) { hasErr = true; break; }
@@ -1598,19 +1588,19 @@ function runDocTests(
     buildOpts.optimize = release;
     buildOpts.noCache = true;
     buildOpts.sanitize = sanitize;
-    const binDir = join(tempDir(), `jolt-doctest-${pid() as i64}-${runCounter.add(1)}`);
-    const madeDir = createDir(binDir);
+    const binDir = Path.join(tempDir(), `jolt-doctest-${Process.pid() as i64}-${runCounter.add(1)}`);
+    const madeDir = Fs.createDir(binDir);
     if (!madeDir.ok) {
-      removeFile(scratchJt) catch {};
+      Fs.remove(scratchJt) catch {};
       failed += 1;
       console.error(`  ${styleBoldRed("FAILED", outColor)} ${label}: cannot create temp directory`);
       if (failFast) { break; }
       continue;
     }
     const exeSuffix = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) ? ".exe" : "";
-    const binPath = join(binDir, `doctest${exeSuffix}`);
+    const binPath = Path.join(binDir, `doctest${exeSuffix}`);
     const built = buildProgram(src, binPath, buildOpts);
-    removeFile(scratchJt) catch {};
+    Fs.remove(scratchJt) catch {};
     if (!built.ok) {
       removeDirTree(binDir);
       failed += 1;
@@ -1630,7 +1620,7 @@ function runDocTests(
       failed += 1;
       console.error(`  ${styleBoldRed("FAILED", outColor)} ${label}`);
       if (out.ok && out.value.stderr.byteLength > 0) {
-        writeStderr(out.value.stderr) catch {};
+        Stderr.write(out.value.stderr) catch {};
       }
       if (failFast) { break; }
     } else {
@@ -1648,6 +1638,8 @@ function testCommand(paths: string[]): i32 {
   let filterOpt: string? = null;
   let failFast = false;
   let checkMemory = false;
+  let deterministic = false;
+  let seedOpt: string? = null;
   let runBench = false;
   let runDoc = false;
   let release = false;
@@ -1717,6 +1709,19 @@ function testCommand(paths: string[]): i32 {
     } else if (arg === "--check-memory") {
       checkMemory = true;
       idx += 1;
+    } else if (arg === "--deterministic") {
+      deterministic = true;
+      idx += 1;
+    } else if (arg === "--seed") {
+      if (idx + 1 >= len) { return usage(); }
+      const parsed = u64.parse(paths[idx + 1]);
+      if (parsed === null || parsed === 0) {
+        printCliError(`\`--seed\` requires a positive integer, not \`${paths[idx + 1]}\``);
+        return 2;
+      }
+      deterministic = true;
+      seedOpt = paths[idx + 1].clone();
+      idx += 2;
     } else if (arg === "--bench") {
       runBench = true;
       release = true;
@@ -1757,7 +1762,7 @@ function testCommand(paths: string[]): i32 {
     }
     const prevFailed = loadLastFailedTests(stateCacheDir);
     for (let i: usize = 0; i < (prevFailed.length as usize); i += 1) {
-      if (exists(prevFailed[i])) {
+      if (Fs.exists(prevFailed[i])) {
         files.push(prevFailed[i].clone());
       }
     }
@@ -1779,7 +1784,7 @@ function testCommand(paths: string[]): i32 {
     }
     for (let i: usize = 0; i < (roots.length as usize); i += 1) {
       const p = roots[i];
-      if (isDir(p)) {
+      if (Fs.isDir(p)) {
         collectTestFiles(p, files);
       } else {
         files.push(p.clone());
@@ -1815,30 +1820,34 @@ function testCommand(paths: string[]): i32 {
     return 0;
   }
 
-  const prevFilter = env("JOLT_TEST_FILTER");
-  const prevFailFast = env("JOLT_TEST_FAIL_FAST");
-  const prevCheckMem = env("JOLT_CHECK_MEMORY");
-  const prevBench = env("JOLT_TEST_BENCH");
-  const prevTiming = env("JOLT_TEST_TIMING");
-  const prevTestColor = env("JOLT_TEST_COLOR");
-  const prevCovOut = env("JOLT_COV_OUT");
+  const prevFilter = Env.get("JOLT_TEST_FILTER");
+  const prevFailFast = Env.get("JOLT_TEST_FAIL_FAST");
+  const prevCheckMem = Env.get("JOLT_CHECK_MEMORY");
+  const prevDet = Env.get("JOLT_TEST_DETERMINISTIC");
+  const prevSeed = Env.get("JOLT_TEST_SEED");
+  const prevBench = Env.get("JOLT_TEST_BENCH");
+  const prevTiming = Env.get("JOLT_TEST_TIMING");
+  const prevTestColor = Env.get("JOLT_TEST_COLOR");
+  const prevCovOut = Env.get("JOLT_COV_OUT");
   const covOutPath = coverage
-    ? join(tempDir(), `jolt-cov-${pid() as i64}-${runCounter.add(1)}.tsv`)
+    ? Path.join(tempDir(), `jolt-cov-${Process.pid() as i64}-${runCounter.add(1)}.tsv`)
     : "";
   if (coverage) {
-    if (exists(covOutPath)) {
-      removeFile(covOutPath) catch {};
+    if (Fs.exists(covOutPath)) {
+      Fs.remove(covOutPath) catch {};
     }
-    setEnv("JOLT_COV_OUT", covOutPath);
+    Env.set("JOLT_COV_OUT", covOutPath);
   }
-  if (filterOpt !== null) { setEnv("JOLT_TEST_FILTER", filterOpt); }
-  if (failFast) { setEnv("JOLT_TEST_FAIL_FAST", "1"); }
-  if (checkMemory) { setEnv("JOLT_CHECK_MEMORY", "1"); }
-  if (runBench) { setEnv("JOLT_TEST_BENCH", "1"); }
-  if (showTiming) { setEnv("JOLT_TEST_TIMING", "1"); }
-  if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
+  if (filterOpt !== null) { Env.set("JOLT_TEST_FILTER", filterOpt); }
+  if (failFast) { Env.set("JOLT_TEST_FAIL_FAST", "1"); }
+  if (checkMemory) { Env.set("JOLT_CHECK_MEMORY", "1"); }
+  if (deterministic) { Env.set("JOLT_TEST_DETERMINISTIC", "1"); }
+  if (seedOpt !== null) { Env.set("JOLT_TEST_SEED", seedOpt); }
+  if (runBench) { Env.set("JOLT_TEST_BENCH", "1"); }
+  if (showTiming) { Env.set("JOLT_TEST_TIMING", "1"); }
+  if (outColor) { Env.set("JOLT_TEST_COLOR", "1"); } else { Env.remove("JOLT_TEST_COLOR"); }
 
-  const passCacheDir = (!noCache && !runBench && !showTiming && !coverage && sanitize === null) ? cacheDirectory(false) : null;
+  const passCacheDir = (!noCache && !deterministic && !runBench && !showTiming && !coverage && sanitize === null) ? cacheDirectory(false) : null;
   const hostTarget = hostTargetFilter();
   const targetKey = `${hostTarget.os}-${hostTarget.arch}`;
   const filterKey = filterOpt !== null ? filterOpt.clone() : "";
@@ -1872,7 +1881,7 @@ function testCommand(paths: string[]): i32 {
           if (cachedOut !== null) {
             console.log(`${styleBold(display, outColor)} ${styleDim("(cached)", outColor)}`);
             if (cachedOut.byteLength > 0) {
-              writeStdout(cachedOut) catch {};
+              Stdout.write(cachedOut) catch {};
             }
             cachedHits += 1;
             timedFiles.push({ path: display.clone(), ms: 0.0 });
@@ -1888,9 +1897,9 @@ function testCommand(paths: string[]): i32 {
     buildOpts.noCache = noCache || coverage;
     buildOpts.coverage = coverage;
     buildOpts.sanitize = sanitize;
-    const t0 = monotonicMs();
+    const t0 = Time.monotonicMs();
     const res = runTestProgram(display, buildOpts, passCacheDir !== null);
-    const elapsed = monotonicMs() - t0;
+    const elapsed = Time.monotonicMs() - t0;
     timedFiles.push({ path: display.clone(), ms: elapsed });
     if (res.code !== 0) {
       failed += 1;
@@ -1908,28 +1917,34 @@ function testCommand(paths: string[]): i32 {
   }
 
   if (filterOpt !== null) {
-    if (prevFilter !== null) { setEnv("JOLT_TEST_FILTER", prevFilter); } else { removeEnv("JOLT_TEST_FILTER"); }
+    if (prevFilter !== null) { Env.set("JOLT_TEST_FILTER", prevFilter); } else { Env.remove("JOLT_TEST_FILTER"); }
   }
   if (failFast) {
-    if (prevFailFast !== null) { setEnv("JOLT_TEST_FAIL_FAST", prevFailFast); } else { removeEnv("JOLT_TEST_FAIL_FAST"); }
+    if (prevFailFast !== null) { Env.set("JOLT_TEST_FAIL_FAST", prevFailFast); } else { Env.remove("JOLT_TEST_FAIL_FAST"); }
   }
   if (checkMemory) {
-    if (prevCheckMem !== null) { setEnv("JOLT_CHECK_MEMORY", prevCheckMem); } else { removeEnv("JOLT_CHECK_MEMORY"); }
+    if (prevCheckMem !== null) { Env.set("JOLT_CHECK_MEMORY", prevCheckMem); } else { Env.remove("JOLT_CHECK_MEMORY"); }
+  }
+  if (deterministic) {
+    if (prevDet !== null) { Env.set("JOLT_TEST_DETERMINISTIC", prevDet); } else { Env.remove("JOLT_TEST_DETERMINISTIC"); }
+  }
+  if (seedOpt !== null) {
+    if (prevSeed !== null) { Env.set("JOLT_TEST_SEED", prevSeed); } else { Env.remove("JOLT_TEST_SEED"); }
   }
   if (runBench) {
-    if (prevBench !== null) { setEnv("JOLT_TEST_BENCH", prevBench); } else { removeEnv("JOLT_TEST_BENCH"); }
+    if (prevBench !== null) { Env.set("JOLT_TEST_BENCH", prevBench); } else { Env.remove("JOLT_TEST_BENCH"); }
   }
   if (showTiming) {
-    if (prevTiming !== null) { setEnv("JOLT_TEST_TIMING", prevTiming); } else { removeEnv("JOLT_TEST_TIMING"); }
+    if (prevTiming !== null) { Env.set("JOLT_TEST_TIMING", prevTiming); } else { Env.remove("JOLT_TEST_TIMING"); }
   }
   if (coverage) {
-    if (prevCovOut !== null) { setEnv("JOLT_COV_OUT", prevCovOut); } else { removeEnv("JOLT_COV_OUT"); }
+    if (prevCovOut !== null) { Env.set("JOLT_COV_OUT", prevCovOut); } else { Env.remove("JOLT_COV_OUT"); }
   }
-  if (prevTestColor !== null) { setEnv("JOLT_TEST_COLOR", prevTestColor); } else { removeEnv("JOLT_TEST_COLOR"); }
+  if (prevTestColor !== null) { Env.set("JOLT_TEST_COLOR", prevTestColor); } else { Env.remove("JOLT_TEST_COLOR"); }
 
   if (coverage) {
-    const covRd = readText(covOutPath);
-    removeFile(covOutPath) catch {};
+    const covRd = Fs.readText(covOutPath);
+    Fs.remove(covOutPath) catch {};
     if (covRd.ok && covRd.value.byteLength > 0) {
       printCoverageSummary(covRd.value, outColor);
     } else {
@@ -2100,12 +2115,12 @@ function escapeBenchJson(s: string): string {
 }
 
 function loadBenchBaseline(path: string): Map<string, number>? {
-  const rd = readText(path);
+  const rd = Fs.readText(path);
   if (!rd.ok) {
     printCliError(`cannot read baseline \`${path}\`: ${rd.error.message}`);
     return null;
   }
-  const parsed = parseValue(rd.value);
+  const parsed = Json.parseValue(rd.value);
   if (!parsed.ok) {
     printCliError(`invalid baseline JSON in \`${path}\``);
     return null;
@@ -2184,7 +2199,7 @@ function benchCommand(paths: string[]): i32 {
   const files: string[] = [];
   for (let i: usize = 0; i < (roots.length as usize); i += 1) {
     const p = roots[i];
-    if (isDir(p)) {
+    if (Fs.isDir(p)) {
       collectBenchFiles(p, files);
     } else {
       files.push(p.clone());
@@ -2193,12 +2208,12 @@ function benchCommand(paths: string[]): i32 {
   if (files.length === 0) {
     const testFallback: string[] = [];
     for (let i: usize = 0; i < (roots.length as usize); i += 1) {
-      if (isDir(roots[i])) {
+      if (Fs.isDir(roots[i])) {
         collectTestFiles(roots[i], testFallback);
       }
     }
     for (let i: usize = 0; i < (testFallback.length as usize); i += 1) {
-      const rd = readText(testFallback[i]);
+      const rd = Fs.readText(testFallback[i]);
       if (rd.ok && rd.value.includes("bench(")) {
         files.push(testFallback[i].clone());
       }
@@ -2211,12 +2226,12 @@ function benchCommand(paths: string[]): i32 {
   }
 
   const outColor = stdoutColor();
-  const prevFilter = env("JOLT_TEST_FILTER");
-  const prevBench = env("JOLT_TEST_BENCH");
-  const prevTestColor = env("JOLT_TEST_COLOR");
-  if (filterOpt !== null) { setEnv("JOLT_TEST_FILTER", filterOpt); }
-  setEnv("JOLT_TEST_BENCH", "1");
-  if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
+  const prevFilter = Env.get("JOLT_TEST_FILTER");
+  const prevBench = Env.get("JOLT_TEST_BENCH");
+  const prevTestColor = Env.get("JOLT_TEST_COLOR");
+  if (filterOpt !== null) { Env.set("JOLT_TEST_FILTER", filterOpt); }
+  Env.set("JOLT_TEST_BENCH", "1");
+  if (outColor) { Env.set("JOLT_TEST_COLOR", "1"); } else { Env.remove("JOLT_TEST_COLOR"); }
 
   let failed: usize = 0;
   const records: BenchRecord[] = [];
@@ -2237,10 +2252,10 @@ function benchCommand(paths: string[]): i32 {
   }
 
   if (filterOpt !== null) {
-    if (prevFilter !== null) { setEnv("JOLT_TEST_FILTER", prevFilter); } else { removeEnv("JOLT_TEST_FILTER"); }
+    if (prevFilter !== null) { Env.set("JOLT_TEST_FILTER", prevFilter); } else { Env.remove("JOLT_TEST_FILTER"); }
   }
-  if (prevBench !== null) { setEnv("JOLT_TEST_BENCH", prevBench); } else { removeEnv("JOLT_TEST_BENCH"); }
-  if (prevTestColor !== null) { setEnv("JOLT_TEST_COLOR", prevTestColor); } else { removeEnv("JOLT_TEST_COLOR"); }
+  if (prevBench !== null) { Env.set("JOLT_TEST_BENCH", prevBench); } else { Env.remove("JOLT_TEST_BENCH"); }
+  if (prevTestColor !== null) { Env.set("JOLT_TEST_COLOR", prevTestColor); } else { Env.remove("JOLT_TEST_COLOR"); }
 
   if (baseline !== null && records.length > 0) {
     console.log("");
@@ -2271,7 +2286,7 @@ function benchCommand(paths: string[]): i32 {
       json += `{"name":"${escapeBenchJson(r.name)}","nsPerOp":${r.nsPerOp.toFixed(3)},"opsPerSec":${r.opsPerSec.toFixed(1)}}`;
     }
     json += "]}\n";
-    const wr = writeText(savePath, json);
+    const wr = Fs.writeText(savePath, json);
     if (!wr.ok) {
       printCliError(`cannot write baseline \`${savePath}\`: ${wr.error.message}`);
       return 1;
@@ -2291,7 +2306,7 @@ function sleepMsSync(ms: u32): void {
 }
 
 function collectWatchSnapshot(dir: string, mut parts: string[]): void {
-  const entries = readDir(dir);
+  const entries = Fs.readDir(dir);
   if (!entries.ok) {
     return;
   }
@@ -2305,11 +2320,11 @@ function collectWatchSnapshot(dir: string, mut parts: string[]): void {
     ) {
       continue;
     }
-    const full = dir === "." ? name.clone() : join(dir, name);
-    if (isDir(full)) {
+    const full = dir === "." ? name.clone() : Path.join(dir, name);
+    if (Fs.isDir(full)) {
       collectWatchSnapshot(full, parts);
     } else if (name.endsWith(".jt") || name === "jolt.json") {
-      const info = stat(full);
+      const info = Fs.stat(full);
       if (info.ok) {
         parts.push(`${full}:${info.value.modifiedMs}:${info.value.size}`);
       }
@@ -2319,10 +2334,10 @@ function collectWatchSnapshot(dir: string, mut parts: string[]): void {
 
 function watchFingerprint(root: string): string {
   const parts: string[] = [];
-  if (isDir(root)) {
+  if (Fs.isDir(root)) {
     collectWatchSnapshot(root, parts);
   } else {
-    const info = stat(root);
+    const info = Fs.stat(root);
     if (info.ok) {
       parts.push(`${root}:${info.value.modifiedMs}:${info.value.size}`);
     }
@@ -2420,7 +2435,7 @@ function formatFiles(paths: string[], write: boolean): i32 {
       console.log(path);
       unformattedCount += 1;
     } else {
-      const wr = writeText(path, res.value);
+      const wr = Fs.writeText(path, res.value);
       if (!wr.ok) {
         console.error(`error: cannot write \`${path}\`: ${wr.error.message}`);
         errorCount += 1;
@@ -2581,8 +2596,8 @@ function dispatch(argv: string[]): i32 {
 
 function main(): void {
   cleanupStaleUpgradeBinary();
-  const code = dispatch(args());
+  const code = dispatch(Os.args());
   if (code !== 0) {
-    exit(code as number);
+    Os.exit(code as number);
   }
 }

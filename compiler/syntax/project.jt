@@ -1,7 +1,7 @@
-import { exists, isDir, isFile, readDir, readText } from "std/fs";
-import { JsonValue, parseValue } from "std/json";
-import { basename, dirname, isAbsolute, join } from "std/path";
-import { cwd } from "std/process";
+import { Fs } from "std/fs";
+import { Json, JsonValue } from "std/json";
+import { Path } from "std/path";
+import { Process } from "std/process";
 
 export enum RuntimeMode {
   Default,
@@ -68,10 +68,10 @@ export type Dependency = {
 
 export function dependencyPackageDir(dep: Dependency, projectRoot: string): string {
   if (dep.sourceKind === DepSourceKind.Path) {
-    if (isAbsolute(dep.path)) {
+    if (Path.isAbsolute(dep.path)) {
       return dep.path.clone();
     }
-    return join(projectRoot, dep.path);
+    return Path.join(projectRoot, dep.path);
   }
   if (dep.sourceKind === DepSourceKind.Workspace) {
     if (dep.path.byteLength > 0) {
@@ -79,7 +79,7 @@ export function dependencyPackageDir(dep: Dependency, projectRoot: string): stri
     }
     const ws = findEnclosingWorkspace(projectRoot);
     if (ws !== null) {
-      const wsRoot = dirname(ws.manifestPath);
+      const wsRoot = Path.dirname(ws.manifestPath);
       const members = resolveWorkspaceMembers(wsRoot, ws.config.workspaces);
       if (members.ok) {
         for (let i: usize = 0; i < (members.value.length as usize); i += 1) {
@@ -89,9 +89,9 @@ export function dependencyPackageDir(dep: Dependency, projectRoot: string): stri
         }
       }
     }
-    return join(projectRoot, dep.name);
+    return Path.join(projectRoot, dep.name);
   }
-  return join(join(join(projectRoot, ".jolt"), "packages"), dep.name);
+  return Path.join(Path.join(Path.join(projectRoot, ".jolt"), "packages"), dep.name);
 }
 
 export type ProjectConfig = {
@@ -177,7 +177,7 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
       if (v.kind !== "string") {
         return Err(`dependency \`${name}\` \`path\` must be a string`);
       }
-      depPath = join(root, v.stringValue);
+      depPath = Path.join(root, v.stringValue);
     } else if (k === "git") {
       if (v.kind !== "string") {
         return Err(`dependency \`${name}\` \`git\` must be a string`);
@@ -263,7 +263,7 @@ function parseDependency(name: string, val: JsonValue, root: string): Result<Dep
 }
 
 export function parseProjectConfig(text: string, root: string): Result<ProjectConfig, string> {
-  const parsed = parseValue(text);
+  const parsed = Json.parseValue(text);
   if (!parsed.ok) {
     return Err(parsed.error.message);
   }
@@ -289,7 +289,7 @@ export function parseProjectConfig(text: string, root: string): Result<ProjectCo
       if (val.kind !== "string") {
         return Err("`entry` must be a string");
       }
-      cfg.entry = join(root, val.stringValue);
+      cfg.entry = Path.join(root, val.stringValue);
     } else if (key === "registry") {
       if (val.kind !== "string") {
         return Err("`registry` must be a string");
@@ -354,11 +354,11 @@ export type WorkspaceMember = {
 };
 
 function loadWorkspaceMember(dir: string): Result<WorkspaceMember, string> {
-  const manifestPath = join(dir, "jolt.json");
-  if (!exists(manifestPath) || !isFile(manifestPath)) {
+  const manifestPath = Path.join(dir, "jolt.json");
+  if (!Fs.exists(manifestPath) || !Fs.isFile(manifestPath)) {
     return Err(`workspace member at \`${dir}\` is missing \`jolt.json\``);
   }
-  const rd = readText(manifestPath);
+  const rd = Fs.readText(manifestPath);
   if (!rd.ok) {
     return Err(`cannot read \`${manifestPath}\`: ${rd.error.message}`);
   }
@@ -368,7 +368,7 @@ function loadWorkspaceMember(dir: string): Result<WorkspaceMember, string> {
   }
   const name = parsed.value.name !== null && parsed.value.name.byteLength > 0
     ? parsed.value.name.clone()
-    : basename(dir);
+    : Path.basename(dir);
   return Ok({
     name,
     dir: dir.clone(),
@@ -398,11 +398,11 @@ export function resolveWorkspaceMembers(
     const pat = patterns[i].replaceAll("\\", "/");
     if (pat.endsWith("/*") || pat === "*") {
       const baseRel = pat === "*" ? "." : stripGlobSuffix(pat);
-      const baseDir = baseRel === "." ? root.clone() : join(root, baseRel);
-      if (!isDir(baseDir)) {
+      const baseDir = baseRel === "." ? root.clone() : Path.join(root, baseRel);
+      if (!Fs.isDir(baseDir)) {
         continue;
       }
-      const entries = readDir(baseDir);
+      const entries = Fs.readDir(baseDir);
       if (!entries.ok) {
         continue;
       }
@@ -411,16 +411,16 @@ export function resolveWorkspaceMembers(
         if (name.startsWith(".")) {
           continue;
         }
-        const child = join(baseDir, name);
-        const manifest = join(child, "jolt.json");
-        if (isDir(child) && exists(manifest) && isFile(manifest) && !seenDirs.has(child)) {
+        const child = Path.join(baseDir, name);
+        const manifest = Path.join(child, "jolt.json");
+        if (Fs.isDir(child) && Fs.exists(manifest) && Fs.isFile(manifest) && !seenDirs.has(child)) {
           seenDirs.add(child.clone());
           const mem = try loadWorkspaceMember(child);
           members.push(mem);
         }
       }
     } else {
-      const memberDir = isAbsolute(pat) ? pat.clone() : join(root, pat);
+      const memberDir = Path.isAbsolute(pat) ? pat.clone() : Path.join(root, pat);
       if (!seenDirs.has(memberDir)) {
         seenDirs.add(memberDir.clone());
         const mem = try loadWorkspaceMember(memberDir);
@@ -433,18 +433,18 @@ export function resolveWorkspaceMembers(
 
 export function findEnclosingWorkspace(startDir: string): FoundProject? {
   let abs = startDir;
-  if (!isAbsolute(startDir)) {
-    const cur = cwd();
+  if (!Path.isAbsolute(startDir)) {
+    const cur = Process.cwd();
     if (!cur.ok) {
       return null;
     }
-    abs = join(cur.value, startDir);
+    abs = Path.join(cur.value, startDir);
   }
-  let dir = isDir(abs) ? abs : dirname(abs);
+  let dir = Fs.isDir(abs) ? abs : Path.dirname(abs);
   while (true) {
-    const candidate = join(dir, "jolt.json");
-    if (exists(candidate) && isFile(candidate)) {
-      const text = readText(candidate);
+    const candidate = Path.join(dir, "jolt.json");
+    if (Fs.exists(candidate) && Fs.isFile(candidate)) {
+      const text = Fs.readText(candidate);
       if (text.ok) {
         const parsed = parseProjectConfig(text.value, dir);
         if (parsed.ok && parsed.value.workspaces.length > 0) {
@@ -452,7 +452,7 @@ export function findEnclosingWorkspace(startDir: string): FoundProject? {
         }
       }
     }
-    const parent = dirname(dir);
+    const parent = Path.dirname(dir);
     if (parent === dir || parent === "") {
       return null;
     }
@@ -462,18 +462,18 @@ export function findEnclosingWorkspace(startDir: string): FoundProject? {
 
 export function findProject(start: string): Result<FoundProject?, string> {
   let abs = start;
-  if (!isAbsolute(start)) {
-    const cur = cwd();
+  if (!Path.isAbsolute(start)) {
+    const cur = Process.cwd();
     if (!cur.ok) {
       return Err(`cannot read current directory: ${cur.error.message}`);
     }
-    abs = join(cur.value, start);
+    abs = Path.join(cur.value, start);
   }
-  let dir = isDir(abs) ? abs : dirname(abs);
+  let dir = Fs.isDir(abs) ? abs : Path.dirname(abs);
   while (true) {
-    const candidate = join(dir, "jolt.json");
-    if (exists(candidate) && isFile(candidate)) {
-      const text = readText(candidate);
+    const candidate = Path.join(dir, "jolt.json");
+    if (Fs.exists(candidate) && Fs.isFile(candidate)) {
+      const text = Fs.readText(candidate);
       if (!text.ok) {
         return Err(`cannot read \`${candidate}\`: ${text.error.message}`);
       }
@@ -483,7 +483,7 @@ export function findProject(start: string): Result<FoundProject?, string> {
       }
       return Ok({ manifestPath: candidate, config: parsed.value });
     }
-    const parent = dirname(dir);
+    const parent = Path.dirname(dir);
     if (parent === dir || parent === "") {
       return Ok(null);
     }

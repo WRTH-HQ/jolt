@@ -1,46 +1,38 @@
 // projects #the-standard-library: `std/fs` supports binary `Bytes` and directory operations
 import {
   IoError,
-  createDir,
-  exists,
-  isDir,
-  isFile,
-  readBytes,
-  readDir,
-  removeDir,
-  removeFile,
-  writeBytes,
+  Fs,
 } from "std/fs";
-import { join } from "std/path";
-import { pid } from "std/process";
+import { Path } from "std/path";
+import { Process } from "std/process";
 
 function main(): Result<void, IoError> {
-  const dir = `/tmp/jolt-fs-test-${pid()}`;
-  const nested = join(dir, "sub");
-  try createDir(nested);
+  const dir = `/tmp/jolt-fs-test-${Process.pid()}`;
+  const nested = Path.join(dir, "sub");
+  try Fs.createDir(nested);
   // prints: true true false
-  console.log(exists(nested), isDir(nested), isFile(nested));
+  console.log(Fs.exists(nested), Fs.isDir(nested), Fs.isFile(nested));
 
-  const file = join(nested, "data.bin");
+  const file = Path.join(nested, "data.bin");
   const raw: Bytes = [0, 1, 127, 128, 255];
-  try writeBytes(file, raw);
+  try Fs.writeBytes(file, raw);
   // prints: true false
-  console.log(isFile(file), isDir(file));
+  console.log(Fs.isFile(file), Fs.isDir(file));
 
-  const back = try readBytes(file);
+  const back = try Fs.readBytes(file);
   // prints: 5 0 128 255
   console.log(back.length, back[0], back[3], back[4]);
 
-  const entries = try readDir(nested);
+  const entries = try Fs.readDir(nested);
   // prints: 1 data.bin
   console.log(entries.length, entries[0]);
 
-  try removeFile(file);
+  try Fs.remove(file);
   // prints: false
-  console.log(exists(file));
+  console.log(Fs.exists(file));
 
-  try removeDir(dir);
+  try Fs.removeDir(dir);
   // prints: false
-  console.log(exists(dir));
+  console.log(Fs.exists(dir));
   return Ok();
 }

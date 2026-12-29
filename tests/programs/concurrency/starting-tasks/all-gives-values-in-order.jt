@@ -1,15 +1,15 @@
 // concurrency #starting-tasks: `Promise.all` gives what each task gave, in the order the tasks are written
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; tags: string[] };
 
 async function double(n: number, wait: number): Promise<number> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return n * 2;
 }
 
 async function made(name: string, wait: number): Promise<User> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return { name, tags: [name] };
 }
 

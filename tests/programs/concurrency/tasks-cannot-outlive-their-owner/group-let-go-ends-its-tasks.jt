@@ -1,5 +1,5 @@
 // concurrency #tasks-cannot-outlive-their-owner: letting go of the promise of tasks that are waited for together ends each of them
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -21,23 +21,23 @@ type User = { name: string; tags: string[] };
 
 async function held(name: string, wait: number): Promise<string> {
   const conn = new Conn(name);
-  await sleep(wait);
+  await Time.sleep(wait);
   return conn.name + "!";
 }
 
 async function made(name: string): Promise<User> {
-  await sleep(1);
+  await Time.sleep(1);
   return { name, tags: [name] };
 }
 
 async function main() {
   let group = Promise.all([held("g1", 60000), held("g2", 60000)]);
-  await sleep(1);
+  await Time.sleep(1);
   group = Promise.all([held("g3", 1), held("g4", 2)]);
   // prints: ["g3!", "g4!"]
   console.log(await group);
   let unread = Promise.all([made("u1"), made("u2")]);
-  await sleep(5);
+  await Time.sleep(5);
   unread = Promise.all([made("u3"), made("u4")]);
   // prints: 2
   console.log((await unread).length);

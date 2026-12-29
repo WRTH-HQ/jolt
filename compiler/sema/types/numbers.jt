@@ -782,10 +782,10 @@ export function integerMathCalled(
 ): Ty {
   const text = tree.text(name.symbol);
   let allowed = false;
-  if (builtin === Builtin.Wrap || builtin === Builtin.Safe) {
+  if (builtin === Builtin.Wrap || builtin === Builtin.Clamp) {
     allowed = text === "add" || text === "sub" || text === "mul";
-  } else if (builtin === Builtin.Clamp) {
-    allowed = text === "add" || text === "sub";
+  } else if (builtin === Builtin.Safe) {
+    allowed = text === "add" || text === "sub" || text === "mul" || text === "div" || text === "rem";
   }
   const group = builtinName(builtin);
   if (!allowed) {

@@ -1,9 +1,9 @@
 // concurrency #two-ways-for-tasks-to-exchange-data: a `receive` that is let go of takes no value, also where it already had one
-import { timeout } from "std/time";
+import { Time } from "std/time";
 
 async function main() {
   const quiet = new Channel<string>();
-  const waited = await timeout(3, quiet.receive());
+  const waited = await Time.timeout(3, quiet.receive());
   await quiet.send("late");
   // prints: false late
   console.log(waited.ok, await quiet.receive());

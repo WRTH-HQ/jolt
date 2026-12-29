@@ -92,6 +92,10 @@ name = "advanced_cpu_compute"
 path = "advanced/cpu_compute/cpu_compute.rs"
 
 [[bin]]
+name = "advanced_soa_sim"
+path = "advanced/soa_sim/soa_sim.rs"
+
+[[bin]]
 name = "stress_http_storm"
 path = "stress/http_storm/http_storm.rs"
 
@@ -106,3 +110,7 @@ path = "stress/pipeline/pipeline.rs"
 [[bin]]
 name = "stress_mem_churn"
 path = "stress/mem_churn/mem_churn.rs"
+
+[[bin]]
+name = "stress_arena_burst"
+path = "stress/arena_burst/arena_burst.rs"

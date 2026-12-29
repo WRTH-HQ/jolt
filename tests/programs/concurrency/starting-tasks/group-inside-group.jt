@@ -1,8 +1,8 @@
 // concurrency #starting-tasks: a task that waits for several tasks is one of the tasks another waits for
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function word(text: string, wait: number): Promise<string> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return text;
 }
 

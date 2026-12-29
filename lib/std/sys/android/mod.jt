@@ -1,8 +1,10 @@
 import { Pointer } from "std/mem";
-import { TARGET_OS_ANDROID, jolt_target_os_id } from "std/sys/target";
 
 @extern("C")
 export declare function __errno(): Pointer<i32>;
+
+@extern("C")
+export declare function getrandom(buf: Pointer<u8>, buflen: usize, flags: u32): isize;
 
 export const ANDROID_CLOCK_MONOTONIC: i32 = 1;
 export const ANDROID_O_CREAT: i32 = 64;
@@ -21,16 +23,17 @@ export const ANDROID_ERR_ECONNRESET: i32 = 104;
 export const ANDROID_ERR_ETIMEDOUT: i32 = 110;
 export const ANDROID_ERR_ECONNREFUSED: i32 = 111;
 export const ANDROID_ERR_EINPROGRESS: i32 = 115;
-export const ANDROID_X86_64_STAT_MODE_OFFSET: usize = 24;
-export const ANDROID_AARCH64_STAT_MODE_OFFSET: usize = 16;
+
+@target("aarch64")
+export const ANDROID_STAT_MODE_OFFSET: usize = 16;
+@target("!aarch64")
+export const ANDROID_STAT_MODE_OFFSET: usize = 24;
+
 export const ANDROID_STAT_SIZE_OFFSET: usize = 48;
 export const ANDROID_STAT_MTIME_OFFSET: usize = 88;
 export const ANDROID_DIRENT_NAME_OFFSET: usize = 19;
 export const ANDROID_SC_NPROCESSORS_ONLN: i32 = 97;
 
 export function androidErrno(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return unsafe __errno().read();
-  }
-  return 0;
+  return unsafe __errno().read();
 }

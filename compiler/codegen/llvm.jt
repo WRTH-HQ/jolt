@@ -3534,3 +3534,10 @@ declare function LLVMIsAInstruction(val: LlvmValue): LlvmValue;
 export function llvmIsInstruction(val: LlvmValue): boolean {
   return !(unsafe LLVMIsAInstruction(val)).isNull();
 }
+
+@extern("C")
+declare function LLVMIsNull(val: LlvmValue): i32;
+
+export function llvmIsNull(val: LlvmValue): boolean {
+  return (unsafe LLVMIsNull(val)) !== 0;
+}

@@ -61,6 +61,7 @@ import {
   tyFixedArray,
   tyFunction,
   tyKey,
+  tyMultiArray,
   tyNull,
   tyNumber,
   tyObject,
@@ -106,6 +107,7 @@ import {
   LayoutQuery,
   MemCall,
   MemCallKind,
+  MultiArrayInfo,
   Objects,
   Optionals,
   Outcome,
@@ -820,6 +822,7 @@ export class TypeState {
   currentLibrarySite: Span?;
   pointers: Ty[];
   atomics: Ty[];
+  multiArrays: MultiArrayInfo[];
   copyParameters: Set<u32>;
   externFunctions: Set<FunctionId>;
   exportedExternFunctions: Set<FunctionId>;
@@ -935,6 +938,7 @@ export class TypeState {
     this.currentLibrarySite = null;
     this.pointers = [];
     this.atomics = [];
+    this.multiArrays = [];
     this.copyParameters = new Set<u32>();
     this.externFunctions = new Set<FunctionId>();
     this.exportedExternFunctions = new Set<FunctionId>();
@@ -1157,6 +1161,9 @@ export class TypeState {
     if (r.kind === TypeKind.FixedArray) {
       return this.functionInSeen(this.fixedArrays.element(r.id), seen);
     }
+    if (r.kind === TypeKind.MultiArray) {
+      return this.functionInSeen(this.multiArrayElement(r.id), seen);
+    }
     if (r.kind === TypeKind.Promise) {
       return this.functionInSeen(this.promises.awaited(r.id), seen);
     }
@@ -1216,6 +1223,9 @@ export class TypeState {
     if (r.kind === TypeKind.FixedArray) {
       return this.mentionsTypeParamSeen(this.fixedArrays.element(r.id), seen);
     }
+    if (r.kind === TypeKind.MultiArray) {
+      return this.mentionsTypeParamSeen(this.multiArrayElement(r.id), seen);
+    }
     if (r.kind === TypeKind.Promise) { return this.mentionsTypeParamSeen(this.promises.awaited(r.id), seen); }
     if (r.kind === TypeKind.Channel) { return this.mentionsTypeParamSeen(this.channels.sent(r.id), seen); }
     if (r.kind === TypeKind.Shared || r.kind === TypeKind.Weak) {
@@ -1242,6 +1252,9 @@ export class TypeState {
 
   isNotCloned(ty: Ty): boolean {
     const r = this.resolve(ty);
+    if (r.kind === TypeKind.MultiArray) {
+      return this.isNotCloned(this.multiArrayElement(r.id));
+    }
     if (r.kind === TypeKind.Object && this.isTypeParameter(r.id)) {
       const p = this.promised.get(r.id);
       return p === null || (p !== BuiltIn.Clone && p !== BuiltIn.Copy);
@@ -1325,6 +1338,9 @@ export class TypeState {
     if (r.kind === TypeKind.FixedArray) {
       return this.holdsPromiseSeen(this.fixedArrays.element(r.id), seen);
     }
+    if (r.kind === TypeKind.MultiArray) {
+      return this.holdsPromiseSeen(this.multiArrayElement(r.id), seen);
+    }
     if (r.kind === TypeKind.Union) {
       const members = this.unions.members(r.id);
       for (let i: usize = 0; i < (members.length as usize); i += 1) {
@@ -1374,6 +1390,47 @@ export class TypeState {
   atomicInner(atom: u32): Ty {
     const t = this.atomics[atom as usize];
     return { kind: t.kind, id: t.id, extra: t.extra };
+  }
+
+  multiArrayOf(elementIn: Ty): Ty {
+    const element = this.resolve(elementIn);
+    for (let i: usize = 0; i < (this.multiArrays.length as usize); i += 1) {
+      if (tyEquals(this.multiArrays[i].element, element)) {
+        if (
+          this.multiArrays[i].columns.length === 0 &&
+          element.kind === TypeKind.Object &&
+          !this.isTypeParameter(element.id)
+        ) {
+          const fields = this.objects.fields(element.id);
+          for (let fi: usize = 0; fi < (fields.length as usize); fi += 1) {
+            this.multiArrays[i].columns.push(this.arrays.of(this.resolve(fields[fi].ty)));
+          }
+        }
+        return tyMultiArray(i as u32);
+      }
+    }
+    const columns: u32[] = [];
+    if (element.kind === TypeKind.Object && !this.isTypeParameter(element.id)) {
+      const fields = this.objects.fields(element.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        columns.push(this.arrays.of(this.resolve(fields[i].ty)));
+      }
+    }
+    const id = this.multiArrays.length as u32;
+    this.multiArrays.push({
+      element: { kind: element.kind, id: element.id, extra: element.extra },
+      columns,
+    });
+    return tyMultiArray(id);
+  }
+
+  multiArrayElement(ma: u32): Ty {
+    const t = this.multiArrays[ma as usize].element;
+    return { kind: t.kind, id: t.id, extra: t.extra };
+  }
+
+  multiArrayColumns(ma: u32): u32[] {
+    return this.multiArrays[ma as usize].columns.clone();
   }
 
   isPartOf(found: u32, expected: u32): boolean {
@@ -1667,6 +1724,8 @@ export class TypeState {
         return `Pointer<${this.typeText(tree, this.pointee(r.id))}>`;
       case TypeKind.Atomic:
         return `Atomic<${this.typeText(tree, this.atomicInner(r.id))}>`;
+      case TypeKind.MultiArray:
+        return `MultiArray<${this.typeText(tree, this.multiArrayElement(r.id))}>`;
       case TypeKind.Optional: {
         const inner = this.optionals.inner(r.id);
         if (this.outcomes.of(inner) !== null) {
@@ -1746,6 +1805,7 @@ export class TypeState {
       case TypeKind.Weak:
       case TypeKind.Atomic:
       case TypeKind.Arena:
+      case TypeKind.MultiArray:
         return withArticle(this.typeText(tree, r));
       default:
         return tyDescribed(r);
@@ -1916,6 +1976,8 @@ export class TypeState {
       checkTy = this.arrays.element(r.id);
     } else if (r.kind === TypeKind.FixedArray) {
       checkTy = this.fixedArrays.element(r.id);
+    } else if (r.kind === TypeKind.MultiArray) {
+      checkTy = this.multiArrayElement(r.id);
     }
     if (!this.hasCleanup(checkTy)) { return false; }
     const desc = this.described(tree, ty);
@@ -2097,6 +2159,7 @@ export class TypeState {
     out.movedParamPatterns = this.movedParamPatterns.clone();
     out.pointers = this.pointers.clone();
     out.atomics = this.atomics.clone();
+    out.multiArrays = this.multiArrays.clone();
     out.copyParameters = this.copyParameters.clone();
     out.externFunctions = this.externFunctions.clone();
     out.exportedExternFunctions = this.exportedExternFunctions.clone();
@@ -2197,7 +2260,8 @@ export class TypeState {
         if (
           resolved.kind === MemCallKind.Alloc ||
           resolved.kind === MemCallKind.Realloc ||
-          resolved.kind === MemCallKind.ArenaAlloc
+          resolved.kind === MemCallKind.ArenaAlloc ||
+          resolved.kind === MemCallKind.ArenaSlice
         ) {
           resolved.elem = this.decisions.resolve(resolved.elem);
         }
@@ -2315,6 +2379,7 @@ export interface TypeEngine {
   arrayIndex(mut c: TypeState, tree: Tree, names: Names, flows: Flows, mut body: Body, index: ExprId): void;
   arrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty;
   arrayMethodCall(mut c: TypeState, tree: Tree, names: Names, flows: Flows, mut body: Body, id: ExprId, object: ExprId, name: Name, callee: ExprId, used: boolean, args: Argument[]): Ty?;
+  multiArrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty;
   viewTaken(mut c: TypeState, tree: Tree, names: Names, id: ExprId, ty: Ty, taker: Taker): boolean;
 
   // Generics, callbacks & closures
@@ -2338,8 +2403,8 @@ export interface TypeEngine {
   checkGiven(mut c: TypeState, tree: Tree, names: Names, body: Body, id: ExprId): void;
   checkPattern(mut c: TypeState, tree: Tree, names: Names, flows: Flows, mut body: Body, pattern: PatternId, sourceTy: Ty, allowCleanupMove: boolean): void;
   checkedPath(c: TypeState, tree: Tree, names: Names, id: ExprId): Path?;
-  forgetWithin(c: TypeState, flows: Flows, mut body: Body, path: Path): void;
-  givenIfNull(c: TypeState, flows: Flows, mut body: Body, hasPath: boolean, path: Path, neverNull: boolean): void;
+  forgetWithin(c: TypeState, tree: Tree, flows: Flows, mut body: Body, path: Path): void;
+  givenIfNull(c: TypeState, tree: Tree, flows: Flows, mut body: Body, hasPath: boolean, path: Path, neverNull: boolean): void;
   isLentOrNull(c: TypeState, tree: Tree, names: Names, flows: Flows, id: ExprId): boolean;
   keptAs(c: TypeState, tree: Tree, names: Names, id: ExprId): Ty?;
   lasting(c: TypeState, names: Names, known: Known): Known;

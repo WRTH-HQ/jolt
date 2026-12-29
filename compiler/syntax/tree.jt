@@ -740,6 +740,59 @@ export class Tree {
     return this.elementSymbol();
   }
 
+  tupleSlotFromText(text: string): SymbolId {
+    switch (text) {
+      case "0": return this.tupleSlot(0);
+      case "1": return this.tupleSlot(1);
+      case "2": return this.tupleSlot(2);
+      case "3": return this.tupleSlot(3);
+      case "4": return this.tupleSlot(4);
+      case "5": return this.tupleSlot(5);
+      case "6": return this.tupleSlot(6);
+      case "7": return this.tupleSlot(7);
+      case "8": return this.tupleSlot(8);
+      case "9": return this.tupleSlot(9);
+      case "10": return this.tupleSlot(10);
+      case "11": return this.tupleSlot(11);
+      case "12": return this.tupleSlot(12);
+      case "13": return this.tupleSlot(13);
+      case "14": return this.tupleSlot(14);
+      case "15": return this.tupleSlot(15);
+      default: return this.elementSymbol();
+    }
+  }
+
+  isTupleSlot(sym: SymbolId): boolean {
+    if ((sym as usize) >= (this.symbols.length as usize)) {
+      return false;
+    }
+    const t = this.symbols[sym as usize];
+    if (t.byteLength < 3 || t.byteLength > 4 || !t.startsWith("[") || !t.endsWith("]")) {
+      return false;
+    }
+    switch (t) {
+      case "[0]":
+      case "[1]":
+      case "[2]":
+      case "[3]":
+      case "[4]":
+      case "[5]":
+      case "[6]":
+      case "[7]":
+      case "[8]":
+      case "[9]":
+      case "[10]":
+      case "[11]":
+      case "[12]":
+      case "[13]":
+      case "[14]":
+      case "[15]":
+        return true;
+      default:
+        return false;
+    }
+  }
+
   expr(id: ExprId): ExprNode {
     return this.exprs[id as usize].clone();
   }

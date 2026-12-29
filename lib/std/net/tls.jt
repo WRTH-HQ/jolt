@@ -599,6 +599,10 @@ export class TlsStream {
     return tlsWriteSession(this.sessAddr, stringToBytes(data));
   }
 
+  static close(own stream: TlsStream): void {
+    stream.close();
+  }
+
   close(): void {
     const addr = this.sessAddr;
     if (addr === 0) {
@@ -873,6 +877,10 @@ export class TlsListener {
 
   accept(): Promise<Result<TlsStream, NetError>> {
     return tlsAcceptSession(this.fd, this.ctxAddr);
+  }
+
+  static close(own listener: TlsListener): void {
+    listener.close();
   }
 
   close(): void {

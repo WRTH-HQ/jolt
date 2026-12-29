@@ -387,10 +387,10 @@ s.server_close()
         )
         port = int(srv.stdout.readline().strip())
         prog = os.path.join(tmp, "main.jt")
-        open(prog, "w").write(f'''import {{ fetch, HttpError }} from "std/http";
+        open(prog, "w").write(f'''import {{ Http, HttpError }} from "std/http";
 async function main(): Promise<Result<void, HttpError>> {{
-  const strict = await fetch("https://127.0.0.1:{port}/secure");
-  const ok = try await fetch("https://127.0.0.1:{port}/secure", {{ insecure: true }});
+  const strict = await Http.fetch("https://127.0.0.1:{port}/secure");
+  const ok = try await Http.fetch("https://127.0.0.1:{port}/secure", {{ insecure: true }});
   console.log(strict.ok, ok.status, ok.body);
   return Ok();
 }}
@@ -400,9 +400,9 @@ async function main(): Promise<Result<void, HttpError>> {{
         assert p.stdout.decode().strip() == 'false 200 {"tls":"ok","path":"/secure"}'
 
         native_prog = os.path.join(tmp, "native_tls.jt")
-        open(native_prog, "w").write(f'''import {{ HttpClient, HttpError, Response, fetch, serve }} from "std/http";
+        open(native_prog, "w").write(f'''import {{ Http, HttpClient, HttpError, Response }} from "std/http";
 async function main(): Promise<Result<void, HttpError>> {{
-  const server = try await serve(
+  const server = try await Http.serve(
     {{ host: "127.0.0.1", port: 0, tls: {{ cert: "{cert}", key: "{key}" }} }},
     (req) => Response.text(`tls:${{req.method}}:${{req.path}}`),
   );
@@ -415,7 +415,7 @@ async function main(): Promise<Result<void, HttpError>> {{
   const proto1 = c1.protocol();
   const r1 = try await c1.fetch("/one");
   await c1.close();
-  const f = try await fetch(`${{base}}/fetch`, {{ insecure: true }});
+  const f = try await Http.fetch(`${{base}}/fetch`, {{ insecure: true }});
   await server.close();
   console.log(proto2, rs[0].body, rs[1].body, proto1, r1.body, f.body);
   return Ok();
@@ -591,7 +591,7 @@ test("strings", () => {
         os.makedirs(os.path.join(mid, "src"))
         os.makedirs(os.path.join(perm_app, "src"))
         open(os.path.join(leaf, "jolt.json"), "w").write('{"name":"leaf","version":"0.1.0","entry":"src/lib.jt"}\n')
-        open(os.path.join(leaf, "src", "lib.jt"), "w").write('import { exists } from "std/fs";\nexport function has(p: string): boolean { return exists(p); }\n')
+        open(os.path.join(leaf, "src", "lib.jt"), "w").write('import { Fs } from "std/fs";\nexport function has(p: string): boolean { return Fs.exists(p); }\n')
         open(os.path.join(mid, "jolt.json"), "w").write('{"name":"mid","version":"0.1.0","entry":"src/lib.jt","dependencies":{"leaf":{"path":"../leaf","allow":["fs"]}}}\n')
         open(os.path.join(mid, "src", "lib.jt"), "w").write('import { has } from "leaf";\nexport function check(p: string): boolean { return has(p); }\n')
         open(os.path.join(perm_app, "jolt.json"), "w").write('{"name":"perm_app","version":"0.1.0","entry":"src/main.jt","dependencies":{"mid":{"path":"../mid"}}}\n')
@@ -718,10 +718,10 @@ def test_lsp():
         )
         main_text = (
             'import { helperSum } from "./helper.jt";\n'
-            'import { sin } from "std/math";\n'
+            'import { Float } from "std/math";\n'
             "function main() {\n"
             "  const x = helperSum(1, 2);\n"
-            "  console.log(x, sin(0));\n"
+            "  console.log(x, Float.sin(0));\n"
             "}\n"
         )
         fix_text = (
@@ -777,7 +777,7 @@ def test_lsp():
                 "textDocument": {"uri": helper_uri}
             }}),
             frame({"jsonrpc": "2.0", "id": 7, "method": "textDocument/completion", "params": {
-                "textDocument": {"uri": uri}, "position": {"line": 1, "character": 25}
+                "textDocument": {"uri": uri}, "position": {"line": 1, "character": 27}
             }}),
             frame({"jsonrpc": "2.0", "id": 8, "method": "textDocument/codeAction", "params": {
                 "textDocument": {"uri": fix_uri},
@@ -1235,11 +1235,12 @@ def test_anomaly_and_stress_suites():
     p = run([JOLT, "test", "--check-memory", "--timing", suites_dir])
     out = p.stdout.decode() + p.stderr.decode()
     assert p.returncode == 0, out
-    assert "4 files, 0 failed" in out, out
+    assert "5 files, 0 failed" in out, out
     assert "14 tests, 0 failed, 1 skipped" in out, out
     assert "5 tests, 0 failed" in out, out
     assert "8 tests, 0 failed" in out, out
     assert "7 tests, 0 failed" in out, out
+    assert "2 tests, 0 failed" in out, out
 
     stdlib_suite = os.path.join(suites_dir, "stdlib_anomalies.test.jt")
     pf = run([JOLT, "test", "--filter", "PikeVM", stdlib_suite])
@@ -1308,7 +1309,7 @@ def test_compiler_fuzz_and_soundness():
         ]
 
         seeds = [
-            'import { sleep } from "std/time";\nasync function run(f: (x: number) => Promise<number>): Promise<number> { return await f(1); }\nasync function main() { const v = await run(async (x) => { await sleep(1); return x + 1; }); console.log(v); }\n',
+            'import { Time } from "std/time";\nasync function run(f: (x: number) => Promise<number>): Promise<number> { return await f(1); }\nasync function main() { const v = await run(async (x) => { await Time.sleep(1); return x + 1; }); console.log(v); }\n',
             'class Box<T> { value: T; constructor(v: T) { this.value = v; } get(): T { return this.value; } }\nfunction main() { const b = new Box<number>(42); console.log(b.get()); }\n',
             'function main() { const m = new Map<string, number>(); m.set("a", 1); const r: Result<number, string> = Ok(2); if (r.ok) { console.log(r.value); } }\n',
             'type Shape = { kind: "circle"; r: number } | { kind: "rect"; w: number; h: number };\nfunction area(s: Shape): number { return s.kind === "circle" ? s.r * s.r : s.w * s.h; }\nfunction main() { console.log(area({ kind: "circle", r: 3 })); }\n',
@@ -1374,9 +1375,9 @@ def test_compiler_fuzz_and_soundness():
         tricky_path = os.path.join(tmp, "tricky_fmt.jt")
         open(tricky_path, "w").write(
             '@target("unix")\n'
-            'import { sleep } from "std/time";\n'
+            'import { Time } from "std/time";\n'
             '@target("windows")\n'
-            'import { sleep } from "std/time";\n'
+            'import { Time } from "std/time";\n'
             '@target("linux","macos")\n'
             'const TARGET_OK=true;\n'
             '@target("!linux","!macos")\n'
@@ -1386,7 +1387,7 @@ def test_compiler_fuzz_and_soundness():
             '@target("unix")\n'
             'export { TARGET_OK };\n'
             'async function main(){const p:Pair<number,string>={first:1,second:`hi ${2+3}`};'
-            'const v=await run(async(n:number)=>{await sleep(1);return n+p.first;});console.log(v,TARGET_OK);}\n'
+            'const v=await run(async(n:number)=>{await Time.sleep(1);return n+p.first;});console.log(v,TARGET_OK);}\n'
         )
         fmt_sources.append((tricky_path, True))
 

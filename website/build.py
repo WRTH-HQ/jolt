@@ -188,63 +188,63 @@ function main(): Result<void, Error> {
 
 HOMEPAGE_BENCHES: list[dict[str, Any]] = [
     {
-        "id": "http1",
-        "label": "HTTP/1.1",
-        "title": "HTTP/1.1 Server (requests / sec, higher is better)",
-        "callout": "2.7× faster than C · 5.7× faster than Rust",
+        "id": "api",
+        "label": "API Service",
+        "title": "Full API Service (JSON + HMAC + Gzip, req / sec, higher is better)",
+        "callout": "#1 overall · 1.7× faster than C · 2.3× faster than Rust",
         "rows": [
-            ("Jolt", 32702, "32,702 /s", True),
-            ("C (gcc -O3)", 12002, "12,002 /s", False),
-            ("Go 1.24", 5837, "5,837 /s", False),
-            ("Rust (Tokio)", 5723, "5,723 /s", False),
+            ("Jolt", 18260, "18,260 /s", True),
+            ("C (gcc -O3)", 10677, "10,677 /s", False),
+            ("Rust (Tokio)", 7961, "7,961 /s", False),
+            ("Go 1.24", 2056, "2,056 /s", False),
         ],
     },
     {
         "id": "json",
         "label": "JSON",
         "title": "1M-Record JSON Roundtrip (MB / sec, higher is better)",
-        "callout": "#1 overall · 1.5× faster than Rust · 7.4× faster than Go & C",
+        "callout": "#1 overall · 1.5× faster than Rust · 4.7× faster than C",
         "rows": [
-            ("Jolt", 231.9, "232 MB/s", True),
-            ("Rust", 155.7, "156 MB/s", False),
-            ("Go 1.24", 31.3, "31 MB/s", False),
-            ("C (gcc -O3)", 31.3, "31 MB/s", False),
+            ("Jolt", 229.2, "229 MB/s", True),
+            ("Rust", 156.0, "156 MB/s", False),
+            ("C (gcc -O3)", 49.1, "49 MB/s", False),
+            ("Go 1.24", 32.4, "32 MB/s", False),
         ],
     },
     {
         "id": "map",
         "label": "HashMap",
         "title": "HashMap 100K Insert + Lookup + Delete (ops / sec, higher is better)",
-        "callout": "#1 overall · 2.0× faster than Rust · 2.4× faster than C",
+        "callout": "#1 overall · 1.6× faster than Go · 2.3× faster than Rust",
         "rows": [
-            ("Jolt", 28.58, "28.6M /s", True),
-            ("Rust", 13.96, "14.0M /s", False),
-            ("Go 1.24", 12.60, "12.6M /s", False),
-            ("C (gcc -O3)", 11.70, "11.7M /s", False),
+            ("Jolt", 29.69, "29.7M /s", True),
+            ("Go 1.24", 18.75, "18.7M /s", False),
+            ("C (gcc -O3)", 13.21, "13.2M /s", False),
+            ("Rust", 12.79, "12.8M /s", False),
         ],
     },
     {
-        "id": "api",
-        "label": "API Service",
-        "title": "Full API Service (JSON + HMAC + Gzip, req / sec, higher is better)",
-        "callout": "1.5× faster than C · 2.5× faster than Rust",
+        "id": "arena",
+        "label": "Arena Burst",
+        "title": "400K Scoped Bump Arena Slice Allocations (ops / sec, higher is better)",
+        "callout": "#1 overall · faster than C & Rust · 4.1× faster than Go",
         "rows": [
-            ("Jolt", 19639, "19,639 /s", True),
-            ("C (gcc -O3)", 13433, "13,433 /s", False),
-            ("Rust (Tokio)", 7795, "7,795 /s", False),
-            ("Go 1.24", 2002, "2,002 /s", False),
+            ("Jolt", 8.03, "8.03M /s", True),
+            ("C (gcc -O3)", 7.99, "7.99M /s", False),
+            ("Rust", 7.56, "7.56M /s", False),
+            ("Go 1.24", 1.95, "1.95M /s", False),
         ],
     },
     {
         "id": "memory",
         "label": "Memory",
         "title": "Peak Resident Memory under Concurrency (MB, lower is better)",
-        "callout": "Zero GC · 1.5× lower than Rust · 7.1× lower than Go",
+        "callout": "Zero GC · 1.3× lower than Rust · 6.4× lower than Go",
         "rows": [
-            ("Jolt", 1.3, "1.3 MB", True),
-            ("Rust", 1.9, "1.9 MB", False),
-            ("C (gcc -O3)", 3.0, "3.0 MB", False),
-            ("Go 1.24", 9.2, "9.2 MB", False),
+            ("Jolt", 1.46, "1.5 MB", True),
+            ("Rust", 1.93, "1.9 MB", False),
+            ("C (gcc -O3)", 3.00, "3.0 MB", False),
+            ("Go 1.24", 9.28, "9.3 MB", False),
         ],
     },
 ]
@@ -1246,7 +1246,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">01 / SPEED</div>
           <h2 class="band-h2">Fast out of the box.</h2>
           <p class="band-copy">Compiles straight to native machine code with zero garbage collection and a tiny memory footprint.</p>
-          <a class="band-link" href="benchmarks/">Full 21-workload report →</a>
+          <a class="band-link" href="benchmarks/">Full 23-workload report →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs" role="tablist" aria-label="Benchmark workloads">
@@ -1254,7 +1254,7 @@ def build_homepage(version: str) -> str:
           </div>
           <div class="band-surface">
             {bench_views_html}
-            <div class="band-note">3-run medians across 21 workloads · Jolt vs C, Rust, and Go</div>
+            <div class="band-note">3-run medians across 23 workloads · Jolt vs C, Rust, and Go</div>
           </div>
         </div>
       </div>
@@ -1532,9 +1532,9 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
     tier_podiums = bench_data.get("tier_podiums", {})
     tier_tables_html = ""
     for t_key, t_title in [
-        ("simple", "Simple Tier (12 Workloads)"),
-        ("advanced", "Advanced Tier (5 Workloads)"),
-        ("stress", "Stress Tier (4 Workloads)"),
+        ("simple", f"Simple Tier ({tier_counts['simple']} Workloads)"),
+        ("advanced", f"Advanced Tier ({tier_counts['advanced']} Workloads)"),
+        ("stress", f"Stress Tier ({tier_counts['stress']} Workloads)"),
     ]:
         rows = tier_podiums.get(t_key, [])
         if not rows:
@@ -1651,7 +1651,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         </div>
       </section>
 
-      <h2 class="bench-section-title">Overall Podium (21 Workloads)</h2>
+      <h2 class="bench-section-title">Overall Podium ({tier_counts["all"]} Workloads)</h2>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
@@ -1695,7 +1695,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
 """
     return render_shell(
         title="Benchmarks | Jolt",
-        description="Interactive 21-workload benchmark suite comparing Jolt against C, Rust, and Go across time, throughput, latency, peak RAM, and CPU.",
+        description=f"Interactive {tier_counts['all']}-workload benchmark suite comparing Jolt against C, Rust, and Go across time, throughput, latency, peak RAM, and CPU.",
         base="../",
         version=version,
         active_nav="benchmarks",
@@ -1772,11 +1772,11 @@ def build_docs(version: str) -> list[dict[str, str]]:
 
     search_entries: list[dict[str, str]] = [
         {
-            "title": "Benchmarks (21 Workloads)",
+            "title": "Benchmarks (23 Workloads)",
             "section": "Performance",
             "url": "benchmarks/",
-            "headings": "http1 http2 ws sse udp gzip crypto json map regex concurrency io etl_agg api_service rss leaks",
-            "excerpt": "Head-to-head benchmarks comparing Jolt against C, Rust, and Go across 21 workloads.",
+            "headings": "http1 http2 ws sse udp gzip crypto json map regex concurrency io etl_agg api_service soa_sim arena_burst rss leaks",
+            "excerpt": "Head-to-head benchmarks comparing Jolt against C, Rust, and Go across 23 workloads.",
         },
         {
             "title": "Changelog",

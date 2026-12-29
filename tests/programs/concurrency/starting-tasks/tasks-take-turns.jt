@@ -1,5 +1,5 @@
 // concurrency #starting-tasks: a task that waits with `sleep(0)` stops there, the code that called it goes on, and the task goes on after it
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function count(name: string, upTo: number): Promise<number> {
   let n = 0;
@@ -9,7 +9,7 @@ async function count(name: string, upTo: number): Promise<number> {
       // prints: b 0
       console.log(name, n);
     }
-    await sleep(0);
+    await Time.sleep(0);
     n += 1;
   }
   return n;

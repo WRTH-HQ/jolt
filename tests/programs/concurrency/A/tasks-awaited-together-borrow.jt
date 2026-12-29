@@ -1,5 +1,5 @@
 // concurrency #A: tasks that are waited for together where they start borrow what they are passed, and may read the same object
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; visits: number };
 
@@ -18,17 +18,17 @@ class Conn {
 }
 
 async function named(user: User, wait: number): Promise<string> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return user.name + String(user.visits);
 }
 
 async function used(conn: Conn, wait: number): Promise<string> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return conn.name;
 }
 
 async function visit(user: User): Promise<string> {
-  await sleep(1);
+  await Time.sleep(1);
   user.visits += 1;
   return user.name;
 }

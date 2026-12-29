@@ -36,8 +36,19 @@ function main() {
   );
 
   const saturated: u8 = clamp.add(240 as u8, 50 as u8);
+  const clampedProduct: u8 = clamp.mul(20 as u8, 20 as u8);
   const checked: u8? = safe.add(240 as u8, 50 as u8);
-  console.log("clamp:", saturated, "safe:", checked ?? 0);
+  const quotient: u8? = safe.div(25 as u8, 4 as u8);
+  const remainder: u8? = safe.rem(25 as u8, 0 as u8);
+  console.log(
+    "clamp:",
+    saturated,
+    clampedProduct,
+    "safe:",
+    checked ?? 0,
+    quotient ?? 0,
+    remainder === null,
+  );
 
   const counter = new Atomic<u32>(0);
   counter.add(1);

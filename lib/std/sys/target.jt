@@ -41,3 +41,9 @@ export type ProcessSpawnResult = {
   stdoutHandle: usize;
   stderrHandle: usize;
 };
+
+export type SignalPipe = {
+  slot: i32;
+  readFd: i32;
+  writeFd: i32;
+};

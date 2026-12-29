@@ -1,5 +1,5 @@
-import { createDir, isDir, readDir, readText, writeText } from "std/fs";
-import { basename, ext, join } from "std/path";
+import { Fs } from "std/fs";
+import { Path } from "std/path";
 import { parse } from "../syntax/parser.jt";
 import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
 import { deprecatedMessage } from "../syntax/target.jt";
@@ -232,7 +232,7 @@ function fnSignatureText(source: SourceFile, tree: Tree, fnId: FunctionId, isSta
 }
 
 function collectSourceFiles(root: string, mut out: string[]): void {
-  const entries = readDir(root);
+  const entries = Fs.readDir(root);
   if (!entries.ok) {
     return;
   }
@@ -248,8 +248,8 @@ function collectSourceFiles(root: string, mut out: string[]): void {
     ) {
       continue;
     }
-    const full = join(root, name);
-    if (isDir(full)) {
+    const full = Path.join(root, name);
+    if (Fs.isDir(full)) {
       collectSourceFiles(full, out);
     } else if (name.endsWith(".jt") && !name.endsWith(".test.jt") && !name.endsWith(".bench.jt")) {
       out.push(full);
@@ -279,7 +279,7 @@ function slugifyPath(path: string): string {
 }
 
 function extractModule(path: string): DocModule? {
-  const rd = readText(path);
+  const rd = Fs.readText(path);
   if (!rd.ok) {
     return null;
   }
@@ -446,7 +446,7 @@ function extractModule(path: string): DocModule? {
     rel = rel.slice(rel.next(rel.next(rel.start)));
   }
   return {
-    title: basename(rel),
+    title: Path.basename(rel),
     relPath: rel.clone(),
     slug: slugifyPath(rel),
     items,
@@ -583,9 +583,9 @@ export function generateDocs(paths: string[], outDir: string, format: string): R
   const roots = paths.length === 0 ? ["."] : paths;
   for (let i: usize = 0; i < (roots.length as usize); i += 1) {
     const p = roots[i];
-    if (isDir(p)) {
+    if (Fs.isDir(p)) {
       collectSourceFiles(p, files);
-    } else if (ext(p) === ".jt") {
+    } else if (Path.ext(p) === ".jt") {
       files.push(p.clone());
     }
   }
@@ -605,7 +605,7 @@ export function generateDocs(paths: string[], outDir: string, format: string): R
   if (mods.length === 0) {
     return Err("no exported declarations found to document");
   }
-  const mk = createDir(outDir);
+  const mk = Fs.createDir(outDir);
   if (!mk.ok) {
     return Err(`cannot create output directory \`${outDir}\`: ${mk.error.message}`);
   }
@@ -614,24 +614,24 @@ export function generateDocs(paths: string[], outDir: string, format: string): R
     for (let i: usize = 0; i < (mods.length as usize); i += 1) {
       const m = mods[i];
       idx += `- [\`${m.relPath}\`](${m.slug}.md)\n`;
-      const wr = writeText(join(outDir, `${m.slug}.md`), renderMarkdownModule(m));
+      const wr = Fs.writeText(Path.join(outDir, `${m.slug}.md`), renderMarkdownModule(m));
       if (!wr.ok) {
         return Err(`cannot write doc file: ${wr.error.message}`);
       }
     }
-    const wrIdx = writeText(join(outDir, "index.md"), idx);
+    const wrIdx = Fs.writeText(Path.join(outDir, "index.md"), idx);
     if (!wrIdx.ok) {
       return Err(`cannot write index.md: ${wrIdx.error.message}`);
     }
   } else {
     for (let i: usize = 0; i < (mods.length as usize); i += 1) {
       const m = mods[i];
-      const wr = writeText(join(outDir, `${m.slug}.html`), renderHtmlModule(m));
+      const wr = Fs.writeText(Path.join(outDir, `${m.slug}.html`), renderHtmlModule(m));
       if (!wr.ok) {
         return Err(`cannot write doc file: ${wr.error.message}`);
       }
     }
-    const wrIdx = writeText(join(outDir, "index.html"), renderHtmlIndex(mods));
+    const wrIdx = Fs.writeText(Path.join(outDir, "index.html"), renderHtmlIndex(mods));
     if (!wrIdx.ok) {
       return Err(`cannot write index.html: ${wrIdx.error.message}`);
     }
@@ -751,9 +751,9 @@ export function extractDocTests(paths: string[]): Result<DocTest[], string> {
   const roots = paths.length === 0 ? ["."] : paths;
   for (let i: usize = 0; i < (roots.length as usize); i += 1) {
     const p = roots[i];
-    if (isDir(p)) {
+    if (Fs.isDir(p)) {
       collectSourceFiles(p, files);
-    } else if (ext(p) === ".jt") {
+    } else if (Path.ext(p) === ".jt") {
       files.push(p.clone());
     }
   }

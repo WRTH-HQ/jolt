@@ -1,0 +1,101 @@
+// low-level #integer-arithmetic: std/math clamp.mul, safe.div, and safe.rem
+
+import { clamp, safe } from "std/math";
+
+const CONST_CLAMP_U8: u8 = clamp.mul(200 as u8, 2);
+const CONST_CLAMP_I8_NEG: i8 = clamp.mul(-100 as i8, 2);
+const CONST_CLAMP_I8_POS: i8 = clamp.mul(-128 as i8, -1);
+const CONST_SAFE_DIV: i8? = safe.div(-7 as i8, 2);
+const CONST_SAFE_DIV_ZERO: i8? = safe.div(7 as i8, 0);
+const CONST_SAFE_DIV_MIN: i8? = safe.div(-128 as i8, -1);
+const CONST_SAFE_REM: i8? = safe.rem(-7 as i8, 2);
+const CONST_SAFE_REM_ZERO: i8? = safe.rem(7 as i8, 0);
+const CONST_SAFE_REM_MIN: i8? = safe.rem(-128 as i8, -1);
+
+function main() {
+  const u: u8 = 20;
+  // prints: 200 255 0
+  console.log(clamp.mul(10 as u8, u), clamp.mul(u, u), clamp.mul(255 as u8, 0));
+
+  const s: i8 = 20;
+  const negS: i8 = -20;
+  const minI8: i8 = -128;
+  // prints: -50 127 127 127 -128 -128 0
+  console.log(
+    clamp.mul(-10 as i8, 5),
+    clamp.mul(s, s),
+    clamp.mul(negS, negS),
+    clamp.mul(minI8, -1),
+    clamp.mul(s, negS),
+    clamp.mul(negS, s),
+    clamp.mul(minI8, 0),
+  );
+
+  // prints: 6 1 null null 0 0
+  console.log(
+    safe.div(25 as u8, 4),
+    safe.rem(25 as u8, 4),
+    safe.div(25 as u8, 0),
+    safe.rem(25 as u8, 0),
+    safe.div(0 as u8, 5),
+    safe.rem(0 as u8, 5),
+  );
+
+  // prints: -3 -1 -3 1 3 -1
+  console.log(
+    safe.div(-7 as i8, 2),
+    safe.rem(-7 as i8, 2),
+    safe.div(7 as i8, -2),
+    safe.rem(7 as i8, -2),
+    safe.div(-7 as i8, -2),
+    safe.rem(-7 as i8, -2),
+  );
+
+  // prints: null null null null -64 0
+  console.log(
+    safe.div(-7 as i8, 0),
+    safe.rem(-7 as i8, 0),
+    safe.div(minI8, -1),
+    safe.rem(minI8, -1),
+    safe.div(minI8, 2),
+    safe.rem(minI8, 2),
+  );
+
+  const imin64: i64 = -9223372036854775808;
+  const imax64: i64 = 9223372036854775807;
+  // prints: true true true true
+  console.log(
+    clamp.mul(imin64, -1) === imax64,
+    clamp.mul(imax64, -2) === imin64,
+    safe.div(imin64, -1) === null,
+    safe.rem(imin64, -1) === null,
+  );
+
+  const umax128: u128 = 340282366920938463463374607431768211455;
+  const imax128: i128 = 170141183460469231731687303715884105727;
+  const imin128: i128 = -170141183460469231731687303715884105728;
+  // prints: true true true true true true true true
+  console.log(
+    clamp.mul(umax128, 2 as u128) === umax128,
+    clamp.mul(imax128, 2 as i128) === imax128,
+    clamp.mul(imin128, 2 as i128) === imin128,
+    clamp.mul(imin128, -1 as i128) === imax128,
+    safe.div(umax128, 0 as u128) === null,
+    safe.div(imin128, -1 as i128) === null,
+    safe.rem(imin128, -1 as i128) === null,
+    safe.div(imin128, 2 as i128) === (-85070591730234615865843651857942052864 as i128),
+  );
+
+  // prints: 255 -128 127 -3 null null -1 null null
+  console.log(
+    CONST_CLAMP_U8,
+    CONST_CLAMP_I8_NEG,
+    CONST_CLAMP_I8_POS,
+    CONST_SAFE_DIV,
+    CONST_SAFE_DIV_ZERO,
+    CONST_SAFE_DIV_MIN,
+    CONST_SAFE_REM,
+    CONST_SAFE_REM_ZERO,
+    CONST_SAFE_REM_MIN,
+  );
+}

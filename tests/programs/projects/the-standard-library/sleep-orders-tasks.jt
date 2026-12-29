@@ -1,8 +1,8 @@
 // projects #the-standard-library: `sleep` from `std/time` is done once its time has passed, the shorter one first
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function after(wait: number, name: string): Promise<void> {
-  await sleep(wait);
+  await Time.sleep(wait);
   // prints: short
   // prints: long
   console.log(name);

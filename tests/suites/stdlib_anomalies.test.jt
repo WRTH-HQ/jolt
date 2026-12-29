@@ -1,5 +1,5 @@
 import { Deque, Pool, PriorityQueue } from "std/collections";
-import { gunzip, gzip, unzlib, zlib } from "std/compress";
+import { Gzip, Zlib } from "std/compress";
 import {
   AesGcm,
   Base64,
@@ -9,11 +9,10 @@ import {
   Pbkdf2,
   Sha256,
   X25519,
-  randomBytes,
-  secureEqual,
+  Crypto,
 } from "std/crypto";
 import { BufReader, ByteBuffer, Io, Utf8 } from "std/io";
-import { parseValue } from "std/json";
+import { Json } from "std/json";
 import { RegExp } from "std/regex";
 import { Assert, Suite, bench, describe, expect, skip, test } from "std/test";
 import { DateTime, TimeZone, ZonedDateTime } from "std/time";
@@ -129,14 +128,14 @@ describe("UTF-8 and JSON adversarial inputs", () => {
       "1e",
     ];
     for (let i: usize = 0; i < (badInputs.length as usize); i += 1) {
-      Assert.isErr(parseValue(badInputs[i]), `bad json: ${badInputs[i]}`);
+      Assert.isErr(Json.parseValue(badInputs[i]), `bad json: ${badInputs[i]}`);
     }
 
     let deep = "";
     for (let i = 0; i < 64; i += 1) { deep = `${deep}[`; }
     deep = `${deep}1`;
     for (let i = 0; i < 64; i += 1) { deep = `${deep}]`; }
-    Assert.isOk(parseValue(deep), "64-level nested array should parse");
+    Assert.isOk(Json.parseValue(deep), "64-level nested array should parse");
   });
 });
 
@@ -156,8 +155,8 @@ describe("RegExp linear-time PikeVM", () => {
 
 describe("crypto tamper and boundary checks", () => {
   test("AesGcm detects single-bit tampering in ciphertext, tag, and AAD", () => {
-    const key = randomBytes(32);
-    const nonce = randomBytes(12);
+    const key = Crypto.randomBytes(32);
+    const nonce = Crypto.randomBytes(12);
     const aad = Utf8.encode("header-v1");
     const plain = Utf8.encode("top secret payload");
     const encRes = AesGcm.encrypt(key, nonce, plain, aad);
@@ -175,23 +174,23 @@ describe("crypto tamper and boundary checks", () => {
       Assert.isErr(AesGcm.decrypt(key, nonce, sealed, Utf8.encode("header-v2")), "wrong aad");
       Assert.isErr(AesGcm.decrypt(key, nonce, [1, 2, 3], aad), "truncated ciphertext");
     }
-    Assert.isErr(AesGcm.encrypt(randomBytes(16), nonce, plain, null), "short key");
-    Assert.isErr(AesGcm.encrypt(key, randomBytes(8), plain, null), "short nonce");
+    Assert.isErr(AesGcm.encrypt(Crypto.randomBytes(16), nonce, plain, null), "short key");
+    Assert.isErr(AesGcm.encrypt(key, Crypto.randomBytes(8), plain, null), "short nonce");
   });
 
   test("Ed25519, X25519, Pbkdf2, Hkdf, and codecs reject bad inputs", () => {
-    Assert.isErr(Ed25519.publicKey(randomBytes(16)));
-    Assert.isErr(X25519.publicKey(randomBytes(31)));
-    Assert.isErr(X25519.sharedSecret(randomBytes(32), randomBytes(16)));
+    Assert.isErr(Ed25519.publicKey(Crypto.randomBytes(16)));
+    Assert.isErr(X25519.publicKey(Crypto.randomBytes(31)));
+    Assert.isErr(X25519.sharedSecret(Crypto.randomBytes(32), Crypto.randomBytes(16)));
     Assert.isErr(Pbkdf2.sha256(Utf8.encode("p"), Utf8.encode("s"), 0, 32));
     Assert.isErr(Pbkdf2.sha256(Utf8.encode("p"), Utf8.encode("s"), 10, 0));
-    Assert.isErr(Hkdf.expandSha256(randomBytes(16), [], 32), "short PRK");
-    Assert.isErr(Hkdf.expandSha256(randomBytes(32), [], 9000), "oversized OKM");
+    Assert.isErr(Hkdf.expandSha256(Crypto.randomBytes(16), [], 32), "short PRK");
+    Assert.isErr(Hkdf.expandSha256(Crypto.randomBytes(32), [], 9000), "oversized OKM");
 
     Assert.isErr(Hex.decode("abc"), "odd hex length");
     Assert.isErr(Hex.decode("zz"), "non-hex chars");
     Assert.isErr(Base64.decode("!!!"), "invalid base64");
-    Assert.ok(!secureEqual(Utf8.encode("abc"), Utf8.encode("abcd")));
+    Assert.ok(!Crypto.secureEqual(Utf8.encode("abc"), Utf8.encode("abcd")));
   });
 });
 
@@ -202,28 +201,28 @@ describe("compression integrity and round-trips", () => {
       const _w = buf.writeText(`line-${i}-repeated-content\n`);
     }
     const src = buf.toBytes();
-    const gz = gzip(src);
-    const out = gunzip(gz);
+    const gz = Gzip.compress(src);
+    const out = Gzip.decompress(gz);
     Assert.isOk(out);
     if (out.ok) {
-      Assert.ok(secureEqual(out.value, src));
+      Assert.ok(Crypto.secureEqual(out.value, src));
     }
 
     const badCrc = gz.clone();
     badCrc[badCrc.length - 5] = badCrc[badCrc.length - 5] ^ 0xff;
-    Assert.isErr(gunzip(badCrc), "corrupted gzip crc32");
-    Assert.isErr(gunzip([0x1f, 0x8b, 0x08]), "truncated gzip");
+    Assert.isErr(Gzip.decompress(badCrc), "corrupted gzip crc32");
+    Assert.isErr(Gzip.decompress([0x1f, 0x8b, 0x08]), "truncated gzip");
 
-    const zl = zlib(src);
+    const zl = Zlib.compress(src);
     const badAdler = zl.clone();
     badAdler[badAdler.length - 1] = badAdler[badAdler.length - 1] ^ 0xff;
-    Assert.isErr(unzlib(badAdler), "corrupted zlib adler32");
+    Assert.isErr(Zlib.decompress(badAdler), "corrupted zlib adler32");
 
-    const rand = randomBytes(4096);
-    const randOut = gunzip(gzip(rand));
+    const rand = Crypto.randomBytes(4096);
+    const randOut = Gzip.decompress(Gzip.compress(rand));
     Assert.isOk(randOut);
     if (randOut.ok) {
-      Assert.ok(secureEqual(randOut.value, rand));
+      Assert.ok(Crypto.secureEqual(randOut.value, rand));
     }
   });
 });

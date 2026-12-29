@@ -1,16 +1,9 @@
 import { Hex, Sha256 } from "std/crypto";
-import {
-  createDir,
-  exists,
-  isDir,
-  readBytes,
-  readDir,
-  removeFile,
-} from "std/fs";
-import { parseValue } from "std/json";
-import { arch, env, os } from "std/os";
-import { basename, dirname, join } from "std/path";
-import { Command, pid } from "std/process";
+import { Fs } from "std/fs";
+import { Json } from "std/json";
+import { Env, Os } from "std/os";
+import { Path } from "std/path";
+import { Command, Process } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
 import { removeDirTree } from "../codegen/compile.jt";
 import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
@@ -22,39 +15,39 @@ const UPGRADE_REPO = "WRTH-HQ/jolt";
 function resolveInstallPrefix(): string {
   const exe = resolveExecutablePath();
   if (exe.byteLength > 0) {
-    const exeDir = dirname(exe);
-    if (basename(exeDir) === "bin") {
-      const parent = dirname(exeDir);
+    const exeDir = Path.dirname(exe);
+    if (Path.basename(exeDir) === "bin") {
+      const parent = Path.dirname(exeDir);
       if (parent.byteLength > 0 && parent !== ".") {
         return parent;
       }
     }
   }
-  const fromInstall = env("JOLT_INSTALL");
+  const fromInstall = Env.get("JOLT_INSTALL");
   if (fromInstall !== null && fromInstall.byteLength > 0) {
     return fromInstall;
   }
-  const fromHome = env("JOLT_HOME");
+  const fromHome = Env.get("JOLT_HOME");
   if (fromHome !== null && fromHome.byteLength > 0) {
     return fromHome;
   }
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const profile = env("USERPROFILE");
+    const profile = Env.get("USERPROFILE");
     if (profile !== null && profile.byteLength > 0) {
-      return join(profile, ".jolt");
+      return Path.join(profile, ".jolt");
     }
     return ".jolt";
   }
-  const home = env("HOME");
+  const home = Env.get("HOME");
   if (home !== null && home.byteLength > 0) {
-    return join(home, ".jolt");
+    return Path.join(home, ".jolt");
   }
   return ".jolt";
 }
 
 function detectReleaseTarget(): string? {
-  const hostOs = os();
-  const hostArch = arch();
+  const hostOs = Os.name();
+  const hostArch = Os.arch();
   if (hostOs === "linux" && hostArch === "x86_64") {
     return "linux-x86_64";
   }
@@ -79,21 +72,21 @@ function normalizeTag(raw: string): string {
 
 function upgradeTempDir(): string {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const temp = env("TEMP");
+    const temp = Env.get("TEMP");
     if (temp !== null && temp.byteLength > 0) {
-      return join(temp, `jolt-upgrade-${pid()}`);
+      return Path.join(temp, `jolt-upgrade-${Process.pid()}`);
     }
-    const tmp = env("TMP");
+    const tmp = Env.get("TMP");
     if (tmp !== null && tmp.byteLength > 0) {
-      return join(tmp, `jolt-upgrade-${pid()}`);
+      return Path.join(tmp, `jolt-upgrade-${Process.pid()}`);
     }
-    return `jolt-upgrade-${pid()}`;
+    return `jolt-upgrade-${Process.pid()}`;
   }
-  const tmpdir = env("TMPDIR");
+  const tmpdir = Env.get("TMPDIR");
   if (tmpdir !== null && tmpdir.byteLength > 0) {
-    return join(tmpdir, `jolt-upgrade-${pid()}`);
+    return Path.join(tmpdir, `jolt-upgrade-${Process.pid()}`);
   }
-  return `/tmp/jolt-upgrade-${pid()}`;
+  return `/tmp/jolt-upgrade-${Process.pid()}`;
 }
 
 function escapePsSingle(s: string): string {
@@ -162,7 +155,7 @@ function resolveLatestTag(): Result<string, string> {
   if (!body.ok) {
     return Err(`failed to query latest release: ${body.error}`);
   }
-  const parsed = parseValue(body.value);
+  const parsed = Json.parseValue(body.value);
   if (!parsed.ok) {
     return Err(`invalid GitHub release response: ${parsed.error.message}`);
   }
@@ -214,7 +207,7 @@ function verifyArchiveSha256(
   if (expected === null) {
     return Err(`checksum entry for \`${archiveName}\` not found in SHA256SUMS`);
   }
-  const data = readBytes(archivePath);
+  const data = Fs.readBytes(archivePath);
   if (!data.ok) {
     return Err(`could not read downloaded archive: ${data.error.message}`);
   }
@@ -231,15 +224,15 @@ function applyArchivePosix(archivePath: string, prefix: string): Result<
   void,
   string,
 > {
-  const stdDir = join(join(prefix, "lib"), "std");
-  if (isDir(stdDir)) {
+  const stdDir = Path.join(Path.join(prefix, "lib"), "std");
+  if (Fs.isDir(stdDir)) {
     removeDirTree(stdDir);
   }
-  const binPath = join(join(prefix, "bin"), "jolt");
-  if (exists(binPath)) {
-    removeFile(binPath) catch {};
+  const binPath = Path.join(Path.join(prefix, "bin"), "jolt");
+  if (Fs.exists(binPath)) {
+    Fs.remove(binPath) catch {};
   }
-  createDir(prefix) catch {};
+  Fs.createDir(prefix) catch {};
   const tarCmd = new Command("tar");
   tarCmd.args(["-xzf", archivePath, "-C", prefix]);
   const tarOut = tarCmd.output();
@@ -260,7 +253,7 @@ function applyArchiveWindows(
   prefix: string,
   tmpDir: string,
 ): Result<void, string> {
-  const stageDir = join(tmpDir, "stage");
+  const stageDir = Path.join(tmpDir, "stage");
   const script =
     `$ErrorActionPreference = 'Stop'; ` +
     `$stage = '${escapePsSingle(stageDir)}'; ` +
@@ -303,15 +296,15 @@ export function cleanupStaleUpgradeBinary(): void {
   if (exe.byteLength === 0) {
     return;
   }
-  const binDir = dirname(exe);
-  const entries = readDir(binDir);
+  const binDir = Path.dirname(exe);
+  const entries = Fs.readDir(binDir);
   if (!entries.ok) {
     return;
   }
   for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
     const name = entries.value[i];
     if (name.endsWith(".exe.old") || name.endsWith(".dll.old")) {
-      removeFile(join(binDir, name)) catch {};
+      Fs.remove(Path.join(binDir, name)) catch {};
     }
   }
 }
@@ -358,7 +351,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
   const target = detectReleaseTarget();
   if (target === null) {
     console.error(
-      `error: no prebuilt Jolt release archive for ${os()}/${arch()}`,
+      `error: no prebuilt Jolt release archive for ${Os.name()}/${Os.arch()}`,
     );
     return 1;
   }
@@ -417,7 +410,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
   );
 
   const tmpDir = upgradeTempDir();
-  const mk = createDir(tmpDir);
+  const mk = Fs.createDir(tmpDir);
   if (!mk.ok) {
     console.error(
       `${cRed}✗ error:${cReset} could not create temp directory: ${mk.error.message}`,
@@ -425,7 +418,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
     return 1;
   }
 
-  const archivePath = join(tmpDir, archiveName);
+  const archivePath = Path.join(tmpDir, archiveName);
   console.log(`  ${cDim}downloading${cReset}  ${archiveName}`);
   const dl = downloadFileUrl(archiveUrl, archivePath);
   if (!dl.ok) {
@@ -460,7 +453,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
   }
   console.log(`  ${cGreen}✓${cReset} extracted  ${cDim}${prefix}${cReset}`);
 
-  const newBin = join(join(prefix, "bin"), isWin ? "jolt.exe" : "jolt");
+  const newBin = Path.join(Path.join(prefix, "bin"), isWin ? "jolt.exe" : "jolt");
   const verCmd = new Command(newBin);
   verCmd.arg("--version");
   const verOut = verCmd.output();

@@ -1,9 +1,9 @@
 // projects #the-standard-library: `std/io`, `std/fs`, `std/net`, and `std/http` core primitives (`Io`, `Symlink`, `Dns`, `UnixListener`, `Multipart`, `Static`)
-import { File, Symlink, createTempDir, exists, removeDir, stat, writeText } from "std/fs";
+import { File, Symlink, Fs } from "std/fs";
 import { HttpError, Multipart, Request, Router, Static } from "std/http";
 import { ByteBuffer, Io, IoError, Utf8 } from "std/io";
 import { Dns, NetError, UnixListener, UnixStream } from "std/net";
-import { os } from "std/os";
+import { Os } from "std/os";
 
 async function unixServeOne(listener: UnixListener): Promise<string> {
   const connRes = await listener.accept();
@@ -33,9 +33,9 @@ async function unixClientOne(sockPath: string): Promise<string> {
 }
 
 async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
-  const dir = try createTempDir("jolt-core-std-");
+  const dir = try Fs.createTempDir("jolt-core-std-");
   const sample = `${dir}/lines.txt`;
-  try writeText(sample, "one\r\ntwo\nthree\n");
+  try Fs.writeText(sample, "one\r\ntwo\nthree\n");
 
   const src = try File.open(sample);
   const buf = new ByteBuffer();
@@ -50,14 +50,14 @@ async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
   let fsModeOk = false;
   let fsSymOk = false;
   let fsTargetOk = false;
-  if (os() === "windows") {
+  if (Os.name() === "windows") {
     try File.chmod(sample, 0o644);
     fsModeOk = true;
     fsSymOk = true;
     fsTargetOk = true;
   } else {
     try File.chmod(sample, 0o640);
-    const st = try stat(sample);
+    const st = try Fs.stat(sample);
     const link = `${dir}/lines.link`;
     try Symlink.create(sample, link);
     const lst = try Symlink.stat(link);
@@ -77,13 +77,13 @@ async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
   let unixGot = "ping";
   let unixReply = "pong:ping";
   let unixCleaned = true;
-  if (os() !== "windows") {
+  if (Os.name() !== "windows") {
     const sockPath = `${dir}/ipc.sock`;
     const listener = try await UnixListener.bind(sockPath);
     const [got, reply] = await Promise.all([unixServeOne(listener), unixClientOne(sockPath)]);
     unixGot = got;
     unixReply = reply;
-    unixCleaned = !exists(sockPath);
+    unixCleaned = !Fs.exists(sockPath);
   }
   // prints: ping pong:ping true
   console.log(unixGot, unixReply, unixCleaned);
@@ -108,8 +108,8 @@ async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
     parts[1].data[2],
   );
 
-  try writeText(`${dir}/index.html`, "<h1>ok</h1>");
-  try writeText(`${dir}/data.txt`, "0123456789abcdef");
+  try Fs.writeText(`${dir}/index.html`, "<h1>ok</h1>");
+  try Fs.writeText(`${dir}/data.txt`, "0123456789abcdef");
   const router = new Router();
   router.static("/assets", dir);
 
@@ -140,6 +140,6 @@ async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
     head.header("content-length") ?? "",
   );
 
-  try removeDir(dir);
+  try Fs.removeDir(dir);
   return Ok();
 }

@@ -1,10 +1,10 @@
 // concurrency #keeping-a-changing-set-of-tasks: `await tasks.join()` waits for every task still in the group, and a group with none is joined at once
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type Stats = { served: number };
 
 async function handle(stats: Shared<Stats>, wait: number): Promise<void> {
-  await sleep(wait);
+  await Time.sleep(wait);
   stats.update((s) => {
     s.served += 1;
   });

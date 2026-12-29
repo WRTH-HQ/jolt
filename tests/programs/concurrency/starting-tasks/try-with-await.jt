@@ -1,8 +1,8 @@
 // concurrency #starting-tasks: `try await` passes on the error that a task gives
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function parsed(text: string): Promise<Result<number, string>> {
-  await sleep(0);
+  await Time.sleep(0);
   const n = number.parse(text);
   if (n === null) {
     return Err(`no number in ${text}`);

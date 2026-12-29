@@ -1,15 +1,15 @@
 // concurrency #tasks-cannot-outlive-their-owner: a task that is ended in the middle of an expression lets go of what the expression had worked out
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; tags: string[] };
 
 async function slow(text: string): Promise<string> {
-  await sleep(60000);
+  await Time.sleep(60000);
   return text;
 }
 
 async function quick(text: string): Promise<string> {
-  await sleep(1);
+  await Time.sleep(1);
   return text + "!";
 }
 
@@ -43,7 +43,7 @@ async function main() {
   let which = 0;
   while (which < 4) {
     let task = shape(which);
-    await sleep(15);
+    await Time.sleep(15);
     task = quick("done");
     await task;
     which += 1;

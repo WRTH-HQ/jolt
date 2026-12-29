@@ -1,5 +1,5 @@
 // projects #the-standard-library: `std/io` provides `Utf8` encoding/decoding and stdout writing
-import { Utf8, writeStdout } from "std/io";
+import { Utf8, Stdout } from "std/io";
 
 function main() {
   const bytes = Utf8.encode("hello jolt");
@@ -16,7 +16,7 @@ function main() {
   console.log(invalid.ok, !invalid.ok ? invalid.error.message.byteLength > 0 : false);
 
   // prints: direct-io
-  const wrote = writeStdout("direct-io\n");
+  const wrote = Stdout.write("direct-io\n");
   // prints: true
   console.log(wrote.ok);
 }

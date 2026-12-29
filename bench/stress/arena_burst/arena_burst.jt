@@ -1,0 +1,119 @@
+import { wrap } from "std/math";
+import { Arena } from "std/mem";
+import { Time } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+type SpanRecord = {
+  start: u32;
+  len: u32;
+  kind: u32;
+  hash: u32;
+};
+
+function fillTokens(mut buf: View<u32>, seed: u32): u32 {
+  let h: u32 = wrap.add(seed, 2166136261 as u32);
+  const n = buf.length as u32;
+  for (let i: u32 = 0; i < n; i += 1) {
+    h = wrap.mul(h ^ wrap.add(i, 1), 16777619 as u32);
+    buf[i] = h;
+  }
+  return h;
+}
+
+function fillSpans(mut spans: View<SpanRecord>, tokens: View<u32>, seed: u32): u64 {
+  const m = spans.length as u32;
+  const n = tokens.length as u32;
+  let acc: u64 = 0;
+  for (let i: u32 = 0; i < m; i += 1) {
+    const t = tokens[i % n];
+    const h = wrap.mul(t ^ seed, 2654435761 as u32);
+    const rec: SpanRecord = {
+      start: wrap.mul(i, 4),
+      len: (t & 31) + 1,
+      kind: wrap.add(seed, i) & 7,
+      hash: h,
+    };
+    acc += (rec.hash as u64) + (rec.len as u64) + (rec.kind as u64);
+    spans[i] = rec;
+  }
+  return acc;
+}
+
+function runBatch(mut tokArena: Arena, mut spanArena: Arena, b: u32): u64 {
+  const n0: usize = (64 + ((b * 13) & 63)) as usize;
+  const n1: usize = (64 + ((b * 29) & 63)) as usize;
+  const n2: usize = (64 + ((b * 43) & 63)) as usize;
+  const n3: usize = (64 + ((b * 59) & 63)) as usize;
+
+  const m0: usize = (16 + ((b * 7) & 31)) as usize;
+  const m1: usize = (16 + ((b * 11) & 31)) as usize;
+  const m2: usize = (16 + ((b * 17) & 31)) as usize;
+  const m3: usize = (16 + ((b * 23) & 31)) as usize;
+
+  const empty: SpanRecord = { start: 0, len: 0, kind: 0, hash: 0 };
+  let acc: u64 = 0;
+  {
+    const t0 = tokArena.slice<u32>(n0, 0);
+    const r0 = spanArena.slice<SpanRecord>(m0, empty);
+    if (t0 !== null && r0 !== null) {
+      acc += fillTokens(t0, wrap.add(b, 1)) as u64;
+      acc += fillSpans(r0, t0, wrap.add(b, 11));
+    }
+  }
+  {
+    const t1 = tokArena.slice<u32>(n1, 0);
+    const r1 = spanArena.slice<SpanRecord>(m1, empty);
+    if (t1 !== null && r1 !== null) {
+      acc += fillTokens(t1, wrap.add(b, 2)) as u64;
+      acc += fillSpans(r1, t1, wrap.add(b, 22));
+    }
+  }
+  {
+    const t2 = tokArena.slice<u32>(n2, 0);
+    const r2 = spanArena.slice<SpanRecord>(m2, empty);
+    if (t2 !== null && r2 !== null) {
+      acc += fillTokens(t2, wrap.add(b, 3)) as u64;
+      acc += fillSpans(r2, t2, wrap.add(b, 33));
+    }
+  }
+  {
+    const t3 = tokArena.slice<u32>(n3, 0);
+    const r3 = spanArena.slice<SpanRecord>(m3, empty);
+    if (t3 !== null && r3 !== null) {
+      acc += fillTokens(t3, wrap.add(b, 4)) as u64;
+      acc += fillSpans(r3, t3, wrap.add(b, 44));
+    }
+  }
+  return acc;
+}
+
+function benchStressArenaBurst(): void {
+  const batches: u32 = 50000;
+  const allocsPerBatch: u64 = 8;
+  const totalOps: u64 = (batches as u64) * allocsPerBatch;
+  let checksum: u64 = 0;
+
+  const t0 = Time.monotonicMs();
+  const tokArena = new Arena(8192);
+  const spanArena = new Arena(8192);
+  for (let b: u32 = 0; b < batches; b += 1) {
+    const digest = runBatch(tokArena, spanArena, b);
+    checksum = (checksum + digest) % 1000000007;
+    tokArena.reset();
+    spanArena.reset();
+  }
+  const elapsedMs = Time.monotonicMs() - t0;
+
+  const errors = checksum === 471172686 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? ((totalOps as number) * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"stress_arena_burst","ops":${totalOps},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"checksum":${checksum}}`,
+  );
+}
+
+function main(): void {
+  benchStressArenaBurst();
+}

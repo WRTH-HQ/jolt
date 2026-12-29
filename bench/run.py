@@ -22,10 +22,10 @@ TIERS = {
         "crypto", "json", "map", "regex", "concurrency", "io",
     ],
     "advanced": [
-        "etl_agg", "text_index", "api_service", "graph_algo", "cpu_compute",
+        "etl_agg", "text_index", "api_service", "graph_algo", "cpu_compute", "soa_sim",
     ],
     "stress": [
-        "http_storm", "ws_fanout", "pipeline", "mem_churn",
+        "http_storm", "ws_fanout", "pipeline", "mem_churn", "arena_burst",
     ],
 }
 
@@ -47,10 +47,12 @@ C_LINK_FLAGS = {
     "api_service": ["-lcjson", "-lz", "-lcrypto", "-lpthread", "-lm"],
     "graph_algo": ["-lm"],
     "cpu_compute": ["-lm"],
+    "soa_sim": ["-lm"],
     "http_storm": ["-lpthread", "-lm"],
     "ws_fanout": ["-lpthread", "-lm"],
     "pipeline": ["-lpthread", "-lm"],
     "mem_churn": ["-lm"],
+    "arena_burst": ["-lm"],
 }
 
 LATENCY_WORKLOADS = {
@@ -253,6 +255,8 @@ def summarize(tier, wl, runs):
         "valid": valid,
         "fail_reason": reason,
         "wall_ms": round(statistics.median([r["wall_ms"] for r in pool]), 2),
+        "user_ms": round(statistics.median([r["user_ms"] for r in pool]), 1),
+        "sys_ms": round(statistics.median([r["sys_ms"] for r in pool]), 1),
         "rss_mb": round(statistics.median([r["rss_mb"] for r in pool]), 2),
         "cpu_pct": round(statistics.median([r["cpu_pct"] for r in pool]), 1),
         **data,

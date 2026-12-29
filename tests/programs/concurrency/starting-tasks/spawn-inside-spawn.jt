@@ -1,9 +1,9 @@
 // concurrency #starting-tasks: a task that `spawn` starts starts tasks of its own
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function joined(text: string): Promise<string> {
   const a = spawn(async () => {
-    await sleep(2);
+    await Time.sleep(2);
     return text + "a";
   });
   const b = spawn(() => spawn(() => text + "b"));

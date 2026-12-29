@@ -7,6 +7,9 @@ declare function jolt_test_group_pop(): void;
 declare function jolt_test_should_run(name: string): i32;
 declare function jolt_test_bench_enabled(): i32;
 declare function jolt_test_now_ns(): u64;
+declare function jolt_sched_set_deterministic(enabled: u8, seed: u64): void;
+declare function jolt_sched_is_deterministic(): u8;
+declare function jolt_sched_det_seed(): u64;
 
 // Single-field layout must stay identical to `T` so `expect(value)` borrows in place.
 export class Expectation<T extends Equatable> {
@@ -341,4 +344,36 @@ export function bench(name: string, body: () => void, minMs: number = 100): void
   const nsPerOp = elapsedNs > 0 ? (elapsedNs as number) / (iters as number) : 0.0;
   const opsPerSec = elapsedNs > 0 ? ((iters as number) * 1000000000.0) / (elapsedNs as number) : 0.0;
   console.log(`bench ${name}  ${iters} iters  ${nsPerOp.toFixed(1)} ns/op  ${opsPerSec.toFixed(0)} ops/s`);
+}
+
+export class Test {
+  static isDeterministic(): boolean {
+    return jolt_sched_is_deterministic() !== 0;
+  }
+
+  static seed(): u64 {
+    return jolt_sched_det_seed();
+  }
+
+  static setDeterministic(enabled: boolean, seed: u64 = 1): void {
+    jolt_sched_set_deterministic(enabled ? 1 : 0, seed);
+  }
+
+  static async schedule(seed: u64, body: () => Promise<void>): Promise<void> {
+    const prevEnabled = jolt_sched_is_deterministic();
+    const prevSeed = jolt_sched_det_seed();
+    jolt_sched_set_deterministic(1, seed);
+    await body();
+    jolt_sched_set_deterministic(prevEnabled, prevSeed);
+  }
+
+  static async explore(seeds: u64, body: (seed: u64) => Promise<void>): Promise<void> {
+    const prevEnabled = jolt_sched_is_deterministic();
+    const prevSeed = jolt_sched_det_seed();
+    for (let s: u64 = 1; s <= seeds; s += 1) {
+      jolt_sched_set_deterministic(1, s);
+      await body(s);
+    }
+    jolt_sched_set_deterministic(prevEnabled, prevSeed);
+  }
 }

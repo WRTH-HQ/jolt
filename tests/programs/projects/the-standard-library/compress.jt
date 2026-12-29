@@ -1,12 +1,8 @@
 import {
-  adler32,
-  crc32,
-  deflate,
-  gunzip,
-  gzip,
-  inflate,
-  unzlib,
-  zlib,
+  Checksum,
+  Deflate,
+  Gzip,
+  Zlib,
 } from "std/compress";
 import { Hex } from "std/crypto";
 import { Utf8 } from "std/io";
@@ -26,18 +22,18 @@ function bytesEqual(a: Bytes, b: Bytes): boolean {
 
 function main(): void {
   const digits = Utf8.encode("123456789");
-  console.log(`crc32=${crc32(digits) === 0xcbf43926}`);
+  console.log(`crc32=${Checksum.crc32(digits) === 0xcbf43926}`);
 
   const wiki = Utf8.encode("Wikipedia");
-  console.log(`adler32=${adler32(wiki) === 0x11e60398}`);
+  console.log(`adler32=${Checksum.adler32(wiki) === 0x11e60398}`);
 
   const empty: Bytes = [];
-  const emptyDef = deflate(empty);
-  const emptyInf = inflate(emptyDef);
+  const emptyDef = Deflate.compress(empty);
+  const emptyInf = Deflate.decompress(emptyDef);
   console.log(`emptyRaw=${emptyInf.ok && emptyInf.value.length === 0}`);
 
-  const emptyGz = gzip(empty);
-  const emptyUnGz = gunzip(emptyGz);
+  const emptyGz = Gzip.compress(empty);
+  const emptyUnGz = Gzip.decompress(emptyGz);
   console.log(`emptyGz=${emptyUnGz.ok && emptyUnGz.value.length === 0}`);
 
   let repeatedText = "";
@@ -47,20 +43,20 @@ function main(): void {
   repeatedText = `${repeatedText}0123456789!@#$%^&*()`;
   const repeated = Utf8.encode(repeatedText);
 
-  const rawComp = deflate(repeated);
-  const rawDecomp = inflate(rawComp);
+  const rawComp = Deflate.compress(repeated);
+  const rawDecomp = Deflate.decompress(rawComp);
   console.log(
     `rawRoundtrip=${rawDecomp.ok && bytesEqual(rawDecomp.value, repeated) && rawComp.length < repeated.length}`,
   );
 
-  const zComp = zlib(repeated);
-  const zDecomp = unzlib(zComp);
+  const zComp = Zlib.compress(repeated);
+  const zDecomp = Zlib.decompress(zComp);
   console.log(
     `zlibRoundtrip=${zDecomp.ok && bytesEqual(zDecomp.value, repeated) && zComp.length < repeated.length}`,
   );
 
-  const gzComp = gzip(repeated);
-  const gzDecomp = gunzip(gzComp);
+  const gzComp = Gzip.compress(repeated);
+  const gzDecomp = Gzip.decompress(gzComp);
   console.log(
     `gzipRoundtrip=${gzDecomp.ok && bytesEqual(gzDecomp.value, repeated) && gzComp.length < repeated.length}`,
   );
@@ -71,8 +67,8 @@ function main(): void {
     state = wrap.add(wrap.mul(state, 1664525), 1013904223);
     pseudoRandom.push(((state >> 24) & 0xff) as u8);
   }
-  const storedFallback = gzip(pseudoRandom);
-  const storedOut = gunzip(storedFallback);
+  const storedFallback = Gzip.compress(pseudoRandom);
+  const storedOut = Gzip.decompress(storedFallback);
   console.log(
     `incompressible=${storedOut.ok && bytesEqual(storedOut.value, pseudoRandom)}`,
   );
@@ -83,9 +79,9 @@ function main(): void {
   if (!pyZlibBytes.ok) {
     panic("bad pyZlibHex");
   }
-  const pyZlibOut = unzlib(pyZlibBytes.value);
+  const pyZlibOut = Zlib.decompress(pyZlibBytes.value);
   console.log(
-    `pyDynZlib=${pyZlibOut.ok && pyZlibOut.value.length === 594 && crc32(pyZlibOut.value) === 0x5b55defc}`,
+    `pyDynZlib=${pyZlibOut.ok && pyZlibOut.value.length === 594 && Checksum.crc32(pyZlibOut.value) === 0x5b55defc}`,
   );
 
   const pyGzipHex =
@@ -94,9 +90,9 @@ function main(): void {
   if (!pyGzipBytes.ok) {
     panic("bad pyGzipHex");
   }
-  const pyGzipOut = gunzip(pyGzipBytes.value);
+  const pyGzipOut = Gzip.decompress(pyGzipBytes.value);
   console.log(
-    `pyDynGzip=${pyGzipOut.ok && pyGzipOut.value.length === 594 && crc32(pyGzipOut.value) === 0x5b55defc}`,
+    `pyDynGzip=${pyGzipOut.ok && pyGzipOut.value.length === 594 && Checksum.crc32(pyGzipOut.value) === 0x5b55defc}`,
   );
 
   const multiGzHex =
@@ -105,7 +101,7 @@ function main(): void {
   if (!multiGzBytes.ok) {
     panic("bad multiGzHex");
   }
-  const multiOut = gunzip(multiGzBytes.value);
+  const multiOut = Gzip.decompress(multiGzBytes.value);
   if (!multiOut.ok) {
     panic(`multi gunzip failed: ${multiOut.error.message}`);
   }
@@ -114,9 +110,9 @@ function main(): void {
 
   const badGz = gzComp.clone();
   badGz[(badGz.length as usize) - 5] = badGz[(badGz.length as usize) - 5] ^ 0xff;
-  console.log(`badCrcRejected=${!gunzip(badGz).ok}`);
+  console.log(`badCrcRejected=${!Gzip.decompress(badGz).ok}`);
 
   const badZ = zComp.clone();
   badZ[(badZ.length as usize) - 1] = badZ[(badZ.length as usize) - 1] ^ 0x01;
-  console.log(`badAdlerRejected=${!unzlib(badZ).ok}`);
+  console.log(`badAdlerRejected=${!Zlib.decompress(badZ).ok}`);
 }

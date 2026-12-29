@@ -1,9 +1,9 @@
 // projects #the-program-entry: `exit` ends the program before what is written after it
-import { exit } from "std/os";
+import { Os } from "std/os";
 
 function main() {
   // prints: before
   console.log("before");
-  exit(0);
+  Os.exit(0);
   console.log("after");
 }

@@ -3,9 +3,7 @@ import {
   Base64,
   CryptoError,
   Sha512,
-  secureEqual,
-  secureEqualText,
-  uuid,
+  Crypto,
 } from "std/crypto";
 
 function main(): Result<void, CryptoError> {
@@ -22,18 +20,18 @@ function main(): Result<void, CryptoError> {
   const encoded = Base64.encodeUrl(raw);
   const decoded = try Base64.decodeUrl(encoded);
   // prints: -_-_PwE true true
-  console.log(encoded, secureEqual(raw, decoded), !encoded.includes("="));
+  console.log(encoded, Crypto.secureEqual(raw, decoded), !encoded.includes("="));
 
   const padded = try Base64.decodeUrl("-_-_PwE=");
   // prints: true false false
   console.log(
-    secureEqual(raw, padded),
-    secureEqualText("secret", "secreT"),
-    secureEqualText("short", "longer"),
+    Crypto.secureEqual(raw, padded),
+    Crypto.secureEqualText("secret", "secreT"),
+    Crypto.secureEqualText("short", "longer"),
   );
 
-  const id1 = uuid();
-  const id2 = uuid();
+  const id1 = Crypto.uuid();
+  const id2 = Crypto.uuid();
   const parts = id1.split("-");
   // prints: 36 5 true true
   console.log(id1.byteLength, parts.length, parts[2].startsWith("4"), id1 !== id2);

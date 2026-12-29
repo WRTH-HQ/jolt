@@ -1,10 +1,10 @@
 // concurrency #A: a task whose promise has a name holds the object it was passed, and gives it back as its value
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; tags: string[] };
 
 async function tagged(user: User, tag: string): Promise<User> {
-  await sleep(1);
+  await Time.sleep(1);
   user.tags.push(tag);
   return user;
 }

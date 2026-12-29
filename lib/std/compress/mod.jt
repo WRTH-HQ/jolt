@@ -14,9 +14,8 @@ import {
   free,
 } from "std/sys/libc";
 import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
 
-export { CompressError, adler32, crc32 };
+export { CompressError };
 
 @layout("C")
 type NativeZlib = {
@@ -125,21 +124,29 @@ function getNativeZlib(): Pointer<NativeZlib> {
   return unsafe Pointer.fromAddress<NativeZlib>(ZLIB_PTR.load());
 }
 
+@target("windows")
 function zStreamSize(): i32 {
-  return unsafe jolt_target_os_id() === TARGET_OS_WINDOWS ? 88 : 112;
+  return 88;
 }
 
+@target("!windows")
+function zStreamSize(): i32 {
+  return 112;
+}
+
+@target("windows")
 function zWriteNextOut(zs: Pointer<u8>, ptr: Pointer<u8>, avail: u32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    unsafe {
-      zs.add(16).cast<Pointer<u8>>().write(ptr);
-      zs.add(24).cast<u32>().write(avail);
-    }
-  } else {
-    unsafe {
-      zs.add(24).cast<Pointer<u8>>().write(ptr);
-      zs.add(32).cast<u32>().write(avail);
-    }
+  unsafe {
+    zs.add(16).cast<Pointer<u8>>().write(ptr);
+    zs.add(24).cast<u32>().write(avail);
+  }
+}
+
+@target("!windows")
+function zWriteNextOut(zs: Pointer<u8>, ptr: Pointer<u8>, avail: u32): void {
+  unsafe {
+    zs.add(24).cast<Pointer<u8>>().write(ptr);
+    zs.add(32).cast<u32>().write(avail);
   }
 }
 
@@ -147,10 +154,13 @@ function zReadAvailIn(zs: Pointer<u8>): u32 {
   return unsafe zs.add(8).cast<u32>().read();
 }
 
+@target("windows")
 function zReadAvailOut(zs: Pointer<u8>): u32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe zs.add(24).cast<u32>().read();
-  }
+  return unsafe zs.add(24).cast<u32>().read();
+}
+
+@target("!windows")
+function zReadAvailOut(zs: Pointer<u8>): u32 {
   return unsafe zs.add(32).cast<u32>().read();
 }
 
@@ -363,7 +373,7 @@ function nativeInflateWindow(
   }
 }
 
-export function deflate(data: Bytes): Bytes {
+function deflate(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, -15);
   if (native !== null) {
     return native;
@@ -371,7 +381,7 @@ export function deflate(data: Bytes): Bytes {
   return pureDeflate(data);
 }
 
-export function inflate(data: Bytes): Result<Bytes, CompressError> {
+function inflate(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, -15, false);
   if (native !== null) {
     return native;
@@ -413,7 +423,7 @@ function pushU32LE(mut out: Bytes, v: u32): void {
   out.push(((v >> 24) & 0xff) as u8);
 }
 
-export function zlib(data: Bytes): Bytes {
+function zlib(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, 15);
   if (native !== null) {
     return native;
@@ -429,7 +439,7 @@ export function zlib(data: Bytes): Bytes {
   return out;
 }
 
-export function unzlib(data: Bytes): Result<Bytes, CompressError> {
+function unzlib(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, 15, false);
   if (native !== null) {
     return native;
@@ -468,7 +478,7 @@ export function unzlib(data: Bytes): Result<Bytes, CompressError> {
   return Ok(inflatedRes.value.data);
 }
 
-export function gzip(data: Bytes): Bytes {
+function gzip(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, 15 + 16);
   if (native !== null) {
     return native;
@@ -498,7 +508,7 @@ function skipCString(data: Bytes, start: usize, len: usize): Result<usize, Compr
   return Err(err("unterminated gzip header string"));
 }
 
-export function gunzip(data: Bytes): Result<Bytes, CompressError> {
+function gunzip(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, 15 + 16, true);
   if (native !== null) {
     return native;

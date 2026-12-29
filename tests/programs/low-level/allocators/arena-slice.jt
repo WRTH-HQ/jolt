@@ -1,0 +1,27 @@
+// low-level #allocators: safe scoped Arena.slice allocates initialized mutable views
+import { Arena } from "std/mem";
+
+type Vec2 = {
+  x: f64;
+  y: f64;
+};
+
+function main() {
+  let arena = new Arena(256);
+  const nums = arena.slice<i64>(4, 7);
+  if (nums !== null) {
+    nums[1] = 42;
+    // prints: 7 42 7 4
+    console.log(nums[0], nums[1], nums[3], nums.length);
+  }
+  arena.reset();
+  const pts = arena.slice<Vec2>(2, { x: 1.5, y: 2.5 });
+  if (pts !== null) {
+    pts[1] = { x: 9.0, y: 8.0 };
+    // prints: 1.5 8
+    console.log(pts[0].x, pts[1].y);
+  }
+  const oom = arena.slice<i64>(1000, 0);
+  // prints: true
+  console.log(oom === null);
+}

@@ -1,228 +1,149 @@
 import { Pointer } from "std/mem";
 import {
-  ANDROID_AARCH64_STAT_MODE_OFFSET,
-  ANDROID_AF_INET6,
-  ANDROID_CLOCK_MONOTONIC,
-  ANDROID_DIRENT_NAME_OFFSET,
-  ANDROID_ERR_EADDRINUSE,
-  ANDROID_ERR_EAGAIN,
-  ANDROID_ERR_ECONNABORTED,
-  ANDROID_ERR_ECONNREFUSED,
-  ANDROID_ERR_ECONNRESET,
-  ANDROID_ERR_EINPROGRESS,
-  ANDROID_ERR_ETIMEDOUT,
-  ANDROID_MSG_NOSIGNAL,
-  ANDROID_O_APPEND,
-  ANDROID_O_CREAT,
-  ANDROID_O_NONBLOCK,
-  ANDROID_O_TRUNC,
-  ANDROID_SC_NPROCESSORS_ONLN,
-  ANDROID_SOL_SOCKET,
-  ANDROID_SO_ERROR,
-  ANDROID_SO_REUSEADDR,
-  ANDROID_STAT_MTIME_OFFSET,
-  ANDROID_STAT_SIZE_OFFSET,
-  ANDROID_X86_64_STAT_MODE_OFFSET,
-  androidErrno,
-} from "std/sys/android";
-import {
-  DARWIN_AF_INET6,
-  DARWIN_ARM64_DIRENT_NAME_OFFSET,
-  DARWIN_CLOCK_MONOTONIC,
-  DARWIN_ERR_EADDRINUSE,
-  DARWIN_ERR_EAGAIN,
-  DARWIN_ERR_ECONNABORTED,
-  DARWIN_ERR_ECONNREFUSED,
-  DARWIN_ERR_ECONNRESET,
-  DARWIN_ERR_EINPROGRESS,
-  DARWIN_ERR_ETIMEDOUT,
-  DARWIN_MSG_NOSIGNAL,
-  DARWIN_O_APPEND,
-  DARWIN_O_CREAT,
-  DARWIN_O_NONBLOCK,
-  DARWIN_O_TRUNC,
-  DARWIN_SC_NPROCESSORS_ONLN,
-  DARWIN_SOL_SOCKET,
-  DARWIN_SO_ERROR,
-  DARWIN_SO_REUSEADDR,
-  DARWIN_STAT_MODE_OFFSET,
-  DARWIN_STAT_MTIME_OFFSET,
-  DARWIN_STAT_SIZE_OFFSET,
-  DARWIN_X86_64_DIRENT_NAME_OFFSET,
-  darwinErrno,
-  darwinFillRandom,
-} from "std/sys/darwin";
-import {
-  LINUX_AARCH64_STAT_MODE_OFFSET,
-  LINUX_AF_INET6,
-  LINUX_CLOCK_MONOTONIC,
-  LINUX_DIRENT_NAME_OFFSET,
-  LINUX_ERR_EADDRINUSE,
-  LINUX_ERR_EAGAIN,
-  LINUX_ERR_ECONNABORTED,
-  LINUX_ERR_ECONNREFUSED,
-  LINUX_ERR_ECONNRESET,
-  LINUX_ERR_EINPROGRESS,
-  LINUX_ERR_ETIMEDOUT,
-  LINUX_MSG_NOSIGNAL,
-  LINUX_O_APPEND,
-  LINUX_O_CREAT,
-  LINUX_O_NONBLOCK,
-  LINUX_O_TRUNC,
-  LINUX_SC_NPROCESSORS_ONLN,
-  LINUX_SOL_SOCKET,
-  LINUX_SO_ERROR,
-  LINUX_SO_REUSEADDR,
-  LINUX_STAT_MTIME_OFFSET,
-  LINUX_STAT_SIZE_OFFSET,
-  LINUX_X86_64_STAT_MODE_OFFSET,
-  getrandom,
-  linuxErrno,
-} from "std/sys/linux";
-import {
-  posixAccept,
-  posixBind,
-  posixChildClosePipe,
-  posixChildKill,
-  posixChildRead,
-  posixChildWait,
-  posixChildWrite,
-  posixChmod,
-  posixClockMs,
-  posixCloseFd,
-  posixConnect,
-  posixCpuCount,
-  posixCwd,
-  posixDynOpen,
-  posixDynSym,
-  posixFreeaddrinfo,
-  posixFsync,
-  posixGaiStrerror,
-  posixGetaddrinfo,
-  posixGetpeername,
-  posixGetsockname,
-  posixGetsockopt,
-  posixInetNtop,
-  posixListen,
-  posixLseek,
-  posixLstat,
-  posixMkdir,
-  posixNetInit,
-  posixOpen,
-  posixPid,
-  posixReadDir,
-  posixReadFd,
-  posixReadlink,
-  posixRecv,
-  posixRecvfrom,
-  posixRename,
-  posixRmdir,
-  posixRunCommand,
-  posixRunStatus,
-  posixSend,
-  posixSendto,
-  posixSetCwd,
-  posixSetEnv,
-  posixSetNonblocking,
-  posixSetsockopt,
-  posixSignalGen,
-  posixSignalPipeClose,
-  posixSignalPipeDrain,
-  posixSignalPipeOpen,
-  posixSignalSubscribe,
-  posixSignalUnsubscribe,
-  posixSocket,
-  posixSpawnCommand,
-  posixStat,
-  posixSymlink,
-  posixUnlink,
-  posixUnsetEnv,
-  posixWriteFd,
-  SignalPipe,
-} from "std/sys/posix";
-import {
   ProcessRunResult,
   ProcessSpawnResult,
   ProcessStatusResult,
+  SignalPipe,
 } from "std/sys/target";
+
+export { SignalPipe } from "std/sys/target";
+
+@target("macos", "ios")
 import {
-  WIN_AF_INET6,
-  WIN_CLOCK_MONOTONIC,
-  WIN_ERR_EADDRINUSE,
-  WIN_ERR_EAGAIN,
-  WIN_ERR_ECONNABORTED,
-  WIN_ERR_ECONNREFUSED,
-  WIN_ERR_ECONNRESET,
-  WIN_ERR_EINPROGRESS,
-  WIN_ERR_ETIMEDOUT,
-  WIN_MSG_NOSIGNAL,
-  WIN_O_APPEND,
-  WIN_O_CREAT,
-  WIN_O_NONBLOCK,
-  WIN_O_TRUNC,
-  WIN_SOL_SOCKET,
-  WIN_SO_ERROR,
-  WIN_SO_REUSEADDR,
-  WIN_STAT_MODE_OFFSET,
-  WIN_STAT_MTIME_OFFSET,
-  WIN_STAT_SIZE_OFFSET,
-  winAccept,
-  winBind,
-  winChildClosePipe,
+  DARWIN_AF_INET6 as OS_AF_INET6,
+  DARWIN_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  DARWIN_DIRENT_NAME_OFFSET as OS_DIRENT_NAME_OFFSET,
+  DARWIN_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  DARWIN_ERR_EAGAIN as OS_ERR_EAGAIN,
+  DARWIN_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  DARWIN_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  DARWIN_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  DARWIN_ERR_EINPROGRESS as OS_ERR_EINPROGRESS,
+  DARWIN_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  DARWIN_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  DARWIN_O_APPEND as OS_O_APPEND,
+  DARWIN_O_CREAT as OS_O_CREAT,
+  DARWIN_O_NONBLOCK as OS_O_NONBLOCK,
+  DARWIN_O_TRUNC as OS_O_TRUNC,
+  DARWIN_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  DARWIN_SOL_SOCKET as OS_SOL_SOCKET,
+  DARWIN_SO_ERROR as OS_SO_ERROR,
+  DARWIN_SO_REUSEADDR as OS_SO_REUSEADDR,
+  DARWIN_STAT_MODE_OFFSET as OS_STAT_MODE_OFFSET,
+  DARWIN_STAT_MTIME_OFFSET as OS_STAT_MTIME_OFFSET,
+  DARWIN_STAT_SIZE_OFFSET as OS_STAT_SIZE_OFFSET,
+  darwinErrno as osErrno,
+  darwinFillRandom,
+} from "std/sys/darwin";
+
+@target("windows")
+import {
+  WIN_AF_INET6 as OS_AF_INET6,
+  WIN_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  WIN_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  WIN_ERR_EAGAIN as OS_ERR_EAGAIN,
+  WIN_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  WIN_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  WIN_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  WIN_ERR_EINPROGRESS as OS_ERR_EINPROGRESS,
+  WIN_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  WIN_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  WIN_O_APPEND as OS_O_APPEND,
+  WIN_O_CREAT as OS_O_CREAT,
+  WIN_O_NONBLOCK as OS_O_NONBLOCK,
+  WIN_O_TRUNC as OS_O_TRUNC,
+  WIN_SOL_SOCKET as OS_SOL_SOCKET,
+  WIN_SO_ERROR as OS_SO_ERROR,
+  WIN_SO_REUSEADDR as OS_SO_REUSEADDR,
+  WIN_STAT_MODE_OFFSET as OS_STAT_MODE_OFFSET,
+  WIN_STAT_MTIME_OFFSET as OS_STAT_MTIME_OFFSET,
+  WIN_STAT_SIZE_OFFSET as OS_STAT_SIZE_OFFSET,
   winChildKill,
-  winChildRead,
   winChildWait,
-  winChildWrite,
-  winChmod,
-  winCloseFd,
-  winCloseSocket,
-  winConnect,
-  winCpuCount,
-  winCwd,
-  winDynOpen,
-  winDynSym,
-  winErrno,
+  winErrno as osErrno,
   winFillRandom,
-  winFreeaddrinfo,
-  winFsync,
-  winGetaddrinfo,
-  winGetpeername,
-  winGetsockname,
-  winGetsockopt,
-  winInetNtop,
-  winListen,
-  winLseek,
-  winMkdir,
-  winMonotonicMs,
-  winNetInit,
-  winNowMs,
-  winOpen,
-  winPid,
-  winReadDir,
-  winReadFd,
-  winRecv,
-  winRecvfrom,
-  winRename,
-  winRmdir,
-  winRunCommand,
-  winRunStatus,
-  winSend,
-  winSendto,
-  winSetCwd,
-  winSetEnv,
   winSetNonblocking,
-  winSetsockopt,
-  winSignalGen,
-  winSignalSubscribe,
-  winSignalUnsubscribe,
-  winSocket,
+  winSetsockopt as osSetsockopt,
   winSocketErrno,
-  winSpawnCommand,
   winStat,
-  winUnlink,
-  winUnsetEnv,
-  winWriteFd,
 } from "std/sys/windows";
+
+@target("android")
+import {
+  ANDROID_AF_INET6 as OS_AF_INET6,
+  ANDROID_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  ANDROID_DIRENT_NAME_OFFSET as OS_DIRENT_NAME_OFFSET,
+  ANDROID_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  ANDROID_ERR_EAGAIN as OS_ERR_EAGAIN,
+  ANDROID_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  ANDROID_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  ANDROID_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  ANDROID_ERR_EINPROGRESS as OS_ERR_EINPROGRESS,
+  ANDROID_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  ANDROID_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  ANDROID_O_APPEND as OS_O_APPEND,
+  ANDROID_O_CREAT as OS_O_CREAT,
+  ANDROID_O_NONBLOCK as OS_O_NONBLOCK,
+  ANDROID_O_TRUNC as OS_O_TRUNC,
+  ANDROID_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  ANDROID_SOL_SOCKET as OS_SOL_SOCKET,
+  ANDROID_SO_ERROR as OS_SO_ERROR,
+  ANDROID_SO_REUSEADDR as OS_SO_REUSEADDR,
+  ANDROID_STAT_MODE_OFFSET as OS_STAT_MODE_OFFSET,
+  ANDROID_STAT_MTIME_OFFSET as OS_STAT_MTIME_OFFSET,
+  ANDROID_STAT_SIZE_OFFSET as OS_STAT_SIZE_OFFSET,
+  androidErrno as osErrno,
+  getrandom,
+} from "std/sys/android";
+
+@target("!macos", "!ios", "!windows", "!android")
+import {
+  LINUX_AF_INET6 as OS_AF_INET6,
+  LINUX_CLOCK_MONOTONIC as OS_CLOCK_MONOTONIC,
+  LINUX_DIRENT_NAME_OFFSET as OS_DIRENT_NAME_OFFSET,
+  LINUX_ERR_EADDRINUSE as OS_ERR_EADDRINUSE,
+  LINUX_ERR_EAGAIN as OS_ERR_EAGAIN,
+  LINUX_ERR_ECONNABORTED as OS_ERR_ECONNABORTED,
+  LINUX_ERR_ECONNREFUSED as OS_ERR_ECONNREFUSED,
+  LINUX_ERR_ECONNRESET as OS_ERR_ECONNRESET,
+  LINUX_ERR_EINPROGRESS as OS_ERR_EINPROGRESS,
+  LINUX_ERR_ETIMEDOUT as OS_ERR_ETIMEDOUT,
+  LINUX_MSG_NOSIGNAL as OS_MSG_NOSIGNAL,
+  LINUX_O_APPEND as OS_O_APPEND,
+  LINUX_O_CREAT as OS_O_CREAT,
+  LINUX_O_NONBLOCK as OS_O_NONBLOCK,
+  LINUX_O_TRUNC as OS_O_TRUNC,
+  LINUX_SC_NPROCESSORS_ONLN as OS_SC_NPROCESSORS_ONLN,
+  LINUX_SOL_SOCKET as OS_SOL_SOCKET,
+  LINUX_SO_ERROR as OS_SO_ERROR,
+  LINUX_SO_REUSEADDR as OS_SO_REUSEADDR,
+  LINUX_STAT_MODE_OFFSET as OS_STAT_MODE_OFFSET,
+  LINUX_STAT_MTIME_OFFSET as OS_STAT_MTIME_OFFSET,
+  LINUX_STAT_SIZE_OFFSET as OS_STAT_SIZE_OFFSET,
+  getrandom,
+  linuxErrno as osErrno,
+} from "std/sys/linux";
+
+@target("!windows")
+import {
+  posixChildKill,
+  posixChildWait,
+  posixClockMs,
+  posixCloseFd,
+  posixCpuCount,
+  posixLstat,
+  posixReadDir,
+  posixRename,
+  posixRunCommand,
+  posixRunStatus,
+  posixSetNonblocking,
+  posixSetsockopt as osSetsockopt,
+  posixSignalPipeClose,
+  posixSignalPipeDrain,
+  posixSignalPipeOpen,
+  posixSpawnCommand,
+  posixStat,
+} from "std/sys/posix";
 
 @extern("C")
 export declare function jolt_target_os_id(): i32;
@@ -241,26 +162,38 @@ export const TARGET_OS_IOS: i32 = 4;
 export const TARGET_ARCH_X86_64: i32 = 0;
 export const TARGET_ARCH_AARCH64: i32 = 1;
 
+@target("macos")
 export function platformOs(): string {
-  if (unsafe jolt_target_os_id() === TARGET_OS_MACOS) {
-    return "macos";
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_IOS) {
-    return "ios";
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return "windows";
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return "android";
-  }
+  return "macos";
+}
+
+@target("ios")
+export function platformOs(): string {
+  return "ios";
+}
+
+@target("windows")
+export function platformOs(): string {
+  return "windows";
+}
+
+@target("android")
+export function platformOs(): string {
+  return "android";
+}
+
+@target("!macos", "!ios", "!windows", "!android")
+export function platformOs(): string {
   return "linux";
 }
 
+@target("aarch64")
 export function platformArch(): string {
-  if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
-    return "aarch64";
-  }
+  return "aarch64";
+}
+
+@target("!aarch64")
+export function platformArch(): string {
   return "x86_64";
 }
 
@@ -269,419 +202,233 @@ export function platformTarget(): string {
 }
 
 export function platformErrno(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinErrno();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winErrno();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return androidErrno();
-  }
-  return linuxErrno();
+  return osErrno();
 }
 
+@target("windows")
 export function platformSocketErrno(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSocketErrno();
-  }
-  return platformErrno();
+  return winSocketErrno();
+}
+
+@target("!windows")
+export function platformSocketErrno(): i32 {
+  return osErrno();
 }
 
 export function platformClockMonotonic(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_CLOCK_MONOTONIC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_CLOCK_MONOTONIC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_CLOCK_MONOTONIC;
-  }
-  return LINUX_CLOCK_MONOTONIC;
+  return OS_CLOCK_MONOTONIC;
 }
 
+@target("windows")
+export {
+  winAccept as platformAccept,
+  winBind as platformBind,
+  winChildClosePipe as platformChildClosePipe,
+  winChildRead as platformChildRead,
+  winChildWrite as platformChildWrite,
+  winChmod as platformChmod,
+  winCloseFd as platformCloseFd,
+  winCloseSocket as platformCloseSocket,
+  winConnect as platformConnect,
+  winCpuCount as platformCpuCount,
+  winCwd as platformCwd,
+  winDynOpen as platformDynOpen,
+  winDynSym as platformDynSym,
+  winFreeaddrinfo as platformFreeaddrinfo,
+  winFsync as platformFsync,
+  winGetaddrinfo as platformGetaddrinfo,
+  winGetpeername as platformGetpeername,
+  winGetsockname as platformGetsockname,
+  winGetsockopt as platformGetsockopt,
+  winInetNtop as platformInetNtop,
+  winListen as platformListen,
+  winLseek as platformLseek,
+  winMkdir as platformMkdir,
+  winMonotonicMs as platformMonotonicMs,
+  winNetInit as platformNetInit,
+  winNowMs as platformNowMs,
+  winOpen as platformOpen,
+  winPid as platformPid,
+  winReadDir as platformReadDir,
+  winReadFd as platformReadFd,
+  winRecv as platformRecv,
+  winRecvfrom as platformRecvfrom,
+  winRename as platformRename,
+  winRmdir as platformRmdir,
+  winRunCommand as platformRunCommand,
+  winRunStatus as platformRunStatus,
+  winSend as platformSend,
+  winSendto as platformSendto,
+  winSetCwd as platformSetCwd,
+  winSetEnv as platformSetEnv,
+  winSetsockopt as platformSetsockopt,
+  winSignalGen as platformSignalGen,
+  winSignalSubscribe as platformSignalSubscribe,
+  winSignalUnsubscribe as platformSignalUnsubscribe,
+  winSocket as platformSocket,
+  winSpawnCommand as platformSpawnCommand,
+  winUnlink as platformUnlink,
+  winUnsetEnv as platformUnsetEnv,
+  winWriteFd as platformWriteFd,
+} from "std/sys/windows";
+
+@target("!windows")
+export {
+  posixAccept as platformAccept,
+  posixBind as platformBind,
+  posixChildClosePipe as platformChildClosePipe,
+  posixChildRead as platformChildRead,
+  posixChildWrite as platformChildWrite,
+  posixChmod as platformChmod,
+  posixConnect as platformConnect,
+  posixCwd as platformCwd,
+  posixDynOpen as platformDynOpen,
+  posixDynSym as platformDynSym,
+  posixFreeaddrinfo as platformFreeaddrinfo,
+  posixFsync as platformFsync,
+  posixGaiStrerror as platformGaiStrerror,
+  posixGetaddrinfo as platformGetaddrinfo,
+  posixGetpeername as platformGetpeername,
+  posixGetsockname as platformGetsockname,
+  posixGetsockopt as platformGetsockopt,
+  posixInetNtop as platformInetNtop,
+  posixListen as platformListen,
+  posixLseek as platformLseek,
+  posixMkdir as platformMkdir,
+  posixNetInit as platformNetInit,
+  posixOpen as platformOpen,
+  posixPid as platformPid,
+  posixReadFd as platformReadFd,
+  posixReadlink as platformReadlink,
+  posixRecv as platformRecv,
+  posixRecvfrom as platformRecvfrom,
+  posixRmdir as platformRmdir,
+  posixSend as platformSend,
+  posixSendto as platformSendto,
+  posixSetCwd as platformSetCwd,
+  posixSetEnv as platformSetEnv,
+  posixSetsockopt as platformSetsockopt,
+  posixSignalGen as platformSignalGen,
+  posixSignalPipeClose as platformSignalPipeClose,
+  posixSignalPipeDrain as platformSignalPipeDrain,
+  posixSignalSubscribe as platformSignalSubscribe,
+  posixSignalUnsubscribe as platformSignalUnsubscribe,
+  posixSocket as platformSocket,
+  posixSymlink as platformSymlink,
+  posixUnlink as platformUnlink,
+  posixUnsetEnv as platformUnsetEnv,
+  posixWriteFd as platformWriteFd,
+} from "std/sys/posix";
+
+@target("!windows")
 export function platformNowMs(): number {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winNowMs();
-  }
   return posixClockMs(0);
 }
 
+@target("!windows")
 export function platformMonotonicMs(): number {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winMonotonicMs();
-  }
-  return posixClockMs(platformClockMonotonic());
+  return posixClockMs(OS_CLOCK_MONOTONIC);
 }
 
 export function platformOCreat(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_O_CREAT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_O_CREAT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_O_CREAT;
-  }
-  return LINUX_O_CREAT;
+  return OS_O_CREAT;
 }
 
 export function platformOTrunc(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_O_TRUNC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_O_TRUNC;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_O_TRUNC;
-  }
-  return LINUX_O_TRUNC;
+  return OS_O_TRUNC;
 }
 
 export function platformOAppend(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_O_APPEND;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_O_APPEND;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_O_APPEND;
-  }
-  return LINUX_O_APPEND;
+  return OS_O_APPEND;
 }
 
 export function platformONonblock(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_O_NONBLOCK;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_O_NONBLOCK;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_O_NONBLOCK;
-  }
-  return LINUX_O_NONBLOCK;
+  return OS_O_NONBLOCK;
 }
 
 export function platformAfInet6(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_AF_INET6;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_AF_INET6;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_AF_INET6;
-  }
-  return LINUX_AF_INET6;
+  return OS_AF_INET6;
 }
 
 export function platformSolSocket(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SOL_SOCKET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SOL_SOCKET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SOL_SOCKET;
-  }
-  return LINUX_SOL_SOCKET;
+  return OS_SOL_SOCKET;
 }
 
 export function platformSoReuseaddr(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SO_REUSEADDR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SO_REUSEADDR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SO_REUSEADDR;
-  }
-  return LINUX_SO_REUSEADDR;
+  return OS_SO_REUSEADDR;
 }
 
 export function platformSoError(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_SO_ERROR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_SO_ERROR;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_SO_ERROR;
-  }
-  return LINUX_SO_ERROR;
+  return OS_SO_ERROR;
 }
 
 export function platformMsgNosignal(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_MSG_NOSIGNAL;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_MSG_NOSIGNAL;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_MSG_NOSIGNAL;
-  }
-  return LINUX_MSG_NOSIGNAL;
+  return OS_MSG_NOSIGNAL;
 }
 
 export function platformErrEagain(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_EAGAIN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_EAGAIN;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_EAGAIN;
-  }
-  return LINUX_ERR_EAGAIN;
+  return OS_ERR_EAGAIN;
 }
 
 export function platformErrEaddrinuse(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_EADDRINUSE;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_EADDRINUSE;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_EADDRINUSE;
-  }
-  return LINUX_ERR_EADDRINUSE;
+  return OS_ERR_EADDRINUSE;
 }
 
 export function platformErrEconnaborted(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNABORTED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNABORTED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNABORTED;
-  }
-  return LINUX_ERR_ECONNABORTED;
+  return OS_ERR_ECONNABORTED;
 }
 
 export function platformErrEconnreset(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNRESET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNRESET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNRESET;
-  }
-  return LINUX_ERR_ECONNRESET;
+  return OS_ERR_ECONNRESET;
 }
 
 export function platformErrEtimedout(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ETIMEDOUT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ETIMEDOUT;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ETIMEDOUT;
-  }
-  return LINUX_ERR_ETIMEDOUT;
+  return OS_ERR_ETIMEDOUT;
 }
 
 export function platformErrEconnrefused(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_ECONNREFUSED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_ECONNREFUSED;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_ECONNREFUSED;
-  }
-  return LINUX_ERR_ECONNREFUSED;
+  return OS_ERR_ECONNREFUSED;
 }
 
 export function platformErrEinprogress(): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return DARWIN_ERR_EINPROGRESS;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return WIN_ERR_EINPROGRESS;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_ERR_EINPROGRESS;
-  }
-  return LINUX_ERR_EINPROGRESS;
+  return OS_ERR_EINPROGRESS;
 }
 
+@target("windows")
 export function platformSocketIsInProgress(err: i32): boolean {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return err === WIN_ERR_EAGAIN || err === WIN_ERR_EINPROGRESS;
-  }
-  return err === platformErrEinprogress();
+  return err === OS_ERR_EAGAIN || err === OS_ERR_EINPROGRESS;
 }
 
-export function platformReadFd(fd: i32, buf: Pointer<u8>, count: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winReadFd(fd, buf, count);
-  }
-  return posixReadFd(fd, buf, count);
-}
-
-export function platformWriteFd(fd: i32, buf: Pointer<u8>, count: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winWriteFd(fd, buf, count);
-  }
-  return posixWriteFd(fd, buf, count);
+@target("!windows")
+export function platformSocketIsInProgress(err: i32): boolean {
+  return err === OS_ERR_EINPROGRESS;
 }
 
 @extern("C")
 declare function jolt_reactor_forget_fd(fd: i32): void;
 
+@target("!windows")
 export function platformCloseFd(fd: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCloseFd(fd);
-  }
   unsafe jolt_reactor_forget_fd(fd);
   return posixCloseFd(fd);
 }
 
-export function platformOpen(path: Pointer<u8>, flags: i32, mode: u32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winOpen(path, flags, mode);
-  }
-  return posixOpen(path, flags, mode);
-}
-
-export function platformLseek(fd: i32, offset: i64, whence: i32): i64 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winLseek(fd, offset, whence);
-  }
-  return posixLseek(fd, offset, whence);
-}
-
-export function platformFsync(fd: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winFsync(fd);
-  }
-  return posixFsync(fd);
-}
-
+@target("macos", "ios", "windows")
 export function platformStatMode(stBuf: Pointer<u8>): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return (unsafe stBuf.add(DARWIN_STAT_MODE_OFFSET).cast<u16>().read()) as i32;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return (unsafe stBuf.add(WIN_STAT_MODE_OFFSET).cast<u16>().read()) as i32;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
-      return (unsafe stBuf.add(ANDROID_AARCH64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
-    }
-    return (unsafe stBuf.add(ANDROID_X86_64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
-  }
-  if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
-    return (unsafe stBuf.add(LINUX_AARCH64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
-  }
-  return (unsafe stBuf.add(LINUX_X86_64_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
+  return (unsafe stBuf.add(OS_STAT_MODE_OFFSET).cast<u16>().read()) as i32;
+}
+
+@target("!macos", "!ios", "!windows")
+export function platformStatMode(stBuf: Pointer<u8>): i32 {
+  return (unsafe stBuf.add(OS_STAT_MODE_OFFSET).cast<u32>().read()) as i32;
 }
 
 function platformStatSize(stBuf: Pointer<u8>): i64 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return unsafe stBuf.add(DARWIN_STAT_SIZE_OFFSET).cast<i64>().read();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe stBuf.add(WIN_STAT_SIZE_OFFSET).cast<i64>().read();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return unsafe stBuf.add(ANDROID_STAT_SIZE_OFFSET).cast<i64>().read();
-  }
-  return unsafe stBuf.add(LINUX_STAT_SIZE_OFFSET).cast<i64>().read();
+  return unsafe stBuf.add(OS_STAT_SIZE_OFFSET).cast<i64>().read();
 }
 
 function platformStatMtimeSec(stBuf: Pointer<u8>): i64 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return unsafe stBuf.add(DARWIN_STAT_MTIME_OFFSET).cast<i64>().read();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return unsafe stBuf.add(WIN_STAT_MTIME_OFFSET).cast<i64>().read();
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return unsafe stBuf.add(ANDROID_STAT_MTIME_OFFSET).cast<i64>().read();
-  }
-  return unsafe stBuf.add(LINUX_STAT_MTIME_OFFSET).cast<i64>().read();
+  return unsafe stBuf.add(OS_STAT_MTIME_OFFSET).cast<i64>().read();
 }
 
 export type StatInfo = {
@@ -692,11 +439,29 @@ export type StatInfo = {
   mtimeSec: i64;
 };
 
+@target("windows")
+function osStat(cpath: Pointer<u8>, stBuf: Pointer<u8>): i32 {
+  return winStat(cpath, stBuf);
+}
+
+@target("!windows")
+function osStat(cpath: Pointer<u8>, stBuf: Pointer<u8>): i32 {
+  return posixStat(cpath, stBuf);
+}
+
+@target("windows")
+function osLstat(cpath: Pointer<u8>, stBuf: Pointer<u8>): i32 {
+  return winStat(cpath, stBuf);
+}
+
+@target("!windows")
+function osLstat(cpath: Pointer<u8>, stBuf: Pointer<u8>): i32 {
+  return posixLstat(cpath, stBuf);
+}
+
 export function platformStatInfo(cpath: Pointer<u8>): StatInfo {
   let stBuf: Array<u8, 160> = Array.fill(0);
-  const rc = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
-    ? winStat(cpath, Pointer.of(stBuf[0]))
-    : posixStat(cpath, Pointer.of(stBuf[0]));
+  const rc = osStat(cpath, Pointer.of(stBuf[0]));
   if (rc !== 0) {
     return { ok: false, errCode: platformErrno(), mode: 0, size: 0, mtimeSec: 0 };
   }
@@ -717,9 +482,7 @@ export function platformStatPath(cpath: Pointer<u8>): i32 {
 
 export function platformLstatInfo(cpath: Pointer<u8>): StatInfo {
   let stBuf: Array<u8, 160> = Array.fill(0);
-  const rc = (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS)
-    ? winStat(cpath, Pointer.of(stBuf[0]))
-    : posixLstat(cpath, Pointer.of(stBuf[0]));
+  const rc = osLstat(cpath, Pointer.of(stBuf[0]));
   if (rc !== 0) {
     return { ok: false, errCode: platformErrno(), mode: 0, size: 0, mtimeSec: 0 };
   }
@@ -733,406 +496,156 @@ export function platformLstatInfo(cpath: Pointer<u8>): StatInfo {
   };
 }
 
-export function platformSymlink(target: Pointer<u8>, linkPath: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return -1;
-  }
-  return posixSymlink(target, linkPath);
+@target("windows")
+export function platformSymlink(_target: Pointer<u8>, _linkPath: Pointer<u8>): i32 {
+  return -1;
 }
 
-export function platformReadlink(path: Pointer<u8>, buf: Pointer<u8>, size: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return -1;
-  }
-  return posixReadlink(path, buf, size);
+@target("windows")
+export function platformReadlink(_path: Pointer<u8>, _buf: Pointer<u8>, _size: usize): isize {
+  return -1;
 }
 
-export function platformChmod(cpath: Pointer<u8>, mode: u32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winChmod(cpath, mode);
-  }
-  return posixChmod(cpath, mode);
-}
-
-export function platformUnlink(cpath: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winUnlink(cpath);
-  }
-  return posixUnlink(cpath);
-}
-
+@target("!windows")
 export function platformRename(oldPath: Pointer<u8>, newPath: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRename(oldPath, newPath);
-  }
   if (posixRename(oldPath, newPath) !== 0) {
     return platformErrno();
   }
   return 0;
 }
 
-export function platformMkdir(cpath: Pointer<u8>, mode: u32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winMkdir(cpath);
-  }
-  return posixMkdir(cpath, mode);
-}
-
-export function platformRmdir(cpath: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRmdir(cpath);
-  }
-  return posixRmdir(cpath);
-}
-
+@target("windows")
 export function platformDirentNameOffset(): usize {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    if (unsafe jolt_target_arch_id() === TARGET_ARCH_AARCH64) {
-      return DARWIN_ARM64_DIRENT_NAME_OFFSET;
-    }
-    return DARWIN_X86_64_DIRENT_NAME_OFFSET;
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return ANDROID_DIRENT_NAME_OFFSET;
-  }
-  return LINUX_DIRENT_NAME_OFFSET;
+  return 19;
 }
 
+@target("!windows")
+export function platformDirentNameOffset(): usize {
+  return OS_DIRENT_NAME_OFFSET;
+}
+
+@target("!windows")
 export function platformReadDir(path: string, mut entries: string[]): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winReadDir(path, entries);
-  }
-  if (!posixReadDir(path, platformDirentNameOffset(), entries)) {
+  if (!posixReadDir(path, OS_DIRENT_NAME_OFFSET, entries)) {
     return platformErrno();
   }
   return 0;
 }
 
+@target("macos", "ios")
 export function platformSockaddrFamily(addr: Pointer<u8>): i32 {
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return (unsafe addr[1]) as i32;
-  }
+  return (unsafe addr[1]) as i32;
+}
+
+@target("!macos", "!ios")
+export function platformSockaddrFamily(addr: Pointer<u8>): i32 {
   return (unsafe addr.cast<u16>().read()) as i32;
 }
 
+@target("linux")
 export function platformAddrInfoAddr(info: Pointer<u8>): Pointer<u8> {
   // Linux puts ai_addr at offset 24 (before ai_canonname); Darwin, Android Bionic, and Windows put it at offset 32.
-  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
-    return unsafe info.add(24).cast<Pointer<u8>>().read();
-  }
+  return unsafe info.add(24).cast<Pointer<u8>>().read();
+}
+
+@target("!linux")
+export function platformAddrInfoAddr(info: Pointer<u8>): Pointer<u8> {
   return unsafe info.add(32).cast<Pointer<u8>>().read();
 }
 
-export function platformNetInit(): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winNetInit();
-    return;
-  }
-  posixNetInit();
-}
-
-export function platformSocket(domain: i32, kind: i32, protocol: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSocket(domain, kind, protocol);
-  }
-  return posixSocket(domain, kind, protocol);
-}
-
+@target("!windows")
 export function platformCloseSocket(fd: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCloseSocket(fd);
-  }
   unsafe jolt_reactor_forget_fd(fd);
   return posixCloseFd(fd);
 }
 
 export function platformSetTcpNoDelay(fd: i32, enabled: boolean): boolean {
   let flag: i32 = enabled ? 1 : 0;
-  return platformSetsockopt(fd, 6, 1, unsafe Pointer.of(flag).cast<u8>(), 4) === 0;
+  return osSetsockopt(fd, 6, 1, unsafe Pointer.of(flag).cast<u8>(), 4) === 0;
 }
 
+@target("windows")
 export function platformSetNonblocking(fd: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSetNonblocking(fd) ? 0 : winSocketErrno();
-  }
-  return posixSetNonblocking(fd, platformONonblock()) ? 0 : platformErrno();
+  return winSetNonblocking(fd) ? 0 : winSocketErrno();
 }
 
-export function platformSetsockopt(
-  fd: i32,
-  level: i32,
-  optname: i32,
-  optval: Pointer<u8>,
-  optlen: u32,
-): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSetsockopt(fd, level, optname, optval, optlen);
-  }
-  return posixSetsockopt(fd, level, optname, optval, optlen);
+@target("!windows")
+export function platformSetNonblocking(fd: i32): i32 {
+  return posixSetNonblocking(fd, OS_O_NONBLOCK) ? 0 : platformErrno();
 }
 
-export function platformGetsockopt(
-  fd: i32,
-  level: i32,
-  optname: i32,
-  optval: Pointer<u8>,
-  optlen: Pointer<u32>,
-): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winGetsockopt(fd, level, optname, optval, optlen);
-  }
-  return posixGetsockopt(fd, level, optname, optval, optlen);
-}
-
-export function platformBind(fd: i32, addr: Pointer<u8>, addrlen: u32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winBind(fd, addr, addrlen);
-  }
-  return posixBind(fd, addr, addrlen);
-}
-
-export function platformListen(fd: i32, backlog: i32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winListen(fd, backlog);
-  }
-  return posixListen(fd, backlog);
-}
-
-export function platformAccept(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winAccept(fd, addr, addrlen);
-  }
-  return posixAccept(fd, addr, addrlen);
-}
-
-export function platformConnect(fd: i32, addr: Pointer<u8>, addrlen: u32): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winConnect(fd, addr, addrlen);
-  }
-  return posixConnect(fd, addr, addrlen);
-}
-
-export function platformGetsockname(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winGetsockname(fd, addr, addrlen);
-  }
-  return posixGetsockname(fd, addr, addrlen);
-}
-
-export function platformGetpeername(fd: i32, addr: Pointer<u8>, addrlen: Pointer<u32>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winGetpeername(fd, addr, addrlen);
-  }
-  return posixGetpeername(fd, addr, addrlen);
-}
-
-export function platformSend(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSend(fd, buf, len, flags);
-  }
-  return posixSend(fd, buf, len, flags);
-}
-
-export function platformRecv(fd: i32, buf: Pointer<u8>, len: usize, flags: i32): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRecv(fd, buf, len, flags);
-  }
-  return posixRecv(fd, buf, len, flags);
-}
-
-export function platformSendto(
-  fd: i32,
-  buf: Pointer<u8>,
-  len: usize,
-  flags: i32,
-  destAddr: Pointer<u8>,
-  addrlen: u32,
-): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSendto(fd, buf, len, flags, destAddr, addrlen);
-  }
-  return posixSendto(fd, buf, len, flags, destAddr, addrlen);
-}
-
-export function platformRecvfrom(
-  fd: i32,
-  buf: Pointer<u8>,
-  len: usize,
-  flags: i32,
-  srcAddr: Pointer<u8>,
-  addrlen: Pointer<u32>,
-): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRecvfrom(fd, buf, len, flags, srcAddr, addrlen);
-  }
-  return posixRecvfrom(fd, buf, len, flags, srcAddr, addrlen);
-}
-
-export function platformGetaddrinfo(
-  node: Pointer<u8>,
-  service: Pointer<u8>,
-  hints: Pointer<u8>,
-  res: Pointer<Pointer<u8>>,
-): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winGetaddrinfo(node, service, hints, res);
-  }
-  return posixGetaddrinfo(node, service, hints, res);
-}
-
-export function platformFreeaddrinfo(res: Pointer<u8>): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winFreeaddrinfo(res);
-    return;
-  }
-  posixFreeaddrinfo(res);
-}
-
+@target("windows")
 export function platformGaiStrerror(errcode: i32): string {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return `getaddrinfo failed (${errcode})`;
-  }
-  return posixGaiStrerror(errcode);
+  return `getaddrinfo failed (${errcode})`;
 }
 
-export function platformInetNtop(
-  af: i32,
-  src: Pointer<u8>,
-  dst: Pointer<u8>,
-  size: u32,
-): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winInetNtop(af, src, dst, size);
-  }
-  return posixInetNtop(af, src, dst, size);
-}
-
-export function platformDynOpen(path: Pointer<u8>): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winDynOpen(path);
-  }
-  return posixDynOpen(path);
-}
-
-export function platformDynSym(lib: Pointer<u8>, name: Pointer<u8>): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winDynSym(lib, name);
-  }
-  return posixDynSym(lib, name);
-}
-
+@target("windows")
 export function platformTlsLibNames(): string[] {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return ["libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl-3.dll"];
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    // Never probe unversioned libssl.dylib on Darwin: Apple's /usr/lib stub calls abort().
-    return [
-      "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
-      "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
-      "libssl.3.dylib",
-      "/opt/homebrew/opt/openssl@1.1/lib/libssl.1.1.dylib",
-      "/usr/local/opt/openssl@1.1/lib/libssl.1.1.dylib",
-      "libssl.1.1.dylib",
-    ];
-  }
+  return ["libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl-3.dll"];
+}
+
+@target("macos", "ios")
+export function platformTlsLibNames(): string[] {
+  // Never probe unversioned libssl.dylib on Darwin: Apple's /usr/lib stub calls abort().
+  return [
+    "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+    "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
+    "libssl.3.dylib",
+    "/opt/homebrew/opt/openssl@1.1/lib/libssl.1.1.dylib",
+    "/usr/local/opt/openssl@1.1/lib/libssl.1.1.dylib",
+    "libssl.1.1.dylib",
+  ];
+}
+
+@target("!windows", "!macos", "!ios")
+export function platformTlsLibNames(): string[] {
   return ["libssl.so.3", "libssl.so.1.1", "libssl.so"];
 }
 
+@target("windows")
 export function platformCryptoLibNames(): string[] {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return ["libcrypto-3-x64.dll", "libcrypto-1_1-x64.dll", "libcrypto-3.dll"];
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    // Never probe unversioned libcrypto.dylib on Darwin: Apple's /usr/lib stub calls abort().
-    return [
-      "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
-      "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
-      "libcrypto.3.dylib",
-      "/opt/homebrew/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
-      "/usr/local/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
-      "libcrypto.1.1.dylib",
-    ];
-  }
+  return ["libcrypto-3-x64.dll", "libcrypto-1_1-x64.dll", "libcrypto-3.dll"];
+}
+
+@target("macos", "ios")
+export function platformCryptoLibNames(): string[] {
+  // Never probe unversioned libcrypto.dylib on Darwin: Apple's /usr/lib stub calls abort().
+  return [
+    "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+    "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
+    "libcrypto.3.dylib",
+    "/opt/homebrew/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
+    "/usr/local/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
+    "libcrypto.1.1.dylib",
+  ];
+}
+
+@target("!windows", "!macos", "!ios")
+export function platformCryptoLibNames(): string[] {
   return ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"];
 }
 
+@target("windows")
 export function platformZlibLibNames(): string[] {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return ["zlib1.dll", "libz.dll"];
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return ["libz.1.dylib", "libz.dylib"];
-  }
+  return ["zlib1.dll", "libz.dll"];
+}
+
+@target("macos", "ios")
+export function platformZlibLibNames(): string[] {
+  return ["libz.1.dylib", "libz.dylib"];
+}
+
+@target("!windows", "!macos", "!ios")
+export function platformZlibLibNames(): string[] {
   return ["libz.so.1", "libz.so"];
 }
 
-export function platformPid(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winPid();
-  }
-  return posixPid();
-}
-
-export function platformCwd(buf: Pointer<u8>, size: usize): Pointer<u8>? {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCwd(buf, size);
-  }
-  return posixCwd(buf, size);
-}
-
-export function platformSetCwd(path: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSetCwd(path);
-  }
-  return posixSetCwd(path);
-}
-
-export function platformSetEnv(name: Pointer<u8>, value: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSetEnv(name, value);
-  }
-  return posixSetEnv(name, value);
-}
-
-export function platformUnsetEnv(name: Pointer<u8>): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winUnsetEnv(name);
-  }
-  return posixUnsetEnv(name);
-}
-
+@target("!windows")
 export function platformCpuCount(): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winCpuCount();
-  }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return posixCpuCount(DARWIN_SC_NPROCESSORS_ONLN);
-  }
-  if (unsafe jolt_target_os_id() === TARGET_OS_ANDROID) {
-    return posixCpuCount(ANDROID_SC_NPROCESSORS_ONLN);
-  }
-  return posixCpuCount(LINUX_SC_NPROCESSORS_ONLN);
+  return posixCpuCount(OS_SC_NPROCESSORS_ONLN);
 }
 
+@target("!windows")
 export function platformRunCommand(
   programName: string,
   argList: string[],
@@ -1140,12 +653,10 @@ export function platformRunCommand(
   envVals: string[],
   workDir: string?,
 ): ProcessRunResult {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRunCommand(programName, argList, envKeys, envVals, workDir);
-  }
   return posixRunCommand(programName, argList, envKeys, envVals, workDir, platformErrno);
 }
 
+@target("!windows")
 export function platformRunStatus(
   programName: string,
   argList: string[],
@@ -1153,12 +664,10 @@ export function platformRunStatus(
   envVals: string[],
   workDir: string?,
 ): ProcessStatusResult {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winRunStatus(programName, argList, envKeys, envVals, workDir);
-  }
   return posixRunStatus(programName, argList, envKeys, envVals, workDir, platformErrno);
 }
 
+@target("!windows")
 export function platformSpawnCommand(
   programName: string,
   argList: string[],
@@ -1166,60 +675,49 @@ export function platformSpawnCommand(
   envVals: string[],
   workDir: string?,
 ): ProcessSpawnResult {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSpawnCommand(programName, argList, envKeys, envVals, workDir);
-  }
   return posixSpawnCommand(programName, argList, envKeys, envVals, workDir, platformErrno);
 }
 
-export function platformChildRead(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winChildRead(pipeHandle, buf, count);
-  }
-  return posixChildRead(pipeHandle, buf, count);
+@target("windows")
+export function platformChildWait(_childPid: i32, procHandle: usize): i32 {
+  return winChildWait(procHandle);
 }
 
-export function platformChildWrite(pipeHandle: usize, buf: Pointer<u8>, count: usize): isize {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winChildWrite(pipeHandle, buf, count);
-  }
-  return posixChildWrite(pipeHandle, buf, count);
-}
-
-export function platformChildClosePipe(pipeHandle: usize): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winChildClosePipe(pipeHandle);
-    return;
-  }
-  posixChildClosePipe(pipeHandle);
-}
-
-export function platformChildWait(childPid: i32, procHandle: usize): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winChildWait(procHandle);
-  }
+@target("!windows")
+export function platformChildWait(childPid: i32, _procHandle: usize): i32 {
   return posixChildWait(childPid, platformErrno);
 }
 
-export function platformChildKill(childPid: i32, procHandle: usize): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winChildKill(procHandle);
-  }
+@target("windows")
+export function platformChildKill(_childPid: i32, procHandle: usize): i32 {
+  return winChildKill(procHandle);
+}
+
+@target("!windows")
+export function platformChildKill(childPid: i32, _procHandle: usize): i32 {
   return posixChildKill(childPid);
 }
 
+@target("macos", "ios")
 export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
   if (len === 0) {
     return 0;
   }
-  if (
-    unsafe jolt_target_os_id() === TARGET_OS_MACOS ||
-    unsafe jolt_target_os_id() === TARGET_OS_IOS
-  ) {
-    return darwinFillRandom(buf, len);
+  return darwinFillRandom(buf, len);
+}
+
+@target("windows")
+export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
+  if (len === 0) {
+    return 0;
   }
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winFillRandom(buf, len);
+  return winFillRandom(buf, len);
+}
+
+@target("!macos", "!ios", "!windows")
+export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
+  if (len === 0) {
+    return 0;
   }
   let filled: usize = 0;
   while (filled < len) {
@@ -1238,48 +736,18 @@ export function platformFillRandom(buf: Pointer<u8>, len: usize): usize {
   return filled;
 }
 
-export { SignalPipe } from "std/sys/posix";
-
-export function platformSignalGen(kind: i32): u32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return winSignalGen(kind);
-  }
-  return posixSignalGen(kind);
-}
-
-export function platformSignalSubscribe(kind: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winSignalSubscribe(kind);
-    return;
-  }
-  posixSignalSubscribe(kind);
-}
-
-export function platformSignalUnsubscribe(kind: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    winSignalUnsubscribe(kind);
-    return;
-  }
-  posixSignalUnsubscribe(kind);
-}
-
+@target("windows")
 export function platformSignalPipeOpen(): SignalPipe {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return { slot: -1, readFd: -1, writeFd: -1 };
-  }
-  return posixSignalPipeOpen(platformONonblock());
+  return { slot: -1, readFd: -1, writeFd: -1 };
 }
 
-export function platformSignalPipeDrain(readFd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return;
-  }
-  posixSignalPipeDrain(readFd);
+@target("!windows")
+export function platformSignalPipeOpen(): SignalPipe {
+  return posixSignalPipeOpen(OS_O_NONBLOCK);
 }
 
-export function platformSignalPipeClose(slot: i32, readFd: i32, writeFd: i32): void {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    return;
-  }
-  posixSignalPipeClose(slot, readFd, writeFd);
-}
+@target("windows")
+export function platformSignalPipeDrain(_readFd: i32): void {}
+
+@target("windows")
+export function platformSignalPipeClose(_slot: i32, _readFd: i32, _writeFd: i32): void {}

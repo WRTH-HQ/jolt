@@ -1,4 +1,4 @@
-import { createTempDir, exists, removeDir, writeText } from "std/fs";
+import { Fs } from "std/fs";
 import {
   Cookie,
   HttpClient,
@@ -10,14 +10,13 @@ import {
   Router,
   Static,
   WebSocket,
-  fetch,
-  serveAsync,
+  Http,
 } from "std/http";
 import { Utf8 } from "std/io";
 import { Dns, UnixListener, UnixStream } from "std/net";
-import { os } from "std/os";
+import { Os } from "std/os";
 import { Assert, describe, test, testAsync } from "std/test";
-import { AbortController, sleep, timeout } from "std/time";
+import { AbortController, Time } from "std/time";
 
 describe("HTTP Multipart, Static, Router, and Cookie anomalies", () => {
   test("Multipart rejects malformed inputs and preserves binary bytes", () => {
@@ -49,12 +48,12 @@ describe("HTTP Multipart, Static, Router, and Cookie anomalies", () => {
   });
 
   test("Static blocks traversal variants and handles Range/ETag/405 edge cases", () => {
-    const td = createTempDir("jolt-anom-static-");
+    const td = Fs.createTempDir("jolt-anom-static-");
     Assert.isOk(td);
     if (!td.ok) { return; }
     const dir = td.value;
-    const _w1 = writeText(`${dir}/index.html`, "<p>home</p>");
-    const _w2 = writeText(`${dir}/alpha.txt`, "0123456789abcdef");
+    const _w1 = Fs.writeText(`${dir}/index.html`, "<p>home</p>");
+    const _w2 = Fs.writeText(`${dir}/alpha.txt`, "0123456789abcdef");
 
     const router = new Router();
     router.static("/pub", dir);
@@ -101,7 +100,7 @@ describe("HTTP Multipart, Static, Router, and Cookie anomalies", () => {
     const notMod = router.handle(new Request("GET", "/pub/alpha.txt", "/pub/alpha.txt", "", starH, ""));
     Assert.eq(notMod.status, 304);
 
-    const _rm = removeDir(dir);
+    const _rm = Fs.removeDir(dir);
   });
 
   test("Router handles >32 path segments and Cookie edge cases", () => {
@@ -176,7 +175,7 @@ async function runConcurrencyStress(): Promise<void> {
   await Promise.all(workers);
   Assert.eq(shared.read((box) => box.count), 800);
 
-  const timedOut = await timeout(20, sleep(500));
+  const timedOut = await Time.timeout(20, Time.sleep(500));
   Assert.isErr(timedOut, "sleep(500) under timeout(20) must time out");
 
   const ac = new AbortController();
@@ -190,7 +189,7 @@ testAsync("concurrency stress: MPSC Channel, Shared counter, and Abort/timeout",
 });
 
 async function delayedValue(ms: number, val: number): Promise<number> {
-  await sleep(ms);
+  await Time.sleep(ms);
   return val;
 }
 
@@ -260,7 +259,7 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
     Assert.ok(ips.value.includes("127.0.0.1"));
   }
 
-  const srvRes = await serveAsync({ host: "127.0.0.1", port: 0, tls: null }, async (req: Request) => {
+  const srvRes = await Http.serveAsync({ host: "127.0.0.1", port: 0, tls: null }, async (req: Request) => {
     if (req.path === "/echo") {
       const id = req.queryParam("id") ?? "";
       return Response.text(`ok:${id}`);
@@ -274,7 +273,7 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
 
     const h1Tasks: Promise<Result<Response, HttpError>>[] = [];
     for (let i = 0; i < 12; i += 1) {
-      h1Tasks.push(fetch(`${base}/echo?id=${i}`, null));
+      h1Tasks.push(Http.fetch(`${base}/echo?id=${i}`, null));
     }
     const h1Replies = await Promise.all(h1Tasks);
     Assert.isOk(h1Replies, "all 12 HTTP/1.1 requests should succeed");
@@ -305,8 +304,8 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
     await server.close();
   }
 
-  if (os() !== "windows") {
-    const td = createTempDir("jolt-anom-unix-");
+  if (Os.name() !== "windows") {
+    const td = Fs.createTempDir("jolt-anom-unix-");
     Assert.isOk(td);
     if (td.ok) {
       const sock = `${td.value}/stress.sock`;
@@ -318,9 +317,9 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
         listener.close();
         Assert.eq(srvGot, "ipc-msg");
         Assert.eq(cliGot, "ack:ipc-msg");
-        Assert.ok(!exists(sock));
+        Assert.ok(!Fs.exists(sock));
       }
-      const _rm = removeDir(td.value);
+      const _rm = Fs.removeDir(td.value);
     }
   }
 });

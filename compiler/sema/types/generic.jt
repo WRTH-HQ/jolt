@@ -632,6 +632,10 @@ function mentionsTypeParameterSeen(c: TypeState, ty: Ty, mut seen: Set<u32>): bo
       const inner = c.atomicInner(r.id).clone();
       return mentionsTypeParameterSeen(c, inner, seen);
     }
+    case TypeKind.MultiArray: {
+      const inner = c.multiArrayElement(r.id).clone();
+      return mentionsTypeParameterSeen(c, inner, seen);
+    }
     case TypeKind.Union: {
       const members = c.unions.members(r.id);
       for (let i: usize = 0; i < (members.length as usize); i += 1) {
@@ -776,6 +780,14 @@ export function withBound(
         return null;
       }
       return c.atomicOf(inner);
+    }
+    case TypeKind.MultiArray: {
+      const mInner = c.multiArrayElement(ty.id).clone();
+      const inner = withBound(c, tree, names, flows, eng, mInner, bound);
+      if (inner === null) {
+        return null;
+      }
+      return c.multiArrayOf(inner);
     }
     case TypeKind.Function: {
       const fn = c.callables.get(ty.id);
@@ -1025,6 +1037,29 @@ export function boundByCall(
       fr = c.resolve(fr);
       if (fr.kind === TypeKind.Atomic) {
         bound.push({ param: wanted, ty: c.atomicInner(fr.id).clone() });
+      }
+      continue;
+    }
+    if (asked.kind === TypeKind.MultiArray) {
+      const mInner = c.multiArrayElement(asked.id).clone();
+      const innerRes = c.resolve(mInner);
+      if (innerRes.kind !== TypeKind.Object) {
+        continue;
+      }
+      const wanted = innerRes.id;
+      if (!c.isTypeParameter(wanted) || hasBound(bound, wanted)) {
+        continue;
+      }
+      const reported = c.diagnostics.length as usize;
+      const found = eng.value(c, tree, names, flows, body, args[index].value);
+      truncateDiagnostics(c, reported);
+      let fr = c.resolve(found);
+      if (fr.kind === TypeKind.Optional && takesNull) {
+        fr = c.optionals.inner(fr.id);
+      }
+      fr = c.resolve(fr);
+      if (fr.kind === TypeKind.MultiArray) {
+        bound.push({ param: wanted, ty: c.multiArrayElement(fr.id).clone() });
       }
       continue;
     }
@@ -1552,6 +1587,11 @@ function parametersInSeen(c: TypeState, ty: Ty, mut found: ParamOwner[], mut see
       parametersInSeen(c, elem, found, seen);
       return;
     }
+    case TypeKind.MultiArray: {
+      const elem = c.multiArrayElement(r.id);
+      parametersInSeen(c, elem, found, seen);
+      return;
+    }
     case TypeKind.Union: {
       const members = c.unions.members(r.id);
       for (let i: usize = 0; i < (members.length as usize); i += 1) {
@@ -1985,6 +2025,8 @@ function notComparedInSeen(c: TypeState, ty: Ty, mut seen: Set<u32>): string? {
     case TypeKind.Shared:
     case TypeKind.Weak:
       return "a shared object";
+    case TypeKind.MultiArray:
+      return "a `MultiArray`";
     case TypeKind.Array:
     case TypeKind.View:
       return notComparedInSeen(c, c.arrays.element(r.id), seen);

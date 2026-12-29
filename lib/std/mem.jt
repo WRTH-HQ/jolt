@@ -4,7 +4,7 @@
 //   Pointer<T>     — raw memory address (`Pointer.of`, `read`, `write`, `add`, `sub`, `cast`, `isNull`)
 //   volatile       — `volatile.read(ptr)` and `volatile.write(ptr, value)` inside `unsafe`
 //   Atomic<T>      — lock-free atomic values (`load`, `store`, `exchange`, `compareExchange`, `add`, `sub`, `and`, `or`, `xor`)
-//   Arena          — bump allocator (`new Arena(bytes)` [runtime], `Arena.fromBuffer(ptr, bytes)`, `alloc<T>(n)`, `reset()`, `used`, `capacity`)
+//   Arena          — bump allocator (`new Arena(bytes)` [runtime], `Arena.fromBuffer(ptr, bytes)`, `alloc<T>(n)`, `slice<T>(n, fill)`, `reset()`, `used`, `capacity`)
 //   alloc/realloc/free — raw heap helpers inside `unsafe` [runtime]
 //   asm            — inline assembly inside `unsafe` (`asm("pause")`, `asm<T>(template, { in, out, clobbers })`)
 //   sizeOf<T>()    — compile-time size of `T` in bytes (`usize`)
@@ -33,7 +33,3 @@ export class Mem {
     return (address + mask) & ~mask;
   }
 }
-
-export function isAligned(address: usize, align: usize): boolean { return Mem.isAligned(address, align); }
-export function alignDown(address: usize, align: usize): usize { return Mem.alignDown(address, align); }
-export function alignUp(address: usize, align: usize): usize { return Mem.alignUp(address, align); }

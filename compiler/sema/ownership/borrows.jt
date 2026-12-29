@@ -2,7 +2,16 @@ import { Diagnostic, Edit, ErrorName, sortDiagnosticsByStart } from "../../synta
 import { Span, makeSpan } from "../../syntax/source.jt";
 import { ExprId, ExprKind, NO_ID, SymbolId, Tree } from "../../syntax/tree.jt";
 import { Names, VariableId } from "../names.jt";
-import { Path, pathEquals, pathIsWithin, pathNamedBy, pathText, pathVariable } from "../path.jt";
+import {
+  Path,
+  pathEquals,
+  pathHasPrefix,
+  pathIsWithin,
+  pathNamedBy,
+  pathOverlaps,
+  pathText,
+  pathVariable,
+} from "../path.jt";
 import { Flow, Step, StepKind, ToKind, ToTarget, toParameter } from "../flowGraph.jt";
 import { ByKind, ClosureUseKind, FlowSource, Flows, doneLabel } from "../flow.jt";
 import { Ty, TypeKind, ViewKind, tyError, viewKindFromExtra } from "../types/ty.jt";
@@ -77,18 +86,38 @@ function stepUsedRoot(step: Step): VariableId? {
   return null;
 }
 
-function overlap(places: FlowSource[], sources: FlowSource[]): boolean {
+function overlap(tree: Tree, places: FlowSource[], sources: FlowSource[]): boolean {
   for (let i: usize = 0; i < (places.length as usize); i += 1) {
     for (let j: usize = 0; j < (sources.length as usize); j += 1) {
-      if (
-        pathIsWithin(places[i].path, sources[j].path) ||
-        pathIsWithin(sources[j].path, places[i].path)
-      ) {
+      if (pathOverlaps(tree, places[i].path, sources[j].path)) {
         return true;
       }
     }
   }
   return false;
+}
+
+function placesWithSuffixes(places: FlowSource[], suffixes: SymbolId[][]?): FlowSource[] {
+  if (suffixes === null) {
+    return places.clone();
+  }
+  const out: FlowSource[] = [];
+  for (let i: usize = 0; i < (places.length as usize); i += 1) {
+    const p = places[i];
+    if (!p.exact) {
+      out.push(p.clone());
+      continue;
+    }
+    for (let j: usize = 0; j < (suffixes.length as usize); j += 1) {
+      const fields = p.path.fields.clone();
+      const suf = suffixes[j];
+      for (let k: usize = 0; k < (suf.length as usize); k += 1) {
+        fields.push(suf[k]);
+      }
+      out.push({ path: { root: p.path.root, fields }, exact: true });
+    }
+  }
+  return out;
 }
 
 function replacedBy(tree: Tree, types: Types, target: ExprId): Ty {
@@ -292,10 +321,10 @@ class BorrowChecker {
         }
         for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
           const src = borrow.sources[i];
-          if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+          if (!pathOverlaps(tree, written, src.path)) {
             continue;
           }
-          if (!src.exact || !pathIsWithin(written, src.path)) {
+          if (!src.exact || !pathIsWithin(tree, written, src.path)) {
             return false;
           }
           const depth = (written.fields.length as usize) - (src.path.fields.length as usize);
@@ -313,10 +342,10 @@ class BorrowChecker {
       }
       for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
         const src = borrow.sources[i];
-        if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+        if (!pathOverlaps(tree, written, src.path)) {
           continue;
         }
-        if (!src.exact || !pathIsWithin(written, src.path)) {
+        if (!src.exact || !pathIsWithin(tree, written, src.path)) {
           return false;
         }
         const depth = (written.fields.length as usize) - (src.path.fields.length as usize);
@@ -349,10 +378,10 @@ class BorrowChecker {
       }
       for (let i: usize = 0; i < (borrow.sources.length as usize); i += 1) {
         const src = borrow.sources[i];
-        if (!pathIsWithin(written, src.path) && !pathIsWithin(src.path, written)) {
+        if (!pathOverlaps(tree, written, src.path)) {
           continue;
         }
-        if (!src.exact || !pathIsWithin(written, src.path)) {
+        if (!src.exact || !pathIsWithin(tree, written, src.path)) {
           return false;
         }
         if (written.fields.length !== src.path.fields.length) {
@@ -488,7 +517,7 @@ class BorrowChecker {
     if (named === null || !pathEquals(named, written)) {
       return null;
     }
-    if (!place.exact || !source.exact || !pathIsWithin(place.path, source.path)) {
+    if (!place.exact || !source.exact || !pathHasPrefix(place.path, source.path)) {
       return null;
     }
     const fields: SymbolId[] = [];
@@ -514,10 +543,22 @@ class BorrowChecker {
     }
     const written = sa.path;
     const at = sa.at;
-    const access = sa.access;
+    let access = sa.access;
     const places = modes.ownedPlaces(types, flows, written.clone());
     const throughNames = modes.namesBefore(types, flows, written.root);
     const active = inUse.setIndices();
+
+    const narrowByCallee =
+      step.kind === StepKind.Pass &&
+      (access.kind === AccessKind.PassedToChange || access.kind === AccessKind.Read) &&
+      modes.passesObject(types, flows, step.path, step.at);
+    const changePlaces =
+      narrowByCallee && access.kind === AccessKind.PassedToChange
+        ? placesWithSuffixes(places, flows.changedSuffixes(at, step.to))
+        : places.clone();
+    const usedPlaces = narrowByCallee
+      ? placesWithSuffixes(places, flows.usedSuffixes(step.to))
+      : places.clone();
 
     let foundIdx: usize = 0;
     let found = false;
@@ -536,11 +577,30 @@ class BorrowChecker {
         continue;
       }
       const exclusive = borrow.changes && !names.variable(borrow.name).isResult;
-      const harms = exclusive || access.kind !== AccessKind.Read;
-      if (harms && overlap(places, borrow.sources)) {
-        found = true;
-        foundIdx = idx;
-        break;
+      if (narrowByCallee) {
+        if (
+          access.kind === AccessKind.PassedToChange &&
+          overlap(tree, changePlaces, borrow.sources)
+        ) {
+          found = true;
+          foundIdx = idx;
+          break;
+        }
+        if (exclusive && overlap(tree, usedPlaces, borrow.sources)) {
+          found = true;
+          foundIdx = idx;
+          if (access.kind === AccessKind.PassedToChange) {
+            access = makeAccess(AccessKind.Read);
+          }
+          break;
+        }
+      } else {
+        const harms = exclusive || access.kind !== AccessKind.Read;
+        if (harms && overlap(tree, places, borrow.sources)) {
+          found = true;
+          foundIdx = idx;
+          break;
+        }
       }
     }
     if (!found) {

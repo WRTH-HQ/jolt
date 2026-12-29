@@ -263,6 +263,10 @@ import {
   fixedArrayMethod,
   fixedArraysEqual,
   forOf,
+  multiArrayLengthSize,
+  multiArrayMade,
+  multiArrayMember,
+  multiArrayMethod,
   push,
   spreadInto,
   viewLength,
@@ -469,6 +473,9 @@ export function ownValueOpt(
       }
       if (ty.kind === TypeKind.Arena) {
         return someResult(arenaMade(g, prog, eng, args));
+      }
+      if (ty.kind === TypeKind.MultiArray) {
+        return someResult(multiArrayMade(g, prog, id));
       }
       return someResult(newObject(g, prog, eng, id, args));
     }
@@ -753,6 +760,9 @@ export function ownValueOpt(
       if (objTy.kind === TypeKind.Arena) {
         return someResult(arenaMember(g, prog, eng, obj, name));
       }
+      if (objTy.kind === TypeKind.MultiArray) {
+        return someResult(multiArrayMember(g, prog, eng, obj, name));
+      }
       return someResult(member(g, prog, eng, id, obj, name));
     }
     case ExprKind.Index: {
@@ -809,6 +819,10 @@ export function ownValueOpt(
           }
           if (objTy.kind === TypeKind.View && mName === "length") {
             const rawLen = viewLengthSize(g, prog, eng, obj);
+            return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
+          }
+          if (objTy.kind === TypeKind.MultiArray && objTy.extra === 0 && mName === "length") {
+            const rawLen = multiArrayLengthSize(g, prog, eng, obj);
             return someResult(convert(g, prog, eng, rawLen, tyInteger(Integer.Usize), ty, span));
           }
           if (prog.types.usedAs(obj).kind === TypeKind.String && mName === "byteLength") {
@@ -1753,6 +1767,9 @@ function call(
     }
     if (objTy.kind === TypeKind.FixedArray && nameText !== "clone" && !hasMethod) {
       return fixedArrayMethod(g, prog, eng, id, obj, name, args);
+    }
+    if (objTy.kind === TypeKind.MultiArray && nameText !== "clone" && !hasMethod) {
+      return multiArrayMethod(g, prog, eng, id, obj, name, args);
     }
     if (objTy.kind === TypeKind.View && !hasMethod) {
       return viewMethod(g, prog, eng, id, obj, name, args);
@@ -2921,7 +2938,9 @@ function canonicalForLoop(
     const condNode = prog.tree.expr(condition);
     const rightNode = prog.tree.expr(condNode.b);
     const lenMember = rightNode.kind === ExprKind.As ? prog.tree.expr(rightNode.a) : rightNode;
-    const len = arrayLengthSize(g, prog, eng, lenMember.a);
+    const len = prog.types.of(lenMember.a).kind === TypeKind.View
+      ? viewLengthSize(g, prog, eng, lenMember.a)
+      : arrayLengthSize(g, prog, eng, lenMember.a);
     const curShadow = llvmBuildLoad2(g.builder, g.sizeType, shadowIdx, "bce_i");
     const condVal = llvmBuildICmp(g.builder, IntPredicate.Ult, curShadow, len, "bce_more");
     llvmBuildCondBr(g.builder, condVal, bodyBlock, end);
@@ -2997,6 +3016,24 @@ function allExprVarsBound(g: CodegenState, prog: Program, id: ExprId): boolean {
   }
 }
 
+function sequenceVarLength(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  arrVar: VariableId,
+  arrPlace: LlvmValue,
+): LlvmValue {
+  if (prog.types.variable(arrVar).kind === TypeKind.View) {
+    const lenPtr = llvmBuildStructGEP2(g.builder, g.viewType, arrPlace, 1, "view_len_ptr");
+    return llvmBuildLoad2(g.builder, g.sizeType, lenPtr, "view_len");
+  }
+  const block = llvmBuildLoad2(g.builder, g.ptrType(), arrPlace, "seq_arr");
+  if (llvmIsInstruction(block)) {
+    g.tagHandle(block);
+  }
+  return eng.arrayLengthVal(g, prog, block);
+}
+
 function versionedForLoop(
   mut g: CodegenState,
   prog: Program,
@@ -3053,11 +3090,7 @@ function versionedForLoop(
       loopStatement(g, prog, eng, condition, stepExpr, body, true);
       return;
     }
-    const block = llvmBuildLoad2(g.builder, ptrTy, arrPlace, "vfor_arr");
-    if (llvmIsInstruction(block)) {
-      g.tagHandle(block);
-    }
-    const arrLen = eng.arrayLengthVal(g, prog, block);
+    const arrLen = sequenceVarLength(g, prog, eng, chk.arrVar, arrPlace);
     if (chk.baseVar === NO_ID) {
       const ok = llvmBuildICmp(g.builder, lenPred, limitSize, arrLen, "vfor_in_len");
       allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
@@ -3232,11 +3265,7 @@ function versionedWhileLoop(
       loopStatement(g, prog, eng, condition, NO_ID, body, true);
       return;
     }
-    const block = llvmBuildLoad2(g.builder, ptrTy, arrPlace, "vwhile_arr");
-    if (llvmIsInstruction(block)) {
-      g.tagHandle(block);
-    }
-    const arrLen = eng.arrayLengthVal(g, prog, block);
+    const arrLen = sequenceVarLength(g, prog, eng, arrVar, arrPlace);
     const ok = llvmBuildICmp(g.builder, lenPred, limitSize, arrLen, "vwhile_in_len");
     allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vwhile_safe");
     safeSet.add(arrVar);

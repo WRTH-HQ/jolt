@@ -1,12 +1,12 @@
 // types #numbers: `random` of `std/random` gives a number from 0 up to 1
-import { random } from "std/random";
+import { Random } from "std/random";
 
 function main() {
   let inside = true;
   let changes = false;
-  let last = random();
+  let last = Random.float();
   for (let round = 0; round < 100; round += 1) {
-    const next = random();
+    const next = Random.float();
     inside = inside && next >= 0 && next < 1;
     changes = changes || next !== last;
     last = next;

@@ -1,7 +1,7 @@
-import { exists, isFile, readBytes, readText } from "std/fs";
+import { Fs } from "std/fs";
 import { Utf8 } from "std/io";
-import { dirname, isAbsolute, join, normalize } from "std/path";
-import { cwd } from "std/process";
+import { Path } from "std/path";
+import { Process } from "std/process";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { parse } from "./parser.jt";
 import {
@@ -44,14 +44,14 @@ export type LoadedModules = {
 };
 
 export function normalizeOverlayPath(path: string): string {
-  if (isAbsolute(path)) {
-    return normalize(path);
+  if (Path.isAbsolute(path)) {
+    return Path.normalize(path);
   }
-  const base = cwd();
+  const base = Process.cwd();
   if (base.ok) {
-    return normalize(join(base.value, path));
+    return Path.normalize(Path.join(base.value, path));
   }
-  return normalize(path);
+  return Path.normalize(path);
 }
 
 function stripSuffix(text: string, suffix: string): string {
@@ -230,16 +230,16 @@ function collectImports(tree: Tree, target: TargetFilter, mut diagnostics: Diagn
 }
 
 function isInsideRoot(target: string, root: string): boolean {
-  let normTarget = normalize(target);
-  let normRoot = normalize(root);
-  if (isAbsolute(normTarget) !== isAbsolute(normRoot)) {
-    const cur = cwd();
+  let normTarget = Path.normalize(target);
+  let normRoot = Path.normalize(root);
+  if (Path.isAbsolute(normTarget) !== Path.isAbsolute(normRoot)) {
+    const cur = Process.cwd();
     if (cur.ok) {
-      if (!isAbsolute(normTarget)) {
-        normTarget = normalize(join(cur.value, normTarget));
+      if (!Path.isAbsolute(normTarget)) {
+        normTarget = Path.normalize(Path.join(cur.value, normTarget));
       }
-      if (!isAbsolute(normRoot)) {
-        normRoot = normalize(join(cur.value, normRoot));
+      if (!Path.isAbsolute(normRoot)) {
+        normRoot = Path.normalize(Path.join(cur.value, normRoot));
       }
     }
   }
@@ -289,22 +289,22 @@ function findPackageEntry(pkgDir: string, cfg: ProjectConfig?): string {
   }
   const candidates = ["src/lib.jt", "index.jt", "lib.jt", "src/main.jt"];
   for (let i: usize = 0; i < candidates.length; i += 1) {
-    const p = join(pkgDir, candidates[i]);
-    if (exists(p) && isFile(p)) {
+    const p = Path.join(pkgDir, candidates[i]);
+    if (Fs.exists(p) && Fs.isFile(p)) {
       return p;
     }
   }
-  return join(pkgDir, "src/lib.jt");
+  return Path.join(pkgDir, "src/lib.jt");
 }
 
 function findPackageSubpath(pkgDir: string, subpath: string): string {
   const clean = stripSuffix(subpath, ".jt");
-  const direct = join(pkgDir, `${clean}.jt`);
-  if (exists(direct) && isFile(direct)) {
+  const direct = Path.join(pkgDir, `${clean}.jt`);
+  if (Fs.exists(direct) && Fs.isFile(direct)) {
     return direct;
   }
-  const inSrc = join(join(pkgDir, "src"), `${clean}.jt`);
-  if (exists(inSrc) && isFile(inSrc)) {
+  const inSrc = Path.join(Path.join(pkgDir, "src"), `${clean}.jt`);
+  if (Fs.exists(inSrc) && Fs.isFile(inSrc)) {
     return inSrc;
   }
   return direct;
@@ -359,7 +359,7 @@ class ModuleReader {
           );
           return Err({ diagnostics: [bad], file: null });
         }
-        const rawPath = join(ctx.dir, src);
+        const rawPath = Path.join(ctx.dir, src);
         if (!isInsideRoot(rawPath, ctx.projectRoot)) {
           const escaped = new Diagnostic(
             ErrorName.UnknownModule,
@@ -380,7 +380,7 @@ class ModuleReader {
         if (already) {
           continue;
         }
-        const rd = readBytes(rawPath);
+        const rd = Fs.readBytes(rawPath);
         if (!rd.ok) {
           const missing = new Diagnostic(
             ErrorName.UnknownModule,
@@ -420,8 +420,8 @@ class ModuleReader {
         if (rel.startsWith("./")) {
           rel = stripPrefix(rel, "./");
         }
-        const path = join(ctx.dir, `${rel}.jt`);
-        const childDir = dirname(path);
+        const path = Path.join(ctx.dir, `${rel}.jt`);
+        const childDir = Path.dirname(path);
         const childCtx: ScopeContext = {
           dir: childDir,
           projectRoot: ctx.projectRoot.clone(),
@@ -446,16 +446,16 @@ class ModuleReader {
       }
       const dep = ctx.deps[depIdx];
       let pkgDir = dependencyPackageDir(dep, ctx.projectRoot);
-      if (!exists(pkgDir) && ctx.hoistRoot !== ctx.projectRoot) {
+      if (!Fs.exists(pkgDir) && ctx.hoistRoot !== ctx.projectRoot) {
         const hoisted = dependencyPackageDir(dep, ctx.hoistRoot);
-        if (exists(hoisted)) {
+        if (Fs.exists(hoisted)) {
           pkgDir = hoisted;
         }
       }
       let pkgConfig: ProjectConfig? = null;
-      const manifestPath = join(pkgDir, "jolt.json");
-      if (exists(manifestPath) && isFile(manifestPath)) {
-        const raw = readText(manifestPath);
+      const manifestPath = Path.join(pkgDir, "jolt.json");
+      if (Fs.exists(manifestPath) && Fs.isFile(manifestPath)) {
+        const raw = Fs.readText(manifestPath);
         if (raw.ok) {
           const p = parseProjectConfig(raw.value, pkgDir);
           if (p.ok) {
@@ -489,7 +489,7 @@ class ModuleReader {
         filePath = findPackageEntry(pkgDir, pkgConfig);
       }
       const modName = stripSuffix(src, ".jt");
-      const childDir = dirname(filePath);
+      const childDir = Path.dirname(filePath);
       const emptyDeps: Dependency[] = [];
       const childDeps = pkgConfig !== null ? pkgConfig.dependencies : emptyDeps;
       const childCtx: ScopeContext = {
@@ -546,7 +546,7 @@ class ModuleReader {
       }
     }
     if (sourceText === null) {
-      const raw = readText(path);
+      const raw = Fs.readText(path);
       if (!raw.ok) {
         const missing = new Diagnostic(
           ErrorName.UnknownModule,
@@ -602,18 +602,18 @@ export function loadProgramModules(
   if (parsed.diagnostics.length > 0) {
     return Ok({ files: [], stdImports: [], embedded: [] });
   }
-  const folder = dirname(entry.path);
+  const folder = Path.dirname(entry.path);
   let projectRoot = folder.clone();
   let deps: Dependency[] = [];
   const found = findProject(entry.path);
   if (found.ok && found.value !== null) {
-    projectRoot = dirname(found.value.manifestPath);
+    projectRoot = Path.dirname(found.value.manifestPath);
     deps = found.value.config.dependencies;
   }
   let hoistRoot = projectRoot.clone();
   const ws = findEnclosingWorkspace(projectRoot);
   if (ws !== null) {
-    hoistRoot = dirname(ws.manifestPath);
+    hoistRoot = Path.dirname(ws.manifestPath);
   }
   const rootCtx: ScopeContext = {
     dir: folder,

@@ -1,10 +1,16 @@
 # Module `std/collections`
 
 ```ts
-import { Deque, Pool, Handle, PriorityQueue } from "std/collections";
+import {
+  Deque,
+  Handle,
+  MultiArray,
+  Pool,
+  PriorityQueue,
+} from "std/collections";
 ```
 
-While Jolt's prelude provides dynamic arrays (`T[]`), `Map<K, V>`, and `Set<T>`, systems code frequently needs queues with fast front removal, heap-ordered work lists, or stable handles into graphs and object pools without reference cycles. `std/collections` supplies these structures in pure Jolt.
+While Jolt's prelude provides dynamic arrays (`T[]`), `Map<K, V>`, and `Set<T>`, systems code frequently needs queues with fast front removal, heap-ordered work lists, stable handles into graphs and object pools without reference cycles, or cache-friendly Structure-of-Arrays (SoA) storage. `std/collections` supplies these structures.
 
 ## `Deque<T>`
 
@@ -79,6 +85,34 @@ function main(): void {
       console.log(`${job.priority}: ${job.name}`);
     }
   }
+}
+```
+
+## `MultiArray<T>`
+
+`MultiArray<T>` is a compiler-backed Structure-of-Arrays (SoA) container for any `type` object or `class` with fields. Instead of storing an array of structs, the compiler stores one separate contiguous array per field of `T`, improving cache density and auto-vectorization when hot loops touch only a subset of fields.
+
+Construct an empty container with `new MultiArray<T>()` and keep all columns synchronized with `push(value: T)`, `pop(): T?`, `get(index): T`, `set(index, value: T)`, `swapRemove(index): T?` ($O(1)$ removal that moves the last row into `index`), `clear()`, `clone()`, `length`, and `isEmpty()`.
+
+Access individual columns by field name through `multi.columns.<field>` (a read-only `View<FieldType>`) or `mut multi.columns.<field>` (a mutable `mut View<FieldType>`), or update elements directly with `multi.columns.<field>[i] = value`. Because column views cannot push or pop, column lengths stay in lockstep, and Jolt's field-path borrow checker allows borrowing disjoint columns simultaneously (such as mutating `columns.x` while reading `columns.vx`) while rejecting resizing while any column view is live.
+
+```ts
+import { MultiArray } from "std/collections";
+
+type Particle = { x: f64; y: f64; vx: f64 };
+
+function main(): void {
+  const particles = new MultiArray<Particle>();
+  particles.push({ x: 1.0, y: 2.0, vx: 0.5 });
+  particles.push({ x: 3.0, y: 4.0, vx: 1.0 });
+
+  const xs = mut particles.columns.x;
+  const vx = particles.columns.vx;
+  for (let i: usize = 0; i < (xs.length as usize); i += 1) {
+    xs[i] += vx[i];
+  }
+  const _removed = particles.swapRemove(0);
+  console.log(`${particles.length} ${particles.columns.x[0]}`);
 }
 ```
 

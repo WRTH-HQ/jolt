@@ -161,11 +161,13 @@ export type StringMethods = {
   endsWith: LlvmValue;
   trim: LlvmValue;
   cased: LlvmValue;
+  casedOwned: LlvmValue;
   repeat: LlvmValue;
   first: LlvmValue;
   own: LlvmValue;
   pad: LlvmValue;
   replace: LlvmValue;
+  replaceOwned: LlvmValue;
   split: LlvmValue;
   splitNext: LlvmValue;
   stringsJoin: LlvmValue;
@@ -536,11 +538,13 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     endsWith: declareFn(mod, "jolt_string_ends_with", byte, [ptr, sizeTy, ptr, sizeTy]),
     trim: declareFn(mod, "jolt_string_trim", nothing, [ptr, sizeTy, ptr, byte, ptr]),
     cased: declareFn(mod, "jolt_string_cased", nothing, [ptr, sizeTy, byte, ptr]),
+    casedOwned: declareFn(mod, "jolt_string_cased_owned", nothing, [ptr, sizeTy, ptr, byte, byte, ptr]),
     repeat: declareFn(mod, "jolt_string_repeat", nothing, [ptr, sizeTy, ptr, num, ptr]),
     first: declareFn(mod, "jolt_string_first", nothing, [ptr, sizeTy, ptr, num, byte, ptr]),
     own: declareFn(mod, "jolt_string_own", nothing, [ptr, sizeTy, ptr, ptr]),
     pad: declareFn(mod, "jolt_string_pad", nothing, [ptr, sizeTy, ptr, num, ptr, sizeTy, byte, ptr]),
     replace: declareFn(mod, "jolt_string_replace", nothing, [ptr, sizeTy, ptr, sizeTy, ptr, sizeTy, byte, ptr]),
+    replaceOwned: declareFn(mod, "jolt_string_replace_owned", nothing, [ptr, sizeTy, ptr, ptr, sizeTy, ptr, sizeTy, byte, byte, ptr]),
     isPosition: declareFn(mod, "jolt_string_is_position", byte, [ptr, sizeTy, sizeTy]),
     indexOf: declareFn(mod, "jolt_string_index_of", sizeTy, [ptr, sizeTy, ptr, sizeTy, sizeTy]),
     lastIndexOf: declareFn(mod, "jolt_string_last_index_of", sizeTy, [ptr, sizeTy, ptr, sizeTy]),
@@ -750,11 +754,13 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringMethods.endsWith,
     rt.stringMethods.trim,
     rt.stringMethods.cased,
+    rt.stringMethods.casedOwned,
     rt.stringMethods.repeat,
     rt.stringMethods.first,
     rt.stringMethods.own,
     rt.stringMethods.pad,
     rt.stringMethods.replace,
+    rt.stringMethods.replaceOwned,
     rt.stringMethods.isPosition,
     rt.stringMethods.indexOf,
     rt.stringMethods.lastIndexOf,
@@ -1344,6 +1350,16 @@ export class CodegenState {
     return llvmStructType(this.context, [llvmInt32Type(this.context), room], false);
   }
 
+  multiArrayType(types: Types, id: u32): LlvmType {
+    const cols = types.multiArrays[id as usize].columns.length as usize;
+    const ptr = this.ptrType();
+    const fields: LlvmType[] = [];
+    for (let i: usize = 0; i < cols; i += 1) {
+      fields.push(ptr);
+    }
+    return llvmStructType(this.context, fields, false);
+  }
+
   llvmType(types: Types, ty: Ty): LlvmType {
     switch (ty.kind) {
       case TypeKind.Number:
@@ -1391,6 +1407,8 @@ export class CodegenState {
         return this.atomicStorageType(types, ty.id);
       case TypeKind.Arena:
         return this.arenaType();
+      case TypeKind.MultiArray:
+        return this.multiArrayType(types, ty.id);
       default:
         return llvmInt8Type(this.context);
     }
@@ -1403,7 +1421,8 @@ export class CodegenState {
       ty.kind === TypeKind.Array ||
       ty.kind === TypeKind.FixedArray ||
       ty.kind === TypeKind.Atomic ||
-      ty.kind === TypeKind.Arena
+      ty.kind === TypeKind.Arena ||
+      ty.kind === TypeKind.MultiArray
     ) {
       return true;
     }

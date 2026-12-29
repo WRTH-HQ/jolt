@@ -1,10 +1,10 @@
 // concurrency #A: an object with no name that an awaited call is passed lasts until the task is done
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; tags: string[] };
 
 async function described(user: User): Promise<string> {
-  await sleep(1);
+  await Time.sleep(1);
   return `${user.name}: ${user.tags.join(", ")}`;
 }
 

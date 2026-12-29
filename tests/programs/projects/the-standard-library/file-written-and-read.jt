@@ -1,15 +1,15 @@
 // projects #the-standard-library: `writeText` makes a file hold a text, and `readText` gives it back
-import { readText, writeText, IoError } from "std/fs";
-import { program } from "std/os";
+import { Fs, IoError } from "std/fs";
+import { Os } from "std/os";
 
 function main(): Result<void, IoError> {
-  const path = program() + ".txt";
-  try writeText(path, "first\nsécond\n");
-  const text = try readText(path);
+  const path = Os.program() + ".txt";
+  try Fs.writeText(path, "first\nsécond\n");
+  const text = try Fs.readText(path);
   // prints: 14 ["first", "sécond", ""]
   console.log(text.byteLength, text.split("\n"));
-  try writeText(path, "short");
+  try Fs.writeText(path, "short");
   // prints: short
-  console.log(try readText(path));
+  console.log(try Fs.readText(path));
   return Ok();
 }

@@ -1,0 +1,19 @@
+// types #arrays-map-and-set: type errors on MultiArray<T> elements, columns, and views
+import { MultiArray } from "std/collections";
+
+type Particle = { x: f32; y: f32 };
+type Empty = {};
+
+function main() {
+  // error: type-arguments
+  const a = new MultiArray<i32>();
+  // error: type-arguments
+  const b = new MultiArray<Empty>();
+  const ps = new MultiArray<Particle>();
+  // error: invalid-operand
+  const c = ps.columns;
+  // error: unknown-member
+  const d = ps.columns.z;
+  // error: unknown-member
+  ps.columns.x.push(1.0);
+}

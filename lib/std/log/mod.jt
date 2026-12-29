@@ -227,6 +227,3 @@ export class Logger {
     this.log(LogLevel.Error, message, fields);
   }
 }
-
-export function field(key: string, value: string): LogField { return Log.field(key, value); }
-export function parseLogLevel(raw: string): LogLevel? { return Log.parseLevel(raw); }

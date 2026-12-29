@@ -6,6 +6,7 @@ import {
   rawAlloc,
   rawRealloc,
 } from "./libc.jt";
+import { slabFlushRemoteCurrent } from "./memory.jt";
 import { sysCpuCount, sysSpawnDetached } from "./sys/mod.jt";
 import { JoltString, joltStringNull } from "./string.jt";
 import { abortReleaseTask } from "./taskAbort.jt";
@@ -56,6 +57,7 @@ import {
   schedDestroyFnLocked,
   schedIoPendingFast,
   schedIoPendingLocked,
+  schedIsDeterministic,
   schedResumeFnFast,
   schedResumeFnLocked,
   schedulerLock,
@@ -594,6 +596,15 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
   setCurrentWorkerId(wid);
   let spinBudget: u32 = 48;
   while (true) {
+    if (wid > 0 && schedIsDeterministic()) {
+      slabFlushRemoteCurrent();
+      schedulerLock();
+      if (schedIsDeterministic()) {
+        schedulerWaitLocked();
+      }
+      schedulerUnlock();
+      continue;
+    }
     if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
       schedulerLock();
       const done = (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING;
@@ -721,6 +732,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       if (drove >= 0) {
         continue;
       }
+      slabFlushRemoteCurrent();
       schedulerLock();
       if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
         schedulerUnlock();
@@ -735,6 +747,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       continue;
     }
 
+    slabFlushRemoteCurrent();
     if (hasTimerWait) {
       schedulerWaitRelNsLocked(timerWaitNs);
     } else {
@@ -747,6 +760,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
 @extern("C")
 export function workerThreadMain(arg: Pointer<u8>): Pointer<u8> {
   workLoop(Pointer.null<u8>(), arg.address());
+  slabFlushRemoteCurrent();
   return Pointer.null<u8>();
 }
 
@@ -755,6 +769,10 @@ function startWorkerThreads(): void {
     return;
   }
   if (!WORKERS_STARTED.compareExchange(0, 1)) {
+    return;
+  }
+  if (schedIsDeterministic()) {
+    initWorkerDeques(1);
     return;
   }
   let cores: i64 = sysCpuCount();

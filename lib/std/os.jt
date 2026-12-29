@@ -12,9 +12,6 @@ import {
 } from "std/sys/libc";
 import {
   SignalPipe,
-  TARGET_OS_LINUX,
-  TARGET_OS_WINDOWS,
-  jolt_target_os_id,
   platformArch,
   platformCloseFd,
   platformCpuCount,
@@ -38,40 +35,43 @@ declare function jolt_args_count(): i32;
 declare function jolt_args_get(index: i32): string;
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
-function readLinuxProcCmdline(): string[] {
-  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
-    const cpath = cstrBytes("/proc/self/cmdline");
-    const fd = platformOpen(cpath.pointer(), O_RDONLY, 0);
-    if (fd < 0) {
-      return [];
-    }
-    const raw: Bytes = [];
-    let chunk: Array<u8, 1024> = Array.fill(0);
-    while (true) {
-      const n = platformReadFd(fd, Pointer.of(chunk[0]), 1024);
-      if (n <= 0) {
-        break;
-      }
-      for (let i: usize = 0; i < (n as usize); i += 1) {
-        raw.push(chunk[i]);
-      }
-    }
-    const _c = platformCloseFd(fd);
-    const out: string[] = [];
-    let cur: Bytes = [];
-    for (let i: usize = 0; i < (raw.length as usize); i += 1) {
-      if (raw[i] === 0) {
-        out.push(stringFromBytes(cur));
-        cur = [];
-      } else {
-        cur.push(raw[i]);
-      }
-    }
-    if (cur.length > 0) {
-      out.push(stringFromBytes(cur));
-    }
-    return out;
+@target("linux")
+function readFallbackCmdline(): string[] {
+  const cpath = cstrBytes("/proc/self/cmdline");
+  const fd = platformOpen(cpath.pointer(), O_RDONLY, 0);
+  if (fd < 0) {
+    return [];
   }
+  const raw: Bytes = [];
+  let chunk: Array<u8, 1024> = Array.fill(0);
+  while (true) {
+    const n = platformReadFd(fd, Pointer.of(chunk[0]), 1024);
+    if (n <= 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      raw.push(chunk[i]);
+    }
+  }
+  const _c = platformCloseFd(fd);
+  const out: string[] = [];
+  let cur: Bytes = [];
+  for (let i: usize = 0; i < (raw.length as usize); i += 1) {
+    if (raw[i] === 0) {
+      out.push(stringFromBytes(cur));
+      cur = [];
+    } else {
+      cur.push(raw[i]);
+    }
+  }
+  if (cur.length > 0) {
+    out.push(stringFromBytes(cur));
+  }
+  return out;
+}
+
+@target("!linux")
+function readFallbackCmdline(): string[] {
   return [];
 }
 
@@ -84,10 +84,7 @@ function readCmdline(): string[] {
     }
     return out;
   }
-  if (unsafe jolt_target_os_id() === TARGET_OS_LINUX) {
-    return readLinuxProcCmdline();
-  }
-  return [];
+  return readFallbackCmdline();
 }
 
 function isValidEnvName(raw: Bytes): boolean {
@@ -143,6 +140,55 @@ export class Env {
   }
 }
 
+@target("windows")
+function platformHomeDir(): string? {
+  const profile = Env.get("USERPROFILE");
+  if (profile !== null && profile.byteLength > 0) {
+    return profile;
+  }
+  const drive = Env.get("HOMEDRIVE");
+  const homePath = Env.get("HOMEPATH");
+  if (drive !== null && homePath !== null) {
+    return drive + homePath;
+  }
+  return Env.get("HOME");
+}
+
+@target("!windows")
+function platformHomeDir(): string? {
+  const home = Env.get("HOME");
+  if (home !== null && home.byteLength > 0) {
+    return home;
+  }
+  return null;
+}
+
+@target("windows")
+function platformTempDir(): string {
+  const t1 = Env.get("TEMP");
+  if (t1 !== null && t1.byteLength > 0) {
+    return t1;
+  }
+  const t2 = Env.get("TMP");
+  if (t2 !== null && t2.byteLength > 0) {
+    return t2;
+  }
+  const prof = Env.get("USERPROFILE");
+  if (prof !== null && prof.byteLength > 0) {
+    return prof;
+  }
+  return "C:\\Windows\\Temp";
+}
+
+@target("!windows")
+function platformTempDir(): string {
+  const t = Env.get("TMPDIR");
+  if (t !== null && t.byteLength > 0) {
+    return t;
+  }
+  return "/tmp";
+}
+
 export class Os {
   static name(): string {
     return platformOs();
@@ -174,46 +220,11 @@ export class Os {
   }
 
   static homeDir(): string? {
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-      const profile = Env.get("USERPROFILE");
-      if (profile !== null && profile.byteLength > 0) {
-        return profile;
-      }
-      const drive = Env.get("HOMEDRIVE");
-      const homePath = Env.get("HOMEPATH");
-      if (drive !== null && homePath !== null) {
-        return drive + homePath;
-      }
-      return Env.get("HOME");
-    }
-    const home = Env.get("HOME");
-    if (home !== null && home.byteLength > 0) {
-      return home;
-    }
-    return null;
+    return platformHomeDir();
   }
 
   static tempDir(): string {
-    if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-      const t1 = Env.get("TEMP");
-      if (t1 !== null && t1.byteLength > 0) {
-        return t1;
-      }
-      const t2 = Env.get("TMP");
-      if (t2 !== null && t2.byteLength > 0) {
-        return t2;
-      }
-      const prof = Env.get("USERPROFILE");
-      if (prof !== null && prof.byteLength > 0) {
-        return prof;
-      }
-      return "C:\\Windows\\Temp";
-    }
-    const t = Env.get("TMPDIR");
-    if (t !== null && t.byteLength > 0) {
-      return t;
-    }
-    return "/tmp";
+    return platformTempDir();
   }
 
   static cpuCount(): number {
@@ -390,6 +401,10 @@ export class SignalListener {
     this.internalStopper.abort("stopped");
   }
 
+  static async close(own listener: SignalListener): Promise<void> {
+    await listener.close();
+  }
+
   async close(): Promise<void> {
     this.stop();
     const task = this.loopTask.take();
@@ -453,18 +468,3 @@ export class Signal {
     return Signal.listen(["SIGINT", "SIGTERM"]);
   }
 }
-
-export function os(): string { return Os.name(); }
-export function arch(): string { return Os.arch(); }
-export function target(): string { return Os.target(); }
-export function args(): string[] { return Os.args(); }
-export function program(): string { return Os.program(); }
-export function env(name: string): string? { return Env.get(name); }
-export function setEnv(name: string, value: string): boolean { return Env.set(name, value); }
-export function removeEnv(name: string): boolean { return Env.remove(name); }
-export function homeDir(): string? { return Os.homeDir(); }
-export function tempDir(): string { return Os.tempDir(); }
-export function cpuCount(): number { return Os.cpuCount(); }
-export function exit(code: number): void { Os.exit(code); }
-export function onSignal(signals: OsSignal[]): SignalListener { return Signal.listen(signals); }
-export function onShutdown(): SignalListener { return Signal.onShutdown(); }

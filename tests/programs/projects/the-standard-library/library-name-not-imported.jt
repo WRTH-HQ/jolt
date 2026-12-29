@@ -1,6 +1,6 @@
-// projects #the-standard-library: a function of the library is called with no import of it
+// projects #the-standard-library: a library namespace is used with no import of it
 function main() {
   // error: unknown-name
-  const read = readText("notes.txt");
+  const read = Fs.readText("notes.txt");
   console.log(read.ok);
 }

@@ -266,7 +266,7 @@ function readJsonValue(reader: usize): JsonValue? {
   return null;
 }
 
-export function parseValue(raw: string): Result<JsonValue, JsonError> {
+function parseValue(raw: string): Result<JsonValue, JsonError> {
   const reader = jsonReaderNew(raw);
   const value = readJsonValue(reader);
   if (value === null || !jsonReaderEof(reader)) {
@@ -279,16 +279,13 @@ export function parseValue(raw: string): Result<JsonValue, JsonError> {
   return Ok(value);
 }
 
-export declare function parse<T>(raw: string): Result<T, JsonError>;
-export declare function stringify<T>(value: T): string;
-
 export class Json {
   static parse<T>(raw: string): Result<T, JsonError> {
-    return parse<T>(raw);
+    panic("Json.parse is lowered by the compiler");
   }
 
   static stringify<T>(value: T): string {
-    return stringify<T>(value);
+    panic("Json.stringify is lowered by the compiler");
   }
 
   static parseValue(raw: string): Result<JsonValue, JsonError> {

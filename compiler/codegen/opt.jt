@@ -33,6 +33,7 @@ export type FunctionOptInfo = {
   lengthArrays: Map<VariableId, VariableId[]>;
   arrayLengthVars: Map<VariableId, VariableId>;
   constLengthArrays: Map<VariableId, u64>;
+  zeroConstVars: Set<VariableId>;
 };
 
 export type AffineBcePair = {
@@ -110,6 +111,7 @@ type WalkState = {
   lengthMutatedArrays: Set<VariableId>;
   rawLengthPairs: LengthPair[];
   rawConstLengths: ConstLengthEntry[];
+  rawZeroConsts: VariableId[];
   affineAccesses: AffineBcePair[];
 };
 
@@ -120,6 +122,7 @@ export function emptyFunctionOptInfo(): FunctionOptInfo {
     lengthArrays: new Map<VariableId, VariableId[]>(),
     arrayLengthVars: new Map<VariableId, VariableId>(),
     constLengthArrays: new Map<VariableId, u64>(),
+    zeroConstVars: new Set<VariableId>(),
   };
 }
 
@@ -137,6 +140,7 @@ function makeWalkState(mode: WalkMode, idxVar: VariableId): WalkState {
     lengthMutatedArrays: new Set<VariableId>(),
     rawLengthPairs: [],
     rawConstLengths: [],
+    rawZeroConsts: [],
     affineAccesses: [],
   };
 }
@@ -249,6 +253,10 @@ function isPointerOfCall(prog: CheckedProgram, calleeId: ExprId): boolean {
   return builtinFromId(def.id) === Builtin.Pointer;
 }
 
+function isSequenceKind(kind: TypeKind): boolean {
+  return kind === TypeKind.Array || kind === TypeKind.View;
+}
+
 function arrayLengthTarget(prog: CheckedProgram, id: ExprId, allowCast: boolean): VariableId? {
   if (id === NO_ID) {
     return null;
@@ -263,14 +271,18 @@ function arrayLengthTarget(prog: CheckedProgram, id: ExprId, allowCast: boolean)
     e.kind !== ExprKind.Member ||
     e.flags !== 0 ||
     prog.types.methodsCalled.get(cur) !== null ||
-    prog.types.of(e.a).kind !== TypeKind.Array
+    !isSequenceKind(prog.types.of(e.a).kind)
   ) {
     return null;
   }
   if (prog.tree.text(prog.tree.extraNames[e.b as usize].symbol) !== "length") {
     return null;
   }
-  return varOfExpr(prog, e.a);
+  const v = varOfExpr(prog, e.a);
+  if (v === null || !isSequenceKind(prog.types.variable(v).kind)) {
+    return null;
+  }
+  return v;
 }
 
 function markMutated(mut st: WalkState, v: VariableId): void {
@@ -355,11 +367,11 @@ function recordAffineIndex(
   if (st.mode !== WalkMode.LoopBody || inNestedFn || st.idxVar === NO_ID) {
     return;
   }
-  if (prog.types.of(arrExpr).kind !== TypeKind.Array) {
+  if (!isSequenceKind(prog.types.of(arrExpr).kind)) {
     return;
   }
   const arrVar = varOfExpr(prog, arrExpr);
-  if (arrVar === null) {
+  if (arrVar === null || !isSequenceKind(prog.types.variable(arrVar).kind)) {
     return;
   }
   const m = matchAffineIndexExpr(prog, st.idxVar, indexExpr);
@@ -439,10 +451,18 @@ function walkExpr(
         if (arrV !== null && prog.types.of(target.a).kind === TypeKind.Array && !inNestedFn) {
           walkExpr(prog, st, target.a, arrV, inNestedFn);
         } else {
+          const rootV = rootVarOfExpr(prog, target.a);
+          if (rootV !== null) {
+            markMutated(st, rootV);
+          }
           walkExpr(prog, st, target.a, NO_ID, inNestedFn);
         }
         walkExpr(prog, st, target.b, NO_ID, inNestedFn);
       } else {
+        const rootV = rootVarOfExpr(prog, e.a);
+        if (rootV !== null) {
+          markMutated(st, rootV);
+        }
         walkExpr(prog, st, e.a, NO_ID, inNestedFn);
       }
       walkExpr(prog, st, e.b, NO_ID, inNestedFn);
@@ -457,7 +477,7 @@ function walkExpr(
       walkExpr(prog, st, e.a, NO_ID, inNestedFn);
       return;
     case ExprKind.Member: {
-      if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+      if (e.flags === 0 && !inNestedFn && isSequenceKind(prog.types.of(e.a).kind)) {
         const mName = prog.tree.text(prog.tree.extraNames[e.b as usize].symbol);
         const v = varOfExpr(prog, e.a);
         if (v !== null && mName === "length") {
@@ -469,7 +489,7 @@ function walkExpr(
       return;
     }
     case ExprKind.Index: {
-      if (e.flags === 0 && !inNestedFn && prog.types.of(e.a).kind === TypeKind.Array) {
+      if (e.flags === 0 && !inNestedFn && isSequenceKind(prog.types.of(e.a).kind)) {
         recordAffineIndex(prog, st, e.a, e.b, inNestedFn);
         const v = varOfExpr(prog, e.a);
         if (v !== null) {
@@ -588,6 +608,59 @@ function walkExpr(
   }
 }
 
+function rootVarOfExpr(prog: CheckedProgram, id: ExprId): VariableId? {
+  let cur = id;
+  while (cur !== NO_ID) {
+    const e = prog.tree.expr(cur);
+    if (e.kind === ExprKind.Name) {
+      return varOfExpr(prog, cur);
+    }
+    if (e.kind === ExprKind.Member || e.kind === ExprKind.Index) {
+      cur = e.a;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
+function isZeroLiteralText(text: string): boolean {
+  const w = parseWholeLiteral(text);
+  if (w !== null) {
+    return w.value === 0;
+  }
+  return text === "0.0" || text === "0." || text === ".0";
+}
+
+export function isZeroConstExpr(prog: CheckedProgram, id: ExprId): boolean {
+  if (id === NO_ID) {
+    return false;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Bool:
+      return e.a === 0;
+    case ExprKind.Number:
+      return isZeroLiteralText(prog.tree.text(e.a));
+    case ExprKind.As:
+      return isZeroConstExpr(prog, e.a);
+    case ExprKind.Object: {
+      for (let i: u32 = 0; i < e.b; i += 1) {
+        const prop = prog.tree.extraProps[(e.a + i) as usize];
+        if (prop.kind !== PropertyKind.Field) {
+          return false;
+        }
+        if (!isZeroConstExpr(prog, prop.value)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 function recordDeclaratorInfo(
   prog: CheckedProgram,
   mut st: WalkState,
@@ -606,6 +679,9 @@ function recordDeclaratorInfo(
   }
   if (initId === NO_ID) {
     return;
+  }
+  if (prog.names.variable(varId).isConst && isZeroConstExpr(prog, initId)) {
+    st.rawZeroConsts.push(varId);
   }
   if (varTy.kind === TypeKind.Number || varTy.kind === TypeKind.Integer) {
     const arrVar = arrayLengthTarget(prog, initId, true);
@@ -839,12 +915,21 @@ export function analyzeFunctionOpt(prog: CheckedProgram, fnId: FunctionId): Func
     }
   }
 
+  const zeroConstVars = new Set<VariableId>();
+  for (let i: usize = 0; i < (st.rawZeroConsts.length as usize); i += 1) {
+    const v = st.rawZeroConsts[i];
+    if (st.localVars.has(v) && !st.mutatedVars.has(v)) {
+      zeroConstVars.add(v);
+    }
+  }
+
   return {
     localVars: st.localVars.clone(),
     uniqueArrays: st.uniqueArrays.clone(),
     lengthArrays,
     arrayLengthVars,
     constLengthArrays,
+    zeroConstVars,
   };
 }
 

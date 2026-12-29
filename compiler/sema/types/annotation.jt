@@ -37,6 +37,7 @@ import {
   arrayOf,
   arrayType,
   fixedArraySuffixType,
+  multiArrayType,
   viewType,
 } from "./collections.jt";
 import {
@@ -116,6 +117,9 @@ export function writtenType(
         }
         if (b === (BuiltinType.Atomic as u32)) {
           return atomicType(c, tree, names, flows, eng, id);
+        }
+        if (b === (BuiltinType.MultiArray as u32)) {
+          return multiArrayType(c, tree, names, flows, eng, id);
         }
         takesNoTypeArguments(c, tree, text, args);
         return tyArena();

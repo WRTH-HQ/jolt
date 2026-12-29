@@ -1,8 +1,8 @@
 // concurrency #starting-tasks: `blocking` rejects async functions and Promise-returning functions
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function asyncWork(): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return 1;
 }
 
@@ -12,6 +12,6 @@ async function main() {
   // error: type-mismatch
   const b = await blocking(asyncWork);
   // error: type-mismatch
-  const c = await blocking(() => sleep(1));
+  const c = await blocking(() => Time.sleep(1));
   console.log(a, b, c);
 }

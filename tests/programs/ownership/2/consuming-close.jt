@@ -1,0 +1,38 @@
+// ownership #2: consuming static close() on File and TcpListener
+import { File, Fs } from "std/fs";
+import { TcpListener } from "std/net";
+import { Os } from "std/os";
+import { Path } from "std/path";
+
+async function main(): Promise<void> {
+  const dir = Os.tempDir();
+  const path = Path.join(dir, "jolt-consuming-close-test.txt");
+  const writer = File.create(path) catch (e) {
+    console.log(e.message);
+    return;
+  };
+  const _w = writer.writeText("hello");
+  File.close(writer);
+
+  const reader = File.open(path) catch (e) {
+    console.log(e.message);
+    return;
+  };
+  const data = reader.readAll() catch (e) {
+    console.log(e.message);
+    return;
+  };
+  File.close(reader);
+  const _rm = Fs.remove(path);
+  // prints: 5
+  console.log(data.length);
+
+  const listener = await TcpListener.bind("127.0.0.1", 0) catch (e) {
+    console.log(e.message);
+    return;
+  };
+  const port = listener.localPort();
+  TcpListener.close(listener);
+  // prints: true
+  console.log(port > 0);
+}

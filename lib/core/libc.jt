@@ -1,6 +1,5 @@
 import { Pointer, sizeOf } from "std/mem";
 import { sysAllocAligned, sysErrno, sysWriteFd } from "./sys/mod.jt";
-import { TARGET_OS_WINDOWS, jolt_target_os_id } from "./sys/target.jt";
 
 @layout("C")
 export type RawString = {
@@ -147,11 +146,24 @@ export function getErrno(): i32 {
   return sysErrno();
 }
 
+@target("!windows")
 export function rawAllocAligned(size: usize, align: usize): Pointer<u8> {
   const effAlign: usize = align < 16 ? 16 : align;
-  if (effAlign <= 16 && (unsafe jolt_target_os_id()) !== TARGET_OS_WINDOWS) {
+  if (effAlign <= 16) {
     return rawAlloc(size);
   }
+  let out: Pointer<u8> = Pointer.null<u8>();
+  const rc = sysAllocAligned(Pointer.of(out), effAlign, size === 0 ? 1 : size);
+  if (rc !== 0 || out.isNull()) {
+    writeLit(2, "out of memory\n");
+    unsafe abort();
+  }
+  return out;
+}
+
+@target("windows")
+export function rawAllocAligned(size: usize, align: usize): Pointer<u8> {
+  const effAlign: usize = align < 16 ? 16 : align;
   let out: Pointer<u8> = Pointer.null<u8>();
   const rc = sysAllocAligned(Pointer.of(out), effAlign, size === 0 ? 1 : size);
   if (rc !== 0 || out.isNull()) {

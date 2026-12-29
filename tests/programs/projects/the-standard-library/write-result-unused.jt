@@ -1,8 +1,8 @@
 // projects #the-standard-library: what `writeText` gives is left unused
-import { writeText } from "std/fs";
-import { program } from "std/os";
+import { Fs } from "std/fs";
+import { Os } from "std/os";
 
 function main() {
   // error: unused-result
-  writeText(program() + ".txt", "text");
+  Fs.writeText(Os.program() + ".txt", "text");
 }

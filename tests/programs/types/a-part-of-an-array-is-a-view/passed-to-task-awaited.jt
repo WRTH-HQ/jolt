@@ -1,10 +1,10 @@
 // types #a-part-of-an-array-is-a-view: a task that is waited for where it starts borrows the view it is passed
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function total(values: View<number>): Promise<number> {
   let sum = 0;
   for (const value of values) {
-    await sleep(0);
+    await Time.sleep(0);
     sum += value;
   }
   return sum;

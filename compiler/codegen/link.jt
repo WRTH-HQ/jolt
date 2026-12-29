@@ -1,6 +1,6 @@
-import { exists, removeFile } from "std/fs";
-import { env } from "std/os";
-import { dirname, join } from "std/path";
+import { Fs } from "std/fs";
+import { Env } from "std/os";
+import { Path } from "std/path";
 import { Command } from "std/process";
 import { jolt_target_os_id } from "std/sys/platform";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
@@ -25,7 +25,7 @@ type LinkerChoice = {
 };
 
 function findInPath(name: string): string? {
-  const pathEnv = env("PATH");
+  const pathEnv = Env.get("PATH");
   if (pathEnv === null || pathEnv.byteLength === 0) {
     return null;
   }
@@ -35,14 +35,14 @@ function findInPath(name: string): string? {
     if (parts[i].byteLength === 0) {
       continue;
     }
-    const candidate = join(parts[i], name);
-    if (exists(candidate)) {
+    const candidate = Path.join(parts[i], name);
+    if (Fs.exists(candidate)) {
       return candidate;
     }
     if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
       if (!name.endsWith(".exe")) {
         const withExe = `${candidate}.exe`;
-        if (exists(withExe)) {
+        if (Fs.exists(withExe)) {
           return withExe;
         }
       }
@@ -70,21 +70,21 @@ function findAndroidNdkClang(targetSpec: TargetSpec): string? {
     tools.push(`${stripped}24-clang`);
   }
   for (let i: usize = 0; i < (ndkVars.length as usize); i += 1) {
-    const ndk = env(ndkVars[i]);
+    const ndk = Env.get(ndkVars[i]);
     if (ndk === null || ndk.byteLength === 0) {
       continue;
     }
     for (let j: usize = 0; j < (hosts.length as usize); j += 1) {
-      const binDir = join(
+      const binDir = Path.join(
         ndk,
-        join(
+        Path.join(
           "toolchains",
-          join("llvm", join("prebuilt", join(hosts[j], "bin"))),
+          Path.join("llvm", Path.join("prebuilt", Path.join(hosts[j], "bin"))),
         ),
       );
       for (let k: usize = 0; k < (tools.length as usize); k += 1) {
-        const candidate = join(binDir, tools[k]);
-        if (exists(candidate)) {
+        const candidate = Path.join(binDir, tools[k]);
+        if (Fs.exists(candidate)) {
           return candidate;
         }
       }
@@ -94,7 +94,7 @@ function findAndroidNdkClang(targetSpec: TargetSpec): string? {
 }
 
 function selectLinker(targetSpec: TargetSpec): LinkerChoice {
-  const fromEnv = env("JOLT_CC");
+  const fromEnv = Env.get("JOLT_CC");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return { program: fromEnv, prefixArgs: [], needsTargetFlag: false };
   }
@@ -220,32 +220,32 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
   if (runtimeLib !== null && runtimeLib.byteLength > 0) {
     return Ok(runtimeLib.clone());
   }
-  const fromEnv = env("JOLT_RUNTIME_LIB");
+  const fromEnv = Env.get("JOLT_RUNTIME_LIB");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return Ok(fromEnv);
   }
   const exe = resolveExecutablePath();
-  const exeDir = dirname(exe);
+  const exeDir = Path.dirname(exe);
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.a`;
     candidates.push(
-      join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.a"))),
+      Path.join(exeDir, Path.join("targets", Path.join(targetSpec.triple, "libjolt_core.a"))),
     );
     candidates.push(
-      join("build", join("targets", join(targetSpec.triple, "libjolt_core.a"))),
+      Path.join("build", Path.join("targets", Path.join(targetSpec.triple, "libjolt_core.a"))),
     );
-    candidates.push(join(exeDir, tagged));
+    candidates.push(Path.join(exeDir, tagged));
     candidates.push(
-      join(
-        join(exeDir, ".."),
-        join("lib", join(targetSpec.triple, "libjolt_core.a")),
+      Path.join(
+        Path.join(exeDir, ".."),
+        Path.join("lib", Path.join(targetSpec.triple, "libjolt_core.a")),
       ),
     );
-    candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
-    candidates.push(join("build", tagged));
+    candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("lib", tagged)));
+    candidates.push(Path.join("build", tagged));
     for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-      if (exists(candidates[i])) {
+      if (Fs.exists(candidates[i])) {
         return Ok(candidates[i].clone());
       }
     }
@@ -253,16 +253,16 @@ function resolveRuntimeLib(runtimeLib: string?, targetSpec: TargetSpec): Result<
       `cannot locate target runtime \`libjolt_core.a\` for \`${targetSpec.triple}\` (pass \`--runtime-lib <path>\` or build \`build/targets/${targetSpec.triple}/libjolt_core.a\`)`,
     );
   }
-  candidates.push(join(exeDir, "libjolt_core.a"));
-  candidates.push(join(join(exeDir, ".."), join("lib", "libjolt_core.a")));
-  candidates.push(join(join(exeDir, ".."), join("build", "libjolt_core.a")));
+  candidates.push(Path.join(exeDir, "libjolt_core.a"));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("lib", "libjolt_core.a")));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("build", "libjolt_core.a")));
   candidates.push("build/libjolt_core.a");
-  candidates.push(join(exeDir, "libjolt_runtime.a"));
-  candidates.push(join(join(exeDir, ".."), join("lib", "libjolt_runtime.a")));
-  candidates.push(join(join(exeDir, ".."), join("build", "libjolt_runtime.a")));
+  candidates.push(Path.join(exeDir, "libjolt_runtime.a"));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("lib", "libjolt_runtime.a")));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("build", "libjolt_runtime.a")));
   candidates.push("build/libjolt_runtime.a");
   for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-    if (exists(candidates[i])) {
+    if (Fs.exists(candidates[i])) {
       return Ok(candidates[i].clone());
     }
   }
@@ -278,7 +278,7 @@ function bitcodeSibling(libPath: string): string? {
       libPath.prev(libPath.prev(libPath.end)),
     );
     const bc = `${stem}.bc`;
-    if (exists(bc)) {
+    if (Fs.exists(bc)) {
       return bc;
     }
   }
@@ -292,50 +292,50 @@ export function resolveRuntimeBitcode(
   if (runtimeLib !== null && runtimeLib.byteLength > 0) {
     return bitcodeSibling(runtimeLib);
   }
-  const bcEnv = env("JOLT_RUNTIME_BC");
-  if (bcEnv !== null && bcEnv.byteLength > 0 && exists(bcEnv)) {
+  const bcEnv = Env.get("JOLT_RUNTIME_BC");
+  if (bcEnv !== null && bcEnv.byteLength > 0 && Fs.exists(bcEnv)) {
     return bcEnv;
   }
-  const fromEnv = env("JOLT_RUNTIME_LIB");
+  const fromEnv = Env.get("JOLT_RUNTIME_LIB");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return bitcodeSibling(fromEnv);
   }
   const exe = resolveExecutablePath();
-  const exeDir = dirname(exe);
+  const exeDir = Path.dirname(exe);
   const candidates: string[] = [];
   if (!targetSpec.isNative) {
     const tagged = `libjolt_core.${targetSpec.triple}.bc`;
     candidates.push(
-      join(exeDir, join("targets", join(targetSpec.triple, "libjolt_core.bc"))),
+      Path.join(exeDir, Path.join("targets", Path.join(targetSpec.triple, "libjolt_core.bc"))),
     );
     candidates.push(
-      join(
+      Path.join(
         "build",
-        join("targets", join(targetSpec.triple, "libjolt_core.bc")),
+        Path.join("targets", Path.join(targetSpec.triple, "libjolt_core.bc")),
       ),
     );
-    candidates.push(join(exeDir, tagged));
+    candidates.push(Path.join(exeDir, tagged));
     candidates.push(
-      join(
-        join(exeDir, ".."),
-        join("lib", join(targetSpec.triple, "libjolt_core.bc")),
+      Path.join(
+        Path.join(exeDir, ".."),
+        Path.join("lib", Path.join(targetSpec.triple, "libjolt_core.bc")),
       ),
     );
-    candidates.push(join(join(exeDir, ".."), join("lib", tagged)));
-    candidates.push(join("build", tagged));
+    candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("lib", tagged)));
+    candidates.push(Path.join("build", tagged));
     for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-      if (exists(candidates[i])) {
+      if (Fs.exists(candidates[i])) {
         return candidates[i].clone();
       }
     }
     return null;
   }
-  candidates.push(join(exeDir, "libjolt_core.bc"));
-  candidates.push(join(join(exeDir, ".."), join("lib", "libjolt_core.bc")));
-  candidates.push(join(join(exeDir, ".."), join("build", "libjolt_core.bc")));
+  candidates.push(Path.join(exeDir, "libjolt_core.bc"));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("lib", "libjolt_core.bc")));
+  candidates.push(Path.join(Path.join(exeDir, ".."), Path.join("build", "libjolt_core.bc")));
   candidates.push("build/libjolt_core.bc");
   for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-    if (exists(candidates[i])) {
+    if (Fs.exists(candidates[i])) {
       return candidates[i].clone();
     }
   }
@@ -434,8 +434,8 @@ function pushRawLinkerArg(cmd: Command, arg: string): void {
 
 function findFirstExisting(dirs: string[], fileName: string): string? {
   for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
-    const cand = join(dirs[i], fileName);
-    if (exists(cand)) {
+    const cand = Path.join(dirs[i], fileName);
+    if (Fs.exists(cand)) {
       return cand;
     }
   }
@@ -445,8 +445,8 @@ function findFirstExisting(dirs: string[], fileName: string): string? {
 function resolveBundledLld(exeDir: string): string? {
   const isWin = unsafe jolt_target_os_id() === TARGET_OS_WINDOWS;
   const name = isWin ? "ld.lld.exe" : "ld.lld";
-  const cand = join(exeDir, name);
-  if (exists(cand)) {
+  const cand = Path.join(exeDir, name);
+  if (Fs.exists(cand)) {
     return cand;
   }
   return null;
@@ -454,11 +454,11 @@ function resolveBundledLld(exeDir: string): string? {
 
 function resolveBundledSysroot(exeDir: string): string? {
   const candidates: string[] = [
-    join(join(exeDir, ".."), join("lib", "sysroot")),
-    join(exeDir, join("lib", "sysroot")),
+    Path.join(Path.join(exeDir, ".."), Path.join("lib", "sysroot")),
+    Path.join(exeDir, Path.join("lib", "sysroot")),
   ];
   for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
-    if (exists(candidates[i])) {
+    if (Fs.exists(candidates[i])) {
       return candidates[i].clone();
     }
   }
@@ -493,11 +493,11 @@ function linuxHostLibDirs(isArm64: boolean): string[] {
 
 function linuxDynamicLinker(isArm64: boolean): string {
   if (isArm64) {
-    return exists("/lib/ld-linux-aarch64.so.1")
+    return Fs.exists("/lib/ld-linux-aarch64.so.1")
       ? "/lib/ld-linux-aarch64.so.1"
       : "/lib64/ld-linux-aarch64.so.1";
   }
-  return exists("/lib64/ld-linux-x86-64.so.2")
+  return Fs.exists("/lib64/ld-linux-x86-64.so.2")
     ? "/lib64/ld-linux-x86-64.so.2"
     : "/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2";
 }
@@ -509,7 +509,7 @@ function findBundledLldSetup(
   if (!targetSpec.isNative) {
     return null;
   }
-  const ccEnv = env("JOLT_CC");
+  const ccEnv = Env.get("JOLT_CC");
   if (ccEnv !== null && ccEnv.byteLength > 0) {
     return null;
   }
@@ -517,7 +517,7 @@ function findBundledLldSetup(
   if (exe.byteLength === 0) {
     return null;
   }
-  const exeDir = dirname(exe);
+  const exeDir = Path.dirname(exe);
   const lldPath = resolveBundledLld(exeDir);
   if (lldPath === null) {
     return null;
@@ -527,17 +527,17 @@ function findBundledLldSetup(
     return null;
   }
   if (targetSpec.osId === TARGET_OS_WINDOWS) {
-    const crtStart = join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
-    if (!exists(crtStart)) {
+    const crtStart = Path.join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
+    if (!Fs.exists(crtStart)) {
       return null;
     }
     return { lldPath, sysroot };
   }
   if (targetSpec.osId === TARGET_OS_LINUX) {
     if (
-      !exists(join(sysroot, "Scrt1.o")) ||
-      !exists(join(sysroot, "crti.o")) ||
-      !exists(join(sysroot, "crtn.o"))
+      !Fs.exists(Path.join(sysroot, "Scrt1.o")) ||
+      !Fs.exists(Path.join(sysroot, "crti.o")) ||
+      !Fs.exists(Path.join(sysroot, "crtn.o"))
     ) {
       return null;
     }
@@ -545,7 +545,7 @@ function findBundledLldSetup(
     const hostDirs = linuxHostLibDirs(isArm64);
     const dynLinker = linuxDynamicLinker(isArm64);
     if (
-      findFirstExisting(hostDirs, "libc.so.6") === null || !exists(dynLinker)
+      findFirstExisting(hostDirs, "libc.so.6") === null || !Fs.exists(dynLinker)
     ) {
       return null;
     }
@@ -569,7 +569,7 @@ function linkWithBundledLld(
   const sysroot = setup.sysroot;
 
   if (targetSpec.osId === TARGET_OS_WINDOWS) {
-    const crtStart = join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
+    const crtStart = Path.join(sysroot, shared ? "dllcrt2.o" : "crt2.o");
     const cmd = new Command(lldPath);
     cmd.args(["-m", "i386pep"]);
     if (shared) {
@@ -578,8 +578,8 @@ function linkWithBundledLld(
       cmd.args(["--stack", "8388608"]);
     }
     cmd.arg(crtStart);
-    const crtBegin = join(sysroot, "crtbegin.o");
-    if (exists(crtBegin)) {
+    const crtBegin = Path.join(sysroot, "crtbegin.o");
+    if (Fs.exists(crtBegin)) {
       cmd.arg(crtBegin);
     }
     for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
@@ -597,7 +597,7 @@ function linkWithBundledLld(
     } else {
       cmd.arg("-lm");
     }
-    const crtLib = exists(join(sysroot, "libucrt.a")) ? "-lucrt" : "-lmsvcrt";
+    const crtLib = Fs.exists(Path.join(sysroot, "libucrt.a")) ? "-lucrt" : "-lmsvcrt";
     cmd.args([
       "--start-group",
       "-lmingw32",
@@ -612,8 +612,8 @@ function linkWithBundledLld(
       "-lkernel32",
       "--end-group",
     ]);
-    const crtEnd = join(sysroot, "crtend.o");
-    if (exists(crtEnd)) {
+    const crtEnd = Path.join(sysroot, "crtend.o");
+    if (Fs.exists(crtEnd)) {
       cmd.arg(crtEnd);
     }
     cmd.args(["-o", outputPath]);
@@ -664,11 +664,11 @@ function linkWithBundledLld(
     }
   }
   if (!shared) {
-    cmd.arg(join(sysroot, "Scrt1.o"));
+    cmd.arg(Path.join(sysroot, "Scrt1.o"));
   }
-  cmd.arg(join(sysroot, "crti.o"));
-  const crtBegin = join(sysroot, "crtbeginS.o");
-  if (exists(crtBegin)) {
+  cmd.arg(Path.join(sysroot, "crti.o"));
+  const crtBegin = Path.join(sysroot, "crtbeginS.o");
+  if (Fs.exists(crtBegin)) {
     cmd.arg(crtBegin);
   }
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
@@ -681,7 +681,7 @@ function linkWithBundledLld(
     pushRawLinkerArg(cmd, extraArgs[i]);
   }
   for (let i: usize = 0; i < (hostDirs.length as usize); i += 1) {
-    if (exists(hostDirs[i])) {
+    if (Fs.exists(hostDirs[i])) {
       cmd.arg(`-L${hostDirs[i]}`);
     }
   }
@@ -700,26 +700,26 @@ function linkWithBundledLld(
     }
   }
   cmd.arg(libcPath);
-  const nonshared = join(sysroot, "libc_nonshared.a");
-  if (exists(nonshared)) {
+  const nonshared = Path.join(sysroot, "libc_nonshared.a");
+  if (Fs.exists(nonshared)) {
     cmd.arg(nonshared);
   }
-  const libgcc = join(sysroot, "libgcc.a");
-  if (exists(libgcc)) {
+  const libgcc = Path.join(sysroot, "libgcc.a");
+  if (Fs.exists(libgcc)) {
     cmd.arg(libgcc);
   }
   const hostGccS = findFirstExisting(hostDirs, "libgcc_s.so.1");
-  const bundledGccS = join(sysroot, "libgcc_s.so.1");
+  const bundledGccS = Path.join(sysroot, "libgcc_s.so.1");
   if (hostGccS !== null) {
     cmd.args(["--as-needed", hostGccS, "--no-as-needed"]);
-  } else if (exists(bundledGccS)) {
+  } else if (Fs.exists(bundledGccS)) {
     cmd.args(["--as-needed", bundledGccS, "--no-as-needed"]);
   }
-  const crtEnd = join(sysroot, "crtendS.o");
-  if (exists(crtEnd)) {
+  const crtEnd = Path.join(sysroot, "crtendS.o");
+  if (Fs.exists(crtEnd)) {
     cmd.arg(crtEnd);
   }
-  cmd.arg(join(sysroot, "crtn.o"));
+  cmd.arg(Path.join(sysroot, "crtn.o"));
   cmd.args(["-o", outputPath]);
   const out = cmd.output();
   if (!out.ok) {
@@ -734,7 +734,7 @@ function linkWithBundledLld(
 }
 
 function resolveWasmLinker(): { program: string; useFlavor: boolean }? {
-  const fromEnv = env("JOLT_WASM_LD");
+  const fromEnv = Env.get("JOLT_WASM_LD");
   if (fromEnv !== null && fromEnv.byteLength > 0) {
     return { program: fromEnv, useFlavor: false };
   }
@@ -744,7 +744,7 @@ function resolveWasmLinker(): { program: string; useFlavor: boolean }? {
   }
   const exe = resolveExecutablePath();
   if (exe.byteLength > 0) {
-    const bundled = resolveBundledLld(dirname(exe));
+    const bundled = resolveBundledLld(Path.dirname(exe));
     if (bundled !== null) {
       return { program: bundled, useFlavor: true };
     }
@@ -753,10 +753,10 @@ function resolveWasmLinker(): { program: string; useFlavor: boolean }? {
   if (pathLld !== null) {
     return { program: pathLld, useFlavor: true };
   }
-  const home = env("HOME");
+  const home = Env.get("HOME");
   if (home !== null && home.byteLength > 0) {
-    const seedLld = join(join(join(home, ".jolt-seed"), "bin"), "ld.lld");
-    if (exists(seedLld)) {
+    const seedLld = Path.join(Path.join(Path.join(home, ".jolt-seed"), "bin"), "ld.lld");
+    if (Fs.exists(seedLld)) {
       return { program: seedLld, useFlavor: true };
     }
   }
@@ -796,13 +796,13 @@ function linkWasm(
     cmd.arg("--strip-debug");
   }
   if (targetSpec.osId === TARGET_OS_WASI) {
-    const wasiSysroot = env("WASI_SYSROOT");
+    const wasiSysroot = Env.get("WASI_SYSROOT");
     if (wasiSysroot !== null && wasiSysroot.byteLength > 0) {
-      const crt = join(wasiSysroot, join("lib", join("wasm32-wasi", "crt1.o")));
-      if (exists(crt)) {
+      const crt = Path.join(wasiSysroot, Path.join("lib", Path.join("wasm32-wasi", "crt1.o")));
+      if (Fs.exists(crt)) {
         cmd.arg(crt);
       }
-      cmd.arg(`-L${join(wasiSysroot, join("lib", "wasm32-wasi"))}`);
+      cmd.arg(`-L${Path.join(wasiSysroot, Path.join("lib", "wasm32-wasi"))}`);
     }
   }
   for (let i: usize = 0; i < (objectPaths.length as usize); i += 1) {
@@ -885,7 +885,7 @@ function runLinker(
     }
   }
   let chosen = selectLinker(targetSpec);
-  if (pgoGen && env("JOLT_CC") === null) {
+  if (pgoGen && Env.get("JOLT_CC") === null) {
     const clang = findInPath("clang");
     if (clang !== null) {
       chosen = {
@@ -1037,8 +1037,8 @@ export function archiveStaticLibrary(
   outputPath: string,
   targetSpec: TargetSpec,
 ): Result<void, string> {
-  removeFile(outputPath) catch {};
-  const arEnv = env("JOLT_AR");
+  Fs.remove(outputPath) catch {};
+  const arEnv = Env.get("JOLT_AR");
   const isDarwin =
     targetSpec.osId === TARGET_OS_MACOS || targetSpec.osId === TARGET_OS_IOS;
   let ar = "ar";

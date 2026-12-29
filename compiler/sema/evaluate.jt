@@ -697,6 +697,29 @@ function evalCheckedMath(
   b: IntLiteral,
   span: Span,
 ): Result<Value, Stopped> {
+  if (builtin === Builtin.Safe && (op === "div" || op === "rem")) {
+    if (b.lo === 0 && b.hi === 0) {
+      return Ok(valNull());
+    }
+    if (
+      integerIsSigned(of) &&
+      bigCmp(bigFromIntLit(a), integerMinBig(of)) === 0 &&
+      b.neg &&
+      b.hi === 0 &&
+      b.lo === 1
+    ) {
+      return Ok(valNull());
+    }
+    const qr = divRemU128(a.lo, a.hi, b.lo, b.hi);
+    if (op === "div") {
+      const qZero = qr.qLo === 0 && qr.qHi === 0;
+      const qNeg = qZero ? false : a.neg !== b.neg;
+      return Ok(valInteger({ neg: qNeg, lo: qr.qLo, hi: qr.qHi }));
+    }
+    const rZero = qr.rLo === 0 && qr.rHi === 0;
+    const rNeg = rZero ? false : a.neg;
+    return Ok(valInteger({ neg: rNeg, lo: qr.rLo, hi: qr.rHi }));
+  }
   let raw: BigInt128 = { neg: false, hi: 0, lo: 0, overflow: false };
   if (op === "add") {
     raw = bigAdd(bigFromIntLit(a), bigFromIntLit(b));

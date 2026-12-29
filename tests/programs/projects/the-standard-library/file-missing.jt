@@ -1,14 +1,14 @@
 // projects #the-standard-library: `readText` gives an error for a file that is not there
-import { readText } from "std/fs";
-import { program } from "std/os";
+import { Fs } from "std/fs";
+import { Os } from "std/os";
 
 function main() {
-  const path = program() + ".missing";
-  const read = readText(path);
+  const path = Os.program() + ".missing";
+  const read = Fs.readText(path);
   if (!read.ok) {
     // prints: true true
     console.log(read.error.path === path, read.error.message.byteLength > 0);
   }
   // prints: nothing
-  console.log(readText(path) catch "nothing");
+  console.log(Fs.readText(path) catch "nothing");
 }

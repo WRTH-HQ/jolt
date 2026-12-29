@@ -201,8 +201,11 @@ import {
   elementsOf,
   fixedArrayMethodCall,
   indexed,
+  isMultiArrayColumn,
   lazyMethodCall,
   lazyViewNotPrinted,
+  multiArrayMade,
+  multiArrayMethodCall,
   mutView,
   mutViewWanted,
   newArrayBare,
@@ -366,6 +369,17 @@ export function valueFor(
     return kept;
   }
   const ty = exprFor(c, tree, names, flows, eng, body, id, hasExpected, expected);
+  if (ty.kind === TypeKind.MultiArray && ty.extra === 1) {
+    c.diagnostics.push(
+      new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`columns` must name a field, as in `multi.columns.<field>`",
+        tree.exprSpan(id),
+        "select a column field",
+      ),
+    );
+    return tyError();
+  }
   if (ty.kind !== TypeKind.Void) {
     return ty;
   }
@@ -720,6 +734,9 @@ function madeWithNew(
     }
     if (calleeDef.id === (Builtin.Arena as u32)) {
       return arenaMade(c, tree, names, flows, eng, body, id, typeArgs, args);
+    }
+    if (calleeDef.id === (Builtin.MultiArray as u32)) {
+      return multiArrayMade(c, tree, names, flows, eng, body, id, typeArgs, args, hasExpected, expected);
     }
   }
 
@@ -1441,7 +1458,7 @@ function assign(
     if (fits) {
       takes(c, tree, names, flows, eng, valExpr, targetTy.clone(), takerPlace());
     }
-    given(c, flows, body, readPath(c, tree, names, target), declared, valExpr);
+    given(c, tree, flows, body, readPath(c, tree, names, target), declared, valExpr);
   } else if (op === BinaryOp.And || op === BinaryOp.Or) {
     condition(c, tree, names, flows, eng, body, target, { kind: AskedKind.Logical, op });
     const before = body.known.cloneKnown();
@@ -1662,6 +1679,9 @@ function assignTarget(
         if (foundAfter.kind === TypeKind.View) {
           const vk = viewKindFromExtra(foundAfter.extra);
           if (vk === ViewKind.Writes) {
+            element = elementsOf(c, found);
+          } else if (vk === ViewKind.Reads && isMultiArrayColumn(c, tree, obj)) {
+            rejectModuleConstMutation(c, tree, names, target, obj);
             element = elementsOf(c, found);
           } else if (vk === ViewKind.Reads) {
             elementOfViewAssigned(c, tree, names, eng, target, obj);
@@ -1896,6 +1916,7 @@ function callExpr(
     generic =
       mText === "cast" ||
       mText === "alloc" ||
+      mText === "slice" ||
       mText === "null" ||
       mText === "fromAddress" ||
       mText === "call";
@@ -2201,6 +2222,10 @@ function callExpr(
       const objExprTy = c.exprs.get(obj);
       if (objExprTy !== null && c.resolve(objExprTy).kind === TypeKind.Arena) {
         return arenaMethodCall(c, tree, names, flows, eng, body, id, callee, obj, name, typeArgs, args);
+      }
+      const multiM = multiArrayMethodCall(c, tree, names, flows, eng, body, id, callee, obj, name.clone(), typeArgs.clone(), args.clone());
+      if (multiM !== null) {
+        return multiM;
       }
       if (isShared(c, obj)) {
         const sh = sharedMethodCall(c, tree, names, flows, eng, body, id, obj, name, callee, args);

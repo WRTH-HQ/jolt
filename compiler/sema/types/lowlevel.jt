@@ -24,6 +24,7 @@ import {
   Integer,
   Ty,
   TypeKind,
+  ViewKind,
   integerBits,
   integerFromId,
   tyArena,
@@ -33,6 +34,7 @@ import {
   tyInteger,
   tyPointer,
   tyString,
+  tyView,
   tyVoid,
 } from "./ty.jt";
 import {
@@ -1011,6 +1013,10 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       return typeLayout(types, types.atomics[ty.id as usize].clone());
     case TypeKind.Arena:
       return { size: 32, align: 8 };
+    case TypeKind.MultiArray: {
+      const cols = types.multiArrays[ty.id as usize].columns.length as u64;
+      return { size: cols * 8, align: 8 };
+    }
     case TypeKind.Integer: {
       const bytes = (integerBits(integerFromId(ty.id)) as u64).div(8);
       return { size: bytes, align: bytes };
@@ -1420,8 +1426,41 @@ export function arenaBuiltinCall(
     elem: tyVoid(),
     a: args[0].value,
     b: args[1].value,
+    c: NO_ID,
   });
   return tyArena();
+}
+
+function isArenaPlainValue(c: TypeState, ty: Ty, seen: Set<u32>): boolean {
+  const r = c.resolve(ty.clone());
+  switch (r.kind) {
+    case TypeKind.Number:
+    case TypeKind.F32:
+    case TypeKind.Integer:
+    case TypeKind.Boolean:
+    case TypeKind.Error:
+      return true;
+    case TypeKind.FixedArray:
+      return isArenaPlainValue(c, c.fixedArrays.element(r.id), seen);
+    case TypeKind.Object: {
+      if (c.classes.cleanup(r.id) !== null || c.interfaces.hasMethods(r.id)) {
+        return false;
+      }
+      if (seen.has(r.id)) {
+        return false;
+      }
+      seen.add(r.id);
+      const fields = c.objects.fields(r.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (!isArenaPlainValue(c, fields[i].ty.clone(), seen)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
 }
 
 export function arenaMember(mut c: TypeState, tree: Tree, name: Name): Ty {
@@ -1433,7 +1472,7 @@ export function arenaMember(mut c: TypeState, tree: Tree, name: Name): Ty {
     ErrorName.UnknownMember,
     `\`Arena\` has no field \`${text}\``,
     name.span,
-    "an `Arena` has `used`, `capacity`, `alloc`, and `reset`",
+    "an `Arena` has `used`, `capacity`, `alloc`, `slice`, and `reset`",
   ));
   return tyError();
 }
@@ -1488,9 +1527,72 @@ export function arenaMethodCall(
       elem: elem.clone(),
       a: object,
       b: args[0].value,
+      c: NO_ID,
     });
     const ptr = pointerOf(c, elem);
     return c.optional(ptr);
+  }
+  if (text === "slice") {
+    if (typeArgs.length !== 1) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        `\`Arena.slice\` takes 1 type argument, and ${typeArgs.length} given`,
+        span,
+        "write `arena.slice<T>(count, fill)`",
+      ));
+      return tyError();
+    }
+    const elemId = typeArgs[0];
+    const elemSpan = tree.typeSpan(elemId);
+    const rawElem = eng.writtenType(c, tree, names, flows, elemId);
+    const elem = rawElem.kind === TypeKind.Void ? c.noValueType(elemSpan.clone()) : rawElem;
+    if (args.length !== 2 || args[0].spread || args[1].spread) {
+      evalArgs(c, tree, names, flows, eng, body, args);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.WrongArgumentCount,
+        `\`Arena.slice\` takes 2 arguments, and ${args.length} given`,
+        span,
+        "pass the element count and initial fill value",
+      ));
+      return tyError();
+    }
+    checkByteCount(c, tree, names, flows, eng, body, args[0].value, "an allocation count");
+    const fillExpr = args[1].value;
+    const fillTy = eng.valueFor(c, tree, names, flows, body, fillExpr, true, elem.clone());
+    if (fillTy.kind !== TypeKind.Error && !eng.fit(c, tree, names, flows, fillExpr, fillTy.clone(), elem.clone())) {
+      const expectedText = c.described(tree, elem.clone());
+      const foundText = c.described(tree, fillTy);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `expected ${expectedText}, found ${foundText}`,
+        tree.exprSpan(fillExpr),
+        `this is ${foundText}`,
+      ));
+    }
+    if (!isArenaPlainValue(c, elem.clone(), new Set<u32>())) {
+      const described = c.described(tree, elem.clone());
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `\`Arena.slice\` only holds plain value types without heap cleanup, and this is ${described}`,
+        elemSpan,
+        "arena reset skips element destructors, so heap-managed types are rejected",
+      ));
+      return tyError();
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    eff.views = true;
+    c.effects.set(callee, eff);
+    c.memCalls.set(id, {
+      kind: MemCallKind.ArenaSlice,
+      elem: elem.clone(),
+      a: object,
+      b: args[0].value,
+      c: fillExpr,
+    });
+    const arrId = c.arrays.of(c.resolve(elem));
+    return c.optional(tyView(arrId, ViewKind.Writes));
   }
   if (text === "reset") {
     if (typeArgs.length > 0) {
@@ -1508,6 +1610,7 @@ export function arenaMethodCall(
       elem: tyVoid(),
       a: object,
       b: NO_ID,
+      c: NO_ID,
     });
     return tyVoid();
   }
@@ -1516,7 +1619,7 @@ export function arenaMethodCall(
     ErrorName.UnknownMember,
     `\`Arena\` has no method \`${text}\``,
     name.span,
-    "an `Arena` has `alloc` and `reset`",
+    "an `Arena` has `alloc`, `slice`, and `reset`",
   ));
   return tyError();
 }
@@ -1564,6 +1667,7 @@ export function memAllocCall(
     elem: elem.clone(),
     a: args[0].value,
     b: NO_ID,
+    c: NO_ID,
   });
   return pointerOf(c, elem);
 }
@@ -1640,6 +1744,7 @@ export function memReallocCall(
     elem: elem.clone(),
     a: args[0].value,
     b: args[1].value,
+    c: NO_ID,
   });
   return pointerOf(c, elem);
 }
@@ -1691,6 +1796,7 @@ export function memFreeCall(
     elem: tyVoid(),
     a: args[0].value,
     b: NO_ID,
+    c: NO_ID,
   });
   return tyVoid();
 }
@@ -2148,6 +2254,7 @@ function isJsonType(
     case TypeKind.Pointer:
     case TypeKind.Atomic:
     case TypeKind.Arena:
+    case TypeKind.MultiArray:
     case TypeKind.Void:
       return false;
   }

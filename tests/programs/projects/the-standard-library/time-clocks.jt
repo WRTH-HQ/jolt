@@ -1,14 +1,14 @@
 // projects #the-standard-library: `nowMs` and `monotonicMs` from `std/time` report wall-clock and monotonic milliseconds
-import { monotonicMs, nowMs, sleep } from "std/time";
+import { Time } from "std/time";
 
 async function main() {
-  const wall = nowMs();
+  const wall = Time.nowMs();
   // prints: true
   console.log(wall > 1700000000000);
 
-  const start = monotonicMs();
-  await sleep(15);
-  const end = monotonicMs();
+  const start = Time.monotonicMs();
+  await Time.sleep(15);
+  const end = Time.monotonicMs();
   // prints: true
   console.log(end >= start);
   // prints: true

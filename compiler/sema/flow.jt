@@ -1,7 +1,18 @@
 import { Span, makeSpan } from "../syntax/source.jt";
-import { ExprId, FunctionId, ItemKind, NO_ID, ParamMode, StmtKind, Tree, Visibility } from "../syntax/tree.jt";
+import {
+  ExprId,
+  FunctionBodyKind,
+  FunctionId,
+  ItemKind,
+  NO_ID,
+  ParamMode,
+  StmtKind,
+  SymbolId,
+  Tree,
+  Visibility,
+} from "../syntax/tree.jt";
 import { Names, VariableId } from "./names.jt";
-import { Path, pathEquals } from "./path.jt";
+import { Path, pathEquals, suffixIsWithin } from "./path.jt";
 import {
   Effect,
   Flow,
@@ -103,8 +114,14 @@ export type FunctionFlow = {
   flow: Flow;
 };
 
+type ParamPathSource = {
+  param: Parameter;
+  suffix: SymbolId[];
+};
+
 type LentRecord = {
   from: Parameter;
+  suffix: SymbolId[];
   at: ExprId;
   to: ToTarget;
 };
@@ -113,6 +130,71 @@ type CallRef = {
   fnPos: usize;
   callPos: usize;
 };
+
+const MAX_SUFFIX_DEPTH: usize = 4;
+const MAX_SUFFIX_ENTRIES: usize = 8;
+
+function capSuffix(raw: SymbolId[]): SymbolId[] {
+  const len = raw.length as usize;
+  if (len <= MAX_SUFFIX_DEPTH) {
+    return raw.clone();
+  }
+  const out: SymbolId[] = [];
+  for (let i: usize = 0; i < MAX_SUFFIX_DEPTH; i += 1) {
+    out.push(raw[i]);
+  }
+  return out;
+}
+
+function joinSuffix(prefix: SymbolId[], tail: SymbolId[]): SymbolId[] {
+  const out: SymbolId[] = [];
+  for (let i: usize = 0; i < (prefix.length as usize) && (out.length as usize) < MAX_SUFFIX_DEPTH; i += 1) {
+    out.push(prefix[i]);
+  }
+  for (let i: usize = 0; i < (tail.length as usize) && (out.length as usize) < MAX_SUFFIX_DEPTH; i += 1) {
+    out.push(tail[i]);
+  }
+  return out;
+}
+
+function addFieldSuffix(
+  tree: Tree,
+  map: Map<u64, SymbolId[][]>,
+  key: u64,
+  raw: SymbolId[],
+): boolean {
+  const suffix = capSuffix(raw);
+  const existing = map.get(key);
+  if (existing === null) {
+    map.set(key, [suffix]);
+    return true;
+  }
+  if (existing.length === 1 && existing[0].length === 0) {
+    return false;
+  }
+  if (suffix.length === 0) {
+    map.set(key, [[]]);
+    return true;
+  }
+  for (let i: usize = 0; i < (existing.length as usize); i += 1) {
+    if (suffixIsWithin(tree, suffix, existing[i])) {
+      return false;
+    }
+  }
+  const next: SymbolId[][] = [];
+  for (let i: usize = 0; i < (existing.length as usize); i += 1) {
+    if (!suffixIsWithin(tree, existing[i], suffix)) {
+      next.push(existing[i].clone());
+    }
+  }
+  next.push(suffix);
+  if ((next.length as usize) > MAX_SUFFIX_ENTRIES) {
+    map.set(key, [[]]);
+  } else {
+    map.set(key, next);
+  }
+  return true;
+}
 
 export function firstDone(done: Map<u64, Done>, keys: u64[], parameter: Parameter, tree: Tree, withExpr: ExprId): void {
   const k = paramKey(parameter);
@@ -128,6 +210,7 @@ export function firstDone(done: Map<u64, Done>, keys: u64[], parameter: Paramete
 
 export class Flows {
   functions: FunctionFlow[];
+  hasBodyFns: Set<FunctionId>;
   methods: Map<ExprId, FunctionId>;
   parameterOf: Map<VariableId, Parameter>;
   modes: Map<u64, ModeEntry>;
@@ -141,12 +224,16 @@ export class Flows {
   passedFromBuckets: PassedEdge[][];
   changedRead: Map<u64, Done>;
   changedChange: Map<u64, Done>;
+  changedPathsRead: Map<u64, SymbolId[][]>;
+  changedPathsChange: Map<u64, SymbolId[][]>;
+  usedPaths: Map<u64, SymbolId[][]>;
   calleeOf: Map<ExprId, ExprId>;
   withChanging: Set<ExprId>;
   given: Map<u64, Done>;
 
   constructor(methods: Map<ExprId, FunctionId>) {
     this.functions = [];
+    this.hasBodyFns = new Set<FunctionId>();
     this.methods = methods;
     this.parameterOf = new Map<VariableId, Parameter>();
     this.modes = new Map<u64, ModeEntry>();
@@ -160,6 +247,9 @@ export class Flows {
     this.passedFromBuckets = [];
     this.changedRead = new Map<u64, Done>();
     this.changedChange = new Map<u64, Done>();
+    this.changedPathsRead = new Map<u64, SymbolId[][]>();
+    this.changedPathsChange = new Map<u64, SymbolId[][]>();
+    this.usedPaths = new Map<u64, SymbolId[][]>();
     this.calleeOf = new Map<ExprId, ExprId>();
     this.withChanging = new Set<ExprId>();
     this.given = new Map<u64, Done>();
@@ -271,7 +361,7 @@ export class Flows {
     return r !== null ? r.clone() : [];
   }
 
-  parametersNamed(fnId: FunctionId, path: Path): Parameter[] {
+  parameterPathsNamed(fnId: FunctionId, path: Path): ParamPathSource[] {
     const srcs: FlowSource[] = [];
     this.sourcesWithFilter(
       this.resultFromMap,
@@ -280,12 +370,22 @@ export class Flows {
       (v: VariableId): boolean => this.captured.get(paramKey({ fnId, index: v as usize })) === null,
       srcs,
     );
-    const out: Parameter[] = [];
+    const out: ParamPathSource[] = [];
     for (let i: usize = 0; i < (srcs.length as usize); i += 1) {
       const p = this.parameterIn(fnId, srcs[i].path.root);
       if (p !== null) {
-        out.push(p);
+        const suffix: SymbolId[] = srcs[i].exact ? srcs[i].path.fields.clone() : [];
+        out.push({ param: p, suffix });
       }
+    }
+    return out;
+  }
+
+  parametersNamed(fnId: FunctionId, path: Path): Parameter[] {
+    const srcs = this.parameterPathsNamed(fnId, path);
+    const out: Parameter[] = [];
+    for (let i: usize = 0; i < (srcs.length as usize); i += 1) {
+      out.push(srcs[i].param.clone());
     }
     return out;
   }
@@ -371,6 +471,29 @@ export class Flows {
       return d !== null ? d.clone() : null;
     }
     return { at: tree.exprSpan(at), by: ByKind.Callback, expr: NO_ID };
+  }
+
+  changedSuffixes(at: ExprId, to: ToTarget): SymbolId[][]? {
+    if (to.kind !== ToKind.Parameter || !this.hasBodyFns.has(to.owner)) {
+      return null;
+    }
+    const callee = this.calleeOf.get(at);
+    const changing = callee !== null && this.withChanging.has(callee);
+    const k = paramKey({ fnId: to.owner, index: to.index });
+    if (changing) {
+      const list = this.changedPathsChange.get(k);
+      return list !== null ? list.clone() : [];
+    }
+    const list = this.changedPathsRead.get(k);
+    return list !== null ? list.clone() : [];
+  }
+
+  usedSuffixes(to: ToTarget): SymbolId[][]? {
+    if (to.kind !== ToKind.Parameter || !this.hasBodyFns.has(to.owner)) {
+      return null;
+    }
+    const list = this.usedPaths.get(paramKey({ fnId: to.owner, index: to.index }));
+    return list !== null ? list.clone() : [];
   }
 
   changedByPassed(at: ExprId, to: ToTarget): boolean {
@@ -622,6 +745,9 @@ function computeChangedThrough(
   lent: LentRecord[],
   changedRead: Map<u64, Done>,
   changedChange: Map<u64, Done>,
+  changedPathsRead: Map<u64, SymbolId[][]>,
+  changedPathsChange: Map<u64, SymbolId[][]>,
+  usedPaths: Map<u64, SymbolId[][]>,
 ): void {
   const callOf = new Map<ExprId, CallRef>();
   const callOfKeys: ExprId[] = [];
@@ -674,8 +800,9 @@ function computeChangedThrough(
       for (let i: usize = 0; i < (lent.length as usize); i += 1) {
         const lr = lent[i];
         const fk = paramKey(lr.from);
+        const doesChange = changesArg(lr.at, lr.to, aroundChanges);
         const known = aroundChanges ? changedChange.get(fk) !== null : changedRead.get(fk) !== null;
-        if (!known && changesArg(lr.at, lr.to, aroundChanges)) {
+        if (!known && doesChange) {
           const entry: Done = { at: tree.exprSpan(lr.at), by: ByKind.PassingOn, expr: NO_ID };
           if (aroundChanges) {
             changedChange.set(fk, entry);
@@ -683,6 +810,59 @@ function computeChangedThrough(
             changedRead.set(fk, entry);
           }
           added = true;
+        }
+        if (doesChange) {
+          if (lr.to.kind === ToKind.Callback || !flows.hasBodyFns.has(lr.to.owner)) {
+            const grew = aroundChanges
+              ? addFieldSuffix(tree, changedPathsChange, fk, lr.suffix)
+              : addFieldSuffix(tree, changedPathsRead, fk, lr.suffix);
+            if (grew) {
+              added = true;
+            }
+          } else {
+            const cbsChange = callbacksChangeFor(lr.at, aroundChanges);
+            const tk = paramKey({ fnId: lr.to.owner, index: lr.to.index });
+            const srcPaths = cbsChange
+              ? changedPathsChange.get(tk)?.clone()
+              : changedPathsRead.get(tk)?.clone();
+            if (srcPaths === null) {
+              const grew = aroundChanges
+                ? addFieldSuffix(tree, changedPathsChange, fk, lr.suffix)
+                : addFieldSuffix(tree, changedPathsRead, fk, lr.suffix);
+              if (grew) {
+                added = true;
+              }
+            } else {
+              for (let si: usize = 0; si < (srcPaths.length as usize); si += 1) {
+                const joined = joinSuffix(lr.suffix, srcPaths[si]);
+                const grew = aroundChanges
+                  ? addFieldSuffix(tree, changedPathsChange, fk, joined)
+                  : addFieldSuffix(tree, changedPathsRead, fk, joined);
+                if (grew) {
+                  added = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (let i: usize = 0; i < (lent.length as usize); i += 1) {
+      const lr = lent[i];
+      const fk = paramKey(lr.from);
+      if (lr.to.kind === ToKind.Callback || !flows.hasBodyFns.has(lr.to.owner)) {
+        if (addFieldSuffix(tree, usedPaths, fk, lr.suffix)) {
+          added = true;
+        }
+      } else {
+        const tk = paramKey({ fnId: lr.to.owner, index: lr.to.index });
+        const srcUsed = usedPaths.get(tk)?.clone();
+        if (srcUsed !== null) {
+          for (let si: usize = 0; si < (srcUsed.length as usize); si += 1) {
+            if (addFieldSuffix(tree, usedPaths, fk, joinSuffix(lr.suffix, srcUsed[si]))) {
+              added = true;
+            }
+          }
         }
       }
     }
@@ -720,6 +900,23 @@ function computeChangedThrough(
   }
   flows.changedRead = changedRead;
   flows.changedChange = changedChange;
+  flows.changedPathsRead = changedPathsRead;
+  flows.changedPathsChange = changedPathsChange;
+  flows.usedPaths = usedPaths;
+}
+
+function isLibraryFunction(tree: Tree, fnId: FunctionId): boolean {
+  const f = tree.fnNode(fnId);
+  if (f.hasName) {
+    return tree.libraryIndexAt(f.name.span.start) >= 0;
+  }
+  if (f.bodyKind === FunctionBodyKind.Block) {
+    return tree.libraryIndexAt(tree.stmtSpan(f.bodyId).start) >= 0;
+  }
+  if (f.bodyKind === FunctionBodyKind.Expr) {
+    return tree.libraryIndexAt(tree.exprSpan(f.bodyId).start) >= 0;
+  }
+  return false;
 }
 
 export function readFlows(
@@ -754,6 +951,9 @@ export function readFlows(
   for (let fi: usize = 0; fi < (allFns.length as usize); fi += 1) {
     const fnId = allFns[fi];
     const fn = tree.fnNode(fnId);
+    if (fn.bodyKind !== FunctionBodyKind.None && !isLibraryFunction(tree, fnId)) {
+      flows.hasBodyFns.add(fnId);
+    }
     const paramVars = functionParameters(tree, names, fnId);
     for (let idx: usize = 0; idx < (paramVars.length as usize); idx += 1) {
       if (paramVars[idx].hasVar) {
@@ -855,10 +1055,23 @@ export function readFlows(
   const changedKeys: u64[] = [];
   const changedRead = flows.marked(ParamMode.Mut, changedKeys);
   const changedChange = new Map<u64, Done>();
+  const changedPathsRead = new Map<u64, SymbolId[][]>();
+  const changedPathsChange = new Map<u64, SymbolId[][]>();
+  const usedPaths = new Map<u64, SymbolId[][]>();
   for (let i: usize = 0; i < (changedKeys.length as usize); i += 1) {
     const k = changedKeys[i];
     const d = changedRead.get(k);
     if (d !== null) { changedChange.set(k, d.clone()); }
+    const _a = addFieldSuffix(tree, changedPathsRead, k, []);
+    const _b = addFieldSuffix(tree, changedPathsChange, k, []);
+    const _c = addFieldSuffix(tree, usedPaths, k, []);
+  }
+  for (let i: usize = 0; i < (flows.modeKeys.length as usize); i += 1) {
+    const k = flows.modeKeys[i];
+    const entry = flows.modes.get(k);
+    if (entry !== null && entry.mode === ParamMode.Own) {
+      const _u = addFieldSuffix(tree, usedPaths, k, []);
+    }
   }
 
   const given = new Map<u64, Done>();
@@ -876,17 +1089,33 @@ export function readFlows(
       for (let si: usize = 0; si < (steps.length as usize); si += 1) {
         const s = steps[si];
         if (s.kind === StepKind.Change) {
-          const params = flows.parametersNamed(inside, s.path.clone());
-          for (let pi: usize = 0; pi < (params.length as usize); pi += 1) {
-            firstDone(changedRead, changedKeys, params[pi].clone(), tree, s.at);
+          const srcs = flows.parameterPathsNamed(inside, s.path.clone());
+          for (let pi: usize = 0; pi < (srcs.length as usize); pi += 1) {
+            const p = srcs[pi].param.clone();
+            const pk = paramKey(p.clone());
+            firstDone(changedRead, changedKeys, p.clone(), tree, s.at);
             const dummy: u64[] = [];
-            firstDone(changedChange, dummy, params[pi], tree, s.at);
+            firstDone(changedChange, dummy, p, tree, s.at);
+            const _a = addFieldSuffix(tree, changedPathsRead, pk, srcs[pi].suffix);
+            const _b = addFieldSuffix(tree, changedPathsChange, pk, srcs[pi].suffix);
+            const _u = addFieldSuffix(tree, usedPaths, pk, srcs[pi].suffix);
+          }
+        } else if (s.kind === StepKind.Read || s.kind === StepKind.Take) {
+          const srcs = flows.parameterPathsNamed(inside, s.path.clone());
+          for (let pi: usize = 0; pi < (srcs.length as usize); pi += 1) {
+            const pk = paramKey(srcs[pi].param.clone());
+            const _u = addFieldSuffix(tree, usedPaths, pk, srcs[pi].suffix);
           }
         } else if (s.kind === StepKind.Pass) {
-          const params = flows.parametersNamed(inside, s.path.clone());
-          for (let pi: usize = 0; pi < (params.length as usize); pi += 1) {
-            const from = params[pi].clone();
-            lent.push({ from: from.clone(), at: s.at, to: s.to.clone() });
+          const srcs = flows.parameterPathsNamed(inside, s.path.clone());
+          for (let pi: usize = 0; pi < (srcs.length as usize); pi += 1) {
+            const from = srcs[pi].param.clone();
+            lent.push({
+              from: from.clone(),
+              suffix: srcs[pi].suffix.clone(),
+              at: s.at,
+              to: s.to.clone(),
+            });
             if (s.to.kind === ToKind.Parameter) {
               const tk = paramKey({ fnId: s.to.owner, index: s.to.index });
               const edge: PassedEdge = {
@@ -908,7 +1137,9 @@ export function readFlows(
         } else if (s.kind === StepKind.Set && s.at !== NO_ID) {
           const cap = flows.captured.get(paramKey({ fnId: inside, index: s.variable as usize }));
           if (cap !== null) {
-            firstDone(given, givenKeys, { fnId: inside, index: cap }, tree, s.at);
+            const param: Parameter = { fnId: inside, index: cap };
+            firstDone(given, givenKeys, param.clone(), tree, s.at);
+            const _u = addFieldSuffix(tree, usedPaths, paramKey(param), []);
           }
         }
       }
@@ -920,6 +1151,15 @@ export function readFlows(
   flows.passedFromBuckets = passedFromBuckets;
   flows.passedOn(given, givenKeys, (_p: Path, _at: ExprId): boolean => true);
   flows.given = given;
-  computeChangedThrough(flows, tree, lent, changedRead, changedChange);
+  computeChangedThrough(
+    flows,
+    tree,
+    lent,
+    changedRead,
+    changedChange,
+    changedPathsRead,
+    changedPathsChange,
+    usedPaths,
+  );
   return flows;
 }

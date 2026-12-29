@@ -630,6 +630,10 @@ export class TcpConn {
     return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
   }
 
+  static close(own conn: TcpConn): void {
+    conn.close();
+  }
+
   close(): void {
     if (this.fd >= 0) {
       const f = this.fd;
@@ -661,6 +665,10 @@ export class TcpBind {
 
   accept(): Promise<Result<TcpConn, NetError>> {
     return acceptConnFd(this.fd);
+  }
+
+  static close(own listener: TcpBind): void {
+    listener.close();
   }
 
   close(): void {
@@ -745,6 +753,10 @@ export class TcpStream {
     return formatSockaddr(Pointer.of(addr[0]));
   }
 
+  static close(own stream: TcpStream): void {
+    stream.close();
+  }
+
   close(): void {
     if (this.fd >= 0) {
       const f = this.fd;
@@ -776,6 +788,10 @@ export class TcpListener {
 
   accept(): Promise<Result<TcpStream, NetError>> {
     return acceptStreamFd(this.fd);
+  }
+
+  static close(own listener: TcpListener): void {
+    listener.close();
   }
 
   close(): void {

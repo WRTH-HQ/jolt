@@ -1,13 +1,13 @@
 // concurrency #starting-tasks: a variable holds an array of promises, which is grown with `push`, asked its `length`, and handed whole to a function of `Promise`
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function double(n: number): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return n * 2;
 }
 
 async function later(n: number): Promise<number> {
-  await sleep(1000);
+  await Time.sleep(1000);
   return n * 2;
 }
 

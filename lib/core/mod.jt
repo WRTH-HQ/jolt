@@ -43,9 +43,22 @@ import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
 import { JoltString, jolt_string_equal, jolt_string_from_owned_buf } from "./string.jt";
-import { jolt_string_includes, jolt_string_split, jolt_strings_join } from "./stringMethod.jt";
+import {
+  jolt_string_cased_owned,
+  jolt_string_includes,
+  jolt_string_replace_owned,
+  jolt_string_split,
+  jolt_strings_join,
+} from "./stringMethod.jt";
 import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
+@target("linux")
+import { jolt_linux_uring_active, jolt_uring_read, jolt_uring_write } from "./sys/linux/uring.jt";
 import { jolt_task_release } from "./task.jt";
+import {
+  jolt_sched_det_seed,
+  jolt_sched_is_deterministic,
+  jolt_sched_set_deterministic,
+} from "./taskCore.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import {
   jolt_channel_closed,
@@ -59,6 +72,24 @@ import {
   jolt_task_later_blocking,
 } from "./taskIo.jt";
 
+@target("!linux")
+@extern("C")
+export function jolt_linux_uring_active(): u8 {
+  return 0;
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_read(_fd: i32, _buf: Pointer<u8>, _len: usize, _offset: i64): isize {
+  return -38;
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_write(_fd: i32, _buf: Pointer<u8>, _len: usize, _offset: i64): isize {
+  return -38;
+}
+
 function keepCoreModules(): usize {
   const _a = jolt_hash_integer(0) ^ (jolt_cttz_u64(1) as u64);
   const _b = jolt_math_round(0.0);
@@ -68,10 +99,16 @@ function keepCoreModules(): usize {
   if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99 && _ac === 99) {
     jolt_end();
     jolt_sys_mark_multithreaded();
+    const _ua = jolt_linux_uring_active();
+    jolt_sched_set_deterministic(0, 1);
+    const _sd = jolt_sched_is_deterministic();
+    const _ss = jolt_sched_det_seed();
     jolt_console_begin(0);
     jolt_console_stopping();
     unsafe {
       const s = jolt_shown_new().cast<u8>();
+      const _ur = jolt_uring_read(0, s, 0, 0);
+      const _uw = jolt_uring_write(0, s, 0, 0);
       const _tb = jolt_tbox_new(32, 8);
       jolt_tbox_retain(_tb, 8);
       jolt_tbox_free(_tb, 32, 8);
@@ -98,6 +135,8 @@ function keepCoreModules(): usize {
       const _eq = jolt_string_equal(s, 0, s, 0);
       jolt_string_from_owned_buf(s, 0, s.cast<JoltString>());
       const _inc = jolt_string_includes(s, 0, s, 0);
+      jolt_string_cased_owned(s, 0, s, 0, 0, s.cast<JoltString>());
+      jolt_string_replace_owned(s, 0, s, s, 0, s, 0, 0, 0, s.cast<JoltString>());
       const _sp = jolt_string_split(s, 0, s, s, 0, s);
       jolt_strings_join(s.cast<JoltString>(), 0, s, 0, s.cast<JoltString>());
       const _ch = jolt_channel_closed(s);

@@ -1,8 +1,8 @@
 // projects #the-standard-library: `std/http` provides async `serve`, `fetch`, `Request`, and `Response`
-import { fetch, HttpError, Response, serve } from "std/http";
+import { Http, HttpError, Response } from "std/http";
 
 async function main(): Promise<Result<void, HttpError>> {
-  const server = try await serve({ port: 0 }, (req) => {
+  const server = try await Http.serve({ port: 0 }, (req) => {
     if (req.path === "/hello") {
       return Response.json(`{"ok":true,"query":"${req.query}"}`);
     }
@@ -14,13 +14,13 @@ async function main(): Promise<Result<void, HttpError>> {
   });
   const base = `http://127.0.0.1:${server.port}`;
 
-  const getRes = try await fetch(`${base}/hello?a=1`);
+  const getRes = try await Http.fetch(`${base}/hello?a=1`);
   // prints: 200 {"ok":true,"query":"a=1"} application/json; charset=utf-8
   console.log(getRes.status, getRes.body, getRes.header("Content-Type") ?? "");
 
   const postHeaders = new Map<string, string>();
   postHeaders.set("X-Tag", "jolt");
-  const postRes = try await fetch(`${base}/echo`, {
+  const postRes = try await Http.fetch(`${base}/echo`, {
     method: "POST",
     headers: postHeaders,
     body: "payload",
@@ -29,14 +29,14 @@ async function main(): Promise<Result<void, HttpError>> {
   console.log(postRes.status, postRes.body);
 
   const batch = try await Promise.all([
-    fetch(`${base}/hello?n=1`),
-    fetch(`${base}/hello?n=2`),
-    fetch(`${base}/nope`),
+    Http.fetch(`${base}/hello?n=1`),
+    Http.fetch(`${base}/hello?n=2`),
+    Http.fetch(`${base}/nope`),
   ]);
   // prints: 200 200 404 Not Found
   console.log(batch[0].status, batch[1].status, batch[2].status, batch[2].body);
 
-  const badUrl = await fetch("ftp://example.com");
+  const badUrl = await Http.fetch("ftp://example.com");
   // prints: false invalid-url
   console.log(badUrl.ok, !badUrl.ok ? badUrl.error.kind : "");
 

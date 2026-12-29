@@ -16,7 +16,7 @@ import {
 } from "../syntax/tree.jt";
 import { VariableId } from "../sema/names.jt";
 import { Types } from "../sema/types/tables.jt";
-import { Ty, TypeKind, tyEquals, tyVoid } from "../sema/types/ty.jt";
+import { Ty, TypeKind, ViewKind, tyEquals, tyVoid, viewKindFromExtra } from "../sema/types/ty.jt";
 import { analyzeFunctionOpt, emptyFunctionOptInfo, fnContainsUnsafe } from "./opt.jt";
 import {
   arrayElements,
@@ -130,7 +130,7 @@ import {
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
-import { join } from "std/path";
+import { Path } from "std/path";
 import { countDefinedFunctions, emitParallelCgus } from "./parallel.jt";
 import {
   TARGET_ARCH_WASM32,
@@ -956,7 +956,6 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
 function hasInteriorMut(types: Types, ty: Ty, seen: Set<u32>): boolean {
   switch (ty.kind) {
     case TypeKind.Atomic:
-    case TypeKind.Arena:
     case TypeKind.Shared:
     case TypeKind.Channel:
     case TypeKind.Pointer:
@@ -995,6 +994,33 @@ function hasInteriorMut(types: Types, ty: Ty, seen: Set<u32>): boolean {
     default:
       return false;
   }
+}
+
+function applyBorrowAttrs(
+  g: CodegenState,
+  prog: Program,
+  fnVal: LlvmValue,
+  id: FunctionId,
+  paramIdx: u32,
+  ownerIdx: usize,
+  ty: Ty,
+  hasWriteViewParam: boolean,
+  returnsPlace: boolean,
+): void {
+  if (hasInteriorMut(prog.types, ty, new Set<u32>())) {
+    return;
+  }
+  const isOwn = prog.ownership.keeps(id, ownerIdx);
+  const isMut = prog.ownership.changes(id, ownerIdx);
+  const mayMut = prog.ownership.mayChange(id, ownerIdx);
+  const isReadOnly = !isOwn && !mayMut;
+  const isNoAlias = !hasWriteViewParam && (isMut || isOwn || isReadOnly);
+  const isNoCapture = !isOwn && !returnsPlace;
+  g.markParamAccess(fnVal, paramIdx, isNoAlias, isReadOnly, isNoCapture);
+}
+
+function isWriteView(ty: Ty): boolean {
+  return ty.kind === TypeKind.View && viewKindFromExtra(ty.extra) === ViewKind.Writes;
 }
 
 function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): void {
@@ -1037,48 +1063,50 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
   const canInferAttrs = !fnNode.isAsync && caps.length === 0 && !fnContainsUnsafe(prog, id);
-  let hasViewParam = false;
+  let hasWriteViewParam = false;
   for (let i: usize = 0; i < (written.length as usize); i += 1) {
-    if (written[i].ty.kind === TypeKind.View) {
-      hasViewParam = true;
+    if (isWriteView(written[i].ty)) {
+      hasWriteViewParam = true;
     }
   }
-  if (recv !== null && prog.types.variable(recv.variable).kind === TypeKind.View) {
-    hasViewParam = true;
+  if (recv !== null && isWriteView(prog.types.variable(recv.variable))) {
+    hasWriteViewParam = true;
   }
   const returnsPlace = prog.types.returnsPlace(id);
   for (let i: usize = 0; i < (written.length as usize); i += 1) {
     if (written[i].ty.kind !== TypeKind.Optional && g.isLent(prog.types, written[i].ty)) {
       g.markBorrowParam(fnVal, i as u32, prog.types, written[i].ty);
       if (canInferAttrs && prog.tree.extraParams[(fnNode.params.start as usize) + i].defaultExpr === NO_ID) {
-        const interiorMut = hasInteriorMut(prog.types, written[i].ty.clone(), new Set<u32>());
-        if (!interiorMut) {
-          const isOwn = prog.ownership.keeps(id, i);
-          const isMut = prog.ownership.changes(id, i);
-          const mayMut = prog.ownership.mayChange(id, i);
-          const isNoAlias = !hasViewParam && (isMut || isOwn);
-          const isReadOnly = !isOwn && !mayMut;
-          const isNoCapture = !isOwn && !returnsPlace;
-          g.markParamAccess(fnVal, i as u32, isNoAlias, isReadOnly, isNoCapture);
-        }
+        applyBorrowAttrs(
+          g,
+          prog,
+          fnVal,
+          id,
+          i as u32,
+          i,
+          written[i].ty.clone(),
+          hasWriteViewParam,
+          returnsPlace,
+        );
       }
     }
   }
   let extraIdx = written.length as u32;
   if (recv !== null) {
-    g.markNonNullParam(fnVal, extraIdx);
+    const recvTy = prog.types.variable(recv.variable);
+    g.markBorrowParam(fnVal, extraIdx, prog.types, recvTy.clone());
     if (canInferAttrs) {
-      const recvTy = prog.types.variable(recv.variable);
-      const interiorMut = hasInteriorMut(prog.types, recvTy.clone(), new Set<u32>());
-      if (!interiorMut) {
-        const isOwn = prog.ownership.keeps(id, recv.index);
-        const isMut = prog.ownership.changes(id, recv.index);
-        const mayMut = prog.ownership.mayChange(id, recv.index);
-        const isNoAlias = !hasViewParam && (isMut || isOwn);
-        const isReadOnly = !isOwn && !mayMut;
-        const isNoCapture = !isOwn && !returnsPlace;
-        g.markParamAccess(fnVal, extraIdx, isNoAlias, isReadOnly, isNoCapture);
-      }
+      applyBorrowAttrs(
+        g,
+        prog,
+        fnVal,
+        id,
+        extraIdx,
+        recv.index,
+        recvTy,
+        hasWriteViewParam,
+        returnsPlace,
+      );
     }
     extraIdx += 1;
   }
@@ -1815,7 +1843,7 @@ export function writeProgramObjects(
   if (targetSpec.osId === TARGET_OS_LINUX || targetSpec.osId === TARGET_OS_ANDROID) {
     llvmAssignFunctionSections(mod);
   }
-  const objPath = join(dir, "program.o");
+  const objPath = Path.join(dir, "program.o");
   const emitErr = llvmEmitObjectFile(machine, mod, objPath);
   llvmModuleDispose(mod);
   llvmDisposeTargetData(targetData);

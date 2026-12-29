@@ -1,5 +1,5 @@
 // errors #cleanup: an object with no name that an awaited call is passed is cleaned up once its task is done, or is ended
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -16,7 +16,7 @@ class Conn {
 }
 
 async function use(conn: Conn, wait: number): Promise<string> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return conn.name;
 }
 
@@ -25,7 +25,7 @@ async function slow(): Promise<string> {
 }
 
 async function quick(): Promise<string> {
-  await sleep(1);
+  await Time.sleep(1);
   return "quick";
 }
 

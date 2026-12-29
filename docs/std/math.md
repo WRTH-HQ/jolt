@@ -49,6 +49,7 @@ Ordinary integer arithmetic in Jolt (`+`, `-`, `*`) always checks for overflow i
 - `wrap.add(a, b)`, `wrap.sub(a, b)`, and `wrap.mul(a, b)` perform two's-complement wrapping arithmetic.
 - `clamp.add(a, b)`, `clamp.sub(a, b)`, and `clamp.mul(a, b)` saturate at the type's minimum or maximum value instead of overflowing.
 - `safe.add(a, b)`, `safe.sub(a, b)`, and `safe.mul(a, b)` return `T?`, yielding `null` if the operation overflows.
+- `safe.div(a, b)` and `safe.rem(a, b)` return `T?`, yielding `null` on a zero divisor or signed `MIN / -1` overflow.
 
 ```ts
 import { Float, Int, clamp, safe, wrap } from "std/math";

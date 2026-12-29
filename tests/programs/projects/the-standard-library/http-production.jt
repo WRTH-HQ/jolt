@@ -4,11 +4,10 @@ import {
   Request,
   Response,
   Url,
-  fetch,
-  serveAsync,
+  Http,
 } from "std/http";
 import { TcpStream } from "std/net";
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function handleReq(req: Request): Promise<Response> {
   if (req.path === "/old") {
@@ -18,12 +17,12 @@ async function handleReq(req: Request): Promise<Response> {
     return Response.redirect("/loop", 302);
   }
   if (req.path === "/final") {
-    await sleep(2);
+    await Time.sleep(2);
     const from = req.queryParam("from") ?? "direct";
     return Response.text(`arrived:${from}`);
   }
   if (req.path === "/slow") {
-    await sleep(250);
+    await Time.sleep(250);
     return Response.text("late");
   }
   if (req.path === "/bin") {
@@ -50,27 +49,27 @@ async function main(): Promise<Result<void, HttpError>> {
   // prints: Jane Doe a&b
   console.log(parsed.get("name") ?? "", parsed.get("tag") ?? "");
 
-  const server = try await serveAsync({ port: 0 }, (req) => handleReq(req.clone()));
+  const server = try await Http.serveAsync({ port: 0 }, (req) => handleReq(req.clone()));
   const base = `http://127.0.0.1:${server.port}`;
 
-  const followed = try await fetch(`${base}/old`);
+  const followed = try await Http.fetch(`${base}/old`);
   // prints: 200 arrived:redirect
   console.log(followed.status, followed.body);
 
-  const noFollow = try await fetch(`${base}/old`, { maxRedirects: 0 });
+  const noFollow = try await Http.fetch(`${base}/old`, { maxRedirects: 0 });
   // prints: 302 /final?from=redirect
   console.log(noFollow.status, noFollow.header("location") ?? "");
 
-  const tooMany = await fetch(`${base}/loop`, { maxRedirects: 2 });
+  const tooMany = await Http.fetch(`${base}/loop`, { maxRedirects: 2 });
   // prints: false protocol
   console.log(tooMany.ok, !tooMany.ok ? tooMany.error.kind : "");
 
-  const timedOut = await fetch(`${base}/slow`, { timeoutMs: 30 });
+  const timedOut = await Http.fetch(`${base}/slow`, { timeoutMs: 30 });
   // prints: false timeout
   console.log(timedOut.ok, !timedOut.ok ? timedOut.error.kind : "");
 
   const rawIn: Bytes = [0, 128, 255];
-  const binRes = try await fetch(`${base}/bin`, {
+  const binRes = try await Http.fetch(`${base}/bin`, {
     method: "POST",
     bodyBytes: rawIn,
   });

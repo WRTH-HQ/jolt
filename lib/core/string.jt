@@ -227,6 +227,18 @@ export function joltStringRetainN(buffer: Pointer<u8>, delta: usize): void {
   unsafe countPtr[0].add(delta);
 }
 
+export function joltStringIsUnique(buffer: Pointer<u8>): boolean {
+  if (buffer.isNull() || isSsoBuffer(buffer)) {
+    return false;
+  }
+  const block = unsafe buffer.sub(HEADER_SIZE);
+  if (!sysIsMultiThreaded()) {
+    return (unsafe block.cast<usize>().read()) === 1;
+  }
+  const countPtr = unsafe block.cast<Atomic<usize>>();
+  return (unsafe countPtr[0].load()) === 1;
+}
+
 @extern("C")
 export function jolt_string_retain(buffer: Pointer<u8>): void {
   joltStringRetainN(buffer, 1);

@@ -1,10 +1,10 @@
 // concurrency #A: a task that is waited for where it starts changes the object it is passed where the caller keeps it
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; visits: number };
 
 async function visit(user: User): Promise<void> {
-  await sleep(1);
+  await Time.sleep(1);
   user.visits += 1;
 }
 

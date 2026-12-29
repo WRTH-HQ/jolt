@@ -84,7 +84,6 @@ export {
   WebSocket,
   WsMessage,
   WsOptions,
-  fetchStream,
 };
 
 function decodeContentEncoding(
@@ -523,6 +522,10 @@ export class HttpServer {
     this.loopTask = loopTask;
   }
 
+  static async close(own server: HttpServer): Promise<void> {
+    await server.close();
+  }
+
   async close(): Promise<void> {
     this.stopper.abort("closed");
     const task = this.loopTask.take();
@@ -635,25 +638,4 @@ export class Http {
     const loopTask = runServerAsync(listener, stopper.retain(), handler);
     return Ok(new HttpServer(boundPort, stopper, loopTask));
   }
-}
-
-export async function fetch(
-  url: string,
-  options: FetchOptions? = null,
-): Promise<Result<Response, HttpError>> {
-  return await Http.fetch(url, options);
-}
-
-export async function serve(
-  options: ServeOptions,
-  handler: (req: Request) => Response,
-): Promise<Result<HttpServer, HttpError>> {
-  return await Http.serve(options, handler);
-}
-
-export async function serveAsync(
-  options: ServeOptions,
-  handler: (req: Request) => Promise<Response>,
-): Promise<Result<HttpServer, HttpError>> {
-  return await Http.serveAsync(options, handler);
 }

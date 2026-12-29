@@ -1,5 +1,5 @@
 // concurrency #starting-tasks: `blocking` runs synchronous work on the bounded blocking thread pool
-import { sleep, timeout } from "std/time";
+import { Time } from "std/time";
 
 class User {
   constructor(public name: string, public score: number) {}
@@ -72,7 +72,7 @@ async function main() {
       return s;
     }),
     spawn(async () => {
-      await sleep(0);
+      await Time.sleep(0);
       return -7;
     }),
   ]);
@@ -87,7 +87,7 @@ async function main() {
   // prints: false
   console.log(iso.ok);
 
-  const timed = await timeout(5000, blocking(() => "fast-enough"));
+  const timed = await Time.timeout(5000, blocking(() => "fast-enough"));
   // prints: fast-enough
   console.log(timed catch "timed-out");
 }

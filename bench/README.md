@@ -1,6 +1,6 @@
 # Benchmarks
 
-Standalone benchmark suite comparing **Jolt**, **C (`gcc -O3`)**, **Rust**, and **Go** across 21 workloads grouped into three tiers.
+Standalone benchmark suite comparing **Jolt**, **C (`gcc -O3`)**, **Rust**, and **Go** across 23 workloads grouped into three tiers.
 
 ## Layout
 
@@ -8,7 +8,7 @@ Standalone benchmark suite comparing **Jolt**, **C (`gcc -O3`)**, **Rust**, and 
 bench/
   run.py                  # builds and runs workloads, prints ranked results
   rss_probe.c             # wait4 peak RSS and CPU time helper
-  Cargo.toml              # shared Rust manifest (21 [[bin]] targets)
+  Cargo.toml              # shared Rust manifest (23 [[bin]] targets)
   go.mod                  # shared Go module
   simple/                 # 12 focused single-subsystem benchmarks
     http1/                #   http1.jt, http1.go, http1.rs, http1.c
@@ -23,17 +23,19 @@ bench/
     regex/
     concurrency/
     io/
-  advanced/               # 5 multi-subsystem application benchmarks
+  advanced/               # 6 multi-subsystem application benchmarks
     etl_agg/
     text_index/
     api_service/
     graph_algo/
     cpu_compute/
-  stress/                 # 4 high-concurrency and memory-churn benchmarks
+    soa_sim/
+  stress/                 # 5 high-concurrency and memory-churn benchmarks
     http_storm/
     ws_fanout/
     pipeline/
     mem_churn/
+    arena_burst/
 ```
 
 Each workload folder contains four standalone implementations (`<name>.jt`, `<name>.go`, `<name>.rs`, `<name>.c`) that run the same workload and print a single JSON line with throughput, elapsed time, error count, and latency percentiles (for network workloads).
@@ -47,7 +49,7 @@ Each workload folder contains four standalone implementations (`<name>.jt`, `<na
 ## Running
 
 ```bash
-# Build and run all 21 workloads (3-run median)
+# Build and run all 23 workloads (3-run median)
 python3 bench/run.py
 
 # Run one tier

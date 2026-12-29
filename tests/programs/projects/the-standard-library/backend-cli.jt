@@ -1,9 +1,9 @@
 // projects #the-standard-library: std/cli, std/log, std/http Router & Cookie, std/fs walk & createTempDir
 import { Ansi, Cli } from "std/cli";
-import { createDir, createTempDir, removeDir, walk, writeText } from "std/fs";
+import { Fs } from "std/fs";
 import { Cookie, Request, Response, Router } from "std/http";
-import { LogLevel, Logger, field, parseLogLevel } from "std/log";
-import { join } from "std/path";
+import { LogLevel, Logger, Log } from "std/log";
+import { Path } from "std/path";
 
 function main() {
   const cli = new Cli("demo", "Demo CLI", "1.0.0");
@@ -20,12 +20,12 @@ function main() {
   console.log(`ansi:${Ansi.strip(Ansi.green("ok"))}`);
 
   const log = new Logger({ level: LogLevel.Debug, format: "json", name: "api" });
-  const reqLog = log.withFields([field("reqId", "42")]);
-  const jsonLine = reqLog.formatEntry(LogLevel.Info, "started", [field("port", "8080")]);
+  const reqLog = log.withFields([Log.field("reqId", "42")]);
+  const jsonLine = reqLog.formatEntry(LogLevel.Info, "started", [Log.field("port", "8080")]);
   // prints: logJson:true:true:true
   console.log(`logJson:${jsonLine.includes('"level":"info"')}:${jsonLine.includes('"reqId":"42"')}:${jsonLine.includes('"port":"8080"')}`);
   // prints: logLvl:true
-  console.log(`logLvl:${parseLogLevel("WARN") === LogLevel.Warn}`);
+  console.log(`logLvl:${Log.parseLevel("WARN") === LogLevel.Warn}`);
 
   const cookies = Cookie.parse("session=abc=123; theme=dark");
   const setCookie = Cookie.serialize("session", "xyz", {
@@ -56,15 +56,15 @@ function main() {
   // prints: router:200:user:99|405:GET|200:file:a/b/c.txt|404
   console.log(`router:${r1.status}:${r1.body}|${r2.status}:${r2.header("allow") ?? ""}|${r3.status}:${r3.body}|${r4.status}`);
 
-  const td = createTempDir("jolt-walk-");
+  const td = Fs.createTempDir("jolt-walk-");
   if (!td.ok) { panic(td.error.message); }
   const dir = td.value;
-  createDir(join(dir, "sub")) catch {};
-  writeText(join(dir, "a.txt"), "a") catch {};
-  writeText(join(join(dir, "sub"), "b.txt"), "b") catch {};
-  const walked = walk(dir);
+  Fs.createDir(Path.join(dir, "sub")) catch {};
+  Fs.writeText(Path.join(dir, "a.txt"), "a") catch {};
+  Fs.writeText(Path.join(Path.join(dir, "sub"), "b.txt"), "b") catch {};
+  const walked = Fs.walk(dir);
   if (!walked.ok) { panic(walked.error.message); }
   // prints: walk:2:true:true
   console.log(`walk:${walked.value.length}:${walked.value[0].endsWith("a.txt")}:${walked.value[1].endsWith("b.txt")}`);
-  removeDir(dir) catch {};
+  Fs.removeDir(dir) catch {};
 }

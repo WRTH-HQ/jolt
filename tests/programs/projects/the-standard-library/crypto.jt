@@ -1,5 +1,5 @@
 // projects #the-standard-library: `std/crypto` provides SHA-256, HMAC-SHA256, CSPRNG, hex, and base64
-import { Base64, Hex, Sha256, randomBytes } from "std/crypto";
+import { Base64, Hex, Sha256, Crypto } from "std/crypto";
 import { Utf8 } from "std/io";
 
 function main() {
@@ -33,8 +33,8 @@ function main() {
   // prints: false false
   console.log(badHex.ok, badB64.ok);
 
-  const rand1 = randomBytes(16);
-  const rand2 = randomBytes(16);
+  const rand1 = Crypto.randomBytes(16);
+  const rand2 = Crypto.randomBytes(16);
   // prints: 16 true
   console.log(rand1.length, Hex.encode(rand1) !== Hex.encode(rand2));
 }

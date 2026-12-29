@@ -1,10 +1,10 @@
 // concurrency #A: the tasks that the `map` of an array starts and no `await` waits for there would keep its elements
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; visits: number };
 
 async function visit(user: User): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   user.visits += 1;
   return user.visits;
 }

@@ -3,9 +3,8 @@ import { randomBytes, uuid } from "std/crypto/random";
 
 export { AesGcm } from "std/crypto/aead";
 export { Ed25519, Ed25519KeyPair } from "std/crypto/ed25519";
-export { Base64, CryptoError, Hex, secureEqual, secureEqualText } from "std/crypto/encoding";
+export { Base64, CryptoError, Hex } from "std/crypto/encoding";
 export { Hkdf, Pbkdf2 } from "std/crypto/kdf";
-export { randomBytes, uuid } from "std/crypto/random";
 export { Sha256 } from "std/crypto/sha256";
 export { Sha512 } from "std/crypto/sha512";
 export { X25519, X25519KeyPair } from "std/crypto/x25519";
