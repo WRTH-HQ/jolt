@@ -1,0 +1,32 @@
+// types #arrays-map-and-set: MultiArray2/3/4 keep columnar SoA arrays synchronized across push, swapRemove, pop, and clear
+import { MultiArray2, MultiArray3, MultiArray4 } from "std/collections";
+
+function main() {
+  let pairs = new MultiArray2<i64, string>();
+  pairs.push(10, "ten");
+  pairs.push(20, "twenty");
+  pairs.push(30, "thirty");
+  const removed = pairs.swapRemove(0);
+  // prints: true 2 30 thirty 20 twenty
+  console.log(removed, pairs.length, pairs.first[0], pairs.second[0], pairs.first[1], pairs.second[1]);
+  pairs.clear();
+  // prints: true
+  console.log(pairs.isEmpty());
+
+  let particles = new MultiArray3<f64, f64, i32>();
+  particles.push(1.0, 2.0, 100);
+  particles.push(3.0, 4.0, 200);
+  let sumX = 0.0;
+  for (let i: usize = 0; i < (particles.length as usize); i += 1) {
+    sumX += particles.first[i];
+  }
+  // prints: 4 200
+  console.log(sumX, particles.third[1]);
+
+  let rgba = new MultiArray4<u8, u8, u8, u8>();
+  rgba.push(255, 128, 64, 255);
+  rgba.push(10, 20, 30, 40);
+  const popped = rgba.pop();
+  // prints: true 1 255 128 64 255
+  console.log(popped, rgba.length, rgba.first[0], rgba.second[0], rgba.third[0], rgba.fourth[0]);
+}

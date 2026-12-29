@@ -1,3 +1,4 @@
 export { Deque } from "std/collections/deque";
+export { MultiArray2, MultiArray3, MultiArray4 } from "std/collections/multiArray";
 export { Handle, Pool } from "std/collections/pool";
 export { PriorityQueue } from "std/collections/priorityQueue";

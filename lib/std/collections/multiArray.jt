@@ -1,0 +1,176 @@
+export class MultiArray2<A, B> {
+  first: A[] = [];
+  second: B[] = [];
+
+  get length(): number {
+    return this.first.length;
+  }
+
+  isEmpty(): boolean {
+    return this.first.length === 0;
+  }
+
+  push(a: A, b: B): void {
+    this.first.push(a);
+    this.second.push(b);
+  }
+
+  pop(): boolean {
+    if (this.first.length === 0) {
+      return false;
+    }
+    const _a = this.first.pop();
+    const _b = this.second.pop();
+    return true;
+  }
+
+  swapRemove(index: usize): boolean {
+    const len = this.first.length as usize;
+    if (index >= len) {
+      return false;
+    }
+    const last = len - 1;
+    const aLast = this.first.pop();
+    const bLast = this.second.pop();
+    if (index < last) {
+      if (aLast !== null) {
+        this.first[index] = aLast;
+      }
+      if (bLast !== null) {
+        this.second[index] = bLast;
+      }
+    }
+    return true;
+  }
+
+  clear(): void {
+    const _a = this.first.drain();
+    const _b = this.second.drain();
+  }
+}
+
+export class MultiArray3<A, B, C> {
+  first: A[] = [];
+  second: B[] = [];
+  third: C[] = [];
+
+  get length(): number {
+    return this.first.length;
+  }
+
+  isEmpty(): boolean {
+    return this.first.length === 0;
+  }
+
+  push(a: A, b: B, c: C): void {
+    this.first.push(a);
+    this.second.push(b);
+    this.third.push(c);
+  }
+
+  pop(): boolean {
+    if (this.first.length === 0) {
+      return false;
+    }
+    const _a = this.first.pop();
+    const _b = this.second.pop();
+    const _c = this.third.pop();
+    return true;
+  }
+
+  swapRemove(index: usize): boolean {
+    const len = this.first.length as usize;
+    if (index >= len) {
+      return false;
+    }
+    const last = len - 1;
+    const aLast = this.first.pop();
+    const bLast = this.second.pop();
+    const cLast = this.third.pop();
+    if (index < last) {
+      if (aLast !== null) {
+        this.first[index] = aLast;
+      }
+      if (bLast !== null) {
+        this.second[index] = bLast;
+      }
+      if (cLast !== null) {
+        this.third[index] = cLast;
+      }
+    }
+    return true;
+  }
+
+  clear(): void {
+    const _a = this.first.drain();
+    const _b = this.second.drain();
+    const _c = this.third.drain();
+  }
+}
+
+export class MultiArray4<A, B, C, D> {
+  first: A[] = [];
+  second: B[] = [];
+  third: C[] = [];
+  fourth: D[] = [];
+
+  get length(): number {
+    return this.first.length;
+  }
+
+  isEmpty(): boolean {
+    return this.first.length === 0;
+  }
+
+  push(a: A, b: B, c: C, d: D): void {
+    this.first.push(a);
+    this.second.push(b);
+    this.third.push(c);
+    this.fourth.push(d);
+  }
+
+  pop(): boolean {
+    if (this.first.length === 0) {
+      return false;
+    }
+    const _a = this.first.pop();
+    const _b = this.second.pop();
+    const _c = this.third.pop();
+    const _d = this.fourth.pop();
+    return true;
+  }
+
+  swapRemove(index: usize): boolean {
+    const len = this.first.length as usize;
+    if (index >= len) {
+      return false;
+    }
+    const last = len - 1;
+    const aLast = this.first.pop();
+    const bLast = this.second.pop();
+    const cLast = this.third.pop();
+    const dLast = this.fourth.pop();
+    if (index < last) {
+      if (aLast !== null) {
+        this.first[index] = aLast;
+      }
+      if (bLast !== null) {
+        this.second[index] = bLast;
+      }
+      if (cLast !== null) {
+        this.third[index] = cLast;
+      }
+      if (dLast !== null) {
+        this.fourth[index] = dLast;
+      }
+    }
+    return true;
+  }
+
+  clear(): void {
+    const _a = this.first.drain();
+    const _b = this.second.drain();
+    const _c = this.third.drain();
+    const _d = this.fourth.drain();
+  }
+}
