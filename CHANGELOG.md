@@ -3,6 +3,61 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.10
+
+Release v0.8.10 includes 9 features, 1 fix, 8 performance improvements, 6 refactors: add soa_sim and arena_burst workloads; emit SoA LLVM IR for MultiArray<T>; add MultiArray<T> builtin type and checking.
+
+feat:
+- **bench:** add soa_sim and arena_burst workloads ([`a6b5019`](https://github.com/WRTH-HQ/jolt/commit/a6b5019767cf945ebad2e54111479d8dffdbdae07520daa3d7d9ebe9b551a00d))
+- **codegen:** emit SoA LLVM IR for MultiArray<T> ([`d3db4c6`](https://github.com/WRTH-HQ/jolt/commit/d3db4c68da6fa2336fcb9e61d4f1e95aa41ec34927674374e9378cfb207ddbfe))
+- **sema:** add MultiArray<T> builtin type and checking ([`908a0e5`](https://github.com/WRTH-HQ/jolt/commit/908a0e5eff342227edec55bf4e62ff96636d443d6791aed24482525a7124d159))
+- **math:** add safe.div, safe.rem, and clamp.mul ([`99e36e3`](https://github.com/WRTH-HQ/jolt/commit/99e36e317ee7491b0c1c703cf77d4a793c7daddcf41de603a3affef162db220a))
+- **sema:** refine field-path and index borrows ([`cf23bdd`](https://github.com/WRTH-HQ/jolt/commit/cf23bdd2b7d98850a60ce1c603ffe9ed823a2c0c7171e6162ac5427d23f96775))
+- **std:** add consuming close on resource handles ([`dc86a90`](https://github.com/WRTH-HQ/jolt/commit/dc86a9037e6a6ad0f061716dc13d28908dcd874b90c5ac212de684ce6ffa2ea0))
+- **collections:** add MultiArray2, MultiArray3, and MultiArray4 SoA containers ([`76c2e9c`](https://github.com/WRTH-HQ/jolt/commit/76c2e9c9932eb2be7771c7cb49ca9b7a17b06d01fa970e9b20418f025d8f5b54))
+- **mem:** add safe scoped Arena.slice views ([`88a23a4`](https://github.com/WRTH-HQ/jolt/commit/88a23a45f3028972f5d2924df943ba39981f6a0626a1b6f000c21735c0284b4d))
+- **test:** add deterministic seeded async scheduler and Test.explore ([`c6c9df7`](https://github.com/WRTH-HQ/jolt/commit/c6c9df70f83181198dda8b64b0ad332638e925351e118708a624f2d48d0c658e))
+
+fix:
+- **sema:** mark MultiArray mutations as whole-container ([`50997bd`](https://github.com/WRTH-HQ/jolt/commit/50997bdd80cfedecd92fadc38c6af33ec51e60611a4e4dbed9d3b3c2ba67fb22))
+
+perf:
+- **syntax:** skip @target-excluded stdlib imports in sysroot ([`6263ffa`](https://github.com/WRTH-HQ/jolt/commit/6263ffaeeed42667fe1bc25e08238d7dd1912d316b2ec02ebac22467db240f6d))
+- **bench:** align arena_burst.jt with C, Rust, and Go ([`3e2d44c`](https://github.com/WRTH-HQ/jolt/commit/3e2d44c4e4bd917d04da67724689719a7fc176626f87925a2eb7efbf16b4f13d))
+- **codegen:** optimize Arena.slice, MultiArray, and View BCE ([`98fa863`](https://github.com/WRTH-HQ/jolt/commit/98fa8632da53c67c2dfd4a5d3520fe9afd41a3fc013b3da99ecc5dc813bb1561))
+- **runtime:** add Linux io_uring poller and per-worker rings ([`a01f970`](https://github.com/WRTH-HQ/jolt/commit/a01f970d7d2a37ba3eeccdde1eb44c04cb167f0099b8dff2e695629fa1dcc01d))
+- **codegen:** emit noalias on readonly borrows and dereferenceable on receivers ([`2c42e89`](https://github.com/WRTH-HQ/jolt/commit/2c42e89e3b3b4e41ef97fd493d111fca223892b932432a6aeab4d32e3e17e549))
+- **string:** reuse unique heap buffers in case and replace ([`d2038e4`](https://github.com/WRTH-HQ/jolt/commit/d2038e434c408e6e4d49c70630898a7b7574434dbfc687f03016066384b39079))
+- **runtime:** batch cross-thread slab frees per thread ([`b6873f5`](https://github.com/WRTH-HQ/jolt/commit/b6873f5be3b72971951ba50d50cd8d0807b257e77e3310939a1e26eae4459bc0))
+- **runtime:** skip atomics in single-threaded box and closure RC ([`2c55a3c`](https://github.com/WRTH-HQ/jolt/commit/2c55a3c5f78f576c488d07c91192ba6cad0698ed36ff57afa829f01fd0e26870))
+
+refactor:
+- **std:** use @target for OS-specific platform code ([`50cb4e6`](https://github.com/WRTH-HQ/jolt/commit/50cb4e650c7af78239a88b6d87638f341d4f3b4c3a40cd1184c5d88f606be9e2))
+- **core:** use @target for OS-specific sys backends ([`d30fb15`](https://github.com/WRTH-HQ/jolt/commit/d30fb15443c2697111639656afd85f58344b9b4d950014d5f14da5239715fb8c))
+- **std:** remove deprecated flat aliases ([`e070a19`](https://github.com/WRTH-HQ/jolt/commit/e070a19479385aebb423ebfee374c6dd574857c124d989874b9e5185ee6d6262))
+- **sema:** remove legacy flat stdlib hooks ([`f45a2df`](https://github.com/WRTH-HQ/jolt/commit/f45a2dfa22b1a5d1d5fff84f55785b6769e27e5f021d46d0a95f1f0c96f20bea))
+- **compiler:** migrate stdlib callers to Noun.verb ([`2290107`](https://github.com/WRTH-HQ/jolt/commit/2290107df383e55b1869723c6d804bd2dca1dc45cf11d331b609a0531aaeeaa6))
+- **std:** remove MultiArray2, MultiArray3, and MultiArray4 ([`96aafa6`](https://github.com/WRTH-HQ/jolt/commit/96aafa610fa52ddcfee21da228a1978ece23ff662a4af27b8fe60e350c9537a1))
+
+test:
+- migrate tests and scripts to Noun.verb stdlib ([`aedbbf8`](https://github.com/WRTH-HQ/jolt/commit/aedbbf8c7e0d308f754dd74700ce6e7db9f91eebcde995dcd5668a5df56aa820))
+- **collections:** update multi-array test for MultiArray<T> ([`d05e425`](https://github.com/WRTH-HQ/jolt/commit/d05e4252abc1b72ffe3450cff5560243c169488bdfb2c75ae31016914882b6d2))
+- **collections:** add MultiArray<T> error and borrow tests ([`68550f5`](https://github.com/WRTH-HQ/jolt/commit/68550f5291aadc6bf4214c3fda5eb084fd26a66c23138838820e1e93e370957a))
+- **math:** update unknown-member check for clamp ([`0b10d3e`](https://github.com/WRTH-HQ/jolt/commit/0b10d3e5d351be692d4ac7945107f87da2d893c134a921bd366a613ecaeb64f5))
+- **runner:** update expected suite file count to five ([`9f1ce79`](https://github.com/WRTH-HQ/jolt/commit/9f1ce79824c18fbc433214f75356562ab0464cbfd297f21a43c197821dc40c03))
+
+docs:
+- **website:** refresh 23-workload benchmarks after codegen opts ([`ee0a088`](https://github.com/WRTH-HQ/jolt/commit/ee0a088ed9fbe1fd2501facbe9ec4505b5cefbfb8b59e68219c945d2c6756563))
+- **website:** refresh 23-workload benchmark results ([`da7b4cb`](https://github.com/WRTH-HQ/jolt/commit/da7b4cbeb6dcbda950d1f89a3294712ee8c464b323fe52d5184d71f5b86cfb63))
+- **collections:** document MultiArray<T> ([`f7fedc8`](https://github.com/WRTH-HQ/jolt/commit/f7fedc8f1552339c4fb3f29c31a30ee89934dd66b576bc58ec0614da1ee8a7fe))
+- document new std APIs and borrow precision ([`17a0c8f`](https://github.com/WRTH-HQ/jolt/commit/17a0c8f0d4e43aaddac1117d91a6e6fc3069387ca7009fdeb9e16933710c0b70))
+- **spec:** rewrite decisions and roadmap with pre-1.0.0 stability notice ([`ffbb35f`](https://github.com/WRTH-HQ/jolt/commit/ffbb35f5b7d8e2722f29512ade29873b8f499282e6e331cd2f00865b91a0e5f5))
+
+chore:
+- **examples:** update APIs and add MultiArray example ([`f6f6077`](https://github.com/WRTH-HQ/jolt/commit/f6f60772494d46bf84ba2448def2a4bda72b8cb200f0ecf9ce4145f64da99194))
+
+**Full Changelog**: [`v0.8.9...v0.8.10`](https://github.com/WRTH-HQ/jolt/compare/v0.8.9...v0.8.10)
+
 ## v0.8.9
 
 Release v0.8.9 includes 20 features, 10 fixes, 7 performance improvements, 3 refactors: add musl targets, --static, cross-linker detection, and jolt audit; add Clippy-style lints and std/iter lazy iterators; add jolt test --doc doc-test runner.
