@@ -1038,6 +1038,53 @@ export function lend(
   return { place: p, lent: movedLent };
 }
 
+export function lendStackPromoted(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  id: ExprId,
+  wider: Ty,
+): LentPlace {
+  const ofTy = prog.types.of(id);
+  const usedTy = prog.types.usedAs(id);
+  if (
+    tyEquals(ofTy, usedTy) ||
+    !tyEquals(usedTy, wider) ||
+    ofTy.kind !== TypeKind.Object ||
+    prog.types.interfaces.hasMethods(ofTy.id)
+  ) {
+    return lend(g, prog, eng, id);
+  }
+  const isIface = wider.kind === TypeKind.Object && prog.types.interfaces.hasMethods(wider.id);
+  const isTBox =
+    isBoxedOptional(g, prog, wider.clone()) &&
+    prog.types.optionals.inner(wider.id).kind === TypeKind.Object &&
+    prog.types.optionals.inner(wider.id).id === ofTy.id;
+  if (!isIface && !isTBox) {
+    return lend(g, prog, eng, id);
+  }
+  handedOnExpr(g, prog, eng, id);
+  if (hasPlace(g, prog, id) && !isModuleConstPlace(prog, id)) {
+    const obj = objectPlace(g, prog, eng, id);
+    const wrapped = isIface
+      ? interfaceFatFromPtr(g, obj.place, ofTy.id, wider.id)
+      : obj.place;
+    const p = g.room(prog.types, wider);
+    llvmBuildStore(g.builder, wrapped, p);
+    const l = obj.temp.present ? lentTemporary(obj.temp.place, obj.temp.ty) : lentBorrowed();
+    return { place: p, lent: l };
+  }
+  const concreteVal = eng.ownValue(g, prog, id);
+  const stackSlot = g.room(prog.types, ofTy.clone());
+  llvmBuildStore(g.builder, concreteVal, stackSlot);
+  const wrapped = isIface
+    ? interfaceFatFromPtr(g, stackSlot, ofTy.id, wider.id)
+    : stackSlot;
+  const p = g.room(prog.types, wider);
+  llvmBuildStore(g.builder, wrapped, p);
+  return { place: p, lent: lentTemporary(stackSlot, ofTy) };
+}
+
 function isModuleConstPlace(prog: Program, startId: ExprId): boolean {
   let cur = startId;
   while (true) {
@@ -2104,6 +2151,20 @@ export function boxValue(
   return payload;
 }
 
+export function interfaceFatFromPtr(
+  mut g: CodegenState,
+  data: LlvmValue,
+  concrete: u32,
+  iface: u32,
+): LlvmValue {
+  const vt = g.vtables.get(vtableKey(concrete, iface));
+  const vtable = vt !== null ? vt : llvmConstPointerNull(g.ptrType());
+  let fat = llvmGetUndef(g.interfaceFatType());
+  fat = llvmBuildInsertValue(g.builder, fat, data, 0, "data");
+  fat = llvmBuildInsertValue(g.builder, fat, vtable, 1, "iface");
+  return fat;
+}
+
 export function boxForInterface(
   mut g: CodegenState,
   prog: Program,
@@ -2112,12 +2173,7 @@ export function boxForInterface(
   iface: u32,
 ): LlvmValue {
   const data = boxInterfaceValue(g, prog, val, concrete);
-  const vt = g.vtables.get(vtableKey(concrete, iface));
-  const vtable = vt !== null ? vt : llvmConstPointerNull(g.ptrType());
-  let fat = llvmGetUndef(g.interfaceFatType());
-  fat = llvmBuildInsertValue(g.builder, fat, data, 0, "data");
-  fat = llvmBuildInsertValue(g.builder, fat, vtable, 1, "iface");
-  return fat;
+  return interfaceFatFromPtr(g, data, concrete, iface);
 }
 
 export function cloneBoxedOptional(

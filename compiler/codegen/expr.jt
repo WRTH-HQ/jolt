@@ -118,9 +118,11 @@ import {
 import {
   CanonicalForInfo,
   LoopAffineBceEntry,
+  StackPromoteKind,
   VersionedForInfo,
   VersionedWhileInfo,
   extractCondFacts,
+  isSafeBorrowedParam,
   isSideEffectFreeExpr,
   matchCanonicalForLoop,
   matchVersionedForLoop,
@@ -187,11 +189,13 @@ import {
   destructuredDeclarator,
   handOver,
   holdLent,
+  interfaceFatFromPtr,
   interfaceMethodCall,
   isBoxedOptional,
   isKept,
   isLentOrNull,
   lend,
+  lendStackPromoted,
   lentAddress,
   lentValue,
   logValue,
@@ -2390,7 +2394,10 @@ function pushDirectArgument(
     }
   }
   if (g.isLent(prog.types, ty.clone())) {
-    const lp = lend(g, prog, eng, valueId);
+    const stackOk = hasCallee && !keeps && isSafeBorrowedParam(prog, callee, index);
+    const lp = stackOk
+      ? lendStackPromoted(g, prog, eng, valueId, ty.clone())
+      : lend(g, prog, eng, valueId);
     holdLent(g, eng, lp.lent.clone());
     values.push(lp.place);
     lent.push({ param: index, lent: lp.lent, hasPassed: true, passed: valueId });
@@ -2768,6 +2775,25 @@ function declarator(
     return;
   }
   const placeVal = g.room(prog.types, ty.clone());
+  const sp = g.optInfo.stackPromotedVars.get(variable);
+  if (sp !== null && decl.init !== NO_ID) {
+    const spKind = sp.kind;
+    const spObj = sp.concreteObj;
+    const concreteTy = prog.types.of(decl.init);
+    const concreteVal = eng.ownValue(g, prog, decl.init);
+    const stackSlot = g.room(prog.types, concreteTy.clone());
+    llvmBuildStore(g.builder, concreteVal, stackSlot);
+    const wrapped =
+      spKind === StackPromoteKind.Interface
+        ? interfaceFatFromPtr(g, stackSlot, spObj, ty.id)
+        : stackSlot;
+    llvmBuildStore(g.builder, wrapped, placeVal);
+    g.declareLocalDebug(prog.source, prog.tree, prog.names, variable, placeVal, ty.clone(), false, 0);
+    g.variables.set(variable, placeVal);
+    own(g, prog, eng, stackSlot, concreteTy.clone());
+    armPlace(g, prog, stackSlot, concreteTy);
+    return;
+  }
   if (decl.init === NO_ID || !tryFixedArrayFillInto(g, prog, eng, decl.init, ty, placeVal)) {
     const val = decl.init !== NO_ID ? eng.value(g, prog, decl.init) : blank(g, prog, eng, ty.clone());
     llvmBuildStore(g.builder, val, placeVal);

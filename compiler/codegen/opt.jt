@@ -18,6 +18,7 @@ import {
   StmtId,
   StmtKind,
   UnaryOp,
+  VariableKind,
   binaryOpFromU8,
   unaryOpFromU8,
 } from "../syntax/tree.jt";
@@ -27,6 +28,16 @@ import { ArrayMakeKind } from "../sema/types/tables.jt";
 import { Integer, TypeKind, integerBits, integerFromId, integerIsSigned } from "../sema/types/ty.jt";
 import { LlvmValue } from "./llvm.jt";
 
+export enum StackPromoteKind {
+  Interface,
+  TBox,
+}
+
+export type StackPromoteInfo = {
+  kind: StackPromoteKind;
+  concreteObj: u32;
+};
+
 export type FunctionOptInfo = {
   localVars: Set<VariableId>;
   uniqueArrays: Set<VariableId>;
@@ -34,6 +45,7 @@ export type FunctionOptInfo = {
   arrayLengthVars: Map<VariableId, VariableId>;
   constLengthArrays: Map<VariableId, u64>;
   zeroConstVars: Set<VariableId>;
+  stackPromotedVars: Map<VariableId, StackPromoteInfo>;
 };
 
 export type AffineBcePair = {
@@ -123,6 +135,7 @@ export function emptyFunctionOptInfo(): FunctionOptInfo {
     arrayLengthVars: new Map<VariableId, VariableId>(),
     constLengthArrays: new Map<VariableId, u64>(),
     zeroConstVars: new Set<VariableId>(),
+    stackPromotedVars: new Map<VariableId, StackPromoteInfo>(),
   };
 }
 
@@ -923,6 +936,8 @@ export function analyzeFunctionOpt(prog: CheckedProgram, fnId: FunctionId): Func
     }
   }
 
+  const stackPromotedVars = collectStackPromotedVars(prog, fnId, st.mutatedVars);
+
   return {
     localVars: st.localVars.clone(),
     uniqueArrays: st.uniqueArrays.clone(),
@@ -930,6 +945,7 @@ export function analyzeFunctionOpt(prog: CheckedProgram, fnId: FunctionId): Func
     arrayLengthVars,
     constLengthArrays,
     zeroConstVars,
+    stackPromotedVars,
   };
 }
 
@@ -2261,3 +2277,449 @@ export function isArithProvenNoOverflow(
   }
   return true;
 }
+
+function escapeParamKey(fnId: FunctionId, paramIndex: usize): u64 {
+  return ((fnId as u64) << 32) | (paramIndex as u64);
+}
+
+function varMentionedInNestedFn(prog: CheckedProgram, fnId: FunctionId, targetVar: VariableId): boolean {
+  const caps = prog.names.captures(fnId);
+  for (let i: usize = 0; i < (caps.length as usize); i += 1) {
+    if (caps[i] === targetVar) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function safeMemberBase(prog: CheckedProgram, memberExprId: ExprId, targetVar: VariableId): boolean {
+  const e = prog.tree.expr(memberExprId);
+  if (e.kind !== ExprKind.Member) {
+    return false;
+  }
+  const memberName = prog.tree.text(prog.tree.extraNames[e.b as usize].symbol);
+  if (memberName === "clone") {
+    return false;
+  }
+  if (prog.ownership.handsOn(memberExprId) || prog.ownership.emptied.has(memberExprId)) {
+    return false;
+  }
+  const direct = varOfExpr(prog, e.a);
+  if (direct !== null && direct === targetVar) {
+    return !prog.ownership.handsOn(e.a) && !prog.ownership.emptied.has(e.a);
+  }
+  const base = prog.tree.expr(e.a);
+  if (base.kind === ExprKind.Postfix && base.op === (PostfixOp.NonNull as u8)) {
+    const inner = varOfExpr(prog, base.a);
+    if (inner !== null && inner === targetVar) {
+      return (
+        !prog.ownership.handsOn(e.a) &&
+        !prog.ownership.emptied.has(e.a) &&
+        !prog.ownership.handsOn(base.a) &&
+        !prog.ownership.emptied.has(base.a)
+      );
+    }
+  }
+  return false;
+}
+
+function varOnlySafeInExpr(
+  prog: CheckedProgram,
+  id: ExprId,
+  targetVar: VariableId,
+  visited: Set<u64>,
+): boolean {
+  if (id === NO_ID) {
+    return true;
+  }
+  const e = prog.tree.expr(id);
+  switch (e.kind) {
+    case ExprKind.Name: {
+      const v = varOfExpr(prog, id);
+      return v === null || v !== targetVar;
+    }
+    case ExprKind.Member: {
+      if (safeMemberBase(prog, id, targetVar)) {
+        return true;
+      }
+      return varOnlySafeInExpr(prog, e.a, targetVar, visited);
+    }
+    case ExprKind.Unary: {
+      if (unaryOpFromU8(e.op) === UnaryOp.Not) {
+        const v = varOfExpr(prog, e.a);
+        if (v !== null && v === targetVar) {
+          return true;
+        }
+      }
+      return varOnlySafeInExpr(prog, e.a, targetVar, visited);
+    }
+    case ExprKind.Postfix:
+    case ExprKind.As:
+      return varOnlySafeInExpr(prog, e.a, targetVar, visited);
+    case ExprKind.Binary: {
+      const op = binaryOpFromU8(e.op);
+      if (op === BinaryOp.Equal || op === BinaryOp.NotEqual) {
+        const lv = varOfExpr(prog, e.a);
+        const rv = varOfExpr(prog, e.b);
+        if (lv !== null && lv === targetVar && prog.tree.expr(e.b).kind === ExprKind.Null) {
+          return true;
+        }
+        if (rv !== null && rv === targetVar && prog.tree.expr(e.a).kind === ExprKind.Null) {
+          return true;
+        }
+      }
+      return (
+        varOnlySafeInExpr(prog, e.a, targetVar, visited) &&
+        varOnlySafeInExpr(prog, e.b, targetVar, visited)
+      );
+    }
+    case ExprKind.Assign:
+    case ExprKind.Index:
+      return (
+        varOnlySafeInExpr(prog, e.a, targetVar, visited) &&
+        varOnlySafeInExpr(prog, e.b, targetVar, visited)
+      );
+    case ExprKind.Conditional:
+      return (
+        varOnlySafeInExpr(prog, e.a, targetVar, visited) &&
+        varOnlySafeInExpr(prog, e.b, targetVar, visited) &&
+        varOnlySafeInExpr(prog, e.c, targetVar, visited)
+      );
+    case ExprKind.Template: {
+      for (let i: u32 = 0; i < e.d; i += 1) {
+        if (!varOnlySafeInExpr(prog, prog.tree.extraIds[(e.c + i) as usize], targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ExprKind.Array: {
+      for (let i: u32 = 0; i < e.b; i += 1) {
+        if (!varOnlySafeInExpr(prog, prog.tree.extraArgs[(e.a + i) as usize].value, targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ExprKind.Object: {
+      for (let i: u32 = 0; i < e.b; i += 1) {
+        const prop = prog.tree.extraProps[(e.a + i) as usize];
+        if (prop.kind === PropertyKind.Field && prop.name.kind === PropertyNameKind.Computed) {
+          if (!varOnlySafeInExpr(prog, prop.name.id, targetVar, visited)) {
+            return false;
+          }
+        }
+        if (!varOnlySafeInExpr(prog, prop.value, targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ExprKind.Call: {
+      if (!varOnlySafeInExpr(prog, e.a, targetVar, visited)) {
+        return false;
+      }
+      let directFn: FunctionId? = null;
+      if (e.flags === 0) {
+        const def = prog.names.definition(e.a);
+        if (def !== null && def.kind === DefKind.Function) {
+          directFn = def.id;
+        }
+      }
+      for (let i: u32 = 0; i < e.e; i += 1) {
+        const arg = prog.tree.extraArgs[(e.d + i) as usize];
+        const av = varOfExpr(prog, arg.value);
+        if (av !== null && av === targetVar) {
+          if (arg.spread || directFn === null) {
+            return false;
+          }
+          if (!isSafeBorrowedParamInner(prog, directFn, i as usize, visited)) {
+            return false;
+          }
+        } else if (!varOnlySafeInExpr(prog, arg.value, targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ExprKind.New: {
+      if (!varOnlySafeInExpr(prog, e.a, targetVar, visited)) {
+        return false;
+      }
+      for (let i: u32 = 0; i < e.e; i += 1) {
+        if (!varOnlySafeInExpr(prog, prog.tree.extraArgs[(e.d + i) as usize].value, targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case ExprKind.Catch: {
+      if (!varOnlySafeInExpr(prog, e.a, targetVar, visited)) {
+        return false;
+      }
+      if (e.op === (CatchKind.Fallback as u8)) {
+        return varOnlySafeInExpr(prog, e.b, targetVar, visited);
+      }
+      if (e.op === (CatchKind.Block as u8)) {
+        return varOnlySafeInStmt(prog, e.b, targetVar, visited);
+      }
+      return !varMentionedInNestedFn(prog, e.b, targetVar);
+    }
+    case ExprKind.Function:
+      return !varMentionedInNestedFn(prog, e.a, targetVar);
+    default:
+      return true;
+  }
+}
+
+function varOnlySafeInStmt(
+  prog: CheckedProgram,
+  id: StmtId,
+  targetVar: VariableId,
+  visited: Set<u64>,
+): boolean {
+  if (id === NO_ID) {
+    return true;
+  }
+  const s = prog.tree.stmt(id);
+  switch (s.kind) {
+    case StmtKind.Expr:
+    case StmtKind.Return:
+      return varOnlySafeInExpr(prog, s.a, targetVar, visited);
+    case StmtKind.Block: {
+      for (let i: u32 = 0; i < s.b; i += 1) {
+        if (!varOnlySafeInStmt(prog, prog.tree.extraIds[(s.a + i) as usize], targetVar, visited)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    case StmtKind.Unsafe:
+      return false;
+    case StmtKind.Item: {
+      const item = prog.tree.itemNode(s.a);
+      if (item.kind === ItemKind.Variable) {
+        for (let i: u32 = 0; i < item.b; i += 1) {
+          const decl = prog.tree.extraDeclarators[(item.a + i) as usize];
+          if (!varOnlySafeInExpr(prog, decl.init, targetVar, visited)) {
+            return false;
+          }
+        }
+      } else if (item.kind === ItemKind.Function) {
+        return !varMentionedInNestedFn(prog, item.a, targetVar);
+      }
+      return true;
+    }
+    case StmtKind.If:
+      return (
+        varOnlySafeInExpr(prog, s.a, targetVar, visited) &&
+        varOnlySafeInStmt(prog, s.b, targetVar, visited) &&
+        varOnlySafeInStmt(prog, s.c, targetVar, visited)
+      );
+    case StmtKind.While:
+      return (
+        varOnlySafeInExpr(prog, s.a, targetVar, visited) &&
+        varOnlySafeInStmt(prog, s.b, targetVar, visited)
+      );
+    case StmtKind.DoWhile:
+      return (
+        varOnlySafeInStmt(prog, s.a, targetVar, visited) &&
+        varOnlySafeInExpr(prog, s.b, targetVar, visited)
+      );
+    case StmtKind.For:
+      return (
+        varOnlySafeInStmt(prog, s.a, targetVar, visited) &&
+        varOnlySafeInExpr(prog, s.b, targetVar, visited) &&
+        varOnlySafeInExpr(prog, s.c, targetVar, visited) &&
+        varOnlySafeInStmt(prog, s.d, targetVar, visited)
+      );
+    case StmtKind.ForOf:
+      return (
+        varOnlySafeInExpr(prog, s.b, targetVar, visited) &&
+        varOnlySafeInStmt(prog, s.c, targetVar, visited)
+      );
+    case StmtKind.Switch: {
+      if (!varOnlySafeInExpr(prog, s.a, targetVar, visited)) {
+        return false;
+      }
+      for (let i: u32 = 0; i < s.c; i += 1) {
+        const c = prog.tree.extraCases[(s.b + i) as usize];
+        if (!varOnlySafeInExpr(prog, c.test, targetVar, visited)) {
+          return false;
+        }
+        for (let j: u32 = 0; j < c.body.len; j += 1) {
+          if (!varOnlySafeInStmt(prog, prog.tree.extraIds[(c.body.start + j) as usize], targetVar, visited)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    default:
+      return true;
+  }
+}
+
+function isSafeBorrowedParamInner(
+  prog: CheckedProgram,
+  fnId: FunctionId,
+  paramIndex: usize,
+  visited: Set<u64>,
+): boolean {
+  const fnNode = prog.tree.fnNode(fnId);
+  if (fnNode.isAsync || fnNode.bodyKind === FunctionBodyKind.None) {
+    return false;
+  }
+  if (paramIndex >= (fnNode.params.len as usize)) {
+    return false;
+  }
+  if (prog.ownership.keeps(fnId, paramIndex)) {
+    return false;
+  }
+  const param = prog.tree.extraParams[(fnNode.params.start as usize) + paramIndex];
+  if (param.rest || prog.tree.pattern(param.pattern).kind !== PatternKind.Name) {
+    return false;
+  }
+  const pv = prog.names.binding(param.pattern);
+  if (pv === null) {
+    return false;
+  }
+  const key = escapeParamKey(fnId, paramIndex);
+  if (visited.has(key)) {
+    return true;
+  }
+  visited.add(key);
+  if (fnNode.bodyKind === FunctionBodyKind.Block) {
+    return varOnlySafeInStmt(prog, fnNode.bodyId, pv, visited);
+  }
+  return varOnlySafeInExpr(prog, fnNode.bodyId, pv, visited);
+}
+
+export function isSafeBorrowedParam(
+  prog: CheckedProgram,
+  fnId: FunctionId,
+  paramIndex: usize,
+): boolean {
+  return isSafeBorrowedParamInner(prog, fnId, paramIndex, new Set<u64>());
+}
+
+type StackPromoteCandidate = {
+  variable: VariableId;
+  info: StackPromoteInfo;
+};
+
+function collectCandidatesInStmt(
+  prog: CheckedProgram,
+  id: StmtId,
+  mutatedVars: Set<VariableId>,
+  mut out: StackPromoteCandidate[],
+): void {
+  if (id === NO_ID) {
+    return;
+  }
+  const s = prog.tree.stmt(id);
+  switch (s.kind) {
+    case StmtKind.Block: {
+      for (let i: u32 = 0; i < s.b; i += 1) {
+        collectCandidatesInStmt(prog, prog.tree.extraIds[(s.a + i) as usize], mutatedVars, out);
+      }
+      return;
+    }
+    case StmtKind.Item: {
+      const item = prog.tree.itemNode(s.a);
+      if (item.kind !== ItemKind.Variable || item.flags !== (VariableKind.Const as u8)) {
+        return;
+      }
+      for (let i: u32 = 0; i < item.b; i += 1) {
+        const decl = prog.tree.extraDeclarators[(item.a + i) as usize];
+        if (decl.init === NO_ID || prog.tree.pattern(decl.pattern).kind !== PatternKind.Name) {
+          continue;
+        }
+        const v = prog.names.binding(decl.pattern);
+        if (
+          v === null ||
+          prog.names.closure(v) !== null ||
+          mutatedVars.has(v) ||
+          prog.ownership.borrows(v) ||
+          prog.ownership.borrowsOrNull(v)
+        ) {
+          continue;
+        }
+        const varTy = prog.types.variable(v);
+        const initOfTy = prog.types.of(decl.init);
+        if (initOfTy.kind !== TypeKind.Object || prog.types.interfaces.hasMethods(initOfTy.id)) {
+          continue;
+        }
+        if (varTy.kind === TypeKind.Object && prog.types.interfaces.hasMethods(varTy.id)) {
+          out.push({
+            variable: v,
+            info: { kind: StackPromoteKind.Interface, concreteObj: initOfTy.id },
+          });
+        } else if (varTy.kind === TypeKind.Optional) {
+          const inner = prog.types.optionals.inner(varTy.id);
+          if (
+            inner.kind === TypeKind.Object &&
+            inner.id === initOfTy.id &&
+            prog.types.objects.isRecursive(initOfTy.id)
+          ) {
+            out.push({
+              variable: v,
+              info: { kind: StackPromoteKind.TBox, concreteObj: initOfTy.id },
+            });
+          }
+        }
+      }
+      return;
+    }
+    case StmtKind.If:
+      collectCandidatesInStmt(prog, s.b, mutatedVars, out);
+      collectCandidatesInStmt(prog, s.c, mutatedVars, out);
+      return;
+    case StmtKind.While:
+      collectCandidatesInStmt(prog, s.b, mutatedVars, out);
+      return;
+    case StmtKind.DoWhile:
+      collectCandidatesInStmt(prog, s.a, mutatedVars, out);
+      return;
+    case StmtKind.For:
+      collectCandidatesInStmt(prog, s.a, mutatedVars, out);
+      collectCandidatesInStmt(prog, s.d, mutatedVars, out);
+      return;
+    case StmtKind.ForOf:
+      collectCandidatesInStmt(prog, s.c, mutatedVars, out);
+      return;
+    case StmtKind.Switch: {
+      for (let i: u32 = 0; i < s.c; i += 1) {
+        const c = prog.tree.extraCases[(s.b + i) as usize];
+        for (let j: u32 = 0; j < c.body.len; j += 1) {
+          collectCandidatesInStmt(prog, prog.tree.extraIds[(c.body.start + j) as usize], mutatedVars, out);
+        }
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function collectStackPromotedVars(
+  prog: CheckedProgram,
+  fnId: FunctionId,
+  mutatedVars: Set<VariableId>,
+): Map<VariableId, StackPromoteInfo> {
+  const promoted = new Map<VariableId, StackPromoteInfo>();
+  const fnNode = prog.tree.fnNode(fnId);
+  if (fnNode.isAsync || fnNode.bodyKind !== FunctionBodyKind.Block) {
+    return promoted;
+  }
+  const cands: StackPromoteCandidate[] = [];
+  collectCandidatesInStmt(prog, fnNode.bodyId, mutatedVars, cands);
+  for (let i: usize = 0; i < (cands.length as usize); i += 1) {
+    const c = cands[i];
+    if (varOnlySafeInStmt(prog, fnNode.bodyId, c.variable, new Set<u64>())) {
+      promoted.set(c.variable, c.info.clone());
+    }
+  }
+  return promoted;
+}
+
