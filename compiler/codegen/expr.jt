@@ -184,6 +184,7 @@ import {
 } from "./values.jt";
 import {
   borrowedPlace,
+  boxValueOrReuse,
   caught,
   declaredPlace,
   destructuredDeclarator,
@@ -1541,6 +1542,34 @@ export function assign(
   ) {
     return llvmConstNull(llvmInt1Type(g.context));
   }
+  if (
+    !needResult &&
+    isPlain &&
+    !packedTarget &&
+    !prog.types.firstGiven.has(id) &&
+    isBoxedOptional(g, prog, declared.clone()) &&
+    prog.types.of(valueId).kind === TypeKind.Object &&
+    prog.types.of(valueId).id === prog.types.optionals.inner(declared.id).id &&
+    prog.types.classes.cleanup(prog.types.of(valueId).id) === null &&
+    g.armed.get(tp.place.address()) === null
+  ) {
+    const objId = prog.types.of(valueId).id;
+    const concreteVal = eng.ownValue(g, prog, valueId);
+    const oldPayload = llvmBuildLoad2(g.builder, g.ptrType(), tp.place, "old");
+    const reused = boxValueOrReuse(
+      g,
+      prog,
+      eng,
+      concreteVal,
+      oldPayload,
+      false,
+      Pointer.null<u8>(),
+      objId,
+    );
+    const store = llvmBuildStore(g.builder, reused, tp.place);
+    g.tagTyped(store, declared);
+    return llvmConstNull(llvmInt1Type(g.context));
+  }
   let newVal = Pointer.null<u8>();
   if (isPlain) {
     newVal = eng.value(g, prog, valueId);
@@ -2669,6 +2698,61 @@ export function returned(
           val = widen(g, prog, eng, madeVal, retTy, prog.types.usedAs(valueId));
           hasVal = true;
         } else {
+          const usedTy = prog.types.usedAs(valueId);
+          const ofTy = prog.types.of(valueId);
+          if (
+            !g.hasMaking &&
+            isBoxedOptional(g, prog, usedTy.clone()) &&
+            ofTy.kind === TypeKind.Object &&
+            ofTy.id === prog.types.optionals.inner(usedTy.id).id &&
+            prog.types.classes.cleanup(ofTy.id) === null
+          ) {
+            let reuseFromScope = false;
+            let reuseFromParam = false;
+            let reusePlace = Pointer.null<u8>();
+            for (let pi = g.ownReuseParams.length as usize; pi > 0; pi -= 1) {
+              const entry = g.ownReuseParams[pi - 1];
+              if (tyEquals(entry.ty, usedTy)) {
+                reuseFromParam = true;
+                reusePlace = entry.place;
+                break;
+              }
+            }
+            if (!reuseFromParam) {
+              for (let si = g.scopes.length as usize; si > 0 && !reuseFromScope; si -= 1) {
+                const scope = g.scopes[si - 1];
+                for (let ei = scope.length as usize; ei > 0; ei -= 1) {
+                  const entry = scope[ei - 1];
+                  if (
+                    tyEquals(entry.ty, usedTy) &&
+                    g.made.get(entry.place.address()) === null &&
+                    g.armed.get(entry.place.address()) === null
+                  ) {
+                    reuseFromScope = true;
+                    reusePlace = entry.place;
+                    break;
+                  }
+                }
+              }
+            }
+            if (reuseFromScope || reuseFromParam) {
+              const concreteVal = eng.ownValue(g, prog, valueId);
+              releaseScopesWithMoved(g, prog, eng, 0, reuseFromScope, reusePlace);
+              const oldPayload = llvmBuildLoad2(g.builder, g.ptrType(), reusePlace, "reuse_old");
+              const reused = boxValueOrReuse(
+                g,
+                prog,
+                eng,
+                concreteVal,
+                oldPayload,
+                reuseFromParam,
+                reusePlace,
+                ofTy.id,
+              );
+              giveBack(g, prog, true, reused);
+              return;
+            }
+          }
           const evaluated = eng.expr(g, prog, valueId);
           hasVal = evaluated.hasValue;
           val = evaluated.value;

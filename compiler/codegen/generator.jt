@@ -1242,6 +1242,7 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
   }
   g.variables.clear();
   g.scopes = [];
+  g.ownReuseParams = [];
   g.made.clear();
   g.armed.clear();
   g.optInfo = g.sanitizeUndefined ? emptyFunctionOptInfo() : analyzeFunctionOpt(prog, id);
@@ -1286,6 +1287,14 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
         ? taskParameter(g, prog, eng, argVal, ty.clone(), taskOwns(g, prog, id, idx), prog.ownership.keeps(id, idx))
         : argVal;
       g.variables.set(variable, placeVal);
+      if (
+        !isAsync &&
+        prog.tree.pattern(param.pattern).kind === PatternKind.Name &&
+        prog.ownership.keeps(id, idx) &&
+        isBoxedOptional(g, prog, ty.clone())
+      ) {
+        g.ownReuseParams.push({ place: placeVal, ty: ty.clone() });
+      }
     } else {
       const placeVal = g.room(prog.types, ty);
       llvmBuildStore(g.builder, argVal, placeVal);

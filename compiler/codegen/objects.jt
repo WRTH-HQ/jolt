@@ -2151,6 +2151,69 @@ export function boxValue(
   return payload;
 }
 
+export function boxValueOrReuse(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  newVal: LlvmValue,
+  oldPayload: LlvmValue,
+  hasClearPlace: boolean,
+  clearPlace: LlvmValue,
+  obj: u32,
+): LlvmValue {
+  const fn = g.currentFunction();
+  const checkBb = llvmAppendBasicBlock(g.context, fn, "reuse.check");
+  const reuseBb = llvmAppendBasicBlock(g.context, fn, "reuse.inplace");
+  const allocBb = llvmAppendBasicBlock(g.context, fn, "reuse.alloc");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "reuse.done");
+
+  const isNull = llvmBuildIsNull(g.builder, oldPayload, "reuse_null");
+  llvmBuildCondBr(g.builder, isNull, allocBb, checkBb);
+
+  llvmPositionAtEnd(g.builder, checkBb);
+  if (hasClearPlace) {
+    llvmBuildStore(g.builder, llvmConstPointerNull(g.ptrType()), clearPlace);
+  }
+  const hdrSize = g.tboxHeaderSize(prog.types, obj);
+  const negHdrVal = llvmConstInt(g.sizeType, (0 as u64) - hdrSize, false);
+  const block = llvmBuildInBoundsGEP2(
+    g.builder,
+    llvmInt8Type(g.context),
+    oldPayload,
+    [negHdrVal],
+    "block",
+  );
+  const cnt = llvmBuildLoad2(g.builder, g.sizeType, block, "cnt");
+  const isUnique = expectBool(
+    g,
+    llvmBuildICmp(g.builder, IntPredicate.Eq, cnt, llvmConstInt(g.sizeType, 1, false), "unique"),
+    true,
+  );
+  llvmBuildCondBr(g.builder, isUnique, reuseBb, allocBb);
+
+  llvmPositionAtEnd(g.builder, reuseBb);
+  const objTy = g.objectType(prog.types, obj);
+  const oldVal = llvmBuildLoad2(g.builder, objTy, oldPayload, "old_val");
+  llvmBuildStore(g.builder, newVal, oldPayload);
+  eng.endValue(g, prog, oldVal, tyObject(obj));
+  const reuseEndBb = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, allocBb);
+  const fresh = boxValue(g, prog, newVal, obj);
+  const relFn = g.tboxReleases.get(obj);
+  if (relFn !== null) {
+    g.call(relFn, [oldPayload], "");
+  }
+  const allocEndBb = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, doneBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+  const res = llvmBuildPhi(g.builder, g.ptrType(), "reused");
+  llvmAddIncoming(res, [oldPayload, fresh], [reuseEndBb, allocEndBb]);
+  return res;
+}
+
 export function interfaceFatFromPtr(
   mut g: CodegenState,
   data: LlvmValue,

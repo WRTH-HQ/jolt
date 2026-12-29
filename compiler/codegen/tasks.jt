@@ -852,6 +852,7 @@ export function givenToTask(
 function resetFunctionState(mut g: CodegenState): void {
   g.variables.clear();
   g.scopes = [];
+  g.ownReuseParams = [];
   g.made.clear();
   g.armed.clear();
   g.held = [];

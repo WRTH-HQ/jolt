@@ -1,0 +1,61 @@
+// objects #recursive: Perceus in-place reuse preserves address when unique and allocates fresh when shared or null
+import { Pointer } from "std/mem";
+
+class Node {
+  val: i32;
+  tag: string;
+  next: Node?;
+  constructor(val: i32, tag: string, next: Node?) {
+    this.val = val;
+    this.tag = tag;
+    this.next = next;
+  }
+}
+
+function heapAddr(n: Node?): usize {
+  return unsafe Pointer.of(n).cast<usize>().read();
+}
+
+function bumpOwn(own n: Node?): Node? {
+  if (n === null) {
+    return new Node(100, "fresh", null);
+  }
+  const nxt: Node? = n.next !== null ? n.next.clone() : null;
+  return new Node(n.val + 1, `v-${n.val + 1}`, nxt);
+}
+
+function bumpLocal(x: i32): Node? {
+  const tmp: Node? = new Node(x, `init-${x}`, null);
+  return new Node(tmp!.val + 10, `done-${x}`, null);
+}
+
+function main(): void {
+  let n: Node? = new Node(1, "start", null);
+  const addr1 = heapAddr(n);
+  n = bumpOwn(n);
+  const reusedOwn = heapAddr(n) === addr1 && addr1 !== 0;
+
+  let allSame = true;
+  for (let i: i32 = 0; i < 50; i += 1) {
+    n = new Node(n!.val + 1, `loop-${i}`, null);
+    if (heapAddr(n) !== addr1) {
+      allSame = false;
+    }
+  }
+
+  const fromNull = bumpOwn(null);
+  const fromLocal = bumpLocal(5);
+
+  let chain: Node? = new Node(10, "tail", null);
+  const tailAddr = heapAddr(chain);
+  chain = new Node(20, "head", chain);
+  const headAddr = heapAddr(chain);
+  const freshOnShared =
+    headAddr !== tailAddr &&
+    chain!.val === 20 &&
+    chain!.next!.val === 10 &&
+    chain!.next!.tag === "tail";
+
+  // prints: true true 52 100 15 true
+  console.log(`${reusedOwn} ${allSame} ${n!.val} ${fromNull!.val} ${fromLocal!.val} ${freshOnShared}`);
+}
