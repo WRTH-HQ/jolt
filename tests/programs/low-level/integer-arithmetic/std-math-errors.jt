@@ -17,5 +17,5 @@ function main() {
   // error: wrong-argument-count
   const e = wrap.mul(u);
   // error: unknown-member
-  const f = clamp.mul(u, 2);
+  const f = clamp.div(u, 2);
 }
