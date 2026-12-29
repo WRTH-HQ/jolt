@@ -523,6 +523,10 @@ export class HttpServer {
     this.loopTask = loopTask;
   }
 
+  static async close(own server: HttpServer): Promise<void> {
+    await server.close();
+  }
+
   async close(): Promise<void> {
     this.stopper.abort("closed");
     const task = this.loopTask.take();

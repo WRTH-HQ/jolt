@@ -390,6 +390,10 @@ export class SignalListener {
     this.internalStopper.abort("stopped");
   }
 
+  static async close(own listener: SignalListener): Promise<void> {
+    await listener.close();
+  }
+
   async close(): Promise<void> {
     this.stop();
     const task = this.loopTask.take();

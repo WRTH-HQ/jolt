@@ -1841,6 +1841,10 @@ export class HttpClient {
     return httpClientPing(new Channel<H2ClientReqCmd>(1), true);
   }
 
+  static async close(own client: HttpClient): Promise<void> {
+    await client.close();
+  }
+
   async close(): Promise<void> {
     if (!this.closed) {
       this.closed = true;

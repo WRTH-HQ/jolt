@@ -474,6 +474,10 @@ export class ResponseStream {
     }
   }
 
+  static close(own stream: ResponseStream): void {
+    stream.close();
+  }
+
   close(): void {
     this.eof = true;
     const tcp = this.tcp.take();
@@ -1068,6 +1072,10 @@ export class HttpContext {
     return Ok(WebSocket.fromAccepted(tcp, extra));
   }
 
+  static close(own ctx: HttpContext): void {
+    ctx.close();
+  }
+
   close(): void {
     this.ended = true;
     const tcp = this.stream.take();
@@ -1153,6 +1161,10 @@ export class HttpListener {
 
   async accept(): Promise<HttpContext?> {
     return await this.exchanges.receive();
+  }
+
+  static async close(own listener: HttpListener): Promise<void> {
+    await listener.close();
   }
 
   async close(): Promise<void> {

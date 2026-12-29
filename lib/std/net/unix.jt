@@ -208,6 +208,10 @@ export class UnixStream {
     return Ok();
   }
 
+  static close(own stream: UnixStream): void {
+    stream.close();
+  }
+
   close(): void {
     if (this.fd >= 0) {
       const f = this.fd;
@@ -241,6 +245,10 @@ export class UnixListener {
 
   accept(): Promise<Result<UnixStream, NetError>> {
     return acceptUnixStreamFd(this.fd);
+  }
+
+  static close(own listener: UnixListener): void {
+    listener.close();
   }
 
   close(): void {
