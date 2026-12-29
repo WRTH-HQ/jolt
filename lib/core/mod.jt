@@ -51,6 +51,7 @@ import {
   jolt_strings_join,
 } from "./stringMethod.jt";
 import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
+import { jolt_linux_uring_active, jolt_uring_read, jolt_uring_write } from "./sys/linux/uring.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import {
@@ -74,10 +75,13 @@ function keepCoreModules(): usize {
   if (_a === 999999 && _b === 999999.0 && _c === 99 && _i === 99 && _ac === 99) {
     jolt_end();
     jolt_sys_mark_multithreaded();
+    const _ua = jolt_linux_uring_active();
     jolt_console_begin(0);
     jolt_console_stopping();
     unsafe {
       const s = jolt_shown_new().cast<u8>();
+      const _ur = jolt_uring_read(0, s, 0, 0);
+      const _uw = jolt_uring_write(0, s, 0, 0);
       const _tb = jolt_tbox_new(32, 8);
       jolt_tbox_retain(_tb, 8);
       jolt_tbox_free(_tb, 32, 8);
