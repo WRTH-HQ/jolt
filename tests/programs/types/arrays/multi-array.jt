@@ -1,32 +1,104 @@
-// types #arrays-map-and-set: MultiArray2/3/4 keep columnar SoA arrays synchronized across push, swapRemove, pop, and clear
-import { MultiArray2, MultiArray3, MultiArray4 } from "std/collections";
+// types #arrays-map-and-set: MultiArray<T> stores struct and class fields in synchronized SoA columns
+import { MultiArray } from "std/collections";
+
+type Particle = {
+  x: f32;
+  y: f32;
+  vx: f32;
+  vy: f32;
+  tag: string;
+};
+
+class Item {
+  id: i32;
+  label: string;
+  scores: i32[];
+
+  constructor(id: i32, label: string, scores: i32[]) {
+    this.id = id;
+    this.label = label;
+    this.scores = scores;
+  }
+
+  summary(): string {
+    return `${this.id}:${this.label}:${this.scores.length}`;
+  }
+}
+
+function advance(mut ps: MultiArray<Particle>): void {
+  const xs = mut ps.columns.x;
+  const vx = ps.columns.vx;
+  for (let i: usize = 0; i < (xs.length as usize); i += 1) {
+    xs[i] += vx[i];
+  }
+  const ys = mut ps.columns.y;
+  const vy = ps.columns.vy;
+  for (let i: usize = 0; i < (ys.length as usize); i += 1) {
+    ys[i] += vy[i];
+  }
+}
+
+function countAll<T>(m: MultiArray<T>): number {
+  return m.length;
+}
 
 function main() {
-  let pairs = new MultiArray2<i64, string>();
-  pairs.push(10, "ten");
-  pairs.push(20, "twenty");
-  pairs.push(30, "thirty");
-  const removed = pairs.swapRemove(0);
-  // prints: true 2 30 thirty 20 twenty
-  console.log(removed, pairs.length, pairs.first[0], pairs.second[0], pairs.first[1], pairs.second[1]);
-  pairs.clear();
-  // prints: true
-  console.log(pairs.isEmpty());
+  const ps = new MultiArray<Particle>();
+  // prints: true 0 0
+  console.log(ps.isEmpty(), ps.length, ps.columns.x.length);
 
-  let particles = new MultiArray3<f64, f64, i32>();
-  particles.push(1.0, 2.0, 100);
-  particles.push(3.0, 4.0, 200);
-  let sumX = 0.0;
-  for (let i: usize = 0; i < (particles.length as usize); i += 1) {
-    sumX += particles.first[i];
+  ps.push({ x: 1.0, y: 2.0, vx: 0.5, vy: -1.0, tag: "alpha-" + "one" });
+  ps.push({ x: 10.0, y: 20.0, vx: 2.0, vy: 3.0, tag: "beta-" + "two" });
+  ps.push({ x: 5.0, y: 6.0, vx: -1.0, vy: 1.0, tag: "gamma-" + "three" });
+  advance(ps);
+  // prints: 1.5 1 beta-two 3
+  console.log(ps.columns.x[0], ps.columns.y[0], ps.columns.tag[1], countAll(ps));
+
+  ps.columns.x[2] += 10.0;
+  const got = ps.get(2);
+  // prints: 14 7 gamma-three
+  console.log(got.x, got.y, got.tag);
+
+  ps.set(1, { x: 99.0, y: 88.0, vx: 0.0, vy: 0.0, tag: "replaced-" + "val" });
+  // prints: 99 replaced-val
+  console.log(ps.columns.x[1], ps.columns.tag[1]);
+
+  let tags = "";
+  for (const t of ps.columns.tag) {
+    if (tags.byteLength > 0) {
+      tags += ",";
+    }
+    tags += t;
   }
-  // prints: 4 200
-  console.log(sumX, particles.third[1]);
+  // prints: alpha-one,replaced-val,gamma-three
+  console.log(tags);
 
-  let rgba = new MultiArray4<u8, u8, u8, u8>();
-  rgba.push(255, 128, 64, 255);
-  rgba.push(10, 20, 30, 40);
-  const popped = rgba.pop();
-  // prints: true 1 255 128 64 255
-  console.log(popped, rgba.length, rgba.first[0], rgba.second[0], rgba.third[0], rgba.fourth[0]);
+  const cloned = ps.clone();
+  cloned.columns.x[0] = -5.0;
+  // prints: 1.5 -5
+  console.log(ps.columns.x[0], cloned.columns.x[0]);
+
+  const removed = ps.swapRemove(0);
+  const oob = ps.swapRemove(99);
+  if (removed !== null) {
+    // prints: alpha-one true 2 gamma-three
+    console.log(removed.tag, oob === null, ps.length, ps.columns.tag[0]);
+  }
+
+  const popped = ps.pop();
+  if (popped !== null) {
+    // prints: replaced-val 1
+    console.log(popped.tag, ps.length);
+  }
+
+  ps.clear();
+  // prints: true 0 true
+  console.log(ps.isEmpty(), ps.length, ps.pop() === null);
+
+  const items: MultiArray<Item> = new MultiArray();
+  items.push(new Item(1, "first-" + "item", [10, 20]));
+  items.push(new Item(2, "second-" + "item", [30, 40, 50]));
+  const it0 = items.get(0);
+  // prints: 1:first-item:2 second-item
+  console.log(it0.summary(), items.columns.label[1]);
 }
