@@ -1,0 +1,91 @@
+// ownership #5: mutating an owner on a path where an optional borrow is proven null is allowed
+class Item {
+  v: i32;
+  constructor(v: i32) {
+    this.v = v;
+  }
+}
+
+function maybeItem(item: Item, ok: boolean): Item? {
+  return ok ? item : null;
+}
+
+function insertIfMissing(mut m: Map<string, Item>, k: string, cond: boolean): i32 {
+  const existing = m.get(k);
+  if (existing === null) {
+    if (cond) {
+      m.set(k, new Item(10));
+    }
+  }
+  if (existing !== null) {
+    return existing.v;
+  }
+  return 0;
+}
+
+function elseBranchMutate(mut m: Map<string, Item>, k: string): i32 {
+  const existing = m.get(k);
+  let out: i32 = 0;
+  if (existing !== null) {
+    out = existing.v;
+  } else {
+    m.set(k, new Item(15));
+  }
+  if (existing !== null) {
+    out += existing.v;
+  }
+  return out;
+}
+
+function compoundGuard(mut m: Map<string, Item>, k: string, flag: boolean): i32 {
+  const a = m.get(k);
+  if (a === null && flag) {
+    m.set(k, new Item(7));
+  }
+  if (!(a !== null)) {
+    return 0;
+  }
+  return a.v;
+}
+
+function paramBorrowGuard(mut item: Item, ok: boolean): i32 {
+  const r = maybeItem(item, ok);
+  if (r === null) {
+    item.v = 99;
+  }
+  if (r !== null) {
+    return r.v;
+  }
+  return item.v;
+}
+
+function insertAndReturn(mut m: Map<string, Item>, k: string): i32 {
+  m.set(k, new Item(21));
+  return 21;
+}
+
+function ternaryGuard(mut m: Map<string, Item>, k: string): i32 {
+  const existing = m.get(k);
+  const v = existing !== null ? existing.v : insertAndReturn(m, k);
+  return existing !== null ? existing.v : v;
+}
+
+function main(): void {
+  const m1 = new Map<string, Item>();
+  const r1 = insertIfMissing(m1, "a", true);
+  const r2 = insertIfMissing(m1, "a", true);
+  const m2 = new Map<string, Item>();
+  const r3 = elseBranchMutate(m2, "b");
+  const r4 = elseBranchMutate(m2, "b");
+  const m3 = new Map<string, Item>();
+  const r5 = compoundGuard(m3, "c", true);
+  const r6 = compoundGuard(m3, "c", true);
+  const it = new Item(1);
+  const r7 = paramBorrowGuard(it, false);
+  const r8 = paramBorrowGuard(it, true);
+  const m4 = new Map<string, Item>();
+  const r9 = ternaryGuard(m4, "d");
+  const r10 = ternaryGuard(m4, "d");
+  // prints: 0 10 0 30 0 7 99 99 21 21
+  console.log(`${r1} ${r2} ${r3} ${r4} ${r5} ${r6} ${r7} ${r8} ${r9} ${r10}`);
+}

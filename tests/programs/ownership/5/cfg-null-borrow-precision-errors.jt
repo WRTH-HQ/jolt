@@ -1,0 +1,47 @@
+// ownership #5: mutating an owner where an optional borrow may still be non-null is rejected
+class Item {
+  v: i32;
+  constructor(v: i32) {
+    this.v = v;
+  }
+}
+
+function mutateBeforeCheck(mut m: Map<string, Item>, k: string): i32 {
+  const existing = m.get(k);
+  // error: borrowed-while-changed
+  m.set(k, new Item(5));
+  if (existing !== null) {
+    return existing.v;
+  }
+  return 0;
+}
+
+function mutateInElseOfNull(mut m: Map<string, Item>, k: string): i32 {
+  const existing = m.get(k);
+  if (existing === null) {
+  } else {
+    // error: borrowed-while-changed
+    m.set(k, new Item(5));
+  }
+  if (existing !== null) {
+    return existing.v;
+  }
+  return 0;
+}
+
+function mutateInDisjunction(mut m: Map<string, Item>, k: string, flag: boolean): i32 {
+  const existing = m.get(k);
+  if (existing === null || flag) {
+    // error: borrowed-while-changed
+    m.set(k, new Item(5));
+  }
+  if (existing !== null) {
+    return existing.v;
+  }
+  return 0;
+}
+
+function main(): void {
+  const m = new Map<string, Item>();
+  console.log(`${mutateBeforeCheck(m, "a")} ${mutateInElseOfNull(m, "a")} ${mutateInDisjunction(m, "a", true)}`);
+}

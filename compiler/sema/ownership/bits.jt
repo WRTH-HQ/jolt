@@ -128,6 +128,20 @@ export class Bits {
     return changed;
   }
 
+  subtractAll(other: Bits): boolean {
+    let changed = false;
+    const len = this.words.length as usize;
+    for (let i: usize = 0; i < len; i += 1) {
+      const prev = this.words[i];
+      const next = prev & ~other.words[i];
+      if (next !== prev) {
+        changed = true;
+        this.words[i] = next;
+      }
+    }
+    return changed;
+  }
+
   equals(other: Bits): boolean {
     const len = this.words.length as usize;
     if (len !== (other.words.length as usize)) {

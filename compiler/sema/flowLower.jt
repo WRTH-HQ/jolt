@@ -61,11 +61,6 @@ type ViewUse = {
   at: ExprId;
 };
 
-type NullTest = {
-  variable: VariableId;
-  whenNull: boolean;
-};
-
 class Lowering {
   flow: Flow;
   current: usize;
@@ -256,15 +251,12 @@ class Lowering {
         this.value(tree, names, methods, effects, st.a);
         const before = this.current;
         const thenStart = this.nextBlock();
+        this.markNullIn(tree, names, methods, effects, thenStart, st.a, true);
         this.stmt(tree, names, methods, effects, st.b);
         const afterThen = this.current;
         this.current = before;
         const otherwiseStart = this.nextBlock();
-        const nt = this.nullTest(tree, names, methods, effects, st.a);
-        if (nt !== null) {
-          const startBlk = nt.whenNull ? thenStart : otherwiseStart;
-          this.flow.nullIn.push({ block: startBlk, variable: nt.variable });
-        }
+        this.markNullIn(tree, names, methods, effects, otherwiseStart, st.a, false);
         if (st.c !== NO_ID) {
           this.stmt(tree, names, methods, effects, st.c);
         }
@@ -275,9 +267,14 @@ class Lowering {
       case StmtKind.While: {
         const head = this.nextBlock();
         this.value(tree, names, methods, effects, st.a);
+        const condEnd = this.current;
         const after = this.newBlock();
-        this.goesTo(after);
-        this.nextBlock();
+        const condFalse = this.newBlock();
+        this.markNullIn(tree, names, methods, effects, condFalse, st.a, false);
+        this.flow.blocks[condEnd].next.push(condFalse);
+        this.flow.blocks[condFalse].next.push(after);
+        const bodyStart = this.nextBlock();
+        this.markNullIn(tree, names, methods, effects, bodyStart, st.a, true);
         this.breakables.push({ hasContinue: true, continuesAt: head, breaksTo: after });
         this.stmt(tree, names, methods, effects, st.b);
         this.breakables.pop();
@@ -617,17 +614,38 @@ class Lowering {
     }
   }
 
-  nullTest(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, condition: ExprId): NullTest? {
+  markNullIn(
+    tree: Tree,
+    names: Names,
+    methods: Map<ExprId, FunctionId>,
+    effects: Map<ExprId, Effect>,
+    block: usize,
+    condition: ExprId,
+    whenTrue: boolean,
+  ): void {
     const e = tree.expr(condition);
-    if (e.kind !== ExprKind.Binary) { return null; }
+    if (e.kind === ExprKind.Unary && e.op === (UnaryOp.Not as u8)) {
+      this.markNullIn(tree, names, methods, effects, block, e.a, !whenTrue);
+      return;
+    }
+    if (e.kind !== ExprKind.Binary) {
+      return;
+    }
     const op = binaryOpFromU8(e.op);
-    let whenNull = false;
-    if (op === BinaryOp.Equal) {
-      whenNull = true;
-    } else if (op === BinaryOp.NotEqual) {
-      whenNull = false;
-    } else {
-      return null;
+    if (whenTrue && op === BinaryOp.And) {
+      this.markNullIn(tree, names, methods, effects, block, e.a, true);
+      this.markNullIn(tree, names, methods, effects, block, e.b, true);
+      return;
+    }
+    if (!whenTrue && op === BinaryOp.Or) {
+      this.markNullIn(tree, names, methods, effects, block, e.a, false);
+      this.markNullIn(tree, names, methods, effects, block, e.b, false);
+      return;
+    }
+    const matches =
+      (whenTrue && op === BinaryOp.Equal) || (!whenTrue && op === BinaryOp.NotEqual);
+    if (!matches) {
+      return;
     }
     let tested = NO_ID;
     if (tree.expr(e.b).kind === ExprKind.Null) {
@@ -635,13 +653,12 @@ class Lowering {
     } else if (tree.expr(e.a).kind === ExprKind.Null) {
       tested = e.b;
     } else {
-      return null;
+      return;
     }
     const p = this.path(tree, names, methods, effects, tested);
     if (p !== null && p.fields.length === 0) {
-      return { variable: p.root, whenNull };
+      this.flow.nullIn.push({ block, variable: p.root });
     }
-    return null;
   }
 
   given(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, value: ExprId): void {
@@ -762,7 +779,17 @@ class Lowering {
         if (op === BinaryOp.And || op === BinaryOp.Or || op === BinaryOp.NullishOr) {
           this.value(tree, names, methods, effects, e.a);
           const before = this.current;
-          this.nextBlock();
+          const rhsStart = this.nextBlock();
+          if (op === BinaryOp.And) {
+            this.markNullIn(tree, names, methods, effects, rhsStart, e.a, true);
+          } else if (op === BinaryOp.Or) {
+            this.markNullIn(tree, names, methods, effects, rhsStart, e.a, false);
+          } else {
+            const lp = this.path(tree, names, methods, effects, e.a);
+            if (lp !== null && lp.fields.length === 0) {
+              this.flow.nullIn.push({ block: rhsStart, variable: lp.root });
+            }
+          }
           this.value(tree, names, methods, effects, e.b);
           const after = this.nextBlock();
           this.flow.blocks[before].next.push(after);
@@ -778,11 +805,13 @@ class Lowering {
       case ExprKind.Conditional: {
         this.value(tree, names, methods, effects, e.a);
         const before = this.current;
-        this.nextBlock();
+        const thenStart = this.nextBlock();
+        this.markNullIn(tree, names, methods, effects, thenStart, e.a, true);
         this.value(tree, names, methods, effects, e.b);
         const afterFirst = this.current;
         this.current = before;
-        this.nextBlock();
+        const elseStart = this.nextBlock();
+        this.markNullIn(tree, names, methods, effects, elseStart, e.a, false);
         this.value(tree, names, methods, effects, e.c);
         const after = this.nextBlock();
         this.flow.blocks[afterFirst].next.push(after);
@@ -916,11 +945,13 @@ class Lowering {
     if (e.kind === ExprKind.Conditional) {
       this.value(tree, names, methods, effects, e.a);
       const before = this.current;
-      this.nextBlock();
+      const thenStart = this.nextBlock();
+      this.markNullIn(tree, names, methods, effects, thenStart, e.a, true);
       this.taken(tree, names, methods, effects, e.b, into.clone());
       const afterFirst = this.current;
       this.current = before;
-      this.nextBlock();
+      const elseStart = this.nextBlock();
+      this.markNullIn(tree, names, methods, effects, elseStart, e.a, false);
       this.taken(tree, names, methods, effects, e.c, into);
       const after = this.nextBlock();
       this.flow.blocks[afterFirst].next.push(after);
@@ -940,10 +971,13 @@ class Lowering {
       this.value(tree, names, methods, effects, e.a);
       const before = this.current;
       this.nextBlock();
-      this.step(stepTake(lp, e.a, into.clone()));
+      this.step(stepTake(lp.clone(), e.a, into.clone()));
       const afterFirst = this.current;
       this.current = before;
-      this.nextBlock();
+      const rhsStart = this.nextBlock();
+      if (lp.fields.length === 0) {
+        this.flow.nullIn.push({ block: rhsStart, variable: lp.root });
+      }
       this.taken(tree, names, methods, effects, e.b, into);
       const after = this.nextBlock();
       this.flow.blocks[afterFirst].next.push(after);
