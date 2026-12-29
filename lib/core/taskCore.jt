@@ -3,7 +3,9 @@ import { consoleStopping } from "./console.jt";
 import {
   exit,
   free,
+  getenv,
   isFiniteF64,
+  litPtr,
   memcpy,
   memmove,
   rawAlloc,
@@ -219,7 +221,104 @@ function ensureWorkerBuf(slot: Pointer<u8>): Pointer<Atomic<usize>> {
   return unsafe Pointer.fromAddress<Atomic<usize>>(bufField[0].load());
 }
 
+const DET_INIT: Atomic<u8> = new Atomic<u8>(0);
+const DET_ENABLED: Atomic<u8> = new Atomic<u8>(0);
+const DET_SEED: Atomic<u64> = new Atomic<u64>(1);
+const DET_PRNG: Atomic<u64> = new Atomic<u64>(1);
+
+function parseDecimalU64(ptr: Pointer<u8>): u64 {
+  let val: u64 = 0;
+  let i: usize = 0;
+  while (true) {
+    const ch = unsafe ptr.add(i).read();
+    if (ch < 48 || ch > 57) {
+      break;
+    }
+    val = val * 10 + ((ch - 48) as u64);
+    i += 1;
+  }
+  return val;
+}
+
+function initDeterministicFromEnv(): void {
+  if (DET_INIT.load() === 2) {
+    return;
+  }
+  if (DET_INIT.compareExchange(0, 1)) {
+    const envDet = unsafe getenv(litPtr("JOLT_TEST_DETERMINISTIC"));
+    const envSeed = unsafe getenv(litPtr("JOLT_TEST_SEED"));
+    if (envDet !== null || envSeed !== null) {
+      let seed: u64 = 1;
+      if (envSeed !== null) {
+        const parsed = parseDecimalU64(envSeed);
+        seed = parsed === 0 ? 1 : parsed;
+      }
+      DET_SEED.store(seed);
+      DET_PRNG.store(seed);
+      DET_ENABLED.store(1);
+    }
+    DET_INIT.store(2);
+    return;
+  }
+  while (DET_INIT.load() !== 2) {}
+}
+
+export function schedIsDeterministic(): boolean {
+  if (DET_INIT.load() !== 2) {
+    initDeterministicFromEnv();
+  }
+  return DET_ENABLED.load() !== 0;
+}
+
+function detNextU64(): u64 {
+  while (true) {
+    const cur = DET_PRNG.load();
+    const next = cur + 0x9e37_79b9_7f4a_7c15;
+    if (DET_PRNG.compareExchange(cur, next)) {
+      let z = next;
+      z = (z ^ (z >> 30)) * 0xbf58_476d_1ce4_e5b9;
+      z = (z ^ (z >> 27)) * 0x94d0_49bb_1331_11eb;
+      return z ^ (z >> 31);
+    }
+  }
+}
+
+@extern("C")
+export function jolt_sched_set_deterministic(enabled: u8, seed: u64): void {
+  DET_INIT.store(2);
+  if (enabled !== 0) {
+    const eff = seed === 0 ? 1 : seed;
+    DET_SEED.store(eff);
+    DET_PRNG.store(eff);
+    DET_ENABLED.store(1);
+  } else {
+    DET_ENABLED.store(0);
+    schedulerLock();
+    schedulerNotifyAll();
+    schedulerUnlock();
+  }
+}
+
+@extern("C")
+export function jolt_sched_is_deterministic(): u8 {
+  return schedIsDeterministic() ? 1 : 0;
+}
+
+@extern("C")
+export function jolt_sched_det_seed(): u64 {
+  if (DET_INIT.load() !== 2) {
+    initDeterministicFromEnv();
+  }
+  return DET_SEED.load();
+}
+
 export function workerPushLocalNoWake(wid: usize, task: Pointer<u8>): isize {
+  if (schedIsDeterministic()) {
+    schedulerLock();
+    queueTaskLocked(task);
+    schedulerUnlock();
+    return 0;
+  }
   const slot = workerSlot(wid);
   const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
   unsafe runAtom[0].store(RUN_QUEUED);
@@ -703,6 +802,16 @@ export function readyPopLocked(): Pointer<u8> {
     let st = s.read();
     if (st.readyLen === 0) {
       return Pointer.null<u8>();
+    }
+    if (schedIsDeterministic() && st.readyLen > 1) {
+      const pick = (detNextU64() as usize) % st.readyLen;
+      if (pick !== 0) {
+        const pickIdx = (st.readyHead + pick) % st.readyCap;
+        const headItem = st.readyItems.add(st.readyHead).read();
+        const pickedItem = st.readyItems.add(pickIdx).read();
+        st.readyItems.add(st.readyHead).write(pickedItem);
+        st.readyItems.add(pickIdx).write(headItem);
+      }
     }
     const item = st.readyItems.add(st.readyHead).read();
     st.readyHead = (st.readyHead + 1) % st.readyCap;

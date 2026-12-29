@@ -115,7 +115,7 @@ const USAGE =
   "                                              build the program and run it\n" +
   "       jolt build [--release] [--static] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
   "                                              build the program or library\n" +
-  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--bench] [--release] [--timing] [path]...\n" +
+  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--deterministic] [--seed <n>] [--bench] [--release] [--timing] [path]...\n" +
   "                                              run the tests of each `*.test.jt` file\n" +
   "       jolt bench [-p <pkg>] [-k|--filter <pat>] [--save <file>] [--compare <file>] [path]...\n" +
   "                                              run release benchmarks and compare baselines\n" +
@@ -1648,6 +1648,8 @@ function testCommand(paths: string[]): i32 {
   let filterOpt: string? = null;
   let failFast = false;
   let checkMemory = false;
+  let deterministic = false;
+  let seedOpt: string? = null;
   let runBench = false;
   let runDoc = false;
   let release = false;
@@ -1717,6 +1719,19 @@ function testCommand(paths: string[]): i32 {
     } else if (arg === "--check-memory") {
       checkMemory = true;
       idx += 1;
+    } else if (arg === "--deterministic") {
+      deterministic = true;
+      idx += 1;
+    } else if (arg === "--seed") {
+      if (idx + 1 >= len) { return usage(); }
+      const parsed = u64.parse(paths[idx + 1]);
+      if (parsed === null || parsed === 0) {
+        printCliError(`\`--seed\` requires a positive integer, not \`${paths[idx + 1]}\``);
+        return 2;
+      }
+      deterministic = true;
+      seedOpt = paths[idx + 1].clone();
+      idx += 2;
     } else if (arg === "--bench") {
       runBench = true;
       release = true;
@@ -1818,6 +1833,8 @@ function testCommand(paths: string[]): i32 {
   const prevFilter = env("JOLT_TEST_FILTER");
   const prevFailFast = env("JOLT_TEST_FAIL_FAST");
   const prevCheckMem = env("JOLT_CHECK_MEMORY");
+  const prevDet = env("JOLT_TEST_DETERMINISTIC");
+  const prevSeed = env("JOLT_TEST_SEED");
   const prevBench = env("JOLT_TEST_BENCH");
   const prevTiming = env("JOLT_TEST_TIMING");
   const prevTestColor = env("JOLT_TEST_COLOR");
@@ -1834,11 +1851,13 @@ function testCommand(paths: string[]): i32 {
   if (filterOpt !== null) { setEnv("JOLT_TEST_FILTER", filterOpt); }
   if (failFast) { setEnv("JOLT_TEST_FAIL_FAST", "1"); }
   if (checkMemory) { setEnv("JOLT_CHECK_MEMORY", "1"); }
+  if (deterministic) { setEnv("JOLT_TEST_DETERMINISTIC", "1"); }
+  if (seedOpt !== null) { setEnv("JOLT_TEST_SEED", seedOpt); }
   if (runBench) { setEnv("JOLT_TEST_BENCH", "1"); }
   if (showTiming) { setEnv("JOLT_TEST_TIMING", "1"); }
   if (outColor) { setEnv("JOLT_TEST_COLOR", "1"); } else { removeEnv("JOLT_TEST_COLOR"); }
 
-  const passCacheDir = (!noCache && !runBench && !showTiming && !coverage && sanitize === null) ? cacheDirectory(false) : null;
+  const passCacheDir = (!noCache && !deterministic && !runBench && !showTiming && !coverage && sanitize === null) ? cacheDirectory(false) : null;
   const hostTarget = hostTargetFilter();
   const targetKey = `${hostTarget.os}-${hostTarget.arch}`;
   const filterKey = filterOpt !== null ? filterOpt.clone() : "";
@@ -1915,6 +1934,12 @@ function testCommand(paths: string[]): i32 {
   }
   if (checkMemory) {
     if (prevCheckMem !== null) { setEnv("JOLT_CHECK_MEMORY", prevCheckMem); } else { removeEnv("JOLT_CHECK_MEMORY"); }
+  }
+  if (deterministic) {
+    if (prevDet !== null) { setEnv("JOLT_TEST_DETERMINISTIC", prevDet); } else { removeEnv("JOLT_TEST_DETERMINISTIC"); }
+  }
+  if (seedOpt !== null) {
+    if (prevSeed !== null) { setEnv("JOLT_TEST_SEED", prevSeed); } else { removeEnv("JOLT_TEST_SEED"); }
   }
   if (runBench) {
     if (prevBench !== null) { setEnv("JOLT_TEST_BENCH", prevBench); } else { removeEnv("JOLT_TEST_BENCH"); }

@@ -1,0 +1,104 @@
+import { Assert, Test, testAsync } from "std/test";
+
+type TraceBox = {
+  value: string;
+};
+
+type SeenBox = {
+  items: string[];
+};
+
+async function producer(ch: Channel<i64>, base: i64): Promise<void> {
+  await ch.send(base + 1);
+  await ch.send(base + 2);
+  await ch.send(base + 3);
+}
+
+async function recordOrder(seed: u64): Promise<string> {
+  const result = new Shared<TraceBox>({ value: "" });
+  const rHandle = result.clone();
+  await Test.schedule(seed, async () => {
+    const ch = new Channel<i64>(1);
+    const chC = ch.clone();
+    const ch1 = ch.clone();
+    const ch2 = ch.clone();
+    const c = spawn(async () => {
+      let out = "";
+      for (let i: i32 = 0; i < 6; i += 1) {
+        const item = await chC.receive();
+        if (item !== null) {
+          out += `${item},`;
+        }
+      }
+      rHandle.update((box) => {
+        box.value = out;
+      });
+    });
+    const t1 = spawn(() => producer(ch1, 0));
+    const t2 = spawn(() => producer(ch2, 10));
+    await t1;
+    await t2;
+    ch.close();
+    await c;
+  });
+  let finalOut = "";
+  result.read((box) => {
+    finalOut = box.value.clone();
+  });
+  return finalOut;
+}
+
+testAsync("Test.schedule reproduces exact interleaving for same seed", async () => {
+  const run1 = await recordOrder(1);
+  const run2 = await recordOrder(1);
+  Assert.eq(run1, run2);
+  Assert.eq(run1, "11,12,1,2,3,13,");
+});
+
+testAsync("Test.explore visits distinct interleavings and holds invariants", async () => {
+  const seen = new Shared<SeenBox>({ items: [] });
+  const seenHandle = seen.clone();
+  await Test.explore(24, async (seed: u64) => {
+    Assert.ok(Test.isDeterministic());
+    Assert.eq(Test.seed(), seed);
+    const ch = new Channel<i64>(1);
+    const chC = ch.clone();
+    const ch1 = ch.clone();
+    const ch2 = ch.clone();
+    const c = spawn(async () => {
+      let sum: i64 = 0;
+      let tr = "";
+      for (let i: i32 = 0; i < 6; i += 1) {
+        const v = await chC.receive();
+        if (v !== null) {
+          sum += v;
+          tr += `${v},`;
+        }
+      }
+      Assert.eq(sum, 42);
+      seenHandle.update((box) => {
+        let found = false;
+        for (let i: usize = 0; i < (box.items.length as usize); i += 1) {
+          if (box.items[i] === tr) {
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          box.items.push(tr);
+        }
+      });
+    });
+    const p1 = spawn(() => producer(ch1, 0));
+    const p2 = spawn(() => producer(ch2, 10));
+    await p1;
+    await p2;
+    ch.close();
+    await c;
+  });
+  let distinctCount: i64 = 0;
+  seen.read((box) => {
+    distinctCount = box.items.length as i64;
+  });
+  Assert.gte(distinctCount, 3);
+});

@@ -53,6 +53,11 @@ import {
 import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
 import { jolt_linux_uring_active, jolt_uring_read, jolt_uring_write } from "./sys/linux/uring.jt";
 import { jolt_task_release } from "./task.jt";
+import {
+  jolt_sched_det_seed,
+  jolt_sched_is_deterministic,
+  jolt_sched_set_deterministic,
+} from "./taskCore.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
 import {
   jolt_channel_closed,
@@ -76,6 +81,9 @@ function keepCoreModules(): usize {
     jolt_end();
     jolt_sys_mark_multithreaded();
     const _ua = jolt_linux_uring_active();
+    jolt_sched_set_deterministic(0, 1);
+    const _sd = jolt_sched_is_deterministic();
+    const _ss = jolt_sched_det_seed();
     jolt_console_begin(0);
     jolt_console_stopping();
     unsafe {
