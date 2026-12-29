@@ -849,6 +849,25 @@ export function checked(
   return result;
 }
 
+function checkedMul(
+  mut g: CodegenState,
+  intTy: Integer,
+  left: LlvmValue,
+  right: LlvmValue,
+): Int128Parts {
+  if (integerBits(intTy) === 128) {
+    return mul128Checked(g, intTy, left, right);
+  }
+  const sign = integerIsSigned(intTy) ? "s" : "u";
+  const intrinsicId = llvmLookupIntrinsicId(`llvm.${sign}mul.with.overflow`);
+  const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [g.integerType(intTy)]);
+  const both = g.call(fnVal, [left, right], "mul_checked");
+  return {
+    lo: llvmBuildExtractValue(g.builder, both, 0, "result"),
+    hi: llvmBuildExtractValue(g.builder, both, 1, "overflowed"),
+  };
+}
+
 export function integerMath(
   mut g: CodegenState,
   prog: Program,
@@ -875,15 +894,57 @@ export function integerMath(
     return llvmBuildMul(g.builder, left, right, "wrapped");
   }
   if (builtin === Builtin.Clamp) {
+    if (op === "mul") {
+      const res = checkedMul(g, intTy, left, right);
+      const maxVal = integerMaxConstant(g, intTy, intTy);
+      if (!integerIsSigned(intTy)) {
+        return llvmBuildSelect(g.builder, res.hi, maxVal, res.lo, "clamped");
+      }
+      const minVal = integerMinConstant(g, intTy, intTy);
+      const signXor = llvmBuildXor(g.builder, left, right, "sign_xor");
+      const neg = llvmBuildICmp(g.builder, IntPredicate.Slt, signXor, llvmConstNull(llvmTy), "neg");
+      const sat = llvmBuildSelect(g.builder, neg, minVal, maxVal, "sat");
+      return llvmBuildSelect(g.builder, res.hi, sat, res.lo, "clamped");
+    }
     const intrinsicName = `llvm.${sign}${op}.sat`;
     const intrinsicId = llvmLookupIntrinsicId(intrinsicName);
     const fnVal = llvmGetIntrinsicDeclaration(g.module, intrinsicId, [llvmTy]);
     return g.call(fnVal, [left, right], "clamped");
   }
+  const resultTy = prog.types.of(id);
+  if (op === "div" || op === "rem") {
+    const zero = llvmConstNull(llvmTy);
+    const isZero = llvmBuildICmp(g.builder, IntPredicate.Eq, right, zero, "is_zero");
+    let bad = isZero;
+    if (integerIsSigned(intTy)) {
+      const lowest = integerMinConstant(g, intTy, intTy);
+      const minusOne = g.integerConstant(intTy, 0xffff_ffff_ffff_ffff);
+      const isLowest = llvmBuildICmp(g.builder, IntPredicate.Eq, left, lowest, "is_lowest");
+      const isMinusOne = llvmBuildICmp(g.builder, IntPredicate.Eq, right, minusOne, "is_minus_one");
+      const isMinOverflow = llvmBuildAnd(g.builder, isLowest, isMinusOne, "is_min_overflow");
+      bad = llvmBuildOr(g.builder, isZero, isMinOverflow, "bad");
+    }
+    // Avoid x86 division/overflow traps by substituting 1 before discarding the result.
+    const one = llvmConstInt(llvmTy, 1, false);
+    const safeDivisor = llvmBuildSelect(g.builder, bad, one, right, "safe_divisor");
+    let val = Pointer.null<u8>();
+    if (op === "div") {
+      val = integerIsSigned(intTy)
+        ? llvmBuildSDiv(g.builder, left, safeDivisor, "safe_div")
+        : llvmBuildUDiv(g.builder, left, safeDivisor, "safe_div");
+    } else {
+      val = integerIsSigned(intTy)
+        ? llvmBuildSRem(g.builder, left, safeDivisor, "safe_rem")
+        : llvmBuildURem(g.builder, left, safeDivisor, "safe_rem");
+    }
+    const some = eng.someValue(g, prog, val, resultTy.clone());
+    const nullVal = eng.nullValue(g, prog, resultTy);
+    return llvmBuildSelect(g.builder, bad, nullVal, some, "safe_opt");
+  }
   let val = Pointer.null<u8>();
   let overflowed = Pointer.null<u8>();
-  if (op === "mul" && integerBits(intTy) === 128) {
-    const res = mul128Checked(g, intTy, left, right);
+  if (op === "mul") {
+    const res = checkedMul(g, intTy, left, right);
     val = res.lo;
     overflowed = res.hi;
   } else {
@@ -894,7 +955,6 @@ export function integerMath(
     val = llvmBuildExtractValue(g.builder, both, 0, "result");
     overflowed = llvmBuildExtractValue(g.builder, both, 1, "overflowed");
   }
-  const resultTy = prog.types.of(id);
   const some = eng.someValue(g, prog, val, resultTy.clone());
   const nullVal = eng.nullValue(g, prog, resultTy);
   return llvmBuildSelect(g.builder, overflowed, nullVal, some, "safe_opt");

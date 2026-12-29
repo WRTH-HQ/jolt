@@ -73,8 +73,9 @@ for (const byte of data) {
 | --- | --- |
 | `+` `-` `*` | Stops in debug/test; wraps in `--release` |
 | `wrap.add` `wrap.sub` `wrap.mul` | Wraps around modulo 2^bits in all build modes |
-| `clamp.add` `clamp.sub` | Saturates at the type's minimum or maximum value |
+| `clamp.add` `clamp.sub` `clamp.mul` | Saturates at the type's minimum or maximum value |
 | `safe.add` `safe.sub` `safe.mul` | Returns `T?` (`null` on overflow) |
+| `safe.div` `safe.rem` | Returns `T?` (`null` on zero divisor or signed `MIN / -1` overflow) |
 
 ### Bitwise operations
 
