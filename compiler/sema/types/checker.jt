@@ -149,6 +149,7 @@ import {
   arrayIndex,
   arrayMember,
   arrayMethodCall,
+  multiArrayMember,
   viewTaken,
 } from "./collections.jt";
 import {
@@ -1037,6 +1038,9 @@ class Engine implements TypeEngine {
   }
   arrayMethodCall(mut c: TypeState, tree: Tree, names: Names, flows: Flows, mut body: Body, id: ExprId, object: ExprId, name: Name, callee: ExprId, used: boolean, args: Argument[]): Ty? {
     return arrayMethodCall(c, tree, names, flows, this, body, id, object, name.clone(), callee, used, args);
+  }
+  multiArrayMember(mut c: TypeState, tree: Tree, ty: Ty, name: Name): Ty {
+    return multiArrayMember(c, tree, ty, name.clone());
   }
   viewTaken(mut c: TypeState, tree: Tree, names: Names, id: ExprId, ty: Ty, taker: Taker): boolean {
     return viewTaken(c, tree, names, id, ty, taker);

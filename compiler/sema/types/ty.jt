@@ -22,6 +22,7 @@ export enum TypeKind {
   Pointer,
   Atomic,
   Arena,
+  MultiArray,
   Null,
   Void,
   Error,
@@ -86,6 +87,8 @@ export function tyTaskGroup(): Ty { return { kind: TypeKind.TaskGroup, id: 0, ex
 export function tyPointer(id: u32): Ty { return { kind: TypeKind.Pointer, id, extra: 0 }; }
 export function tyAtomic(id: u32): Ty { return { kind: TypeKind.Atomic, id, extra: 0 }; }
 export function tyArena(): Ty { return { kind: TypeKind.Arena, id: 0, extra: 0 }; }
+export function tyMultiArray(id: u32): Ty { return { kind: TypeKind.MultiArray, id, extra: 0 }; }
+export function tyMultiArrayColumns(id: u32): Ty { return { kind: TypeKind.MultiArray, id, extra: 1 }; }
 export function tyNull(): Ty { return { kind: TypeKind.Null, id: 0, extra: 0 }; }
 export function tyVoid(): Ty { return { kind: TypeKind.Void, id: 0, extra: 0 }; }
 export function tyError(): Ty { return { kind: TypeKind.Error, id: 0, extra: 0 }; }
@@ -361,6 +364,7 @@ export function tyDescribed(t: Ty): string {
     case TypeKind.Pointer: return "a pointer";
     case TypeKind.Atomic: return "an `Atomic`";
     case TypeKind.Arena: return "an `Arena`";
+    case TypeKind.MultiArray: return "a `MultiArray`";
     case TypeKind.Null: return "`null`";
     case TypeKind.Void: return "nothing";
     case TypeKind.Error: return "unknown";

@@ -35,6 +35,8 @@ import {
   tyError,
   tyFixedArray,
   tyInteger,
+  tyMultiArray,
+  tyMultiArrayColumns,
   tyNull,
   tyNumber,
   tyObject,
@@ -2232,6 +2234,9 @@ export function viewMethodCall(
 }
 
 function makesMutView(c: TypeState, tree: Tree, id: ExprId): boolean {
+  if (isMultiArrayColumn(c, tree, id)) {
+    return true;
+  }
   const e = tree.expr(id);
   if (e.kind !== ExprKind.Call) {
     return false;
@@ -2802,4 +2807,357 @@ export function lazyViewTaken(
     return;
   }
   c.lazyNames.set(nameVar, test);
+}
+
+function isMultiArrayElement(c: TypeState, ty: Ty): boolean {
+  const r = c.resolve(ty);
+  if (r.kind === TypeKind.Error) {
+    return true;
+  }
+  if (r.kind !== TypeKind.Object) {
+    return false;
+  }
+  if (c.isTypeParameter(r.id)) {
+    return true;
+  }
+  if (c.objects.isTuple(r.id) || c.interfaces.hasMethods(r.id)) {
+    return false;
+  }
+  return c.objects.fields(r.id).length > 0;
+}
+
+function rejectMultiArrayElement(mut c: TypeState, tree: Tree, ty: Ty, span: Span): Ty {
+  const described = c.described(tree, ty);
+  const d = new Diagnostic(
+    ErrorName.TypeArguments,
+    `\`MultiArray\` requires an object or class type with fields, and this is ${described}`,
+    span,
+    "expected a `type` object or `class` with fields",
+  );
+  d.setHelp("define a `type` object or `class` with fields, as in `MultiArray<Particle>`");
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function isMultiArrayColumn(c: TypeState, tree: Tree, id: ExprId): boolean {
+  const e = tree.expr(id);
+  if (e.kind !== ExprKind.Member || e.flags !== 0) {
+    return false;
+  }
+  const objTy = c.exprs.get(e.a);
+  return objTy !== null && objTy.kind === TypeKind.MultiArray && objTy.extra === 1;
+}
+
+export function multiArrayType(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  id: TypeId,
+): Ty {
+  const tn = tree.ty(id);
+  const span = tree.typeSpan(id);
+  const args = readTypeArgs(tree, tn.c, tn.d);
+  if (args.length !== 1) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`MultiArray\` takes 1 type argument, and ${args.length} given`,
+      span,
+      "write the element type, as in `MultiArray<Particle>`",
+    ));
+    return tyError();
+  }
+  const inner = eng.writtenType(c, tree, names, flows, args[0]);
+  if (!isMultiArrayElement(c, inner.clone())) {
+    return rejectMultiArrayElement(c, tree, inner, tree.typeSpan(args[0]));
+  }
+  return c.multiArrayOf(inner);
+}
+
+export function multiArrayMade(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  typeArgs: TypeId[],
+  args: Argument[],
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
+  const span = tree.exprSpan(id);
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  let inner = tyError();
+  if (typeArgs.length === 1) {
+    const ty = eng.writtenType(c, tree, names, flows, typeArgs[0]);
+    if (!isMultiArrayElement(c, ty.clone())) {
+      return rejectMultiArrayElement(c, tree, ty, tree.typeSpan(typeArgs[0]));
+    }
+    inner = ty;
+  } else if (typeArgs.length === 0) {
+    const resolvedExpected = hasExpected ? c.resolve(expected) : tyError();
+    if (hasExpected && resolvedExpected.kind === TypeKind.MultiArray && resolvedExpected.extra === 0) {
+      inner = c.multiArrayElement(resolvedExpected.id);
+    } else {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeArguments,
+        "`new MultiArray()` needs a type argument",
+        span,
+        "write the element type, as in `new MultiArray<Particle>()`",
+      ));
+      return tyError();
+    }
+  } else {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.TypeArguments,
+      `\`MultiArray\` takes 1 type argument, and ${typeArgs.length} given`,
+      span,
+      "write the element type, as in `new MultiArray<Particle>()`",
+    ));
+    return tyError();
+  }
+  if (args.length !== 0) {
+    c.wrongArgumentCount(span, "MultiArray", false, makeSpan(0, 0), args, 0, 0);
+    return tyError();
+  }
+  return c.multiArrayOf(inner);
+}
+
+export function multiArrayMember(
+  mut c: TypeState,
+  tree: Tree,
+  ty: Ty,
+  name: Name,
+): Ty {
+  const text = tree.text(name.symbol);
+  if (ty.extra === 1) {
+    const elem = c.resolve(c.multiArrayElement(ty.id));
+    if (elem.kind === TypeKind.Object && !c.isTypeParameter(elem.id)) {
+      const fields = c.objects.fields(elem.id);
+      const cols = c.multiArrayColumns(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (fields[i].name === name.symbol) {
+          const arrId = i < (cols.length as usize)
+            ? cols[i]
+            : c.arrays.of(c.resolve(fields[i].ty));
+          return tyView(arrId, ViewKind.Reads);
+        }
+      }
+    }
+    const described = c.described(tree, tyMultiArray(ty.id));
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.UnknownMember,
+      `${described} has no column \`${text}\``,
+      name.span,
+      `not a field of ${described}`,
+    ));
+    return tyError();
+  }
+  if (text === "length") {
+    return tyNumber();
+  }
+  if (text === "columns") {
+    return tyMultiArrayColumns(ty.id);
+  }
+  const described = c.described(tree, ty);
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no \`${text}\``,
+    name.span,
+    `not a member of ${described}`,
+  );
+  d.setHelp("access columns with `.columns.<field>`, or use `.length`, `.isEmpty`, `.push`, `.pop`, `.get`, `.set`, `.swapRemove`, `.clear`, `.clone`");
+  c.diagnostics.push(d);
+  return tyError();
+}
+
+export function multiArrayMethodCall(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  callee: ExprId,
+  object: ExprId,
+  name: Name,
+  typeArgs: TypeId[],
+  args: Argument[],
+): Ty? {
+  const objRaw = c.exprs.get(object);
+  if (objRaw === null) {
+    return null;
+  }
+  const objTy = c.resolve(objRaw);
+  if (objTy.kind !== TypeKind.MultiArray || objTy.extra !== 0) {
+    return null;
+  }
+  const span = tree.exprSpan(id);
+  if (typeArgs.length > 0) {
+    return c.unbuilt(tree.typeSpan(typeArgs[0]), "type arguments on this method");
+  }
+  const text = tree.text(name.symbol);
+  const elem = c.multiArrayElement(objTy.id);
+  let hasSpread = false;
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    if (args[i].spread) { hasSpread = true; }
+  }
+  if (text === "isEmpty") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    return tyBoolean();
+  }
+  if (text === "clear") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    if (c.moduleConstRoot(tree, names, object) !== null) {
+      c.rejectModuleConstMutation(tree, names, id, object);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    return tyVoid();
+  }
+  if (text === "pop") {
+    for (let i: usize = 0; i < (args.length as usize); i += 1) {
+      eng.value(c, tree, names, flows, body, args[i].value);
+    }
+    if (args.length !== 0) {
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 0, 0);
+    }
+    if (c.moduleConstRoot(tree, names, object) !== null) {
+      c.rejectModuleConstMutation(tree, names, id, object);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    return c.optional(elem);
+  }
+  if (text === "push") {
+    if (args.length !== 1 || hasSpread) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        eng.value(c, tree, names, flows, body, args[i].value);
+      }
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+      return tyVoid();
+    }
+    const itemExpr = args[0].value;
+    const found = eng.valueFor(c, tree, names, flows, body, itemExpr, true, elem.clone());
+    if (found.kind !== TypeKind.Error && !eng.fit(c, tree, names, flows, itemExpr, found.clone(), elem.clone())) {
+      const expectedText = c.described(tree, elem.clone());
+      const foundText = c.described(tree, found);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `expected ${expectedText}, found ${foundText}`,
+        tree.exprSpan(itemExpr),
+        `this is ${foundText}`,
+      ));
+    }
+    if (c.moduleConstRoot(tree, names, object) !== null) {
+      c.rejectModuleConstMutation(tree, names, id, object);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    return tyVoid();
+  }
+  if (text === "get") {
+    if (args.length !== 1 || hasSpread) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        eng.value(c, tree, names, flows, body, args[i].value);
+      }
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+      return elem;
+    }
+    arrayIndex(c, tree, names, flows, eng, body, args[0].value);
+    if (c.cloneWithCleanup(tree, name.span.clone(), elem.clone())) {
+      return tyError();
+    }
+    if (c.isNotCloned(elem.clone())) {
+      const parameter = c.typeText(tree, elem.clone());
+      const d = new Diagnostic(
+        ErrorName.InvalidOperand,
+        `\`get\` needs a value that can be copied, and nothing says a \`${parameter}\` can`,
+        name.span,
+        `element type is \`${parameter}\``,
+      );
+      d.setHelp(`write the type parameter as \`${parameter} extends Clone\``);
+      c.diagnostics.push(d);
+      return tyError();
+    }
+    return elem;
+  }
+  if (text === "set") {
+    if (args.length !== 2 || hasSpread) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        eng.value(c, tree, names, flows, body, args[i].value);
+      }
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 2, 2);
+      return tyVoid();
+    }
+    arrayIndex(c, tree, names, flows, eng, body, args[0].value);
+    const itemExpr = args[1].value;
+    const found = eng.valueFor(c, tree, names, flows, body, itemExpr, true, elem.clone());
+    if (found.kind !== TypeKind.Error && !eng.fit(c, tree, names, flows, itemExpr, found.clone(), elem.clone())) {
+      const expectedText = c.described(tree, elem.clone());
+      const foundText = c.described(tree, found);
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.TypeMismatch,
+        `expected ${expectedText}, found ${foundText}`,
+        tree.exprSpan(itemExpr),
+        `this is ${foundText}`,
+      ));
+    }
+    if (c.moduleConstRoot(tree, names, object) !== null) {
+      c.rejectModuleConstMutation(tree, names, id, object);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    return tyVoid();
+  }
+  if (text === "swapRemove") {
+    if (args.length !== 1 || hasSpread) {
+      for (let i: usize = 0; i < (args.length as usize); i += 1) {
+        eng.value(c, tree, names, flows, body, args[i].value);
+      }
+      c.wrongArgumentCount(span, text, false, makeSpan(0, 0), args, 1, 1);
+      return c.optional(elem);
+    }
+    arrayIndex(c, tree, names, flows, eng, body, args[0].value);
+    if (c.moduleConstRoot(tree, names, object) !== null) {
+      c.rejectModuleConstMutation(tree, names, id, object);
+    }
+    const eff = defaultEffect();
+    eff.changes = true;
+    c.effects.set(callee, eff);
+    return c.optional(elem);
+  }
+  for (let i: usize = 0; i < (args.length as usize); i += 1) {
+    eng.value(c, tree, names, flows, body, args[i].value);
+  }
+  const described = c.described(tree, objTy);
+  const d = new Diagnostic(
+    ErrorName.UnknownMember,
+    `${described} has no \`${text}\``,
+    name.span,
+    `not a method of ${described}`,
+  );
+  d.setHelp("`MultiArray` has `.push`, `.pop`, `.get`, `.set`, `.swapRemove`, `.clear`, `.isEmpty`, `.clone`, `.length`, and `.columns.<field>`");
+  c.diagnostics.push(d);
+  return tyError();
 }

@@ -1013,6 +1013,10 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       return typeLayout(types, types.atomics[ty.id as usize].clone());
     case TypeKind.Arena:
       return { size: 32, align: 8 };
+    case TypeKind.MultiArray: {
+      const cols = types.multiArrays[ty.id as usize].columns.length as u64;
+      return { size: cols * 8, align: 8 };
+    }
     case TypeKind.Integer: {
       const bytes = (integerBits(integerFromId(ty.id)) as u64).div(8);
       return { size: bytes, align: bytes };
@@ -2250,6 +2254,7 @@ function isJsonType(
     case TypeKind.Pointer:
     case TypeKind.Atomic:
     case TypeKind.Arena:
+    case TypeKind.MultiArray:
     case TypeKind.Void:
       return false;
   }

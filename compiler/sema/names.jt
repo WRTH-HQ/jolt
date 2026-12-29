@@ -50,6 +50,7 @@ export enum Builtin {
   Volatile,
   Atomic,
   Arena,
+  MultiArray,
   MemAlloc,
   MemRealloc,
   MemFree,
@@ -67,6 +68,7 @@ export function builtinName(b: Builtin): string {
     case Builtin.Volatile: return "volatile";
     case Builtin.Atomic: return "Atomic";
     case Builtin.Arena: return "Arena";
+    case Builtin.MultiArray: return "MultiArray";
     case Builtin.MemAlloc: return "alloc";
     case Builtin.MemRealloc: return "realloc";
     case Builtin.MemFree: return "free";
@@ -80,6 +82,7 @@ export enum BuiltinType {
   Pointer,
   Atomic,
   Arena,
+  MultiArray,
 }
 
 export enum Global {
@@ -151,6 +154,7 @@ export function builtinFromId(id: u32): Builtin {
   if (id === (Builtin.Volatile as u32)) { return Builtin.Volatile; }
   if (id === (Builtin.Atomic as u32)) { return Builtin.Atomic; }
   if (id === (Builtin.Arena as u32)) { return Builtin.Arena; }
+  if (id === (Builtin.MultiArray as u32)) { return Builtin.MultiArray; }
   if (id === (Builtin.MemAlloc as u32)) { return Builtin.MemAlloc; }
   if (id === (Builtin.MemRealloc as u32)) { return Builtin.MemRealloc; }
   if (id === (Builtin.MemFree as u32)) { return Builtin.MemFree; }
@@ -360,6 +364,10 @@ function builtinExport(module: string, name: string): Exported? {
     if (name === "asm") { return { hasValue: true, value: defBuiltin(Builtin.Asm), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
     if (name === "sizeOf") { return { hasValue: true, value: defBuiltin(Builtin.SizeOf), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
     if (name === "alignOf") { return { hasValue: true, value: defBuiltin(Builtin.AlignOf), hasType: false, ty: typeDefGlobal(GlobalType.Void) }; }
+  }
+  if (module === "std/collections") {
+    if (name === "MultiArray") { return { hasValue: true, value: defBuiltin(Builtin.MultiArray), hasType: true, ty: typeDefBuiltin(BuiltinType.MultiArray) }; }
+    return null;
   }
   return null;
 }

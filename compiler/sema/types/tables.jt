@@ -1094,6 +1094,11 @@ export type ClassInstanceWant = {
   madeFor: string;
 };
 
+export type MultiArrayInfo = {
+  element: Ty;
+  columns: u32[];
+};
+
 export type BoxedPair = {
   concrete: u32;
   iface: u32;
@@ -1117,6 +1122,7 @@ export function canBeObject(
     case TypeKind.FixedArray:
     case TypeKind.Atomic:
     case TypeKind.Arena:
+    case TypeKind.MultiArray:
     case TypeKind.View:
       return true;
     case TypeKind.Union:
@@ -1291,6 +1297,7 @@ export class Types {
   borrowsMade: Set<ExprId>;
   pointers: Ty[];
   atomics: Ty[];
+  multiArrays: MultiArrayInfo[];
   copyParameters: Set<u32>;
   externFunctions: Set<FunctionId>;
   exportedExternFunctions: Set<FunctionId>;
@@ -1356,6 +1363,7 @@ export class Types {
     this.borrowsMade = new Set<ExprId>();
     this.pointers = [];
     this.atomics = [];
+    this.multiArrays = [];
     this.copyParameters = new Set<u32>();
     this.externFunctions = new Set<FunctionId>();
     this.exportedExternFunctions = new Set<FunctionId>();
@@ -1505,6 +1513,8 @@ export class Types {
         return `Pointer<${this.formatTypeDepth(tree, this.pointers[ty.id as usize].clone(), depth + 1)}>`;
       case TypeKind.Atomic:
         return `Atomic<${this.formatTypeDepth(tree, this.atomics[ty.id as usize].clone(), depth + 1)}>`;
+      case TypeKind.MultiArray:
+        return `MultiArray<${this.formatTypeDepth(tree, this.multiArrays[ty.id as usize].element.clone(), depth + 1)}>`;
       case TypeKind.StringSet: {
         const ms = this.stringSets.members(ty.id);
         const parts: string[] = [];

@@ -1048,6 +1048,9 @@ export function memberExpr(
   if (rty.kind === TypeKind.Arena) {
     return eng.arenaMember(c, tree, name);
   }
+  if (rty.kind === TypeKind.MultiArray) {
+    return eng.multiArrayMember(c, tree, rty, name);
+  }
   if (c.elementsOf(ty.clone()) !== null) {
     if (tree.text(name.symbol) === "length") {
       c.promiseArraysUsed.add(object);
@@ -1119,6 +1122,34 @@ export function objectOfField(
   object: ExprId,
   name: Name,
 ): Ty {
+  const objExpr = tree.expr(object);
+  if (
+    objExpr.kind === ExprKind.Member &&
+    objExpr.flags === 0 &&
+    tree.text(tree.extraNames[objExpr.b as usize].symbol) === "columns"
+  ) {
+    const raw = eng.expr(c, tree, names, flows, body, object);
+    if (raw.kind === TypeKind.MultiArray && raw.extra === 1) {
+      return raw;
+    }
+    if (raw.kind === TypeKind.Void) {
+      c.diagnostics.push(
+        new Diagnostic(
+          ErrorName.NoValue,
+          "this call returns nothing, and a value is needed here",
+          tree.exprSpan(object),
+          "gives no value",
+        ),
+      );
+      return tyError();
+    }
+    if (c.isToldBy(raw.clone(), name.symbol)) {
+      return raw;
+    }
+    const narrowed = eng.narrowed(c, tree, names, flows, body, object, raw);
+    c.exprs.set(object, narrowed.clone());
+    return narrowed;
+  }
   const before = eng.valueBeforeCheck(c, tree, names, flows, body, object);
   if (c.isToldBy(before.clone(), name.symbol)) {
     return before;
