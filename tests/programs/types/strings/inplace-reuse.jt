@@ -1,0 +1,30 @@
+// types #strings: in-place reuse preserves shared strings and transforms owned heap strings
+function makeLong(tag: string): string {
+  return "prefix-" + tag + "-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+}
+
+function main() {
+  const shared = makeLong("Shared");
+  const lowerShared = shared.toLowerCase();
+  const replacedShared = shared.replace("Shared", "Copied");
+  // prints: prefix-Shared-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  console.log(shared);
+  // prints: prefix-shared-0123456789-abcdefghijklmnopqrstuvwxyz
+  console.log(lowerShared);
+  // prints: prefix-Copied-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  console.log(replacedShared);
+
+  const chained = makeLong("Owned")
+    .toLowerCase()
+    .toLowerCase()
+    .replace("owned", "reuse")
+    .replace("missing", "never")
+    .replaceAll("0123456789", "9876543210")
+    .toUpperCase();
+  // prints: PREFIX-REUSE-9876543210-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  console.log(chained);
+
+  const utf8 = ("straße-" + makeLong("Mix")).toUpperCase();
+  // prints: STRASSE-PREFIX-MIX-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ
+  console.log(utf8);
+}

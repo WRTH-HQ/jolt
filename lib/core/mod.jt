@@ -43,7 +43,13 @@ import { jolt_number_is_integer } from "./number.jt";
 import { jolt_shared_new } from "./shared.jt";
 import { jolt_shown_new } from "./show.jt";
 import { JoltString, jolt_string_equal, jolt_string_from_owned_buf } from "./string.jt";
-import { jolt_string_includes, jolt_string_split, jolt_strings_join } from "./stringMethod.jt";
+import {
+  jolt_string_cased_owned,
+  jolt_string_includes,
+  jolt_string_replace_owned,
+  jolt_string_split,
+  jolt_strings_join,
+} from "./stringMethod.jt";
 import { jolt_sys_mark_multithreaded } from "./sys/mod.jt";
 import { jolt_task_release } from "./task.jt";
 import { jolt_abort_aborted } from "./taskAbort.jt";
@@ -98,6 +104,8 @@ function keepCoreModules(): usize {
       const _eq = jolt_string_equal(s, 0, s, 0);
       jolt_string_from_owned_buf(s, 0, s.cast<JoltString>());
       const _inc = jolt_string_includes(s, 0, s, 0);
+      jolt_string_cased_owned(s, 0, s, 0, 0, s.cast<JoltString>());
+      jolt_string_replace_owned(s, 0, s, s, 0, s, 0, 0, 0, s.cast<JoltString>());
       const _sp = jolt_string_split(s, 0, s, s, 0, s);
       jolt_strings_join(s.cast<JoltString>(), 0, s, 0, s.cast<JoltString>());
       const _ch = jolt_channel_closed(s);

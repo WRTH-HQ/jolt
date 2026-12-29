@@ -8,6 +8,7 @@ import {
   isSsoBuffer,
   joltStringAllocData,
   joltStringCheckLive,
+  joltStringIsUnique,
   joltStringNew,
   joltStringPart,
   joltStringRetainN,
@@ -243,15 +244,19 @@ function isCasedCodepoint(cp: u32): boolean {
   return false;
 }
 
-@extern("C")
-export function jolt_string_cased(
+function stringCasedImpl(
   start: Pointer<u8>,
   length: usize,
+  buffer: Pointer<u8>,
   upper: u8,
+  owned: u8,
   result: Pointer<JoltString>,
 ): void {
   joltStringCheckLive(start, length);
   if (length === 0) {
+    if (owned !== 0) {
+      jolt_string_release(buffer);
+    }
     unsafe result.write(joltStringNew(Pointer.null<u8>(), 0));
     return;
   }
@@ -271,30 +276,74 @@ export function jolt_string_cased(
       }
     }
     if (ascii) {
+      if (owned !== 0) {
+        jolt_string_release(buffer);
+      }
       raw[SSO_MAX] = (0x80 | (length as u8)) as u8;
       unsafe result.write(Pointer.of(raw[0]).cast<JoltString>().read());
       return;
     }
   } else {
-    const data = joltStringAllocData(length);
     let ascii = true;
+    let needsChange = false;
     for (let i: usize = 0; i < length; i += 1) {
       const b = unsafe start[i];
       if (b >= 0x80) {
         ascii = false;
         break;
       }
-      if (upper === 0) {
-        unsafe { data[i] = b >= 65 && b <= 90 ? b + 32 : b; }
-      } else {
-        unsafe { data[i] = b >= 97 && b <= 122 ? b - 32 : b; }
+      if ((upper === 0 && b >= 65 && b <= 90) || (upper !== 0 && b >= 97 && b <= 122)) {
+        needsChange = true;
       }
     }
     if (ascii) {
+      if (!needsChange) {
+        if (owned !== 0) {
+          if (!buffer.isNull() && !isSsoBuffer(buffer)) {
+            unsafe result.write({ start, length, buffer });
+            return;
+          }
+          unsafe result.write(joltStringNew(start, length));
+          return;
+        }
+        if (!buffer.isNull()) {
+          unsafe result.write(joltStringPart(buffer, start, length));
+        } else {
+          unsafe result.write(joltStringNew(start, length));
+        }
+        return;
+      }
+      if (owned !== 0 && joltStringIsUnique(buffer)) {
+        for (let i: usize = 0; i < length; i += 1) {
+          const b = unsafe start[i];
+          if (upper === 0) {
+            if (b >= 65 && b <= 90) {
+              unsafe { start[i] = b + 32; }
+            }
+          } else {
+            if (b >= 97 && b <= 122) {
+              unsafe { start[i] = b - 32; }
+            }
+          }
+        }
+        unsafe result.write({ start, length, buffer });
+        return;
+      }
+      const data = joltStringAllocData(length);
+      for (let i: usize = 0; i < length; i += 1) {
+        const b = unsafe start[i];
+        if (upper === 0) {
+          unsafe { data[i] = b >= 65 && b <= 90 ? b + 32 : b; }
+        } else {
+          unsafe { data[i] = b >= 97 && b <= 122 ? b - 32 : b; }
+        }
+      }
+      if (owned !== 0) {
+        jolt_string_release(buffer);
+      }
       unsafe result.write({ start: data, length, buffer: data });
       return;
     }
-    jolt_string_release(data);
   }
   let buf = bufWithCapacity(length);
   let pos: usize = 0;
@@ -373,7 +422,32 @@ export function jolt_string_cased(
   }
   const made = joltStringNew(buf.data, buf.len);
   bufFree(Pointer.of(buf));
+  if (owned !== 0) {
+    jolt_string_release(buffer);
+  }
   unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_cased(
+  start: Pointer<u8>,
+  length: usize,
+  upper: u8,
+  result: Pointer<JoltString>,
+): void {
+  stringCasedImpl(start, length, Pointer.null<u8>(), upper, 0, result);
+}
+
+@extern("C")
+export function jolt_string_cased_owned(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  upper: u8,
+  owned: u8,
+  result: Pointer<JoltString>,
+): void {
+  stringCasedImpl(start, length, buffer, upper, owned, result);
 }
 
 @extern("C")
@@ -496,22 +570,34 @@ export function jolt_string_pad(
   unsafe result.write(made);
 }
 
-@extern("C")
-export function jolt_string_replace(
+function rangesOverlap(a: Pointer<u8>, aLen: usize, b: Pointer<u8>, bLen: usize): boolean {
+  if (aLen === 0 || bLen === 0) {
+    return false;
+  }
+  const aStart = a.address();
+  const aEnd = aStart + aLen;
+  const bStart = b.address();
+  const bEnd = bStart + bLen;
+  return aStart < bEnd && bStart < aEnd;
+}
+
+function stringReplaceImpl(
   start: Pointer<u8>,
   length: usize,
+  buffer: Pointer<u8>,
   from: Pointer<u8>,
   fromLen: usize,
   to: Pointer<u8>,
   toLen: usize,
   every: u8,
+  owned: u8,
   result: Pointer<JoltString>,
 ): void {
   joltStringCheckLive(start, length);
   joltStringCheckLive(from, fromLen);
   joltStringCheckLive(to, toLen);
-  let out = bufWithCapacity(length + toLen);
   if (fromLen === 0) {
+    let out = bufWithCapacity(length + toLen);
     if (every === 0) {
       bufPushBytes(Pointer.of(out), to, toLen);
       bufPushBytes(Pointer.of(out), start, length);
@@ -527,27 +613,112 @@ export function jolt_string_replace(
     }
     const made = joltStringNew(out.data, out.len);
     bufFree(Pointer.of(out));
+    if (owned !== 0) {
+      jolt_string_release(buffer);
+    }
     unsafe result.write(made);
     return;
   }
-  let pos: usize = 0;
-  while (pos <= length) {
-    const found = findBytes(start, length, from, fromLen, pos);
-    if (found === NOT_FOUND) {
-      bufPushBytes(Pointer.of(out), unsafe start.add(pos), length - pos);
-      break;
+  const first = findBytes(start, length, from, fromLen, 0);
+  if (first === NOT_FOUND) {
+    if (owned !== 0) {
+      if (length > SSO_MAX && !buffer.isNull() && !isSsoBuffer(buffer)) {
+        unsafe result.write({ start, length, buffer });
+        return;
+      }
+      const made = joltStringNew(start, length);
+      jolt_string_release(buffer);
+      unsafe result.write(made);
+      return;
     }
+    if (!buffer.isNull()) {
+      unsafe result.write(joltStringPart(buffer, start, length));
+    } else {
+      unsafe result.write(joltStringNew(start, length));
+    }
+    return;
+  }
+  if (
+    fromLen === toLen &&
+    length > SSO_MAX &&
+    owned !== 0 &&
+    joltStringIsUnique(buffer) &&
+    !rangesOverlap(start, length, to, toLen) &&
+    (every === 0 || !rangesOverlap(start, length, from, fromLen))
+  ) {
+    let found = first;
+    while (found !== NOT_FOUND) {
+      unsafe {
+        memcpy(start.add(found), to, toLen);
+      }
+      if (every === 0) {
+        break;
+      }
+      found = findBytes(start, length, from, fromLen, found + fromLen);
+    }
+    unsafe result.write({ start, length, buffer });
+    return;
+  }
+  let out = bufWithCapacity(length + toLen);
+  let pos: usize = 0;
+  let found = first;
+  while (found !== NOT_FOUND) {
     bufPushBytes(Pointer.of(out), unsafe start.add(pos), found - pos);
     bufPushBytes(Pointer.of(out), to, toLen);
     pos = found + fromLen;
     if (every === 0) {
-      bufPushBytes(Pointer.of(out), unsafe start.add(pos), length - pos);
       break;
     }
+    found = findBytes(start, length, from, fromLen, pos);
   }
+  bufPushBytes(Pointer.of(out), unsafe start.add(pos), length - pos);
   const made = joltStringNew(out.data, out.len);
   bufFree(Pointer.of(out));
+  if (owned !== 0) {
+    jolt_string_release(buffer);
+  }
   unsafe result.write(made);
+}
+
+@extern("C")
+export function jolt_string_replace(
+  start: Pointer<u8>,
+  length: usize,
+  from: Pointer<u8>,
+  fromLen: usize,
+  to: Pointer<u8>,
+  toLen: usize,
+  every: u8,
+  result: Pointer<JoltString>,
+): void {
+  stringReplaceImpl(
+    start,
+    length,
+    Pointer.null<u8>(),
+    from,
+    fromLen,
+    to,
+    toLen,
+    every,
+    0,
+    result,
+  );
+}
+
+@extern("C")
+export function jolt_string_replace_owned(
+  start: Pointer<u8>,
+  length: usize,
+  buffer: Pointer<u8>,
+  from: Pointer<u8>,
+  fromLen: usize,
+  to: Pointer<u8>,
+  toLen: usize,
+  every: u8,
+  owned: u8,
+  result: Pointer<JoltString>,
+): void {
+  stringReplaceImpl(start, length, buffer, from, fromLen, to, toLen, every, owned, result);
 }
 
 @extern("C")

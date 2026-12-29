@@ -2010,6 +2010,7 @@ function stringMethodWithOwnership(
   const method = prog.tree.text(name.symbol);
 
   let result = Pointer.null<u8>();
+  let receiverConsumed = false;
   if (method === "includes" || method === "startsWith" || method === "endsWith") {
     const asked = method === "includes"
       ? sm.includes
@@ -2024,9 +2025,25 @@ function stringMethodWithOwnership(
   } else if (method === "trimEnd") {
     result = stringGiven(g, prog, sm.trim, [start, length, buffer, llvmConstInt(byteTy, 2, false)]);
   } else if (method === "toLowerCase") {
-    result = stringGiven(g, prog, sm.cased, [start, length, llvmConstInt(byteTy, 0, false)]);
+    const ownedFlag = llvmConstInt(byteTy, ownedReceiver ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.casedOwned, [
+      start,
+      length,
+      buffer,
+      llvmConstInt(byteTy, 0, false),
+      ownedFlag,
+    ]);
+    receiverConsumed = ownedReceiver;
   } else if (method === "toUpperCase") {
-    result = stringGiven(g, prog, sm.cased, [start, length, llvmConstInt(byteTy, 1, false)]);
+    const ownedFlag = llvmConstInt(byteTy, ownedReceiver ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.casedOwned, [
+      start,
+      length,
+      buffer,
+      llvmConstInt(byteTy, 1, false),
+      ownedFlag,
+    ]);
+    receiverConsumed = ownedReceiver;
   } else if (method === "repeat") {
     countGiven(g, prog, given[0], method, "count", span);
     result = stringGiven(g, prog, sm.repeat, [start, length, buffer, given[0]]);
@@ -2052,15 +2069,19 @@ function stringMethodWithOwnership(
     const fromParts = stringParts(g, prog, given[0]);
     const toParts = stringParts(g, prog, given[1]);
     const every = llvmConstInt(byteTy, method === "replaceAll" ? 1 : 0, false);
-    result = stringGiven(g, prog, sm.replace, [
+    const ownedFlag = llvmConstInt(byteTy, ownedReceiver ? 1 : 0, false);
+    result = stringGiven(g, prog, sm.replaceOwned, [
       start,
       length,
+      buffer,
       fromParts.bytes,
       fromParts.length,
       toParts.bytes,
       toParts.length,
       every,
+      ownedFlag,
     ]);
+    receiverConsumed = ownedReceiver;
   } else if (method === "split") {
     let ty = prog.types.of(id);
     if (ty.kind === TypeKind.Optional) {
@@ -2115,7 +2136,7 @@ function stringMethodWithOwnership(
     result = positionGiven(g, sm.step, [start, length, given[0], back]);
   }
 
-  if (ownedReceiver) {
+  if (ownedReceiver && !receiverConsumed) {
     release(g, prog, eng, strVal, tyString());
   }
   for (let i: usize = 0; i < (args.length as usize); i += 1) {
