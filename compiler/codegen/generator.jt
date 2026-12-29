@@ -956,7 +956,6 @@ function isWrittenToCopy(prog: Program, fnId: FunctionId): boolean {
 function hasInteriorMut(types: Types, ty: Ty, seen: Set<u32>): boolean {
   switch (ty.kind) {
     case TypeKind.Atomic:
-    case TypeKind.Arena:
     case TypeKind.Shared:
     case TypeKind.Channel:
     case TypeKind.Pointer:

@@ -85,6 +85,7 @@ import {
   llvmTypeOf,
   llvmVoidType,
   llvmIsInstruction,
+  llvmIsNull,
 } from "./llvm.jt";
 import { isFixedIndexSafe, isRangeBceSafe, matchBceIndex, wholeIndexLiteralOf } from "./opt.jt";
 import {
@@ -106,9 +107,6 @@ import {
   stringConstant,
 } from "./values.jt";
 import { objectPlace } from "./objects.jt";
-
-@extern("C")
-declare function LLVMIsNull(val: LlvmValue): i32;
 
 // Byte offset from an array block header to element 0; matches `ELEMENTS` in `runtime/src/array.rs`.
 const ARRAY_ELEMENTS_OFFSET: u64 = 48;
@@ -138,7 +136,7 @@ function isConstZero(val: LlvmValue): boolean {
   ) {
     return false;
   }
-  return (unsafe LLVMIsNull(val)) !== 0;
+  return llvmIsNull(val);
 }
 
 function elementCodeKey(arrayId: u32, retain: boolean): u64 {
@@ -742,9 +740,20 @@ export function elementPlace(
   const elemTy = elementTyOf(prog, objTy.clone());
   if (objTy.kind === TypeKind.View) {
     const parts = elementsOf(g, prog, eng, objExpr);
-    const idx = checkedIndex(g, prog, eng, indexExpr, parts.length, prog.tree.exprSpan(id));
+    const bceMatch = matchBceIndex(prog, g.loopBce, objExpr, indexExpr);
+    let idx = Pointer.null<u8>();
+    if (bceMatch !== null) {
+      const shadow = llvmBuildLoad2(g.builder, g.sizeType, bceMatch.shadowIdx, "bce_idx");
+      idx = bceMatch.hasBase
+        ? llvmBuildNUWAdd(g.builder, bceMatch.baseVal, shadow, "bce_affine")
+        : shadow;
+    } else if (isRangeBceSafe(prog, g.optInfo, g.rangeFacts, objExpr, indexExpr)) {
+      idx = uncheckedIntIndex(g, prog, eng, indexExpr);
+    } else {
+      idx = checkedIndex(g, prog, eng, indexExpr, parts.length, prog.tree.exprSpan(id));
+    }
     const elemLlvm = g.llvmType(prog.types, elemTy.clone());
-    const slot = llvmBuildGEP2(g.builder, elemLlvm, parts.elements, [idx], "element");
+    const slot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, parts.elements, [idx], "element");
     return { place: slot, ty: elemTy };
   }
   const ptrTy = g.ptrType();
@@ -2909,6 +2918,25 @@ export function multiArrayMade(mut g: CodegenState, prog: Program, id: ExprId): 
   return llvmConstNull(g.multiArrayType(prog.types, maTy.id));
 }
 
+export function multiArrayLengthSize(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: ExprId,
+): LlvmValue {
+  const objTy = prog.types.of(obj);
+  const maLlvm = g.multiArrayType(prog.types, objTy.id);
+  const ptrTy = g.ptrType();
+  const place = objectPlace(g, prog, eng, obj);
+  const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+  const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+  const len = arrayLengthVal(g, prog, block0);
+  if (place.temp.present) {
+    eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
+  }
+  return len;
+}
+
 export function multiArrayMember(
   mut g: CodegenState,
   prog: Program,
@@ -2931,9 +2959,17 @@ export function multiArrayMember(
         break;
       }
     }
-    const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, fieldIndex, "ma_col_ptr");
-    const block = llvmBuildLoad2(g.builder, ptrTy, colPtr, "ma_col");
-    const count = arrayLengthVal(g, prog, block);
+    const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
+    const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
+    const count = arrayLengthVal(g, prog, block0);
+    const block = fieldIndex === 0
+      ? block0
+      : llvmBuildLoad2(
+          g.builder,
+          ptrTy,
+          llvmBuildStructGEP2(g.builder, maLlvm, place.place, fieldIndex, "ma_col_ptr"),
+          "ma_col",
+        );
     const first = g.optimize
       ? arrayElements(g, prog, block)
       : g.call(g.runtime.arrayElements, [block], "");
@@ -2942,13 +2978,7 @@ export function multiArrayMember(
     }
     return viewMade(g, first, count);
   }
-  const place = objectPlace(g, prog, eng, obj);
-  const col0Ptr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, 0, "ma_col0");
-  const block0 = llvmBuildLoad2(g.builder, ptrTy, col0Ptr, "ma_block0");
-  const len = arrayLengthVal(g, prog, block0);
-  if (place.temp.present) {
-    eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
-  }
+  const len = multiArrayLengthSize(g, prog, eng, obj);
   return llvmBuildUIToFP(g.builder, len, llvmDoubleType(g.context), "length");
 }
 

@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { Span } from "../syntax/source.jt";
-import { Argument, ExprId, FunctionId, Name } from "../syntax/tree.jt";
+import { Argument, ExprId, ExprKind, FunctionId, Name } from "../syntax/tree.jt";
 import { DefKind } from "../sema/names.jt";
 import {
   Integer,
@@ -47,6 +47,8 @@ import {
   llvmBuildIsNotNull,
   llvmBuildIsNull,
   llvmBuildLoad2,
+  llvmBuildMemSet,
+  llvmBuildMul,
   llvmBuildNeg,
   llvmBuildNot,
   llvmBuildOr,
@@ -58,7 +60,9 @@ import {
   llvmBuildSExtOrBitCast,
   llvmBuildStore,
   llvmBuildStructGEP2,
+  llvmBuildSub,
   llvmBuildTrunc,
+  llvmBuildUDiv,
   llvmBuildZExt,
   llvmBuildZExtOrBitCast,
   llvmConstAllOnes,
@@ -82,6 +86,8 @@ import {
   llvmInt16Type,
   llvmInt32Type,
   llvmInt64Type,
+  llvmIsInstruction,
+  llvmIsNull,
   llvmOffsetOfElement,
   llvmPositionAtEnd,
   llvmSetAlignment,
@@ -91,8 +97,8 @@ import {
   llvmStructType,
   llvmTypeOf,
   llvmVoidType,
-  llvmIsInstruction,
 } from "./llvm.jt";
+import { isZeroConstExpr } from "./opt.jt";
 import {
   Bug,
   CallValueResult,
@@ -429,11 +435,32 @@ export function memCalled(
         call.b,
         "an allocation count must be a whole number from 0 up",
       );
-      const fillVal = call.kind === MemCallKind.ArenaSlice
+      const isSlice = call.kind === MemCallKind.ArenaSlice;
+      const isByteElem =
+        isSlice &&
+        (call.elem.kind === TypeKind.Boolean ||
+          (call.elem.kind === TypeKind.Integer &&
+            (integerFromId(call.elem.id) === Integer.U8 ||
+              integerFromId(call.elem.id) === Integer.I8)));
+      let isKnownZero = false;
+      if (isSlice && !isByteElem) {
+        if (isZeroConstExpr(prog, call.c)) {
+          isKnownZero = true;
+        } else if (prog.tree.expr(call.c).kind === ExprKind.Name) {
+          const def = prog.names.definition(call.c);
+          if (def !== null && def.kind === DefKind.Variable && g.optInfo.zeroConstVars.has(def.id)) {
+            isKnownZero = true;
+          }
+        }
+      }
+      const fillVal = isSlice && !isKnownZero
         ? eng.value(g, prog, call.c)
         : Pointer.null<u8>();
+      if (isSlice && !isByteElem && !isKnownZero && llvmIsNull(fillVal)) {
+        isKnownZero = true;
+      }
       const layout = typeLayout(prog.types, call.elem.clone());
-      const bytes = memTotalBytes(g, prog, eng, n, layout.size, span);
+      const elemSize: u64 = layout.size > 0 ? layout.size : 1;
       const arenaTy = g.arenaType();
       const basePtr = llvmBuildStructGEP2(g.builder, arenaTy, obj.place, 0, "base_ptr");
       const capPtr = llvmBuildStructGEP2(g.builder, arenaTy, obj.place, 1, "cap_ptr");
@@ -443,26 +470,27 @@ export function memCalled(
       const offset = llvmBuildLoad2(g.builder, g.sizeType, offPtr, "offset");
 
       const alignVal: u64 = layout.align > 1 ? layout.align : 1;
-      const mask = llvmConstInt(g.sizeType, alignVal - 1, false);
-      const invMask = llvmConstInt(g.sizeType, ~(alignVal - 1), false);
-      const pairTy = llvmStructType(g.context, [g.sizeType, llvmInt1Type(g.context)], false);
-      const addFnTy = llvmFunctionType(pairTy, [g.sizeType, g.sizeType], false);
-      let uadd = llvmGetNamedFunction(g.module, "llvm.uadd.with.overflow.i64");
-      if (uadd.isNull()) {
-        uadd = llvmAddFunction(g.module, "llvm.uadd.with.overflow.i64", addFnTy);
+      let aligned = offset;
+      let avail = Pointer.null<u8>();
+      let alignOk = Pointer.null<u8>();
+      if (alignVal <= 1) {
+        alignOk = llvmBuildICmp(g.builder, IntPredicate.Ule, aligned, cap, "off_in_cap");
+        avail = llvmBuildSub(g.builder, cap, aligned, "avail");
+      } else {
+        const mask = llvmConstInt(g.sizeType, alignVal - 1, false);
+        const invMask = llvmConstInt(g.sizeType, ~(alignVal - 1), false);
+        const bumped = llvmBuildAdd(g.builder, offset, mask, "bumped");
+        aligned = llvmBuildAnd(g.builder, bumped, invMask, "aligned");
+        const noOvf = llvmBuildICmp(g.builder, IntPredicate.Uge, aligned, offset, "no_ovf");
+        const offInCap = llvmBuildICmp(g.builder, IntPredicate.Ule, aligned, cap, "off_in_cap");
+        alignOk = llvmBuildAnd(g.builder, noOvf, offInCap, "align_ok");
+        avail = llvmBuildSub(g.builder, cap, aligned, "avail");
       }
-      const alignAdd = llvmBuildCall2(g.builder, addFnTy, uadd, [offset, mask], "align_add");
-      const bumped = llvmBuildExtractValue(g.builder, alignAdd, 0, "bumped");
-      const ovf1 = llvmBuildExtractValue(g.builder, alignAdd, 1, "ovf1");
-      const aligned = llvmBuildAnd(g.builder, bumped, invMask, "aligned");
-
-      const endAdd = llvmBuildCall2(g.builder, addFnTy, uadd, [aligned, bytes], "end_add");
-      const end = llvmBuildExtractValue(g.builder, endAdd, 0, "end");
-      const ovf2 = llvmBuildExtractValue(g.builder, endAdd, 1, "ovf2");
-      const anyOvf = llvmBuildOr(g.builder, ovf1, ovf2, "any_ovf");
-      const noOvf = llvmBuildNot(g.builder, anyOvf, "no_ovf");
-      const inCap = llvmBuildICmp(g.builder, IntPredicate.Ule, end, cap, "in_cap");
-      const fits = llvmBuildAnd(g.builder, noOvf, inCap, "fits");
+      const maxCount = elemSize === 1
+        ? avail
+        : llvmBuildUDiv(g.builder, avail, llvmConstInt(g.sizeType, elemSize, false), "max_count");
+      const countFits = llvmBuildICmp(g.builder, IntPredicate.Ule, n, maxCount, "count_fits");
+      const fits = llvmBuildAnd(g.builder, alignOk, countFits, "fits");
 
       const resultTy = prog.types.of(id);
       const resLlvm = g.llvmType(prog.types, resultTy.clone());
@@ -473,43 +501,67 @@ export function memCalled(
       llvmBuildCondBr(g.builder, fits, okBb, oomBb);
 
       llvmPositionAtEnd(g.builder, okBb);
+      const bytes = layout.size === 0
+        ? llvmConstNull(g.sizeType)
+        : (layout.size === 1
+          ? n
+          : llvmBuildMul(g.builder, n, llvmConstInt(g.sizeType, layout.size, false), "bytes"));
+      const end = llvmBuildAdd(g.builder, aligned, bytes, "end");
       llvmBuildStore(g.builder, end, offPtr);
-      const slot = llvmBuildGEP2(g.builder, llvmInt8Type(g.context), base, [aligned], "slot");
+      const slot = llvmBuildInBoundsGEP2(g.builder, llvmInt8Type(g.context), base, [aligned], "slot");
       let okEndBb = okBb;
       let some = Pointer.null<u8>();
-      if (call.kind === MemCallKind.ArenaSlice) {
-        const elemLlvm = g.llvmType(prog.types, call.elem.clone());
-        const loopCond = llvmAppendBasicBlock(g.context, fn, "arena.fill.cond");
-        const loopBody = llvmAppendBasicBlock(g.context, fn, "arena.fill.body");
-        const loopDone = llvmAppendBasicBlock(g.context, fn, "arena.fill.done");
-        const idxSlot = g.roomOf(g.sizeType);
-        llvmBuildStore(g.builder, llvmConstNull(g.sizeType), idxSlot);
-        llvmBuildBr(g.builder, loopCond);
+      if (isSlice) {
+        if (isByteElem) {
+          const byteVal = llvmBuildZExtOrBitCast(
+            g.builder,
+            fillVal,
+            llvmInt8Type(g.context),
+            "fill_byte",
+          );
+          llvmBuildMemSet(g.builder, slot, byteVal, n, 1);
+        } else if (isKnownZero) {
+          llvmBuildMemSet(
+            g.builder,
+            slot,
+            llvmConstNull(llvmInt8Type(g.context)),
+            bytes,
+            alignVal as u32,
+          );
+        } else {
+          const elemLlvm = g.llvmType(prog.types, call.elem.clone());
+          const loopCond = llvmAppendBasicBlock(g.context, fn, "arena.fill.cond");
+          const loopBody = llvmAppendBasicBlock(g.context, fn, "arena.fill.body");
+          const loopDone = llvmAppendBasicBlock(g.context, fn, "arena.fill.done");
+          const idxSlot = g.roomOf(g.sizeType);
+          llvmBuildStore(g.builder, llvmConstNull(g.sizeType), idxSlot);
+          llvmBuildBr(g.builder, loopCond);
 
-        llvmPositionAtEnd(g.builder, loopCond);
-        const curIdx = llvmBuildLoad2(g.builder, g.sizeType, idxSlot, "i");
-        const more = llvmBuildICmp(g.builder, IntPredicate.Ult, curIdx, n, "more");
-        llvmBuildCondBr(g.builder, more, loopBody, loopDone);
+          llvmPositionAtEnd(g.builder, loopCond);
+          const curIdx = llvmBuildLoad2(g.builder, g.sizeType, idxSlot, "i");
+          const more = llvmBuildICmp(g.builder, IntPredicate.Ult, curIdx, n, "more");
+          llvmBuildCondBr(g.builder, more, loopBody, loopDone);
 
-        llvmPositionAtEnd(g.builder, loopBody);
-        const elemPtr = llvmBuildGEP2(g.builder, elemLlvm, slot, [curIdx], "elem_ptr");
-        llvmBuildStore(g.builder, fillVal, elemPtr);
-        const nextIdx = llvmBuildAdd(
-          g.builder,
-          curIdx,
-          llvmConstInt(g.sizeType, 1, false),
-          "i_next",
-        );
-        llvmBuildStore(g.builder, nextIdx, idxSlot);
-        llvmBuildBr(g.builder, loopCond);
+          llvmPositionAtEnd(g.builder, loopBody);
+          const elemPtr = llvmBuildInBoundsGEP2(g.builder, elemLlvm, slot, [curIdx], "elem_ptr");
+          llvmBuildStore(g.builder, fillVal, elemPtr);
+          const nextIdx = llvmBuildAdd(
+            g.builder,
+            curIdx,
+            llvmConstInt(g.sizeType, 1, false),
+            "i_next",
+          );
+          llvmBuildStore(g.builder, nextIdx, idxSlot);
+          llvmBuildBr(g.builder, loopCond);
 
-        llvmPositionAtEnd(g.builder, loopDone);
+          llvmPositionAtEnd(g.builder, loopDone);
+          okEndBb = loopDone;
+        }
         const innerViewTy = prog.types.optionals.inner(resultTy.id);
         let viewVal = llvmGetUndef(g.llvmType(prog.types, innerViewTy));
         viewVal = llvmBuildInsertValue(g.builder, viewVal, slot, 0, "view_ptr");
         viewVal = llvmBuildInsertValue(g.builder, viewVal, n, 1, "view_len");
         some = eng.someValue(g, prog, viewVal, resultTy.clone());
-        okEndBb = loopDone;
       } else {
         some = eng.someValue(g, prog, slot, resultTy.clone());
       }
