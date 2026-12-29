@@ -32,7 +32,7 @@ A field typed with a literal (`true`, `false`, a single string literal, or a who
 
 ### Nested objects, destructuring, and spread
 
-Nested plain objects are stored inline inside their parent. An optional self-referential field (`next: Node?`) is boxed on the heap automatically and freed deterministically when its owner leaves scope. Direct non-optional self-containment (`type Bad = { next: Bad }`) is rejected as an infinite type.
+Nested plain objects are stored inline inside their parent. An optional self-referential field (`next: Node?`) is boxed on the heap automatically and freed deterministically when its owner leaves scope. When a recursive `T?` value does not escape the current function, the compiler promotes it to the stack; when a uniquely owned recursive box is reassigned or returned after mutation, the compiler reuses its existing heap slot in place instead of allocating and freeing. Direct non-optional self-containment (`type Bad = { next: Bad }`) is rejected as an infinite type.
 
 Destructuring an existing variable borrows its fields, while destructuring an owned call result binds owned variables (`const [user, orders] = await Promise.all([...])`).
 
@@ -110,7 +110,7 @@ describe(new Square(3));
 
 Passing a concrete class to a function taking an interface parameter (`describe(new Circle(2))`) specializes the function statically with no heap allocation and no indirect call.
 
-When you store mixed classes in a variable, field, array, optional, or return value typed with the interface, the compiler boxes each value on the heap behind a `{ data, vtable }` fat pointer and frees it deterministically when its owner ends:
+When you store mixed classes in a variable, field, array, optional, or return value typed with the interface, the compiler builds a `{ data, vtable }` fat pointer. Local interface values and borrowed interface arguments that do not escape the current function are promoted to the stack with zero heap allocation; escaping interface values are boxed on the heap and freed deterministically when their owner ends:
 
 ```ts
 const shapes: Shape[] = [new Circle(1), new Square(2)];
@@ -189,6 +189,7 @@ function work(): void {
 - **No moves out of `this`.** `[Symbol.dispose]()` may mutate `this`, but cannot move `this` or move fields out of `this`.
 - **Infallible.** `[Symbol.dispose]()` takes no parameters and returns `void`; handle any `Result` inside it.
 - **No implicit cloning or destructuring.** Disposable classes do not receive an automatic `.clone()`, cannot be spread, and cannot have fields moved out.
+- **Mutually exclusive with `@linear`.** When a resource must be explicitly consumed (such as a transaction requiring `commit` or `rollback`) rather than silently closed on scope exit, mark the class `@linear` instead of defining `[Symbol.dispose]()`; see [ownership](ownership.md#mustuse-and-linear).
 
 ## Equality
 

@@ -14,7 +14,7 @@ import {
 } from "std/net";
 ```
 
-`std/net` provides DNS resolution, non-blocking TCP sockets, UDP sockets, Unix domain sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (`io_uring` with automatic `epoll` fallback on Linux, `epoll` on Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/net` provides DNS resolution, non-blocking TCP sockets, UDP sockets, Unix domain sockets, and persistent or one-shot TLS sessions wired directly into Jolt's native event reactor (completion-based `io_uring` with a runtime-managed cancellation-safe buffer pool and automatic `epoll` fallback on Linux—disable with `JOLT_NO_IO_URING=1`—`epoll` on Android, `kqueue` on macOS and iOS, and `WSAPoll` on Windows). Third-party dependencies require the `net` permission in `jolt.json`.
 
 Socket errors return `Result<T, NetError>`, where `NetError` exposes `kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other"` and `message: string`. `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `TlsListener`, and `TlsStream` all implement `[Symbol.dispose]()`, closing their underlying sockets and TLS sessions automatically when leaving scope or when a task is cancelled. Each handle also provides a consuming static method (`TcpStream.close(stream)`, `TcpListener.close(listener)`, `UdpSocket.close(socket)`, `UnixStream.close(stream)`, `UnixListener.close(listener)`, `TlsStream.close(stream)`, `TlsListener.close(listener)`) that takes the handle by `own`, turning any accidental use after close into a compile-time `used-after-move` error.
 

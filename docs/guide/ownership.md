@@ -450,6 +450,20 @@ object does not conflict with an active borrow of a sibling field. Dynamic
 indices (`accts[i]`) and resizing operations (`accts.push(...)`) still overlap
 every element slot.
 
+Borrow liveness is also path-sensitive with respect to `null`. When a nullable
+borrow (`const hit = map.get(key)`) is proven `null` on a branch through
+`=== null`, `!== null`, `!`, `&&`, `||`, or `??`, the borrow is inactive on
+that path, so the source can be mutated right away without restructuring:
+
+```ts
+const existing = cache.get(id);
+if (existing === null) {
+  cache.set(id, { name: "ada", age: 36 });
+} else {
+  console.log(existing.name);
+}
+```
+
 **Narrowing ends when the value might have changed.** After
 `if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
 treats the value as checked only until the next change to it, or to anything
@@ -770,6 +784,48 @@ function save(path: string, data: Bytes): Result<void, Error> {
   const f = try File.create(path);
   try f.write(data);
   return Ok();
+}
+```
+
+### `@mustUse` and `@linear`
+
+Automatic scope-exit cleanup works well for handles that have one obvious
+teardown action (closing a file or socket). Two attributes let libraries opt
+into stricter consumption checks per type or function:
+
+- **`@mustUse`** (or `@mustUse("reason")`) applies to `function`, `class`,
+  `type`, `interface`, and `enum` declarations. Ignoring a return value from a
+  `@mustUse` function or a value of a `@mustUse` type triggers a `must-use`
+  warning; explicitly discard with `const _ = ...` when intentional.
+- **`@linear`** applies to `class` declarations whose instances must be
+  consumed explicitly rather than silently dropped (for example, a database
+  transaction that must either `commit` or `rollback`). Leaving a `@linear`
+  value unused at scope exit, discarding it as a statement or `const _`, or
+  consuming it on only one branch (including early exits from `try`) is an
+  `unused-linear` compile error. A `@linear` class cannot define
+  `[Symbol.dispose]()`.
+
+```ts
+@mustUse("check whether the lock was acquired")
+function tryLock(): boolean {
+  return true;
+}
+
+@linear
+class Tx {
+  constructor(public id: number) {}
+  commit(own this): void {}
+  rollback(own this): void {}
+}
+
+function run(ok: boolean): void {
+  const _ = tryLock();
+  const tx = new Tx(1);
+  if (ok) {
+    tx.commit();
+  } else {
+    tx.rollback();
+  }
 }
 ```
 
