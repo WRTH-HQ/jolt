@@ -1,0 +1,8 @@
+// basics #attributes: @linear is only allowed on classes
+// error: invalid-attribute
+@linear
+function bad(): void {}
+
+function main(): void {
+  bad();
+}

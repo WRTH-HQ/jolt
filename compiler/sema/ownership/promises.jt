@@ -30,9 +30,15 @@ enum HolderKind {
   Call,
 }
 
-type PromiseHolder = {
+enum ObligKind {
+  Promise,
+  Linear,
+}
+
+type ObligHolder = {
   variable: VariableId;
   kind: HolderKind;
+  oblig: ObligKind;
   callExpr: ExprId;
 };
 
@@ -49,20 +55,31 @@ function isPromiseType(types: Types, ty: Ty): boolean {
   return false;
 }
 
+function obligationKindOf(types: Types, ty: Ty): ObligKind? {
+  if (isPromiseType(types, ty)) {
+    return ObligKind.Promise;
+  }
+  if (types.isLinearType(ty)) {
+    return ObligKind.Linear;
+  }
+  return null;
+}
+
 function addHolder(
-  holders: PromiseHolder[],
+  holders: ObligHolder[],
   seen: Set<VariableId>,
   variable: VariableId,
   kind: HolderKind,
+  oblig: ObligKind,
   callExpr: ExprId,
 ): void {
   if (!seen.has(variable)) {
     seen.add(variable);
-    holders.push({ variable, kind, callExpr });
+    holders.push({ variable, kind, oblig, callExpr });
   }
 }
 
-function collectPromiseHolders(
+function collectObligHolders(
   tree: Tree,
   names: Names,
   types: Types,
@@ -70,8 +87,8 @@ function collectPromiseHolders(
   modes: Modes,
   fnId: FunctionId,
   flow: Flow,
-): PromiseHolder[] {
-  const holders: PromiseHolder[] = [];
+): ObligHolder[] {
+  const holders: ObligHolder[] = [];
   const seen = new Set<VariableId>();
 
   for (let bi: usize = 0; bi < (flow.blocks.length as usize); bi += 1) {
@@ -82,8 +99,11 @@ function collectPromiseHolders(
         const sn = modes.secondName(types, flows, s.variable);
         const owns = sn.kind === SecondNameKind.Apart || sn.kind === SecondNameKind.Owner;
         const param = flows.parameterIn(fnId, s.variable);
-        if (owns && param === null && isPromiseType(types, types.variable(s.variable))) {
-          addHolder(holders, seen, s.variable, HolderKind.Variable, NO_ID);
+        if (owns && param === null) {
+          const okind = obligationKindOf(types, types.variable(s.variable));
+          if (okind !== null) {
+            addHolder(holders, seen, s.variable, HolderKind.Variable, okind, NO_ID);
+          }
         }
       } else if (
         s.kind === StepKind.Read ||
@@ -93,8 +113,11 @@ function collectPromiseHolders(
         const res = names.result(s.at);
         if (res !== null && res === s.path.root) {
           const borrowed = modes.borrowedResultName(types, flows, s.path.root) !== null;
-          if (!borrowed && isPromiseType(types, types.of(s.at))) {
-            addHolder(holders, seen, s.path.root, HolderKind.Call, s.at);
+          if (!borrowed) {
+            const okind = obligationKindOf(types, types.of(s.at));
+            if (okind !== null) {
+              addHolder(holders, seen, s.path.root, HolderKind.Call, okind, s.at);
+            }
           }
         }
       }
@@ -108,26 +131,71 @@ function collectPromiseHolders(
     if (variable === null) {
       continue;
     }
-    if (
-      modes.keptAt(flows, fnId, index) !== null &&
-      isPromiseType(types, types.variable(variable))
-    ) {
-      addHolder(holders, seen, variable, HolderKind.Parameter, NO_ID);
+    if (modes.keptAt(flows, fnId, index) !== null) {
+      const okind = obligationKindOf(types, types.variable(variable));
+      if (okind !== null) {
+        addHolder(holders, seen, variable, HolderKind.Parameter, okind, NO_ID);
+      }
     }
   }
 
   const caps = capturedParameters(tree, names, fnId);
   for (let ci: usize = 0; ci < (caps.length as usize); ci += 1) {
     const cap = caps[ci];
-    if (
-      modes.keptAt(flows, fnId, cap.param) !== null &&
-      isPromiseType(types, types.variable(cap.variable))
-    ) {
-      addHolder(holders, seen, cap.variable, HolderKind.Parameter, NO_ID);
+    if (modes.keptAt(flows, fnId, cap.param) !== null) {
+      const okind = obligationKindOf(types, types.variable(cap.variable));
+      if (okind !== null) {
+        addHolder(holders, seen, cap.variable, HolderKind.Parameter, okind, NO_ID);
+      }
     }
   }
 
   return holders;
+}
+
+function linearNotUsedDiagnostic(
+  tree: Tree,
+  names: Names,
+  types: Types,
+  fnId: FunctionId,
+  holder: ObligHolder,
+  promiseMoves: PromiseMoves,
+): Diagnostic {
+  if (holder.kind === HolderKind.Call) {
+    const d = new Diagnostic(
+      ErrorName.UnusedLinear,
+      "linear value is discarded without being consumed",
+      tree.exprSpan(holder.callExpr),
+      "this `@linear` value must be explicitly consumed",
+    );
+    d.setHelp("bind it and call a consuming `own` method, return it, or pass it to an `own` parameter");
+    return d;
+  }
+
+  const v = names.variable(holder.variable);
+  const name = tree.text(v.name.symbol);
+  const inside = names.functionName(tree, fnId);
+  const firstMoveAt = promiseMoves.firstMoveAt.get(holder.variable);
+  const varTy = types.variable(holder.variable);
+
+  const message =
+    firstMoveAt !== null
+      ? `linear value \`${name}\` is not consumed on every path through ${inside}`
+      : `linear value \`${name}\` must be consumed before leaving ${inside}`;
+
+  let label = `\`${name}\` holds a \`@linear\` value from here`;
+  if (holder.kind === HolderKind.Parameter) {
+    label = `${inside} takes ownership of a \`@linear\` value here`;
+  } else if (varTy.kind === TypeKind.Optional) {
+    label = `\`${name}\` may hold a \`@linear\` value`;
+  }
+
+  const d = new Diagnostic(ErrorName.UnusedLinear, message, v.name.span.clone(), label);
+  d.setHelp("consume it via an `own` method, return it, or move it on every path (including early returns and `try`)");
+  if (firstMoveAt !== null) {
+    d.addSecondary(tree.exprSpan(firstMoveAt), `\`${name}\` is consumed here, on some paths only`);
+  }
+  return d;
 }
 
 function promiseNotUsedDiagnostic(
@@ -135,9 +203,12 @@ function promiseNotUsedDiagnostic(
   names: Names,
   types: Types,
   fnId: FunctionId,
-  holder: PromiseHolder,
+  holder: ObligHolder,
   promiseMoves: PromiseMoves,
 ): Diagnostic {
+  if (holder.oblig === ObligKind.Linear) {
+    return linearNotUsedDiagnostic(tree, names, types, fnId, holder, promiseMoves);
+  }
   if (holder.kind === HolderKind.Call) {
     const d = new Diagnostic(
       ErrorName.UnusedPromise,
@@ -198,7 +269,7 @@ export function promisesNotUsed(
   flow: Flow,
   promiseMoves: PromiseMoves,
 ): Diagnostic[] {
-  const holders = collectPromiseHolders(tree, names, types, flows, modes, fnId, flow);
+  const holders = collectObligHolders(tree, names, types, flows, modes, fnId, flow);
   const holderCount = holders.length as usize;
   if (holderCount === 0 || flow.blocks.length === 0) {
     return [];

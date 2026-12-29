@@ -1,6 +1,7 @@
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { decodeStringLiteral, parseNumberLiteral } from "../../syntax/literal.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
+import { isMetaAttr, validateMetaAttrs } from "../../syntax/target.jt";
 import {
   BinaryOp,
   CaseNode,
@@ -728,10 +729,10 @@ function localItem(
   item: ItemNode,
 ): void {
   if (item.attributes.len > 0) {
+    validateMetaAttrs(tree, item.kind, item.attributes, c.diagnostics);
     for (let i: u32 = 0; i < item.attributes.len; i += 1) {
       const attr = tree.extraAttrs[(item.attributes.start + i) as usize];
-      const name = tree.text(attr.name.symbol);
-      if (name !== "deprecated" && name !== "target") {
+      if (!isMetaAttr(tree, attr)) {
         c.unbuilt(attr.name.span.clone(), "attributes");
         return;
       }

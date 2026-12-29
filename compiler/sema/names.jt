@@ -2633,6 +2633,16 @@ class Resolver {
               this.names.nameResult(id, this.tree.extraNames[ce.b as usize].clone());
             }
           }
+        } else {
+          const cDef = this.names.definition(e.a);
+          if (cDef !== null && cDef.kind === DefKind.Item) {
+            const ce = this.tree.expr(e.a);
+            if (ce.kind === ExprKind.Name) {
+              this.names.nameResult(id, { symbol: ce.a, span: this.tree.exprSpan(e.a) });
+            } else if (ce.kind === ExprKind.Member) {
+              this.names.nameResult(id, this.tree.extraNames[ce.b as usize].clone());
+            }
+          }
         }
         for (let i: u32 = 0; i < e.c; i += 1) {
           this.ty(this.tree.extraIds[(e.b + i) as usize]);

@@ -1,0 +1,12 @@
+// basics #attributes: @linear class cannot define Symbol.dispose
+@linear
+// error: invalid-attribute
+class Tx {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  [Symbol.dispose](): void {}
+}
+
+function main(): void {}

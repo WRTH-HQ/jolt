@@ -1,7 +1,7 @@
 import { Diagnostic, ErrorName, cloneDiagnostic } from "../../syntax/diagnostic.jt";
 import { ENTRY_MODULE, resolveModuleName, stripQuotes } from "../../syntax/modules.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
-import { hasNonMetaAttr, validateDeprecatedAttrs } from "../../syntax/target.jt";
+import { hasNonMetaAttr, isMetaAttr, validateMetaAttrs } from "../../syntax/target.jt";
 import {
   Argument,
   ExprId,
@@ -748,7 +748,7 @@ function moduleItem(
   item: ItemNode,
 ): void {
   if (item.attributes.len > 0) {
-    validateDeprecatedAttrs(tree, item.attributes, c.diagnostics);
+    validateMetaAttrs(tree, item.kind, item.attributes, c.diagnostics);
   }
   if (item.kind === ItemKind.Function && item.flags !== 0 && (!tree.isLibrary(item.a) || hasNonMetaAttr(tree, item.attributes))) {
     return;
@@ -760,8 +760,7 @@ function moduleItem(
   if (!allowsAttr && item.attributes.len > 0) {
     for (let i: u32 = 0; i < item.attributes.len; i += 1) {
       const attr = tree.extraAttrs[(item.attributes.start + i) as usize];
-      const attrName = tree.text(attr.name.symbol);
-      if (attrName !== "target" && attrName !== "deprecated") {
+      if (!isMetaAttr(tree, attr)) {
         c.unbuilt(attr.name.span.clone(), "attributes");
         return;
       }

@@ -184,7 +184,7 @@ function pathReachedBy(
   if (e.kind === ExprKind.Member && calls.get(id) !== null) {
     return null;
   }
-  if (e.kind === ExprKind.Call && inResults) {
+  if ((e.kind === ExprKind.Call || e.kind === ExprKind.New) && inResults) {
     const r = names.result(id);
     return r !== null ? pathVariable(r) : null;
   }

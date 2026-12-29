@@ -120,10 +120,14 @@ function fieldsKey(isTuple: boolean, fields: Field[]): string {
 export class Objects {
   shapes: Shape[];
   byFields: Map<string, u32>;
+  linearObjects: Set<u32>;
+  mustUseObjects: Map<u32, string>;
 
   constructor() {
     this.shapes = [];
     this.byFields = new Map<string, u32>();
+    this.linearObjects = new Set<u32>();
+    this.mustUseObjects = new Map<u32, string>();
   }
 
   intern(fields: Field[], listed: Listed): u32 {
@@ -242,6 +246,26 @@ export class Objects {
 
   setLayout(obj: u32, layout: Layout): void {
     this.shapes[obj as usize].layout = layout;
+  }
+
+  markLinear(obj: u32): void {
+    this.linearObjects.add(obj);
+  }
+
+  isLinear(obj: u32): boolean {
+    return this.linearObjects.has(obj);
+  }
+
+  hasAnyLinear(): boolean {
+    return this.linearObjects.size > 0;
+  }
+
+  setMustUse(obj: u32, message: string): void {
+    this.mustUseObjects.set(obj, message);
+  }
+
+  mustUse(obj: u32): string? {
+    return this.mustUseObjects.get(obj);
   }
 
   name(obj: u32): SymbolId? {
@@ -1411,6 +1435,51 @@ export class Types {
 
   hasCleanup(t: Ty): boolean {
     return hasCleanup(this.classes, this.objects, this.optionals, this.unions, t);
+  }
+
+  isLinearType(t: Ty): boolean {
+    if (!this.objects.hasAnyLinear()) {
+      return false;
+    }
+    const seen = new Set<u32>();
+    return this.isLinearTypeSeen(t, seen);
+  }
+
+  isLinearTypeSeen(t: Ty, seen: Set<u32>): boolean {
+    if (t.kind === TypeKind.Object) {
+      if (this.objects.isLinear(t.id)) {
+        return true;
+      }
+      if (seen.has(t.id)) {
+        return false;
+      }
+      seen.add(t.id);
+      const fs = this.objects.fields(t.id);
+      for (let i: usize = 0; i < (fs.length as usize); i += 1) {
+        if (this.isLinearTypeSeen(fs[i].ty, seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (t.kind === TypeKind.Optional) {
+      return this.isLinearTypeSeen(this.optionals.inner(t.id), seen);
+    }
+    if (t.kind === TypeKind.Array) {
+      return this.isLinearTypeSeen(this.arrays.element(t.id), seen);
+    }
+    if (t.kind === TypeKind.FixedArray) {
+      return this.isLinearTypeSeen(this.fixedArrays.element(t.id), seen);
+    }
+    if (t.kind === TypeKind.Union) {
+      const ms = this.unions.members(t.id);
+      for (let i: usize = 0; i < (ms.length as usize); i += 1) {
+        if (this.isLinearTypeSeen(ms[i], seen)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   holdsArray(t: Ty): boolean {

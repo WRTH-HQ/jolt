@@ -1,0 +1,21 @@
+// basics #attributes: @linear value consumed on only one branch is rejected
+@linear
+class Tx {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  commit(own this): void {}
+}
+
+function work(ok: boolean): void {
+  // error: unused-linear
+  const tx = new Tx(1);
+  if (ok) {
+    tx.commit();
+  }
+}
+
+function main(): void {
+  work(true);
+}

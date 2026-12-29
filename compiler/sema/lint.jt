@@ -1,6 +1,6 @@
 import { Diagnostic, ErrorName } from "../syntax/diagnostic.jt";
 import { SourceFile, Span, makeSpan } from "../syntax/source.jt";
-import { deprecatedMessage } from "../syntax/target.jt";
+import { deprecatedMessage, mustUseMessage } from "../syntax/target.jt";
 import {
   BinaryOp,
   CatchKind,
@@ -12,12 +12,14 @@ import {
   NO_ID,
   PatternId,
   PatternKind,
+  PostfixOp,
   StmtId,
   StmtKind,
   SymbolId,
   Tree,
   TypeId,
   TypeKind as AstTypeKind,
+  UnaryOp,
 } from "../syntax/tree.jt";
 import { DefKind, Names, TypeDefKind, VariableId } from "./names.jt";
 import { Parts } from "./parts.jt";
@@ -866,6 +868,168 @@ function lintSuspiciousPatterns(
   }
 }
 
+function lintMustUse(
+  source: SourceFile,
+  parts: Parts,
+  tree: Tree,
+  names: Names,
+  types: Types,
+  mut out: Diagnostic[],
+): void {
+  const mustUseFns = new Map<FunctionId, string>();
+  const mustUseEnums = new Map<SymbolId, string>();
+
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Item) {
+      continue;
+    }
+    const it = tree.itemNode(st.a);
+    if (it.attributes.len === 0) {
+      continue;
+    }
+    const msg = mustUseMessage(tree, it.attributes);
+    if (msg === null) {
+      continue;
+    }
+    if (it.kind === ItemKind.Function) {
+      mustUseFns.set(it.a, msg);
+    } else if (it.kind === ItemKind.Enum) {
+      mustUseEnums.set(it.name.symbol, msg);
+    }
+  }
+
+  if (
+    mustUseFns.size === 0 &&
+    mustUseEnums.size === 0 &&
+    types.objects.mustUseObjects.size === 0
+  ) {
+    return;
+  }
+
+  const emitted = new Set<u64>();
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Expr) {
+      continue;
+    }
+    const stmtSpan = tree.stmtSpans[i];
+    if (!isUserOffset(source, parts, stmtSpan.start)) {
+      continue;
+    }
+    let exprId = st.a;
+    while (true) {
+      const cur = tree.expr(exprId);
+      if (
+        cur.kind === ExprKind.Unary &&
+        (cur.op === (UnaryOp.Await as u8) || cur.op === (UnaryOp.Try as u8))
+      ) {
+        exprId = cur.a;
+      } else {
+        break;
+      }
+    }
+    const expr = tree.expr(exprId);
+    if (
+      expr.kind === ExprKind.Assign ||
+      (expr.kind === ExprKind.Postfix &&
+        (expr.op === (PostfixOp.Increment as u8) || expr.op === (PostfixOp.Decrement as u8))) ||
+      (expr.kind === ExprKind.Unary &&
+        (expr.op === (UnaryOp.Increment as u8) || expr.op === (UnaryOp.Decrement as u8)))
+    ) {
+      continue;
+    }
+    const exprTy = types.of(st.a);
+    if (exprTy.kind === TypeKind.Void || exprTy.kind === TypeKind.Error) {
+      continue;
+    }
+
+    const span = tree.exprSpan(st.a);
+    const key = spanKey(span);
+    if (emitted.has(key)) {
+      continue;
+    }
+
+    let warned = false;
+    if (expr.kind === ExprKind.Call) {
+      let calledFn: FunctionId? = null;
+      let calledName = "";
+      const callee = tree.expr(expr.a);
+      if (callee.kind === ExprKind.Name) {
+        const def = names.definition(expr.a);
+        if (def !== null && def.kind === DefKind.Function) {
+          calledFn = def.id;
+          calledName = tree.text(callee.a);
+        }
+      } else if (callee.kind === ExprKind.Member) {
+        const fnId = names.functionCalled(expr.a);
+        if (fnId !== null) {
+          calledFn = fnId;
+          calledName = tree.text(tree.extraNames[callee.b as usize].symbol);
+        }
+      }
+      if (calledFn !== null) {
+        const fnMsg = mustUseFns.get(calledFn);
+        if (fnMsg !== null) {
+          emitted.add(key);
+          const headline = fnMsg.byteLength > 0
+            ? `unused return value of \`${calledName}\` that must be used: ${fnMsg}`
+            : `unused return value of \`${calledName}\` that must be used`;
+          const diag = new Diagnostic(
+            ErrorName.MustUse,
+            headline,
+            span.clone(),
+            "this return value is discarded",
+          );
+          diag.setWarning();
+          diag.setHelp("bind the value to a variable, return it, or explicitly ignore it with `const _ = ...`");
+          out.push(diag);
+          warned = true;
+        }
+      }
+    }
+
+    if (warned) {
+      continue;
+    }
+
+    let typeMsg: string? = null;
+    let typeName = "";
+    const checkTy = exprTy.kind === TypeKind.Optional
+      ? types.optionals.inner(exprTy.id)
+      : exprTy;
+    if (checkTy.kind === TypeKind.Object) {
+      typeMsg = types.objects.mustUse(checkTy.id);
+      if (typeMsg !== null) {
+        const sym = types.objects.name(checkTy.id);
+        typeName = sym !== null ? tree.text(sym) : "object";
+      }
+    } else if (checkTy.kind === TypeKind.Enum) {
+      const sym = types.enums.name(checkTy.id);
+      typeMsg = mustUseEnums.get(sym);
+      if (typeMsg !== null) {
+        typeName = tree.text(sym);
+      }
+    }
+
+    if (typeMsg !== null) {
+      emitted.add(key);
+      const headline = typeMsg.byteLength > 0
+        ? `unused value of \`@mustUse\` type \`${typeName}\`: ${typeMsg}`
+        : `unused value of \`@mustUse\` type \`${typeName}\``;
+      const diag = new Diagnostic(
+        ErrorName.MustUse,
+        headline,
+        span.clone(),
+        "this value is discarded",
+      );
+      diag.setWarning();
+      diag.setHelp("bind the value to a variable, return it, or explicitly ignore it with `const _ = ...`");
+      out.push(diag);
+    }
+  }
+}
+
 function lintAll(
   source: SourceFile,
   parts: Parts,
@@ -907,6 +1071,7 @@ function lintAll(
     lintEmptyCatchAndClones(source, parts, tree, types, raw);
     lintSuspiciousPatterns(source, parts, tree, types, raw);
     lintDeprecated(source, parts, tree, names, raw);
+    lintMustUse(source, parts, tree, names, types, raw);
   }
   raw.sort((a: Diagnostic, b: Diagnostic): number => (
     a.primary.span.start < b.primary.span.start
@@ -921,6 +1086,7 @@ function lintAll(
 export function deprecatedWarnings(prog: CheckedProgram): Diagnostic[] {
   const raw: Diagnostic[] = [];
   lintDeprecated(prog.source, prog.parts, prog.tree, prog.names, raw);
+  lintMustUse(prog.source, prog.parts, prog.tree, prog.names, prog.types, raw);
   raw.sort((a: Diagnostic, b: Diagnostic): number => (
     a.primary.span.start < b.primary.span.start
       ? -1

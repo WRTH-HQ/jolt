@@ -1,0 +1,14 @@
+// basics #attributes: @mustUse rejects non-string arguments and invalid item kinds
+// error: invalid-attribute
+@mustUse(123)
+function bad(): i32 {
+  return 1;
+}
+
+// error: invalid-attribute
+@mustUse
+const X: i32 = 1;
+
+function main(): void {
+  const _ = bad() + X;
+}

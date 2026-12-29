@@ -4,6 +4,7 @@ import {
   CatchKind,
   ExprId,
   ExprKind,
+  ExprNode,
   FunctionBodyKind,
   FunctionId,
   ItemKind,
@@ -205,6 +206,12 @@ class Lowering {
             } else if (callIdx !== null) {
               this.step(stepNamedResult(variable, callIdx, decl.init));
             }
+            this.declared(variable);
+            continue;
+          }
+          if (isConst && variable !== null && madeExpr.kind === ExprKind.New) {
+            this.newCall(tree, names, methods, effects, madeExpr);
+            this.viewsUsed();
             this.declared(variable);
             continue;
           }
@@ -823,18 +830,7 @@ class Lowering {
         break;
       }
       case ExprKind.New: {
-        const args = this.readArgs(tree, names, methods, effects, { start: e.d, len: e.e });
-        let hasCtor = false;
-        let ctor: FunctionId = 0;
-        const def = names.definition(e.a);
-        if (def !== null && def.kind === DefKind.Item) {
-          const c = names.constructorOf(tree, def.id);
-          if (c !== null) {
-            hasCtor = true;
-            ctor = c;
-          }
-        }
-        this.callOf(tree, names, methods, effects, e.a, hasCtor, ctor, args);
+        this.newCall(tree, names, methods, effects, e);
         break;
       }
       default:
@@ -1001,6 +997,14 @@ class Lowering {
       }
       return;
     }
+    if (e.kind === ExprKind.New) {
+      this.newCall(tree, names, methods, effects, e);
+      const name = names.result(id);
+      if (name !== null) {
+        this.declared(name);
+      }
+      return;
+    }
     if (e.kind === ExprKind.Assign) {
       if (e.flags === 0) {
         this.assigned(tree, names, methods, effects, e.a, e.b, false);
@@ -1109,6 +1113,21 @@ class Lowering {
     if (callIdx !== null) {
       calls.push(callIdx);
     }
+  }
+
+  newCall(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, e: ExprNode): void {
+    const args = this.readArgs(tree, names, methods, effects, { start: e.d, len: e.e });
+    let hasCtor = false;
+    let ctor: FunctionId = 0;
+    const def = names.definition(e.a);
+    if (def !== null && def.kind === DefKind.Item) {
+      const c = names.constructorOf(tree, def.id);
+      if (c !== null) {
+        hasCtor = true;
+        ctor = c;
+      }
+    }
+    this.callOf(tree, names, methods, effects, e.a, hasCtor, ctor, args);
   }
 
   call(tree: Tree, names: Names, methods: Map<ExprId, FunctionId>, effects: Map<ExprId, Effect>, callee: ExprId, args: Argument[]): usize? {
