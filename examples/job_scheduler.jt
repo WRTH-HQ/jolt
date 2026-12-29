@@ -21,16 +21,14 @@ class Ledger {
 function computeWithArena(n: number): number {
   const arena = new Arena(4096);
   let total: i64 = 0;
-  unsafe {
-    const buf = arena.alloc<i64>(n as usize);
-    if (buf !== null) {
-      for (let i: usize = 0; i < (n as usize); i += 1) {
-        const v: i64 = ((i + 1) as i64) * 3;
-        buf[i] = v;
-      }
-      for (let i: usize = 0; i < (n as usize); i += 1) {
-        total += buf[i];
-      }
+  const buf = arena.slice<i64>(n as usize, 0);
+  if (buf !== null) {
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      const v: i64 = ((i + 1) as i64) * 3;
+      buf[i] = v;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      total += buf[i];
     }
   }
   arena.reset();

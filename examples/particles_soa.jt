@@ -1,0 +1,55 @@
+import { MultiArray } from "std/collections";
+
+type Particle = {
+  x: f32;
+  y: f32;
+  vx: f32;
+  vy: f32;
+  life: i32;
+};
+
+function step(mut particles: MultiArray<Particle>, dt: f32): void {
+  const xs = mut particles.columns.x;
+  const vx = particles.columns.vx;
+  for (let i: usize = 0; i < (xs.length as usize); i += 1) {
+    xs[i] += vx[i] * dt;
+  }
+
+  const ys = mut particles.columns.y;
+  const vy = particles.columns.vy;
+  for (let i: usize = 0; i < (ys.length as usize); i += 1) {
+    ys[i] += vy[i] * dt;
+  }
+
+  const life = mut particles.columns.life;
+  for (let i: usize = 0; i < (life.length as usize); i += 1) {
+    life[i] -= 1;
+  }
+}
+
+function main() {
+  const particles = new MultiArray<Particle>();
+  particles.push({ x: 0.0, y: 0.0, vx: 2.0, vy: 1.0, life: 2 });
+  particles.push({ x: 10.0, y: 5.0, vx: -1.0, vy: 0.5, life: 1 });
+  particles.push({ x: -3.0, y: 4.0, vx: 0.5, vy: -2.0, life: 3 });
+
+  step(particles, 0.5);
+
+  let i: usize = 0;
+  while (i < (particles.length as usize)) {
+    if (particles.columns.life[i] <= 0) {
+      const expired = particles.swapRemove(i);
+      if (expired !== null) {
+        console.log("expired:", expired.x, expired.y);
+      }
+    } else {
+      i += 1;
+    }
+  }
+
+  console.log("alive:", particles.length);
+  for (let j: usize = 0; j < (particles.length as usize); j += 1) {
+    const p = particles.get(j);
+    console.log(`particle[${j}]: (${p.x}, ${p.y}) life=${p.life}`);
+  }
+}

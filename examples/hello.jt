@@ -1,6 +1,6 @@
-import { args } from "std/os";
+import { Os } from "std/os";
 
 function main() {
-  const name = args().at(0) ?? "world";
+  const name = Os.args().at(0) ?? "world";
   console.log(`hello, ${name}!`);
 }
