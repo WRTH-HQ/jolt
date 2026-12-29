@@ -202,7 +202,12 @@ const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
 const BOX_SLAB_BUCKETS: usize = 8;
 const BOX_SLAB_STRIDE: usize = 32;
 const BOX_SLAB_CHUNK_CACHE_OFF: usize = BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE;
-const BOX_SLAB_BYTES: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_REMOTE_OFF: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_REMOTE_SLOTS: usize = 8;
+const BOX_SLAB_REMOTE_ENTRY_BYTES: usize = 16;
+const BOX_SLAB_REMOTE_FLUSH_AT: usize = 32;
+const BOX_SLAB_BYTES: usize =
+  BOX_SLAB_REMOTE_OFF + BOX_SLAB_REMOTE_SLOTS * BOX_SLAB_REMOTE_ENTRY_BYTES;
 const BOX_SLAB_SMALL_CAP: usize = 16384;
 const BOX_SLAB_MED_CAP: usize = 4096;
 const SLAB_CHUNK_CACHE_CAP: usize = 256;
@@ -273,9 +278,91 @@ function boxSlabCapForBucket(bucket: usize): usize {
   return bucket <= 4 ? BOX_SLAB_SMALL_CAP : BOX_SLAB_MED_CAP;
 }
 
+function flushRemoteChunk(mySlab: Pointer<u8>, chunk: Pointer<u8>, count: usize): void {
+  if (!sysIsMultiThreaded()) {
+    const livePtr = unsafe chunk.add(16).cast<usize>();
+    const prev = unsafe livePtr.read();
+    unsafe livePtr.write(prev - count);
+    if (prev === count) {
+      releaseAlignedChunk(mySlab, chunk);
+    }
+    return;
+  }
+  const livePtr = unsafe chunk.add(16).cast<Atomic<usize>>();
+  const prev = unsafe livePtr[0].sub(count);
+  if (prev === count) {
+    releaseAlignedChunk(mySlab, chunk);
+  }
+}
+
+function flushRemoteTable(mySlab: Pointer<u8>): void {
+  for (let i: usize = 0; i < BOX_SLAB_REMOTE_SLOTS; i += 1) {
+    const entry = unsafe mySlab.add(BOX_SLAB_REMOTE_OFF + i * BOX_SLAB_REMOTE_ENTRY_BYTES);
+    const chunkPtr = unsafe entry.cast<Pointer<u8>>();
+    const chunk = unsafe chunkPtr.read();
+    if (!chunk.isNull()) {
+      const cntPtr = unsafe entry.add(8).cast<usize>();
+      const cnt = unsafe cntPtr.read();
+      unsafe {
+        chunkPtr.write(Pointer.null<u8>());
+        cntPtr.write(0);
+      }
+      flushRemoteChunk(mySlab, chunk, cnt);
+    }
+  }
+}
+
+export function slabFlushRemoteCurrent(): void {
+  if (BOX_SLAB_KEY_STATE.load() !== 2) {
+    return;
+  }
+  const existing = sysTlsGet(BOX_SLAB_KEY_VAL.load());
+  if (existing !== null) {
+    flushRemoteTable(existing);
+  }
+}
+
+function batchRemoteFree(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
+  const idx = (chunk.address() >> 14) & (BOX_SLAB_REMOTE_SLOTS - 1);
+  const entry = unsafe mySlab.add(BOX_SLAB_REMOTE_OFF + idx * BOX_SLAB_REMOTE_ENTRY_BYTES);
+  const chunkPtr = unsafe entry.cast<Pointer<u8>>();
+  const cntPtr = unsafe entry.add(8).cast<usize>();
+  const curChunk = unsafe chunkPtr.read();
+  if (curChunk.address() === chunk.address()) {
+    const nextCnt = (unsafe cntPtr.read()) + 1;
+    if (nextCnt >= BOX_SLAB_REMOTE_FLUSH_AT) {
+      unsafe {
+        chunkPtr.write(Pointer.null<u8>());
+        cntPtr.write(0);
+      }
+      flushRemoteChunk(mySlab, chunk, nextCnt);
+      return;
+    }
+    unsafe cntPtr.write(nextCnt);
+    return;
+  }
+  if (!curChunk.isNull()) {
+    const oldCnt = unsafe cntPtr.read();
+    unsafe {
+      chunkPtr.write(chunk);
+      cntPtr.write(1);
+    }
+    flushRemoteChunk(mySlab, curChunk, oldCnt);
+    return;
+  }
+  unsafe {
+    chunkPtr.write(chunk);
+    cntPtr.write(1);
+  }
+}
+
 function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usize): Pointer<u8> {
   const cacheHeadPtr = unsafe ownerSlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
-  const cached = unsafe cacheHeadPtr.read();
+  let cached = unsafe cacheHeadPtr.read();
+  if (cached.isNull()) {
+    flushRemoteTable(ownerSlab);
+    cached = unsafe cacheHeadPtr.read();
+  }
   if (!cached.isNull()) {
     unsafe {
       const next = cached.cast<Pointer<u8>>().read();
@@ -402,11 +489,7 @@ export function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
         return;
       }
     }
-    const livePtr = unsafe chunk.add(16).cast<Atomic<usize>>();
-    const prev = unsafe livePtr[0].sub(1);
-    if (prev === 1) {
-      releaseAlignedChunk(mySlab, chunk);
-    }
+    batchRemoteFree(mySlab, chunk);
     return;
   }
   unsafe free(block);

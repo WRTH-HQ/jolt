@@ -6,6 +6,7 @@ import {
   rawAlloc,
   rawRealloc,
 } from "./libc.jt";
+import { slabFlushRemoteCurrent } from "./memory.jt";
 import { sysCpuCount, sysSpawnDetached } from "./sys/mod.jt";
 import { JoltString, joltStringNull } from "./string.jt";
 import { abortReleaseTask } from "./taskAbort.jt";
@@ -721,6 +722,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       if (drove >= 0) {
         continue;
       }
+      slabFlushRemoteCurrent();
       schedulerLock();
       if (!until.isNull() && (unsafe taskHeaderPtr(until).read()).state !== STATE_GOING) {
         schedulerUnlock();
@@ -735,6 +737,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       continue;
     }
 
+    slabFlushRemoteCurrent();
     if (hasTimerWait) {
       schedulerWaitRelNsLocked(timerWaitNs);
     } else {
@@ -747,6 +750,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
 @extern("C")
 export function workerThreadMain(arg: Pointer<u8>): Pointer<u8> {
   workLoop(Pointer.null<u8>(), arg.address());
+  slabFlushRemoteCurrent();
   return Pointer.null<u8>();
 }
 
