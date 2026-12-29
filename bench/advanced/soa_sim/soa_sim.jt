@@ -1,0 +1,132 @@
+import { MultiArray } from "std/collections";
+import { Time } from "std/time";
+
+function fmt2(v: number): string {
+  return `${Math.round(v * 100) / 100}`;
+}
+
+type Particle = {
+  x: f32;
+  y: f32;
+  z: f32;
+  vx: f32;
+  vy: f32;
+  vz: f32;
+  mass: f32;
+  life: i32;
+};
+
+function makeParticle(id: usize): Particle {
+  return {
+    x: (((id * 37) % 1000) as f32) * 0.01,
+    y: ((((id * 53) % 1000) + 100) as f32) * 0.01,
+    z: (((id * 71) % 1000) as f32) * 0.01,
+    vx: ((((id * 19) % 200) as i32) - 100) as f32 * 0.005,
+    vy: ((((id * 29) % 200) as i32) - 50) as f32 * 0.005,
+    vz: ((((id * 41) % 200) as i32) - 100) as f32 * 0.005,
+    mass: (1 + (id % 10)) as f32,
+    life: 2 + ((id % 6) as i32),
+  };
+}
+
+function stepColumns(mut particles: MultiArray<Particle>): void {
+  const dt: f32 = 0.016;
+  const gdt: f32 = (-9.81 as f32) * dt;
+  const drag: f32 = 0.999;
+  const bounce: f32 = -0.85;
+  const count = particles.length as usize;
+
+  const xs = mut particles.columns.x;
+  const vx = mut particles.columns.vx;
+  for (let i: usize = 0; i < count; i += 1) {
+    const v = vx[i] * drag;
+    vx[i] = v;
+    xs[i] += v * dt;
+  }
+
+  const ys = mut particles.columns.y;
+  const vy = mut particles.columns.vy;
+  for (let i: usize = 0; i < count; i += 1) {
+    let v = (vy[i] + gdt) * drag;
+    let p = ys[i] + v * dt;
+    if (p < 0.0) {
+      p = -p;
+      v = v * bounce;
+    }
+    vy[i] = v;
+    ys[i] = p;
+  }
+
+  const zs = mut particles.columns.z;
+  const vz = mut particles.columns.vz;
+  for (let i: usize = 0; i < count; i += 1) {
+    const v = vz[i] * drag;
+    vz[i] = v;
+    zs[i] += v * dt;
+  }
+}
+
+function benchSoaSim(): void {
+  const count: usize = 250000;
+  const ticks: usize = 120;
+  const totalOps = count * ticks;
+
+  const t0 = Time.monotonicMs();
+  const particles = new MultiArray<Particle>();
+  for (let i: usize = 0; i < count; i += 1) {
+    particles.push(makeParticle(i));
+  }
+
+  let nextId: usize = count;
+  let respawned: i64 = 0;
+  for (let t: usize = 0; t < ticks; t += 1) {
+    stepColumns(particles);
+
+    if ((t + 1) % 20 === 0) {
+      const life = mut particles.columns.life;
+      for (let i: usize = 0; i < (life.length as usize); i += 1) {
+        life[i] -= 1;
+      }
+
+      let i: usize = 0;
+      let expired: usize = 0;
+      while (i < (particles.length as usize)) {
+        if (particles.columns.life[i] <= 0) {
+          const _removed = particles.swapRemove(i);
+          expired += 1;
+        } else {
+          i += 1;
+        }
+      }
+
+      for (let r: usize = 0; r < expired; r += 1) {
+        particles.push(makeParticle(nextId));
+        nextId += 1;
+      }
+      respawned += expired as i64;
+    }
+  }
+
+  let posSum: f64 = 0.0;
+  let lifeSum: i64 = 0;
+  const xs = particles.columns.x;
+  const ys = particles.columns.y;
+  const zs = particles.columns.z;
+  const life = particles.columns.life;
+  for (let i: usize = 0; i < (particles.length as usize); i += 1) {
+    posSum += (xs[i] as f64) + (ys[i] as f64) + (zs[i] as f64);
+    lifeSum += life[i] as i64;
+  }
+  const elapsedMs = Time.monotonicMs() - t0;
+
+  const posInt = Math.round(posSum);
+  const errors = particles.length === (count as number) && respawned === 251158 && lifeSum === 755207 ? 0 : 1;
+  const opsSec = elapsedMs > 0 ? ((totalOps as number) * 1000.0) / elapsedMs : 0;
+  console.log(
+    `{"bench":"soa_sim","ops":${totalOps},"errors":${errors},"elapsed_ms":${fmt2(elapsedMs)},"ops_per_sec":${fmt2(opsSec)},"respawned":${respawned},"life_sum":${lifeSum},"pos_sum":${posInt}}`,
+  );
+}
+
+function main(): void {
+  benchSoaSim();
+}

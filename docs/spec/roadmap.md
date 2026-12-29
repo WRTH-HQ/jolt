@@ -91,4 +91,4 @@ Every release is verified across multiple layers:
 - **Documentation & doc-tests:** Every code example in `README.md` and `docs/` is parsed, formatted, and checked (`scripts/test.py`), alongside `jolt test --doc` for `///` examples.
 - **Cross-platform CI:** Automated verification across Linux (x64 + ARM64 QEMU), macOS ARM64, iOS Simulator, Android NDK, Windows x64, and WebAssembly.
 - **Sanitizers & fuzzing:** `--sanitize=address`, `--sanitize=undefined`, and the grammar-aware compiler fuzzer (`make fuzz`) checking `check`, `lint`, `fmt` idempotence, and `build`.
-- **Benchmarks:** Continuous 21-workload comparison against C, Go, and Rust under `bench/`.
+- **Benchmarks:** Continuous 23-workload comparison against C, Go, and Rust under `bench/`.
