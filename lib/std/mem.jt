@@ -33,7 +33,3 @@ export class Mem {
     return (address + mask) & ~mask;
   }
 }
-
-export function isAligned(address: usize, align: usize): boolean { return Mem.isAligned(address, align); }
-export function alignDown(address: usize, align: usize): usize { return Mem.alignDown(address, align); }
-export function alignUp(address: usize, align: usize): usize { return Mem.alignUp(address, align); }

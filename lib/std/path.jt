@@ -158,10 +158,3 @@ export class Path {
     return suffix;
   }
 }
-
-export function isAbsolute(path: string): boolean { return Path.isAbsolute(path); }
-export function normalize(path: string): string { return Path.normalize(path); }
-export function join(base: string, part: string): string { return Path.join(base, part); }
-export function basename(path: string): string { return Path.basename(path); }
-export function dirname(path: string): string { return Path.dirname(path); }
-export function ext(path: string): string { return Path.ext(path); }

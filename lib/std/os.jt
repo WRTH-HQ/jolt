@@ -457,18 +457,3 @@ export class Signal {
     return Signal.listen(["SIGINT", "SIGTERM"]);
   }
 }
-
-export function os(): string { return Os.name(); }
-export function arch(): string { return Os.arch(); }
-export function target(): string { return Os.target(); }
-export function args(): string[] { return Os.args(); }
-export function program(): string { return Os.program(); }
-export function env(name: string): string? { return Env.get(name); }
-export function setEnv(name: string, value: string): boolean { return Env.set(name, value); }
-export function removeEnv(name: string): boolean { return Env.remove(name); }
-export function homeDir(): string? { return Os.homeDir(); }
-export function tempDir(): string { return Os.tempDir(); }
-export function cpuCount(): number { return Os.cpuCount(); }
-export function exit(code: number): void { Os.exit(code); }
-export function onSignal(signals: OsSignal[]): SignalListener { return Signal.listen(signals); }
-export function onShutdown(): SignalListener { return Signal.onShutdown(); }

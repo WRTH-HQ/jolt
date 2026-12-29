@@ -16,7 +16,7 @@ import {
 import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
 import { TARGET_OS_WINDOWS, jolt_target_os_id } from "std/sys/target";
 
-export { CompressError, adler32, crc32 };
+export { CompressError };
 
 @layout("C")
 type NativeZlib = {
@@ -363,7 +363,7 @@ function nativeInflateWindow(
   }
 }
 
-export function deflate(data: Bytes): Bytes {
+function deflate(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, -15);
   if (native !== null) {
     return native;
@@ -371,7 +371,7 @@ export function deflate(data: Bytes): Bytes {
   return pureDeflate(data);
 }
 
-export function inflate(data: Bytes): Result<Bytes, CompressError> {
+function inflate(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, -15, false);
   if (native !== null) {
     return native;
@@ -413,7 +413,7 @@ function pushU32LE(mut out: Bytes, v: u32): void {
   out.push(((v >> 24) & 0xff) as u8);
 }
 
-export function zlib(data: Bytes): Bytes {
+function zlib(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, 15);
   if (native !== null) {
     return native;
@@ -429,7 +429,7 @@ export function zlib(data: Bytes): Bytes {
   return out;
 }
 
-export function unzlib(data: Bytes): Result<Bytes, CompressError> {
+function unzlib(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, 15, false);
   if (native !== null) {
     return native;
@@ -468,7 +468,7 @@ export function unzlib(data: Bytes): Result<Bytes, CompressError> {
   return Ok(inflatedRes.value.data);
 }
 
-export function gzip(data: Bytes): Bytes {
+function gzip(data: Bytes): Bytes {
   const native = nativeDeflateWindow(data, 15 + 16);
   if (native !== null) {
     return native;
@@ -498,7 +498,7 @@ function skipCString(data: Bytes, start: usize, len: usize): Result<usize, Compr
   return Err(err("unterminated gzip header string"));
 }
 
-export function gunzip(data: Bytes): Result<Bytes, CompressError> {
+function gunzip(data: Bytes): Result<Bytes, CompressError> {
   const native = nativeInflateWindow(data, 15 + 16, true);
   if (native !== null) {
     return native;

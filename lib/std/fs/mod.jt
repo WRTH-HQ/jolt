@@ -18,25 +18,7 @@ import {
   writeText,
 } from "std/fs/file";
 
-export { createDir, createTempDir, readDir, removeDir, walk } from "std/fs/dir";
-export {
-  File,
-  FileInfo,
-  IoError,
-  appendBytes,
-  appendText,
-  copyFile,
-  exists,
-  isDir,
-  isFile,
-  readBytes,
-  readText,
-  removeFile,
-  rename,
-  stat,
-  writeBytes,
-  writeText,
-} from "std/fs/file";
+export { File, FileInfo, IoError } from "std/fs/file";
 export { Symlink } from "std/fs/symlink";
 
 export class Fs {

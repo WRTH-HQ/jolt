@@ -46,5 +46,3 @@ export class Random {
     return min + (Math.floor(Random.float() * span) as i64);
   }
 }
-
-export function random(): number { return Random.float(); }

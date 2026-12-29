@@ -1,5 +1,5 @@
 import { Pointer } from "std/mem";
-import { env } from "std/os";
+import { Env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
 import { TARGET_OS_WINDOWS } from "std/sys/target";
@@ -403,19 +403,19 @@ export class Ansi {
   }
 
   static enabled(fd: i32 = 1): boolean {
-    const noColor = env("NO_COLOR");
+    const noColor = Env.get("NO_COLOR");
     if (noColor !== null && noColor.byteLength > 0) {
       return false;
     }
-    const force = env("CLICOLOR_FORCE");
+    const force = Env.get("CLICOLOR_FORCE");
     if (force !== null && force.byteLength > 0 && force !== "0") {
       return true;
     }
-    const force2 = env("FORCE_COLOR");
+    const force2 = Env.get("FORCE_COLOR");
     if (force2 !== null && force2.byteLength > 0 && force2 !== "0") {
       return true;
     }
-    const term = env("TERM");
+    const term = Env.get("TERM");
     if (term !== null && term === "dumb") {
       return false;
     }
