@@ -219,7 +219,10 @@ const n = unsafe write(fd, data.pointer(), data.length as usize);
 import { Arena, Pointer, alloc, realloc, free } from "std/mem";
 
 const arena = new Arena(64 * 1024);
-const pts = arena.alloc<Point>(100);
+const vals = arena.slice<i32>(100, 0);
+if (vals !== null) {
+  vals[0] = 42;
+}
 arena.reset();
 
 let backing: Array<u8, 4096> = Array.fill(0);
@@ -231,7 +234,7 @@ const bigger = unsafe realloc(raw, 512);
 unsafe free(bigger);
 ```
 
-`new Arena(bytes)` releases its backing memory automatically when it leaves scope. `Arena.fromBuffer(ptr, bytes)` operates over caller-supplied memory and works in freestanding builds with zero heap allocation. `arena.alloc<T>(count)` returns `Pointer<T>?` (`null` if out of capacity).
+`new Arena(bytes)` releases its backing memory automatically when it leaves scope. `Arena.fromBuffer(ptr, bytes)` operates over caller-supplied memory and works in freestanding builds with zero heap allocation. Prefer `arena.slice<T>(count, fill)` for plain-data types: it returns an initialized, bounds-checked `mut View<T>?` that borrows the arena so `arena.reset()` cannot invalidate live slices (`borrowed-while-changed`). For raw uninitialized memory inside `unsafe`, `arena.alloc<T>(count)` returns `Pointer<T>?` (`null` if out of capacity).
 
 ### Inline assembly
 

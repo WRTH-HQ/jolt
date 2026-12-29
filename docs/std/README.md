@@ -11,7 +11,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Data structures and text
 
 - [`std/cli`](cli.md) provides a typed command-line flag/option parser (`Cli`, `ParsedArgs`), automatic `--help` formatting, and `Ansi` terminal color helpers.
-- [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, and the binary min-heap `PriorityQueue<T>`.
+- [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, the binary min-heap `PriorityQueue<T>`, and SoA containers `MultiArray2`, `MultiArray3`, and `MultiArray4`.
 - [`std/compress`](compress.md) implements pure-Jolt RFC 1951 `Deflate`, RFC 1950 `Zlib`, RFC 1952 `Gzip`, and `Checksum` (`crc32`, `adler32`).
 - [`std/iter`](iter.md) provides lazy, zero-intermediate-allocation iterators (`Iterator<T>`, `Iter.range`, `RangeIter`, `ArrayIter<T>`, `RepeatIter<T>`).
 - [`std/json`](json.md) provides compile-time typed `Json.parse<T>` and `Json.stringify` as well as dynamic `Json.parseValue` and `JsonValue`.
@@ -21,7 +21,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 
 ### Filesystem, streams, and processes
 
-- [`std/fs`](fs.md) provides `Fs` file and directory operations (`Fs.readText`, `Fs.writeText`, `Fs.walk`, `Fs.createTempDir`), streaming RAII `File` handles (`File.open`, `File.chmod`), `Symlink`, and `FileInfo` metadata. Requires the `fs` permission for third-party dependencies.
+- [`std/fs`](fs.md) provides `Fs` file and directory operations (`Fs.readText`, `Fs.writeText`, `Fs.walk`, `Fs.createTempDir`), streaming RAII `File` handles (`File.open`, `File.close`, `File.chmod`), `Symlink`, and `FileInfo` metadata. Requires the `fs` permission for third-party dependencies.
 - [`std/io`](io.md) covers `Stdin`, `Stdout`, and `Stderr` streams, composable `Reader`/`Writer` interfaces (`Io`, `ByteBuffer`), and `Utf8` for UTF-8 conversion.
 - [`std/path`](path.md) provides `Path` for cross-platform lexical path joining, normalization, and extension/directory splitting.
 - [`std/os`](os.md) provides `Os` (arguments, host info, directories, exit, target introspection), `Env` (`Env.get`, `Env.set`, `Env.remove`), and `Signal` (`Signal.listen`, `Signal.onShutdown`) (`os` permission for dependencies).
@@ -36,8 +36,8 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Math, memory, randomness, and testing
 
 - [`std/math`](math.md) exports `Float` (constants like `Float.PI`, floating-point and trigonometric helpers), `Int` integer helpers, arbitrary-precision `BigInt`, and the `wrap`, `clamp`, and `safe` overflow namespaces.
-- [`std/mem`](mem.md) exposes `Pointer<T>`, `Atomic<T>`, `Arena`, `Mem` alignment utilities, `volatile`, `alloc`, `free`, `sizeOf`, `alignOf`, and inline `asm`.
+- [`std/mem`](mem.md) exposes `Pointer<T>`, `Atomic<T>`, `Arena` (`slice<T>` and `alloc<T>`), `Mem` alignment utilities, `volatile`, `alloc`, `free`, `sizeOf`, `alignOf`, and inline `asm`.
 - [`std/random`](random.md) provides `Random` (`Random.float`, `Random.int`, `Random.bool`), a fast non-cryptographic generator.
-- [`std/test`](test.md) provides `test`, `describe`, `Assert`, and `expect` for `*.test.jt` files run with `jolt test`.
+- [`std/test`](test.md) provides `test`, `testAsync`, `describe`, `bench`, `Assert`, `expect`, `Suite`, and deterministic async scheduling (`Test`) for `*.test.jt` files run with `jolt test`.
 
 Application code can import any standard module freely. Third-party dependencies listed in `jolt.json` must be explicitly granted any required capability (`fs`, `net`, `os`, `io`, or `unsafe`) before the compiler allows them to import restricted APIs.

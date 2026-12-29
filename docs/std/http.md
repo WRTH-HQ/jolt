@@ -29,7 +29,7 @@ import {
 } from "std/http";
 ```
 
-`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 server (both cleartext `h2c` and native TLS with ALPN `"h2"`), an HTTP `Router`, `Cookie`, `Multipart`, and `Static` file helpers, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
+`std/http` provides an async HTTP/1.0, HTTP/1.1, and HTTP/2 client (supporting plain HTTP, HTTPS over TLS with ALPN `"h2"` negotiation, automatic `gzip` and `deflate` decompression, chunked response streaming, and Server-Sent Events), a concurrent HTTP/1.1 and HTTP/2 server (both cleartext `h2c` and native TLS with ALPN `"h2"`), an HTTP `Router`, `Cookie`, `Multipart`, and `Static` file helpers, and an RFC 6455 WebSocket client and server built on [`std/net`](net.md) and Jolt's native event reactor (`io_uring`/`epoll`, `kqueue`, and `WSAPoll`). Third-party dependencies require the `net` permission in `jolt.json`.
 
 All fallible client and server calls return `Result<T, HttpError>`, where `HttpError` exposes `kind: "invalid-url" | "network" | "protocol" | "timeout" | "other"` and `message: string`.
 
@@ -39,13 +39,13 @@ All fallible client and server calls return `Result<T, HttpError>`, where `HttpE
 
 A `Response` holds `status: number`, `headers: Map<string, string>`, `body: string`, and `bodyBytes: Bytes`, plus `header(name: string): string?` for case-insensitive lookup and `bytes(): Bytes` for raw binary payloads. On the server side, construct responses with `Response.text(body, status = 200)`, `Response.json(body, status = 200)`, `Response.html(body, status = 200)`, `Response.bytes(body, contentType = "application/octet-stream", status = 200)`, or `Response.redirect(location, status = 302)`.
 
-When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `Http.fetchStream(url: string, options: FetchOptions? = null): Promise<Result<ResponseStream, HttpError>>`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, and automatic RAII cleanup via `[Symbol.dispose]()`.
+When consuming large downloads or incremental Server-Sent Events without buffering the entire body in memory, call `Http.fetchStream(url: string, options: FetchOptions? = null): Promise<Result<ResponseStream, HttpError>>`. It resolves as soon as the response headers arrive, returning a `ResponseStream` with `status`, `headers`, `header(name)`, `readChunk(): Promise<Result<Bytes?, HttpError>>` (decoding `Transfer-Encoding: chunked` frame by frame), `readEvent(): Promise<Result<SseEvent?, HttpError>>` (parsing `event`, `data`, `id`, and `retry` fields), `close()`, consuming `ResponseStream.close(stream)`, and automatic RAII cleanup via `[Symbol.dispose]()`.
 
 ## Persistent HTTP/1.1 and HTTP/2 with `HttpClient`
 
 When sending multiple requests to the same origin, open a persistent session with `HttpClient.connect(url, options)`. Over `https://`, `HttpClient` negotiates `"h2"` via TLS ALPN and automatically falls back to HTTP/1.1 keep-alive when the server selects `"http/1.1"`. Over `http://`, it defaults to HTTP/1.1 keep-alive, or pass `{ protocol: "http2" }` in `HttpClientOptions` to use cleartext prior-knowledge HTTP/2 (`h2c`). Inspect the active version with `client.protocol()` (`"http/2"` or `"http/1.1"`).
 
-On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex concurrently across streams on the single connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check liveness and `await client.close()` to shut down cleanly.
+On HTTP/2 sessions, multiple calls to `client.fetch(path, options)` multiplex concurrently across streams on the single connection with RFC 7541 HPACK header compression and automatic flow-control window updates. Call `client.ping()` to check liveness and `await client.close()` (or consuming `await HttpClient.close(client)`) to shut down cleanly.
 
 ## URL, routing, cookies, multipart, and static files
 
@@ -63,7 +63,7 @@ Use `Static.file(filePath, req)` or `Static.dir(rootDir, req, stripPrefix?)` to 
 
 Both `Http.serve(options, handler)` and `Http.serveAsync(options, handler)` bind a listening socket according to `ServeOptions` (`host: string?`, defaulting to `"127.0.0.1"`, `port: number`, and optional `tls: TlsConfig?` with PEM `{ cert, key }` file paths; pass `port: 0` to let the OS choose an ephemeral port). Without `tls`, the server accepts HTTP/1.0, HTTP/1.1 (`Connection: keep-alive`), and cleartext HTTP/2 (`h2c`) on the same port. With `tls`, it terminates TLS via `TlsListener` and negotiates `"h2"` or `"http/1.1"` automatically via ALPN. Use `Http.serveAsync` whenever a route handler needs to `await` downstream HTTP requests, sockets, timers, or channels; on HTTP/2 connections, `Http.serveAsync` executes multiple in-flight streams concurrently. Each handler receives a `Request` with `method`, `url`, `path`, `query`, `headers`, `body`, `bodyBytes`, `bytes()`, `header(name)`, `queryParams()`, and `queryParam(name)`.
 
-The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
+The returned `HttpServer` exposes the actual bound `port: number`, an async `close(): Promise<void>` method (and consuming `await HttpServer.close(server)`) that wakes idle connections and stops the accept loop cleanly, and `[Symbol.dispose]()` so the server signals shutdown automatically if it leaves scope.
 
 ```ts
 import { Http, HttpClient, Request, Response } from "std/http";
@@ -98,16 +98,16 @@ async function main(): Promise<Result<void, Error>> {
 
 ## Streaming responses, SSE, and WebSockets
 
-For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `Http.serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpContext` over `listener.incoming()` (a `Channel<HttpContext>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
+For endpoints that stream chunked responses, push Server-Sent Events, or upgrade connections to WebSockets, bind an `HttpListener` instead of `Http.serve`. `HttpListener.bind(options)` accepts connections concurrently and delivers each parsed `HttpContext` over `listener.incoming()` (a `Channel<HttpContext>`) or directly through `await listener.accept()`. Closing the listener via `await listener.close()` (or consuming `await HttpListener.close(listener)`) stops accepting new connections and closes the incoming channel so worker loops drain cleanly.
 
-Each `HttpContext` owns its incoming `req: Request` and the live client connection, offering four response styles on the same port:
+Each `HttpContext` owns its incoming `req: Request` and the live client connection (closing with `ctx.close()`, consuming `HttpContext.close(ctx)`, or `[Symbol.dispose]()`), offering four response styles on the same port:
 
 - Complete responses via `send(response)` for regular REST routes.
 - Incremental chunked streaming via `writeHead(status, headers)`, `write(text)` or `writeBytes(data)`, and `end()`.
 - Server-Sent Events via `startSse(extraHeaders)` and `sendEvent({ event, data, id, retryMs })`.
 - RFC 6455 WebSocket upgrades via `upgrade()`, which validates `Sec-WebSocket-Key`, sends `101 Switching Protocols`, and transfers the socket to a `WebSocket`.
 
-On the client side, `WebSocket.connect(url, options)` connects to `ws://` and `wss://` endpoints and verifies the server's `Sec-WebSocket-Accept` handshake. Both client and server `WebSocket` instances expose `sendText(text)`, `sendBytes(data)`, `ping(payload)`, `receive(): Promise<Result<WsMessage?, HttpError>>` (handling masking, 16-bit and 64-bit payload lengths, fragmented continuation frames, and automatic `pong` replies to incoming pings, returning `Ok(null)` when the peer closes), `close(code, reason)`, and `closeCode`.
+On the client side, `WebSocket.connect(url, options)` connects to `ws://` and `wss://` endpoints and verifies the server's `Sec-WebSocket-Accept` handshake. Both client and server `WebSocket` instances expose `sendText(text)`, `sendBytes(data)`, `ping(payload)`, `receive(): Promise<Result<WsMessage?, HttpError>>` (handling masking, 16-bit and 64-bit payload lengths, fragmented continuation frames, and automatic `pong` replies to incoming pings, returning `Ok(null)` when the peer closes), `close(code, reason)` (and consuming `await WebSocket.close(ws, code?, reason?)`), and `closeCode`.
 
 ```ts
 import {

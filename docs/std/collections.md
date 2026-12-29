@@ -1,10 +1,18 @@
 # Module `std/collections`
 
 ```ts
-import { Deque, Pool, Handle, PriorityQueue } from "std/collections";
+import {
+  Deque,
+  Handle,
+  MultiArray2,
+  MultiArray3,
+  MultiArray4,
+  Pool,
+  PriorityQueue,
+} from "std/collections";
 ```
 
-While Jolt's prelude provides dynamic arrays (`T[]`), `Map<K, V>`, and `Set<T>`, systems code frequently needs queues with fast front removal, heap-ordered work lists, or stable handles into graphs and object pools without reference cycles. `std/collections` supplies these structures in pure Jolt.
+While Jolt's prelude provides dynamic arrays (`T[]`), `Map<K, V>`, and `Set<T>`, systems code frequently needs queues with fast front removal, heap-ordered work lists, stable handles into graphs and object pools without reference cycles, or cache-friendly Structure-of-Arrays (SoA) storage. `std/collections` supplies these structures in pure Jolt.
 
 ## `Deque<T>`
 
@@ -79,6 +87,28 @@ function main(): void {
       console.log(`${job.priority}: ${job.name}`);
     }
   }
+}
+```
+
+## `MultiArray2`, `MultiArray3`, and `MultiArray4`
+
+`MultiArray2<A, B>`, `MultiArray3<A, B, C>`, and `MultiArray4<A, B, C, D>` store parallel fields in separate contiguous arrays (`first`, `second`, `third`, `fourth`) rather than an array of structs. This Structure-of-Arrays (SoA) layout improves cache density and auto-vectorization when hot loops touch only a subset of fields.
+
+Keep all columns in lockstep with `push(...)`, `pop(): boolean`, `swapRemove(index: usize): boolean` (O(1) removal that moves the last row into `index`), `clear()`, `length`, and `isEmpty()`. Because each column is a plain `T[]` field, loops can borrow and mutate disjoint columns simultaneously.
+
+```ts
+import { MultiArray3 } from "std/collections";
+
+function main(): void {
+  const particles = new MultiArray3<f64, f64, f64>();
+  particles.push(1.0, 2.0, 0.5);
+  particles.push(3.0, 4.0, 1.0);
+
+  for (let i: usize = 0; i < (particles.length as usize); i += 1) {
+    particles.first[i] += particles.third[i];
+  }
+  const _removed = particles.swapRemove(0);
+  console.log(`${particles.length} ${particles.first[0]}`);
 }
 ```
 
