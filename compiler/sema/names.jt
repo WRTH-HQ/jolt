@@ -322,7 +322,7 @@ function writtenInPlaceOf(name: string): string? {
     return "`i32.parse(text)` gives an `i32?`, which is `null` where the text is not a whole number: check it, or give a value to use in its place with `??`";
   }
   if (name === "process") {
-    return "what the system gives a program comes from `std/os`: `import { args, env, exit } from \"std/os\"`, then `args()` for the arguments, `env(name)` for a variable of the environment and `exit(code)` to end the program";
+    return "what the system gives a program comes from `std/os`: `import { Env, Os } from \"std/os\"`, then `Os.args()` for the arguments, `Env.get(name)` for an environment variable and `Os.exit(code)` to end the program";
   }
   if (name === "NaN") {
     return "the value that is no number is `Number.NaN`, and `Number.isNaN(n)` says whether `n` is it";
@@ -338,10 +338,10 @@ function writtenInPlaceOf(name: string): string? {
 
 function importedInPlaceOf(library: string, name: string): string? {
   if (library === "std/fs" && name === "readFile") {
-    return "`readText(path)` gives the whole of a file as text, a `Result<string, IoError>`, and waits for it: import `readText`";
+    return "`Fs.readText(path)` gives the whole of a file as text, a `Result<string, IoError>`: import `Fs`";
   }
   if (library === "std/fs" && name === "writeFile") {
-    return "`writeText(path, text)` makes a file hold a text, gives a `Result<void, IoError>`, and waits for it: import `writeText`";
+    return "`Fs.writeText(path, text)` writes text to a file, giving a `Result<void, IoError>`: import `Fs`";
   }
   return null;
 }
@@ -406,14 +406,10 @@ export class Names {
   namespaces: Map<StmtId, NamespaceEntry>;
   imported: Set<string>;
   libraryDeps: Map<string, string[]>;
-  exitFn: FunctionId;
   osExitFn: FunctionId;
   lentThroughMap: Set<ExprId>;
-  timeoutFn: FunctionId;
   timeTimeoutFn: FunctionId;
-  jsonParseFn: FunctionId;
   jsonClassParseFn: FunctionId;
-  jsonStringifyFn: FunctionId;
   jsonClassStringifyFn: FunctionId;
   jsonWriteValueFn: FunctionId;
   jsonReadValueFn: FunctionId;
@@ -457,14 +453,10 @@ export class Names {
     this.namespaces = new Map<StmtId, NamespaceEntry>();
     this.imported = new Set<string>();
     this.libraryDeps = new Map<string, string[]>();
-    this.exitFn = NO_ID;
     this.osExitFn = NO_ID;
     this.lentThroughMap = new Set<ExprId>();
-    this.timeoutFn = NO_ID;
     this.timeTimeoutFn = NO_ID;
-    this.jsonParseFn = NO_ID;
     this.jsonClassParseFn = NO_ID;
-    this.jsonStringifyFn = NO_ID;
     this.jsonClassStringifyFn = NO_ID;
     this.jsonWriteValueFn = NO_ID;
     this.jsonReadValueFn = NO_ID;
@@ -761,8 +753,7 @@ export class Names {
   exitsProgram(callee: ExprId): boolean {
     const f = this.functionCalled(callee);
     if (f === null) { return false; }
-    return (this.exitFn !== NO_ID && f === this.exitFn) ||
-      (this.osExitFn !== NO_ID && f === this.osExitFn);
+    return this.osExitFn !== NO_ID && f === this.osExitFn;
   }
 
   isPanic(tree: Tree, id: ExprId): boolean {
@@ -851,22 +842,19 @@ export class Names {
   isTimeout(callee: ExprId): boolean {
     const f = this.functionCalled(callee);
     if (f === null) { return false; }
-    return (this.timeoutFn !== NO_ID && f === this.timeoutFn) ||
-      (this.timeTimeoutFn !== NO_ID && f === this.timeTimeoutFn);
+    return this.timeTimeoutFn !== NO_ID && f === this.timeTimeoutFn;
   }
 
   isJsonParse(callee: ExprId): boolean {
     const f = this.functionCalled(callee);
     if (f === null) { return false; }
-    return (this.jsonParseFn !== NO_ID && f === this.jsonParseFn) ||
-      (this.jsonClassParseFn !== NO_ID && f === this.jsonClassParseFn);
+    return this.jsonClassParseFn !== NO_ID && f === this.jsonClassParseFn;
   }
 
   isJsonStringify(callee: ExprId): boolean {
     const f = this.functionCalled(callee);
     if (f === null) { return false; }
-    return (this.jsonStringifyFn !== NO_ID && f === this.jsonStringifyFn) ||
-      (this.jsonClassStringifyFn !== NO_ID && f === this.jsonClassStringifyFn);
+    return this.jsonClassStringifyFn !== NO_ID && f === this.jsonClassStringifyFn;
   }
 
   spawned(tree: Tree, callee: ExprId, argsRange: Range): FunctionId? {
@@ -1402,13 +1390,6 @@ class Resolver {
     if (it.kind === ItemKind.Function) {
       const fn = this.tree.fnNode(it.a);
       if (!fn.hasName) { return; }
-      const t = this.tree.text(fn.name.symbol);
-      if (library === "std/os" && t === "exit") { this.names.exitFn = it.a; }
-      if ((library === "std/time" || library.startsWith("std/time/")) && t === "timeout") { this.names.timeoutFn = it.a; }
-      if (isJsonLib) {
-        if (t === "parse") { this.names.jsonParseFn = it.a; }
-        else if (t === "stringify") { this.names.jsonStringifyFn = it.a; }
-      }
       const entry = emptyExported();
       entry.hasValue = true;
       entry.value = defFunction(it.a);
