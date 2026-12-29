@@ -1,0 +1,26 @@
+// types #arrays-map-and-set: ownership and borrow errors on MultiArray<T> columns and moves
+import { MultiArray } from "std/collections";
+
+type Particle = { x: f32; y: f32 };
+type Named = { label: string; n: i32 };
+
+function main() {
+  const ps = new MultiArray<Particle>();
+  ps.push({ x: 1.0, y: 2.0 });
+  const xs = ps.columns.x;
+  // error: borrowed-while-changed
+  ps.push({ x: 3.0, y: 4.0 });
+  console.log(xs.length);
+
+  const m1 = mut ps.columns.x;
+  // error: used-while-borrowed
+  const m2 = ps.columns.x;
+  // error: used-while-borrowed
+  m1[0] = m2[0];
+
+  const ns = new MultiArray<Named>();
+  const item: Named = { label: "hi", n: 1 };
+  ns.push(item);
+  // error: used-after-move
+  console.log(item.label);
+}
