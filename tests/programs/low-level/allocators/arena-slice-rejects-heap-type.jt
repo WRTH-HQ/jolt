@@ -1,0 +1,9 @@
+// low-level #allocators: Arena.slice rejects heap-managed types that need destructors
+import { Arena } from "std/mem";
+
+function main() {
+  let arena = new Arena(256);
+  // error: type-mismatch
+  const s = arena.slice<string>(4, "hi");
+  console.log(s === null);
+}

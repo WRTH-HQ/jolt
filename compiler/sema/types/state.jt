@@ -2197,7 +2197,8 @@ export class TypeState {
         if (
           resolved.kind === MemCallKind.Alloc ||
           resolved.kind === MemCallKind.Realloc ||
-          resolved.kind === MemCallKind.ArenaAlloc
+          resolved.kind === MemCallKind.ArenaAlloc ||
+          resolved.kind === MemCallKind.ArenaSlice
         ) {
           resolved.elem = this.decisions.resolve(resolved.elem);
         }

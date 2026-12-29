@@ -1049,6 +1049,7 @@ export enum MemCallKind {
   ArenaFromBuffer,
   ArenaAlloc,
   ArenaReset,
+  ArenaSlice,
 }
 
 export type MemCall = {
@@ -1056,6 +1057,7 @@ export type MemCall = {
   elem: Ty;
   a: ExprId;
   b: ExprId;
+  c: ExprId;
 };
 
 export type AsmCall = {

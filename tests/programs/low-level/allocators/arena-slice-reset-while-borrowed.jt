@@ -1,0 +1,12 @@
+// low-level #allocators: resetting an Arena while a slice borrows it is rejected
+import { Arena } from "std/mem";
+
+function main() {
+  let arena = new Arena(256);
+  const s = arena.slice<i64>(4, 1);
+  // error: borrowed-while-changed
+  arena.reset();
+  if (s !== null) {
+    console.log(s[0]);
+  }
+}

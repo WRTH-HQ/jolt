@@ -29,6 +29,7 @@ import {
   llvmAddIncoming,
   llvmAddParamAttribute,
   llvmAppendBasicBlock,
+  llvmBuildAdd,
   llvmBuildAnd,
   llvmBuildAtomicCmpXchg,
   llvmBuildAtomicRMW,
@@ -418,7 +419,8 @@ export function memCalled(
       }
       return callNone();
     }
-    case MemCallKind.ArenaAlloc: {
+    case MemCallKind.ArenaAlloc:
+    case MemCallKind.ArenaSlice: {
       const obj = objectPlace(g, prog, eng, call.a);
       const n = checkedMemCount(
         g,
@@ -427,7 +429,10 @@ export function memCalled(
         call.b,
         "an allocation count must be a whole number from 0 up",
       );
-      const layout = typeLayout(prog.types, call.elem);
+      const fillVal = call.kind === MemCallKind.ArenaSlice
+        ? eng.value(g, prog, call.c)
+        : Pointer.null<u8>();
+      const layout = typeLayout(prog.types, call.elem.clone());
       const bytes = memTotalBytes(g, prog, eng, n, layout.size, span);
       const arenaTy = g.arenaType();
       const basePtr = llvmBuildStructGEP2(g.builder, arenaTy, obj.place, 0, "base_ptr");
@@ -470,7 +475,44 @@ export function memCalled(
       llvmPositionAtEnd(g.builder, okBb);
       llvmBuildStore(g.builder, end, offPtr);
       const slot = llvmBuildGEP2(g.builder, llvmInt8Type(g.context), base, [aligned], "slot");
-      const some = eng.someValue(g, prog, slot, resultTy.clone());
+      let okEndBb = okBb;
+      let some = Pointer.null<u8>();
+      if (call.kind === MemCallKind.ArenaSlice) {
+        const elemLlvm = g.llvmType(prog.types, call.elem.clone());
+        const loopCond = llvmAppendBasicBlock(g.context, fn, "arena.fill.cond");
+        const loopBody = llvmAppendBasicBlock(g.context, fn, "arena.fill.body");
+        const loopDone = llvmAppendBasicBlock(g.context, fn, "arena.fill.done");
+        const idxSlot = g.roomOf(g.sizeType);
+        llvmBuildStore(g.builder, llvmConstNull(g.sizeType), idxSlot);
+        llvmBuildBr(g.builder, loopCond);
+
+        llvmPositionAtEnd(g.builder, loopCond);
+        const curIdx = llvmBuildLoad2(g.builder, g.sizeType, idxSlot, "i");
+        const more = llvmBuildICmp(g.builder, IntPredicate.Ult, curIdx, n, "more");
+        llvmBuildCondBr(g.builder, more, loopBody, loopDone);
+
+        llvmPositionAtEnd(g.builder, loopBody);
+        const elemPtr = llvmBuildGEP2(g.builder, elemLlvm, slot, [curIdx], "elem_ptr");
+        llvmBuildStore(g.builder, fillVal, elemPtr);
+        const nextIdx = llvmBuildAdd(
+          g.builder,
+          curIdx,
+          llvmConstInt(g.sizeType, 1, false),
+          "i_next",
+        );
+        llvmBuildStore(g.builder, nextIdx, idxSlot);
+        llvmBuildBr(g.builder, loopCond);
+
+        llvmPositionAtEnd(g.builder, loopDone);
+        const innerViewTy = prog.types.optionals.inner(resultTy.id);
+        let viewVal = llvmGetUndef(g.llvmType(prog.types, innerViewTy));
+        viewVal = llvmBuildInsertValue(g.builder, viewVal, slot, 0, "view_ptr");
+        viewVal = llvmBuildInsertValue(g.builder, viewVal, n, 1, "view_len");
+        some = eng.someValue(g, prog, viewVal, resultTy.clone());
+        okEndBb = loopDone;
+      } else {
+        some = eng.someValue(g, prog, slot, resultTy.clone());
+      }
       llvmBuildBr(g.builder, doneBb);
 
       llvmPositionAtEnd(g.builder, oomBb);
@@ -478,8 +520,8 @@ export function memCalled(
       llvmBuildBr(g.builder, doneBb);
 
       llvmPositionAtEnd(g.builder, doneBb);
-      const phi = llvmBuildPhi(g.builder, resLlvm, "arena_ptr");
-      llvmAddIncoming(phi, [some, none], [okBb, oomBb]);
+      const phi = llvmBuildPhi(g.builder, resLlvm, "arena_res");
+      llvmAddIncoming(phi, [some, none], [okEndBb, oomBb]);
       if (obj.temp.present) {
         eng.releaseTemporary(g, prog, obj.temp.place, obj.temp.ty);
       }

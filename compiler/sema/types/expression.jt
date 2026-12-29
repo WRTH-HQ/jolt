@@ -1896,6 +1896,7 @@ function callExpr(
     generic =
       mText === "cast" ||
       mText === "alloc" ||
+      mText === "slice" ||
       mText === "null" ||
       mText === "fromAddress" ||
       mText === "call";
