@@ -11,7 +11,7 @@ Core types and globals are always in scope without an import: dynamic arrays (`T
 ### Data structures and text
 
 - [`std/cli`](cli.md) provides a typed command-line flag/option parser (`Cli`, `ParsedArgs`), automatic `--help` formatting, and `Ansi` terminal color helpers.
-- [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, the binary min-heap `PriorityQueue<T>`, and SoA containers `MultiArray2`, `MultiArray3`, and `MultiArray4`.
+- [`std/collections`](collections.md) provides `Deque<T>`, generational `Pool<T>` and `Handle`, the binary min-heap `PriorityQueue<T>`, and the Structure-of-Arrays container `MultiArray<T>`.
 - [`std/compress`](compress.md) implements pure-Jolt RFC 1951 `Deflate`, RFC 1950 `Zlib`, RFC 1952 `Gzip`, and `Checksum` (`crc32`, `adler32`).
 - [`std/iter`](iter.md) provides lazy, zero-intermediate-allocation iterators (`Iterator<T>`, `Iter.range`, `RangeIter`, `ArrayIter<T>`, `RepeatIter<T>`).
 - [`std/json`](json.md) provides compile-time typed `Json.parse<T>` and `Json.stringify` as well as dynamic `Json.parseValue` and `JsonValue`.
