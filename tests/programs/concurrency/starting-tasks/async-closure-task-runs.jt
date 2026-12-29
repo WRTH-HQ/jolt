@@ -1,10 +1,10 @@
 // concurrency #starting-tasks: a call of an `async` closure starts a task, waited for there or later
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function main() {
   const base = "x" + "y";
   const job = async (wait: number) => {
-    await sleep(wait);
+    await Time.sleep(wait);
     return base + String(wait);
   };
   const first = await job(2);

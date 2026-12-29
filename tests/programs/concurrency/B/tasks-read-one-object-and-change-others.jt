@@ -1,10 +1,10 @@
 // concurrency #B: tasks that are waited for together read one object, and each changes an object of its own
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; tags: string[] };
 
 async function tag(user: User, from: User): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   user.tags.push(from.name);
   return user.tags.length;
 }

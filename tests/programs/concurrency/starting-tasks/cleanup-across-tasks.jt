@@ -1,5 +1,5 @@
 // concurrency #starting-tasks: an object with a cleanup moved into a spawned task, async function, or kept closure runs its cleanup once
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -31,7 +31,7 @@ function makeReader(c: Conn): () => string {
 }
 
 async function passThrough(c: Conn): Promise<Conn> {
-  await sleep(1);
+  await Time.sleep(1);
   return c;
 }
 
@@ -40,7 +40,7 @@ async function main() {
 
   const c1 = new Conn("normal", log.clone());
   const t1 = spawn(async () => {
-    await sleep(1);
+    await Time.sleep(1);
     return c1.name;
   });
   const r1 = await t1;
@@ -50,7 +50,7 @@ async function main() {
 
   const c2 = new Conn("cancel-before", log.clone());
   let t2 = spawn(async () => {
-    await sleep(60000);
+    await Time.sleep(60000);
     return c2.name;
   });
   t2 = spawn(async () => "replaced");
@@ -61,10 +61,10 @@ async function main() {
 
   const c3 = new Conn("cancel-wait", log.clone());
   let t3 = spawn(async () => {
-    await sleep(60000);
+    await Time.sleep(60000);
     return c3.name;
   });
-  await sleep(5);
+  await Time.sleep(5);
   t3 = spawn(async () => "replaced-wait");
   const r3 = await t3;
   log.update((events) => {

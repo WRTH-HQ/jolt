@@ -1,5 +1,5 @@
 // concurrency #two-ways-for-tasks-to-exchange-data: several tasks receive from one channel, and each value goes to one of them
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type Job = { name: string; tags: string[] };
 
@@ -8,7 +8,7 @@ async function worker(jobs: Channel<Job>, results: Channel<string>): Promise<
 > {
   let count = 0;
   for await (const job of jobs) {
-    await sleep(1);
+    await Time.sleep(1);
     await results.send(job.name + job.tags.join(""));
     count += 1;
   }

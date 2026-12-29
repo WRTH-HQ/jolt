@@ -1,15 +1,15 @@
 // projects #the-standard-library: `std/path` manipulates and normalizes filesystem paths
-import { basename, dirname, ext, isAbsolute, join, normalize } from "std/path";
+import { Path } from "std/path";
 
 function main() {
   // prints: /a/b/c.jt a/c
-  console.log(join("/a/b", "c.jt"), join("a/b", "../c"));
+  console.log(Path.join("/a/b", "c.jt"), Path.join("a/b", "../c"));
   // prints: /a/b c.jt .jt
-  console.log(dirname("/a/b/c.jt"), basename("/a/b/c.jt"), ext("/a/b/c.jt"));
+  console.log(Path.dirname("/a/b/c.jt"), Path.basename("/a/b/c.jt"), Path.ext("/a/b/c.jt"));
   // prints: true false
-  console.log(isAbsolute("/tmp/x"), isAbsolute("src/main.jt"));
+  console.log(Path.isAbsolute("/tmp/x"), Path.isAbsolute("src/main.jt"));
   // prints: /a/c . ../b
-  console.log(normalize("/a/b/.././c/"), normalize("a/.."), normalize("../a/../b"));
+  console.log(Path.normalize("/a/b/.././c/"), Path.normalize("a/.."), Path.normalize("../a/../b"));
   // prints: true true
-  console.log(ext(".gitignore") === "", ext("Makefile") === "");
+  console.log(Path.ext(".gitignore") === "", Path.ext("Makefile") === "");
 }

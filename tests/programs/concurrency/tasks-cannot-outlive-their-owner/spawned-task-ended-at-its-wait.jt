@@ -1,5 +1,5 @@
 // concurrency #tasks-cannot-outlive-their-owner: a task that `spawn` starts is ended at the place it waits at, and lets go of what it holds
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -18,10 +18,10 @@ async function main() {
   const base = "x" + "y";
   let task = spawn(async () => {
     const conn = new Conn("slow");
-    await sleep(60000);
+    await Time.sleep(60000);
     return base + conn.name;
   });
-  await sleep(1);
+  await Time.sleep(1);
   task = spawn(async () => base);
   // prints: xy
   console.log(await task);

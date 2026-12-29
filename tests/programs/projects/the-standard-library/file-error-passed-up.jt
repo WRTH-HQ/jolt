@@ -1,14 +1,14 @@
 // projects #the-standard-library: an error from `readText` is passed up with `try`
-import { readText, IoError } from "std/fs";
-import { program } from "std/os";
+import { Fs, IoError } from "std/fs";
+import { Os } from "std/os";
 
 function size(path: string): Result<number, IoError> {
-  const text = try readText(path);
+  const text = try Fs.readText(path);
   return Ok(text.byteLength);
 }
 
 function main() {
-  const sized = size(program() + ".missing");
+  const sized = size(Os.program() + ".missing");
   // prints: false
   console.log(sized.ok);
 }

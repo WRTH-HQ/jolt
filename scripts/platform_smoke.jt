@@ -1,32 +1,24 @@
-import { Hex, Sha256, randomBytes } from "std/crypto";
+import { Hex, Sha256, Crypto } from "std/crypto";
 import {
-  createDir,
-  exists,
-  isDir,
-  isFile,
-  readDir,
-  readText,
-  removeDir,
-  removeFile,
-  writeText,
+  Fs,
 } from "std/fs";
 import { TcpListener, TcpStream } from "std/net";
-import { arch, exit, os, target } from "std/os";
-import { Command, cwd, pid } from "std/process";
+import { Os } from "std/os";
+import { Command, Process } from "std/process";
 import { RegExp } from "std/regex";
-import { monotonicMs, nowMs, sleep } from "std/time";
+import { Time } from "std/time";
 
 function check(name: string, ok: boolean): void {
   if (!ok) {
     console.error(`FAIL: ${name}`);
-    exit(1);
+    Os.exit(1);
   }
 }
 
 async function checkTcp(): Promise<void> {
   const listener = await TcpListener.bind("127.0.0.1", 0) catch (e) {
     console.error(`FAIL: tcp bind: ${e.message}`);
-    exit(1);
+    Os.exit(1);
     return;
   };
   const port = listener.localPort();
@@ -48,7 +40,7 @@ async function checkTcp(): Promise<void> {
   const client = await TcpStream.connect("127.0.0.1", port) catch (e) {
     await server;
     console.error(`FAIL: tcp connect: ${e.message}`);
-    exit(1);
+    Os.exit(1);
     return;
   };
   const _w = await client.write("hello-jolt");
@@ -59,23 +51,23 @@ async function checkTcp(): Promise<void> {
 }
 
 async function main() {
-  const curOs = os();
-  const curArch = arch();
-  const curTarget = target();
+  const curOs = Os.name();
+  const curArch = Os.arch();
+  const curTarget = Os.target();
   console.log(`target=${curOs}/${curArch} (${curTarget})`);
   check("os-known", curOs === "linux" || curOs === "macos" || curOs === "windows" || curOs === "android" || curOs === "ios");
   check("arch-known", curArch === "x86_64" || curArch === "aarch64");
   check("target-nonempty", curTarget.byteLength > 0);
 
-  check("pid", pid() > 0);
-  const t0 = monotonicMs();
-  check("nowMs", nowMs() > 1700000000000.0);
+  check("pid", Process.pid() > 0);
+  const t0 = Time.monotonicMs();
+  check("nowMs", Time.nowMs() > 1700000000000.0);
   check("sha256", Sha256.hash("jolt") === "83ad8e817b0a11afadf0e76130d7a0d764e48fccbf619bf205ac7146befccf93");
-  const rnd = Hex.encode(randomBytes(16));
+  const rnd = Hex.encode(Crypto.randomBytes(16));
   check("randomBytes", rnd.byteLength === 32);
 
   const a = spawn(async () => {
-    await sleep(15);
+    await Time.sleep(15);
     return 10;
   });
   const b = spawn(() => 20);
@@ -83,7 +75,7 @@ async function main() {
   const d = spawn(() => 40);
   const sum = (await a) + (await b) + (await c) + (await d);
   check("spawn-sum", sum === 100);
-  check("monotonic-elapsed", monotonicMs() >= t0);
+  check("monotonic-elapsed", Time.monotonicMs() >= t0);
 
   const iso = isolate(() => {
     panic("contained");
@@ -93,26 +85,26 @@ async function main() {
 
   await checkTcp();
 
-  const curDir = cwd();
+  const curDir = Process.cwd();
   check("cwd", curDir.ok && curDir.value.byteLength > 0);
 
-  const dir = `jolt_platform_smoke_${pid() as i64}`;
-  check("createDir", createDir(dir).ok);
-  check("isDir", isDir(dir));
+  const dir = `jolt_platform_smoke_${Process.pid() as i64}`;
+  check("createDir", Fs.createDir(dir).ok);
+  check("isDir", Fs.isDir(dir));
   const filePath = `${dir}/sample.txt`;
-  check("writeText", writeText(filePath, "line1\nline2").ok);
-  check("isFile", isFile(filePath));
-  const txt = readText(filePath);
+  check("writeText", Fs.writeText(filePath, "line1\nline2").ok);
+  check("isFile", Fs.isFile(filePath));
+  const txt = Fs.readText(filePath);
   check("readText", txt.ok && txt.value === "line1\nline2");
-  const entries = readDir(dir);
+  const entries = Fs.readDir(dir);
   check("readDir", entries.ok && entries.value.length === 1 && entries.value[0] === "sample.txt");
-  check("removeFile", removeFile(filePath).ok);
-  check("removeDir", removeDir(dir).ok);
-  check("cleaned", !exists(dir));
+  check("removeFile", Fs.remove(filePath).ok);
+  check("removeDir", Fs.removeDir(dir).ok);
+  check("cleaned", !Fs.exists(dir));
 
   const re = RegExp.compile("[0-9]+") catch {
     console.error("FAIL: regex compile");
-    exit(1);
+    Os.exit(1);
     return;
   };
   const m = re.match("v0.8.0");

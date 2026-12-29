@@ -1,18 +1,18 @@
 // concurrency #starting-tasks: `Promise.all` waits for the tasks in the array of promises that the `map` of an array gives
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function double(n: number): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return n * 2;
 }
 
 async function after(wait: number): Promise<number> {
-  await sleep(wait);
+  await Time.sleep(wait);
   return wait;
 }
 
 async function parsed(text: string): Promise<Result<number, string>> {
-  await sleep(1);
+  await Time.sleep(1);
   const n = number.parse(text);
   if (n === null) {
     return Err(`no number in ${text}`);

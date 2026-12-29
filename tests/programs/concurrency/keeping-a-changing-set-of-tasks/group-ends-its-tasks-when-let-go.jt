@@ -1,5 +1,5 @@
 // concurrency #keeping-a-changing-set-of-tasks: leaving the code that owns a group ends every task still in it, with its cleanups
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -16,14 +16,14 @@ class Conn {
 
 async function handle(name: string, wait: number): Promise<void> {
   const conn = new Conn(name);
-  await sleep(wait);
+  await Time.sleep(wait);
   console.log("served", conn.name);
 }
 
 async function serve(): Promise<void> {
   const tasks = new TaskGroup();
   tasks.add(handle("slow", 60000));
-  await sleep(5);
+  await Time.sleep(5);
 }
 
 async function main() {

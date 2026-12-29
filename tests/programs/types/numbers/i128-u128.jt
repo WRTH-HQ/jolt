@@ -1,5 +1,5 @@
 // types #numbers: 128-bit signed and unsigned integer types
-import { parse, stringify } from "std/json";
+import { Json } from "std/json";
 import { clamp, safe, wrap } from "std/math";
 import { alignOf, sizeOf } from "std/mem";
 
@@ -100,10 +100,10 @@ function main() {
   console.log(widened, wideBool);
 
   const box: Pair128 = { s: IMIN, u: UMAX };
-  const encoded = stringify(box);
+  const encoded = Json.stringify(box);
   // prints: {"s":-170141183460469231731687303715884105728,"u":340282366920938463463374607431768211455}
   console.log(encoded);
-  const decoded = parse<Pair128>(encoded);
+  const decoded = Json.parse<Pair128>(encoded);
   if (decoded.ok) {
     // prints: true true
     console.log(decoded.value.s === IMIN, decoded.value.u === UMAX);

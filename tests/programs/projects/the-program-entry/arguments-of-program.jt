@@ -1,10 +1,10 @@
 // projects #the-program-entry: `args()` gives the arguments of a program alone, and `program()` its path
-import { args, program } from "std/os";
+import { Os } from "std/os";
 
 function main() {
-  const given = args();
+  const given = Os.args();
   // prints: 0 [] none
   console.log(given.length, given, given.at(0) ?? "none");
   // prints: true
-  console.log(program().includes("arguments-of-program"));
+  console.log(Os.program().includes("arguments-of-program"));
 }

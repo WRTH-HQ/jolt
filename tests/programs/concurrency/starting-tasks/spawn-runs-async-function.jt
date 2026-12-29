@@ -1,8 +1,8 @@
 // concurrency #starting-tasks: `spawn` with an `async` function starts that function's task, which gives what the function returns
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function double(n: number): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return n * 2;
 }
 

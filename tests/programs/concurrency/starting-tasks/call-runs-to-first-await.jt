@@ -1,10 +1,10 @@
 // concurrency #starting-tasks: a call runs an `async` function up to the first place it waits at, and returns there
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function report(name: string, wait: number): Promise<string> {
   // prints: slow starts
   console.log(name, "starts");
-  await sleep(wait);
+  await Time.sleep(wait);
   return `${name} is done`;
 }
 

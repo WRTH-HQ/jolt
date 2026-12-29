@@ -1,10 +1,10 @@
 // concurrency #starting-tasks: `Promise.allSettled` waits for every task and gives every result, failed or not
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function parsed(text: string, wait: number): Promise<
   Result<number, string>,
 > {
-  await sleep(wait);
+  await Time.sleep(wait);
   const n = number.parse(text);
   if (n === null) {
     return Err(`no number in ${text}`);

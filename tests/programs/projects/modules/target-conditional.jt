@@ -1,5 +1,5 @@
 // projects #modules: @target conditional compilation
-import { arch, os } from "std/os";
+import { Os } from "std/os";
 
 @target("unix")
 import { kind } from "./parts/target_unix.jt";
@@ -84,8 +84,8 @@ enum Mode {
 }
 
 function main(): void {
-  const hostOs = os();
-  const hostArch = arch();
+  const hostOs = Os.name();
+  const hostArch = Os.arch();
   const box = new Box();
   const id: PlatformId = box.value;
   const mode = Mode.Fast;

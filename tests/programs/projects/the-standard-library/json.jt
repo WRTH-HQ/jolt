@@ -1,5 +1,5 @@
 // projects #the-standard-library: `std/json` parses and stringifies typed values and dynamic `JsonValue` trees
-import { JsonError, JsonValue, parse, parseValue, stringify } from "std/json";
+import { JsonError, JsonValue, Json } from "std/json";
 
 type Role = "admin" | "member";
 
@@ -69,11 +69,11 @@ function main() {
     [51.5, -0.1],
     new Address("London", 10001),
   );
-  const encoded = stringify(user);
+  const encoded = Json.stringify(user);
   // prints: {"name":"Ada \"Lovelace\"\nLine2","age":36,"active":true,"role":"admin","nickname":null,"tags":["math","code"],"bytes":[1,2,3,255],"coords":[51.5,-0.1],"address":{"city":"London","zip":10001}}
   console.log(encoded);
 
-  const decoded = parse<User>(encoded);
+  const decoded = Json.parse<User>(encoded);
   if (decoded.ok) {
     // prints: Ada "Lovelace"
     // prints: Line2
@@ -95,7 +95,7 @@ function main() {
   // Omitted optional field, extra unknown fields, reordered fields, and unicode escapes.
   const partial =
     "{\"extra\":[1,{\"nested\":true}],\"address\":{\"zip\":42,\"city\":\"Accra\"},\"coords\":[5.6,-0.2],\"bytes\":[9,8,7,6],\"tags\":[],\"role\":\"member\",\"active\":false,\"age\":29,\"name\":\"\\u0041da\"}";
-  const fromPartial = parse<User>(partial);
+  const fromPartial = Json.parse<User>(partial);
   if (fromPartial.ok) {
     // prints: Ada Accra 42 false member true
     console.log(
@@ -110,10 +110,10 @@ function main() {
 
   // Recursive type roundtrip.
   const list = new Node("a", new Node("b", null));
-  const listJson = stringify(list);
+  const listJson = Json.stringify(list);
   // prints: {"label":"a","next":{"label":"b","next":null}}
   console.log(listJson);
-  const listBack = parse<Node>(listJson);
+  const listBack = Json.parse<Node>(listJson);
   if (listBack.ok) {
     const second = listBack.value.next;
     // prints: a b
@@ -121,7 +121,7 @@ function main() {
   }
 
   // Dynamic JsonValue parsing and serialization.
-  const dyn = parseValue("{\"ok\":true,\"nums\":[10,20],\"meta\":{\"tag\":\"v1\"}}");
+  const dyn = Json.parseValue("{\"ok\":true,\"nums\":[10,20],\"meta\":{\"tag\":\"v1\"}}");
   if (dyn.ok) {
     const root = dyn.value;
     // prints: object 3 true
@@ -134,27 +134,27 @@ function main() {
     // prints: {"ok":true,"nums":[10,20],"meta":{"tag":"v1"}}
     console.log(root.toJson());
     // prints: {"ok":true,"nums":[10,20],"meta":{"tag":"v1"}}
-    console.log(stringify(root));
+    console.log(Json.stringify(root));
   }
 
   // Error cases: invalid syntax, missing field, out-of-range integer, trailing characters.
-  const badSyntax = parse<Address>("{bad}");
+  const badSyntax = Json.parse<Address>("{bad}");
   // prints: false true
   console.log(badSyntax.ok, !badSyntax.ok && badSyntax.error.offset > 0);
 
-  const missingField = parse<Address>("{\"city\":\"Paris\"}");
+  const missingField = Json.parse<Address>("{\"city\":\"Paris\"}");
   // prints: false
   console.log(missingField.ok);
 
-  const overflow = parse<Array<u8, 2>>("[1, 300]");
+  const overflow = Json.parse<Array<u8, 2>>("[1, 300]");
   // prints: false
   console.log(overflow.ok);
 
-  const trailing = parse<Address>("{\"city\":\"Paris\",\"zip\":75001} extra");
+  const trailing = Json.parse<Address>("{\"city\":\"Paris\",\"zip\":75001} extra");
   // prints: false
   console.log(trailing.ok);
 
-  const directVal = parse<JsonValue>("[1, \"two\", null]");
+  const directVal = Json.parse<JsonValue>("[1, \"two\", null]");
   if (directVal.ok) {
     // prints: array 3 [1,"two",null]
     console.log(directVal.value.kind, directVal.value.length(), directVal.value.toJson());

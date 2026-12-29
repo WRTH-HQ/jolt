@@ -2,44 +2,36 @@
 import {
   File,
   IoError,
-  appendText,
-  copyFile,
-  createDir,
-  exists,
-  readText,
-  removeDir,
-  rename,
-  stat,
-  writeText,
+  Fs,
 } from "std/fs";
-import { join } from "std/path";
-import { pid } from "std/process";
+import { Path } from "std/path";
+import { Process } from "std/process";
 
 function main(): Result<void, IoError> {
-  const dir = `/tmp/jolt-fs-stream-${pid()}`;
-  try createDir(dir);
+  const dir = `/tmp/jolt-fs-stream-${Process.pid()}`;
+  try Fs.createDir(dir);
 
-  const logPath = join(dir, "app.log");
-  try writeText(logPath, "line1\n");
-  try appendText(logPath, "line2\n");
+  const logPath = Path.join(dir, "app.log");
+  try Fs.writeText(logPath, "line1\n");
+  try Fs.appendText(logPath, "line2\n");
 
-  const info = try stat(logPath);
+  const info = try Fs.stat(logPath);
   // prints: 12 true false true
   console.log(info.size, info.isFile, info.isDir, info.modifiedMs > 0);
 
-  const copyPath = join(dir, "copy.log");
-  try copyFile(logPath, copyPath);
+  const copyPath = Path.join(dir, "copy.log");
+  try Fs.copy(logPath, copyPath);
   // prints: line1
   // prints: line2
-  const copied = try readText(copyPath);
+  const copied = try Fs.readText(copyPath);
   console.log(copied.trim());
 
-  const movedPath = join(dir, "moved.log");
-  try rename(copyPath, movedPath);
+  const movedPath = Path.join(dir, "moved.log");
+  try Fs.rename(copyPath, movedPath);
   // prints: false true
-  console.log(exists(copyPath), exists(movedPath));
+  console.log(Fs.exists(copyPath), Fs.exists(movedPath));
 
-  const rwPath = join(dir, "stream.bin");
+  const rwPath = Path.join(dir, "stream.bin");
   {
     const f = try File.open(rwPath, "rw");
     try f.writeText("abcdef");
@@ -55,8 +47,8 @@ function main(): Result<void, IoError> {
     console.log(posEnd, posBack, posStart, head.length, tail.length, eof.length);
   }
   // prints: abXYef
-  console.log(try readText(rwPath));
+  console.log(try Fs.readText(rwPath));
 
-  try removeDir(dir);
+  try Fs.removeDir(dir);
   return Ok();
 }

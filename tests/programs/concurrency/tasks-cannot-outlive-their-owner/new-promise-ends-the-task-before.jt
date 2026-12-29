@@ -1,5 +1,5 @@
 // concurrency #tasks-cannot-outlive-their-owner: giving a variable a new promise ends the task it held, which lets go of what it holds
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -20,7 +20,7 @@ class Conn {
 
 async function work(name: string, wait: number): Promise<string> {
   const conn = new Conn(name);
-  await sleep(wait);
+  await Time.sleep(wait);
   return conn.name;
 }
 

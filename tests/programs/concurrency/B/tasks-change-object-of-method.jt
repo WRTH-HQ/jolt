@@ -1,17 +1,17 @@
 // concurrency #B: two methods run as tasks at the same time on one object, and one changes it
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Box {
   items: number[] = [];
 
   async add(n: number): Promise<number> {
-    await sleep(1);
+    await Time.sleep(1);
     this.items.push(n);
     return this.items.length;
   }
 
   async size(): Promise<number> {
-    await sleep(1);
+    await Time.sleep(1);
     return this.items.length;
   }
 }

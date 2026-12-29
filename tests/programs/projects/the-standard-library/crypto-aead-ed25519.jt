@@ -4,19 +4,19 @@ import {
   CryptoError,
   Ed25519,
   Hex,
-  randomBytes,
+  Crypto,
 } from "std/crypto";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
 function main(): Result<void, CryptoError> {
-  const key = randomBytes(32);
-  const nonce = randomBytes(12);
+  const key = Crypto.randomBytes(32);
+  const nonce = Crypto.randomBytes(12);
   const aad = stringToBytes("meta");
   const plain = stringToBytes("authenticated payload");
   const sealed = try AesGcm.encrypt(key, nonce, plain, aad);
   const opened = try AesGcm.decrypt(key, nonce, sealed, aad);
   const wrongAad = AesGcm.decrypt(key, nonce, sealed, stringToBytes("bad"));
-  const badKey = AesGcm.encrypt(randomBytes(16), nonce, plain, null);
+  const badKey = AesGcm.encrypt(Crypto.randomBytes(16), nonce, plain, null);
 
   // prints: authenticated payload true false false
   console.log(stringFromBytes(opened), sealed.length === plain.length + 16, wrongAad.ok, badKey.ok);

@@ -1,6 +1,6 @@
 // projects #the-standard-library: the `kind` of an `IoError` says which failure it was
-import { readText, writeText, IoError } from "std/fs";
-import { program } from "std/os";
+import { Fs, IoError } from "std/fs";
+import { Os } from "std/os";
 
 function kind(read: Result<string, IoError>): string {
   if (read.ok) {
@@ -11,12 +11,12 @@ function kind(read: Result<string, IoError>): string {
 
 function main() {
   // prints: not-found
-  console.log(kind(readText(program() + ".missing")));
+  console.log(kind(Fs.readText(Os.program() + ".missing")));
   // prints: not-text
-  console.log(kind(readText(program())));
+  console.log(kind(Fs.readText(Os.program())));
   // prints: other
-  console.log(kind(readText("/")));
-  const written = writeText(program() + ".missing/file", "text");
+  console.log(kind(Fs.readText("/")));
+  const written = Fs.writeText(Os.program() + ".missing/file", "text");
   if (!written.ok) {
     // prints: true
     console.log(written.error.kind === "not-found");

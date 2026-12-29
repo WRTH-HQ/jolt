@@ -1,9 +1,9 @@
-// projects #the-program-entry: `exit` imported under another name still ends the program
-import { exit as quit } from "std/os";
+// projects #the-program-entry: `Os.exit` imported under another name still ends the program
+import { Os as Runtime } from "std/os";
 
 function main() {
   // prints: before
   console.log("before");
-  quit(0);
+  Runtime.exit(0);
   console.log("after");
 }

@@ -1,5 +1,5 @@
 import { Assert, describe, test, testAsync } from "std/test";
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 function makeTaggedResult(ok: boolean): Result<number, string> {
   return ok ? Ok(123) : Err("failed");
@@ -26,7 +26,7 @@ class AsyncRegistry {
 }
 
 async function asyncTriple(n: number): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return n * 3;
 }
 
@@ -179,7 +179,7 @@ testAsync("Async values: inline async closure, captures, kept registry, and name
   const prefix = "res";
 
   const r1 = await runSyncCallback(async (n: number) => {
-    await sleep(1);
+    await Time.sleep(1);
     return n * factor + prefix.byteLength;
   }, 4);
   Assert.eq(r1, 43);
@@ -187,7 +187,7 @@ testAsync("Async values: inline async closure, captures, kept registry, and name
   const reg = new AsyncRegistry();
   const bump = 5;
   reg.add(async (x: number) => {
-    await sleep(1);
+    await Time.sleep(1);
     return x + bump;
   });
   reg.add(asyncTriple);

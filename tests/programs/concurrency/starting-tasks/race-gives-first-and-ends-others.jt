@@ -1,5 +1,5 @@
 // concurrency #starting-tasks: `Promise.race` gives what the first task that is done gave, and ends the others
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 class Conn {
   name: string;
@@ -17,7 +17,7 @@ class Conn {
 
 async function held(name: string, wait: number): Promise<string> {
   const conn = new Conn(name);
-  await sleep(wait);
+  await Time.sleep(wait);
   return conn.name + "!";
 }
 

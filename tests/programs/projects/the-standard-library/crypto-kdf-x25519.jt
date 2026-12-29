@@ -5,7 +5,7 @@ import {
   Hkdf,
   Pbkdf2,
   X25519,
-  secureEqual,
+  Crypto,
 } from "std/crypto";
 import { Utf8 } from "std/io";
 
@@ -35,7 +35,7 @@ function main(): Result<void, CryptoError> {
   // prints: true true 64 false
   console.log(
     Hex.encode(okm) === "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-    secureEqual(okm, okm2),
+    Crypto.secureEqual(okm, okm2),
     okm512.length,
     tooLong.ok,
   );
@@ -51,7 +51,7 @@ function main(): Result<void, CryptoError> {
     Hex.encode(aPub) === "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
     Hex.encode(bPub) === "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
     Hex.encode(s1) === "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
-    secureEqual(s1, s2),
+    Crypto.secureEqual(s1, s2),
   );
 
   const kp1 = try X25519.generate();
@@ -60,6 +60,6 @@ function main(): Result<void, CryptoError> {
   const sh2 = try X25519.sharedSecret(kp2.privateKey, kp1.publicKey);
   const badPub = X25519.sharedSecret(kp1.privateKey, Utf8.encode("short"));
   // prints: 32 32 true false
-  console.log(kp1.publicKey.length, kp1.privateKey.length, secureEqual(sh1, sh2), badPub.ok);
+  console.log(kp1.publicKey.length, kp1.privateKey.length, Crypto.secureEqual(sh1, sh2), badPub.ok);
   return Ok();
 }

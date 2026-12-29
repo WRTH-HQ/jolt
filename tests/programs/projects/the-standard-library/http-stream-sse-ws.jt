@@ -1,23 +1,22 @@
-import { crc32, gzip } from "std/compress";
+import { Checksum, Gzip } from "std/compress";
 import {
   HttpContext,
   HttpError,
   HttpListener,
   Response,
   WebSocket,
-  fetch,
-  fetchStream,
+  Http,
 } from "std/http";
 import { Utf8 } from "std/io";
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function handleExchange(ctx: HttpContext): Promise<void> {
   if (ctx.req.path === "/stream") {
     const _h = await ctx.writeHead(200, null);
     const _1 = await ctx.write("alpha|");
-    await sleep(5);
+    await Time.sleep(5);
     const _2 = await ctx.write("beta|");
-    await sleep(5);
+    await Time.sleep(5);
     const _3 = await ctx.write("gamma");
     const _e = await ctx.end();
     return;
@@ -31,7 +30,7 @@ async function handleExchange(ctx: HttpContext): Promise<void> {
       id: "1",
       retryMs: 2500,
     });
-    await sleep(5);
+    await Time.sleep(5);
     const _e2 = await ctx.sendEvent({
       event: "done",
       data: "complete",
@@ -44,7 +43,7 @@ async function handleExchange(ctx: HttpContext): Promise<void> {
 
   if (ctx.req.path === "/gzip") {
     const plain = Utf8.encode("compressed-jolt-response ".repeat(16));
-    const gz = gzip(plain);
+    const gz = Gzip.compress(plain);
     const headers = new Map<string, string>();
     headers.set("content-type", "text/plain; charset=utf-8");
     headers.set("content-encoding", "gzip");
@@ -89,7 +88,7 @@ async function serveLoop(incoming: Channel<HttpContext>): Promise<void> {
 }
 
 async function runChecks(port: number): Promise<Result<void, HttpError>> {
-  const streamRes = try await fetchStream(`http://127.0.0.1:${port}/stream`);
+  const streamRes = try await Http.fetchStream(`http://127.0.0.1:${port}/stream`);
   let streamJoined = "";
   let chunkCount = 0;
   while (true) {
@@ -106,7 +105,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
   streamRes.close();
   console.log(`stream=${streamJoined === "alpha|beta|gamma" && chunkCount >= 2}`);
 
-  const sseRes = try await fetchStream(`http://127.0.0.1:${port}/sse`);
+  const sseRes = try await Http.fetchStream(`http://127.0.0.1:${port}/sse`);
   const ev1 = try await sseRes.readEvent();
   const ev2 = try await sseRes.readEvent();
   const ev3 = try await sseRes.readEvent();
@@ -117,7 +116,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
   console.log(`sse2=${ev2 !== null && ev2.event === "done" && ev2.id === "2" && ev2.data === "complete"}`);
   console.log(`sseEof=${ev3 === null}`);
 
-  const gzRes = try await fetch(`http://127.0.0.1:${port}/gzip`);
+  const gzRes = try await Http.fetch(`http://127.0.0.1:${port}/gzip`);
   console.log(`gzipFetch=${gzRes.status === 200 && gzRes.body === "compressed-jolt-response ".repeat(16)}`);
 
   const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
@@ -130,11 +129,11 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
   for (let i: u32 = 0; i < 300; i += 1) {
     binPayload.push((i & 0xff) as u8);
   }
-  const wantCrc = crc32(binPayload);
+  const wantCrc = Checksum.crc32(binPayload);
   try await ws.sendBytes(binPayload);
   const wsReply2 = try await ws.receive();
   console.log(
-    `wsBin=${wsReply2 !== null && wsReply2.kind === "binary" && wsReply2.data.length === 300 && crc32(wsReply2.data) === wantCrc}`,
+    `wsBin=${wsReply2 !== null && wsReply2.kind === "binary" && wsReply2.data.length === 300 && Checksum.crc32(wsReply2.data) === wantCrc}`,
   );
 
   await ws.close(1000, "done");

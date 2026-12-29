@@ -1,16 +1,16 @@
 // concurrency #A: the tasks that the `map` of an array starts, awaited there, borrow the element and what the function uses from around it
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type User = { name: string; visits: number };
 type Client = { host: string; sent: number };
 
 async function upload(client: Client, user: User): Promise<string> {
-  await sleep(user.visits);
+  await Time.sleep(user.visits);
   return client.host + "/" + user.name;
 }
 
 async function visit(user: User): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   user.visits += 1;
   return user.visits;
 }

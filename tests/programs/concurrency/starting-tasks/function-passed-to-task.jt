@@ -1,8 +1,8 @@
 // concurrency #starting-tasks: function values and closures can be passed directly to unawaited async tasks
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 async function applyLater(x: number, fn: (n: number) => number): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   return fn(x);
 }
 

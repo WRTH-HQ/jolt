@@ -2,12 +2,12 @@
 // prints: true
 // prints: true
 
-import { arch, os, target } from "std/os";
+import { Os } from "std/os";
 
 function main() {
-  const curOs = os();
-  const curArch = arch();
-  const curTarget = target();
+  const curOs = Os.name();
+  const curArch = Os.arch();
+  const curTarget = Os.target();
   console.log(curOs === "linux" || curOs === "macos" || curOs === "windows");
   console.log(curArch === "x86_64" || curArch === "aarch64");
   console.log(curTarget.byteLength > 0 && curTarget.includes(curArch));

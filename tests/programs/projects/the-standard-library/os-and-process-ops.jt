@@ -1,26 +1,26 @@
 // projects #the-standard-library: `std/os` env/dirs/cpuCount and `std/process` status/spawn/Child/setCwd
-import { cpuCount, env, homeDir, removeEnv, setEnv, tempDir } from "std/os";
-import { Command, ProcessError, cwd, setCwd } from "std/process";
+import { Os, Env } from "std/os";
+import { Command, ProcessError, Process } from "std/process";
 
 function main(): Result<void, ProcessError> {
   const key = "JOLT_TEST_OS_ENV_KEY";
-  const okSet = setEnv(key, "hello-jolt");
-  const got = env(key) ?? "";
-  const okDel = removeEnv(key);
-  const after = env(key);
+  const okSet = Env.set(key, "hello-jolt");
+  const got = Env.get(key) ?? "";
+  const okDel = Env.remove(key);
+  const after = Env.get(key);
   // prints: true hello-jolt true true
   console.log(okSet, got, okDel, after === null);
 
-  const tmp = tempDir();
-  const cpus = cpuCount();
-  const home = homeDir();
+  const tmp = Os.tempDir();
+  const cpus = Os.cpuCount();
+  const home = Os.homeDir();
   // prints: true true true
   console.log(tmp.byteLength > 0, cpus >= 1, home === null || home.byteLength > 0);
 
-  const origDir = try cwd();
-  try setCwd("/tmp");
-  const inTmp = try cwd();
-  try setCwd(origDir);
+  const origDir = try Process.cwd();
+  try Process.setCwd("/tmp");
+  const inTmp = try Process.cwd();
+  try Process.setCwd(origDir);
   // prints: true
   console.log(inTmp.includes("tmp"));
 

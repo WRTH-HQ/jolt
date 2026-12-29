@@ -1,12 +1,12 @@
 // errors #containing-a-bug-to-one-task: sync and async isolate catch bugs, panics, and poison Shared
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 function overflow(a: u8, b: u8): u8 {
   return a + b;
 }
 
 async function delayedCrash(): Promise<number> {
-  await sleep(1);
+  await Time.sleep(1);
   panic("async boom");
   return 0;
 }
@@ -34,7 +34,7 @@ async function main() {
   }
 
   const okAsync = await isolate(async () => {
-    await sleep(1);
+    await Time.sleep(1);
     return 99;
   });
   if (okAsync.ok) {

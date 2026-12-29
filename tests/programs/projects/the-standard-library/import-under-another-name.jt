@@ -1,12 +1,12 @@
-// projects #the-standard-library: a function of the library is imported under another name
-import { exists as isThere } from "std/fs";
-import { program } from "std/os";
+// projects #the-standard-library: a library namespace is imported under another name
+import { Fs as Files } from "std/fs";
+import { Os } from "std/os";
 
-function exists(): string {
+function Fs(): string {
   return "my own";
 }
 
 function main() {
   // prints: my own true
-  console.log(exists(), isThere(program()));
+  console.log(Fs(), Files.exists(Os.program()));
 }

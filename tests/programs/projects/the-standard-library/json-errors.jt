@@ -1,11 +1,11 @@
 // projects #the-standard-library: `parse` and `stringify` reject unsupported types at compile time
-import { parse, stringify } from "std/json";
+import { Json } from "std/json";
 
 function main() {
   // error: type-mismatch
-  const badParse = parse<() => void>("{}");
+  const badParse = Json.parse<() => void>("{}");
   const fn: () => void = () => {};
   // error: type-mismatch
-  const badStringify = stringify(fn);
+  const badStringify = Json.stringify(fn);
   console.log(badParse, badStringify);
 }

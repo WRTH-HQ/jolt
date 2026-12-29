@@ -1,5 +1,5 @@
 // concurrency #two-ways-for-tasks-to-exchange-data: tasks that run at the same time change one shared object through `update`, and `read` gives what is copied out of it
-import { sleep } from "std/time";
+import { Time } from "std/time";
 
 type Stats = { uploaded: number; failed: number; names: string[] };
 
@@ -8,7 +8,7 @@ async function upload(
   path: string,
   wait: number,
 ): Promise<void> {
-  await sleep(wait);
+  await Time.sleep(wait);
   stats.update((s) => {
     if (path.byteLength > 1) {
       s.uploaded += 1;
