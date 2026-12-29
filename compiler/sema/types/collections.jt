@@ -3029,6 +3029,7 @@ export function multiArrayMethodCall(
     }
     const eff = defaultEffect();
     eff.changes = true;
+    eff.replaces = true;
     c.effects.set(callee, eff);
     return tyVoid();
   }
@@ -3044,6 +3045,7 @@ export function multiArrayMethodCall(
     }
     const eff = defaultEffect();
     eff.changes = true;
+    eff.replaces = true;
     c.effects.set(callee, eff);
     return c.optional(elem);
   }
@@ -3072,6 +3074,8 @@ export function multiArrayMethodCall(
     }
     const eff = defaultEffect();
     eff.changes = true;
+    eff.replaces = true;
+    eff.keeps = true;
     c.effects.set(callee, eff);
     return tyVoid();
   }
@@ -3127,6 +3131,8 @@ export function multiArrayMethodCall(
     }
     const eff = defaultEffect();
     eff.changes = true;
+    eff.replaces = true;
+    eff.keeps = true;
     c.effects.set(callee, eff);
     return tyVoid();
   }
@@ -3144,6 +3150,7 @@ export function multiArrayMethodCall(
     }
     const eff = defaultEffect();
     eff.changes = true;
+    eff.replaces = true;
     c.effects.set(callee, eff);
     return c.optional(elem);
   }
