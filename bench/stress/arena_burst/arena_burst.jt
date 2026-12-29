@@ -15,48 +15,30 @@ type SpanRecord = {
 
 function fillTokens(mut buf: View<u32>, seed: u32): u32 {
   let h: u32 = wrap.add(seed, 2166136261 as u32);
-  const n = buf.length as usize;
-  for (let i: usize = 0; i < n; i += 1) {
-    h = wrap.mul(h ^ ((i as u32) + 1), 16777619 as u32);
+  const n = buf.length as u32;
+  for (let i: u32 = 0; i < n; i += 1) {
+    h = wrap.mul(h ^ wrap.add(i, 1), 16777619 as u32);
     buf[i] = h;
   }
   return h;
 }
 
 function fillSpans(mut spans: View<SpanRecord>, tokens: View<u32>, seed: u32): u64 {
-  const m = spans.length as usize;
-  const n = tokens.length as usize;
+  const m = spans.length as u32;
+  const n = tokens.length as u32;
   let acc: u64 = 0;
-  for (let i: usize = 0; i < m; i += 1) {
+  for (let i: u32 = 0; i < m; i += 1) {
     const t = tokens[i % n];
     const h = wrap.mul(t ^ seed, 2654435761 as u32);
-    spans[i] = {
-      start: (i as u32) * 4,
+    const rec: SpanRecord = {
+      start: wrap.mul(i, 4),
       len: (t & 31) + 1,
-      kind: (seed + (i as u32)) & 7,
+      kind: wrap.add(seed, i) & 7,
       hash: h,
     };
-    acc += (spans[i].hash as u64) + (spans[i].len as u64) + (spans[i].kind as u64);
+    acc += (rec.hash as u64) + (rec.len as u64) + (rec.kind as u64);
+    spans[i] = rec;
   }
-  return acc;
-}
-
-function runPhase(
-  mut tokArena: Arena,
-  mut spanArena: Arena,
-  n: usize,
-  m: usize,
-  tokSeed: u32,
-  spanSeed: u32,
-): u64 {
-  const empty: SpanRecord = { start: 0, len: 0, kind: 0, hash: 0 };
-  const tokens = tokArena.slice<u32>(n, 0);
-  const spans = spanArena.slice<SpanRecord>(m, empty);
-  if (tokens === null || spans === null) {
-    return 0;
-  }
-  let acc: u64 = fillTokens(tokens, tokSeed) as u64;
-  acc += fillSpans(spans, tokens, spanSeed);
   return acc;
 }
 
@@ -71,11 +53,40 @@ function runBatch(mut tokArena: Arena, mut spanArena: Arena, b: u32): u64 {
   const m2: usize = (16 + ((b * 17) & 31)) as usize;
   const m3: usize = (16 + ((b * 23) & 31)) as usize;
 
+  const empty: SpanRecord = { start: 0, len: 0, kind: 0, hash: 0 };
   let acc: u64 = 0;
-  acc += runPhase(tokArena, spanArena, n0, m0, wrap.add(b, 1), wrap.add(b, 11));
-  acc += runPhase(tokArena, spanArena, n1, m1, wrap.add(b, 2), wrap.add(b, 22));
-  acc += runPhase(tokArena, spanArena, n2, m2, wrap.add(b, 3), wrap.add(b, 33));
-  acc += runPhase(tokArena, spanArena, n3, m3, wrap.add(b, 4), wrap.add(b, 44));
+  {
+    const t0 = tokArena.slice<u32>(n0, 0);
+    const r0 = spanArena.slice<SpanRecord>(m0, empty);
+    if (t0 !== null && r0 !== null) {
+      acc += fillTokens(t0, wrap.add(b, 1)) as u64;
+      acc += fillSpans(r0, t0, wrap.add(b, 11));
+    }
+  }
+  {
+    const t1 = tokArena.slice<u32>(n1, 0);
+    const r1 = spanArena.slice<SpanRecord>(m1, empty);
+    if (t1 !== null && r1 !== null) {
+      acc += fillTokens(t1, wrap.add(b, 2)) as u64;
+      acc += fillSpans(r1, t1, wrap.add(b, 22));
+    }
+  }
+  {
+    const t2 = tokArena.slice<u32>(n2, 0);
+    const r2 = spanArena.slice<SpanRecord>(m2, empty);
+    if (t2 !== null && r2 !== null) {
+      acc += fillTokens(t2, wrap.add(b, 3)) as u64;
+      acc += fillSpans(r2, t2, wrap.add(b, 33));
+    }
+  }
+  {
+    const t3 = tokArena.slice<u32>(n3, 0);
+    const r3 = spanArena.slice<SpanRecord>(m3, empty);
+    if (t3 !== null && r3 !== null) {
+      acc += fillTokens(t3, wrap.add(b, 4)) as u64;
+      acc += fillSpans(r3, t3, wrap.add(b, 44));
+    }
+  }
   return acc;
 }
 
