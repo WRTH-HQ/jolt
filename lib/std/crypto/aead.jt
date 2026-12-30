@@ -1,11 +1,73 @@
 import { Pointer } from "std/mem";
+import { aes256GcmDecryptSoft, aes256GcmEncryptSoft } from "std/crypto/aesgcm_soft";
 import { CryptoError } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
 import { bytesAlloc, memcpy } from "std/sys/libc";
+import { platformAesGcmDecrypt, platformAesGcmEncrypt } from "std/sys/platform";
 
 const EVP_CTRL_GCM_SET_IVLEN: i32 = 9;
 const EVP_CTRL_GCM_GET_TAG: i32 = 16;
 const EVP_CTRL_GCM_SET_TAG: i32 = 17;
+
+function encryptFallback(
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const ptLen = plaintext.length as usize;
+  const out = bytesAlloc(ptLen + 16);
+  let dummy: u8 = 0;
+  const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
+  const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+  const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+  const rc = platformAesGcmEncrypt(
+    key.pointer(),
+    nonce.pointer(),
+    ptPtr,
+    ptLen,
+    aadPtr,
+    aadLen,
+    out.pointer(),
+    unsafe out.pointer().add(ptLen),
+  );
+  if (rc === 0) {
+    return Ok(out);
+  }
+  return aes256GcmEncryptSoft(key, nonce, plaintext, aad);
+}
+
+function decryptFallback(
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const ctLen = (ciphertextAndTag.length as usize) - 16;
+  const out = bytesAlloc(ctLen);
+  let dummy: u8 = 0;
+  const ctPtr = ctLen > 0 ? ciphertextAndTag.pointer() : Pointer.of(dummy);
+  const outPtr = ctLen > 0 ? out.pointer() : Pointer.of(dummy);
+  const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+  const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+  const rc = platformAesGcmDecrypt(
+    key.pointer(),
+    nonce.pointer(),
+    ctPtr,
+    ctLen,
+    unsafe ciphertextAndTag.pointer().add(ctLen),
+    aadPtr,
+    aadLen,
+    outPtr,
+  );
+  if (rc === 0) {
+    return Ok(out);
+  }
+  if (rc === 1) {
+    return Err(new CryptoError("AES-256-GCM authentication failed"));
+  }
+  return aes256GcmDecryptSoft(key, nonce, ciphertextAndTag, aad);
+}
 
 export class AesGcm {
   @mustUse
@@ -23,7 +85,7 @@ export class AesGcm {
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
-      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+      return encryptFallback(key, nonce, plaintext, aad);
     }
     const nc = unsafe ncPtr.read();
     if (
@@ -36,7 +98,7 @@ export class AesGcm {
       nc.encryptUpdate.isNull() ||
       nc.encryptFinalEx.isNull()
     ) {
-      return Err(new CryptoError("AES-256-GCM symbols unavailable in libcrypto"));
+      return encryptFallback(key, nonce, plaintext, aad);
     }
 
     const ctx = unsafe nc.cipherCtxNew.call<Pointer<u8>>();
@@ -145,7 +207,7 @@ export class AesGcm {
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
-      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+      return decryptFallback(key, nonce, ciphertextAndTag, aad);
     }
     const nc = unsafe ncPtr.read();
     if (
@@ -158,7 +220,7 @@ export class AesGcm {
       nc.decryptUpdate.isNull() ||
       nc.decryptFinalEx.isNull()
     ) {
-      return Err(new CryptoError("AES-256-GCM symbols unavailable in libcrypto"));
+      return decryptFallback(key, nonce, ciphertextAndTag, aad);
     }
 
     const ctx = unsafe nc.cipherCtxNew.call<Pointer<u8>>();

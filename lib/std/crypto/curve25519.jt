@@ -1,0 +1,636 @@
+import { Pointer } from "std/mem";
+import { Sha512 } from "std/crypto/sha512";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+const GF_D: Array<i64, 16> = [
+  0x78a3,
+  0x1359,
+  0x4dca,
+  0x75eb,
+  0xd8ab,
+  0x4141,
+  0x0a4d,
+  0x0070,
+  0xe898,
+  0x7779,
+  0x4079,
+  0x8cc7,
+  0xfe73,
+  0x2b6f,
+  0x6cee,
+  0x5203,
+];
+
+const GF_D2: Array<i64, 16> = [
+  0xf159,
+  0x26b2,
+  0x9b94,
+  0xebd6,
+  0xb156,
+  0x8283,
+  0x149a,
+  0x00e0,
+  0xd130,
+  0xeef3,
+  0x80f2,
+  0x198e,
+  0xfce7,
+  0x56df,
+  0xd9dc,
+  0x2406,
+];
+
+const GF_X: Array<i64, 16> = [
+  0xd51a,
+  0x8f25,
+  0x2d60,
+  0xc956,
+  0xa7b2,
+  0x9525,
+  0xc760,
+  0x692c,
+  0xdc5c,
+  0xfdd6,
+  0xe231,
+  0xc0a4,
+  0x53fe,
+  0xcd6e,
+  0x36d3,
+  0x2169,
+];
+
+const GF_Y: Array<i64, 16> = [
+  0x6658,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+  0x6666,
+];
+
+const GF_I: Array<i64, 16> = [
+  0xa0b0,
+  0x4a0e,
+  0x1b27,
+  0xc4ee,
+  0xe478,
+  0xad2f,
+  0x1806,
+  0x2f43,
+  0xd7a7,
+  0x3dfb,
+  0x0099,
+  0x2b4d,
+  0xdf0b,
+  0x4fc1,
+  0x2480,
+  0x2b83,
+];
+
+const GF_121665: Array<i64, 16> = [
+  0xdb41,
+  1,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+];
+
+const ED_L: Array<u8, 32> = [
+  0xed,
+  0xd3,
+  0xf5,
+  0x5c,
+  0x1a,
+  0x63,
+  0x12,
+  0x58,
+  0xd6,
+  0x9c,
+  0xf7,
+  0xa2,
+  0xde,
+  0xf9,
+  0xde,
+  0x14,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x10,
+];
+
+function gfZero(): Array<i64, 16> {
+  return Array.fill(0 as i64);
+}
+
+function gfOne(): Array<i64, 16> {
+  let o: Array<i64, 16> = Array.fill(0);
+  o[0] = 1;
+  return o;
+}
+
+function gfCopy(a: Array<i64, 16>): Array<i64, 16> {
+  let o: Array<i64, 16> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    o[i] = a[i];
+  }
+  return o;
+}
+
+function car25519(mut o: Array<i64, 16>): void {
+  for (let i: usize = 0; i < 16; i += 1) {
+    o[i] += 65536;
+    const c = o[i] >> 16;
+    if (i < 15) {
+      o[i + 1] += c - 1;
+    } else {
+      o[0] += (c - 1) * 38;
+    }
+    o[i] -= c << 16;
+  }
+}
+
+function sel25519(p: Pointer<i64>, q: Pointer<i64>, b: i64): void {
+  const c = ~(b - 1);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const pi = p.add(i).read();
+      const qi = q.add(i).read();
+      const t = c & (pi ^ qi);
+      p.add(i).write(pi ^ t);
+      q.add(i).write(qi ^ t);
+    }
+  }
+}
+
+function gfAdd(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
+  let o: Array<i64, 16> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    o[i] = a[i] + b[i];
+  }
+  return o;
+}
+
+function gfSub(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
+  let o: Array<i64, 16> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    o[i] = a[i] - b[i];
+  }
+  return o;
+}
+
+function gfMul(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
+  let t: Array<i64, 31> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    const ai = a[i];
+    for (let j: usize = 0; j < 16; j += 1) {
+      t[i + j] += ai * b[j];
+    }
+  }
+  let o: Array<i64, 16> = Array.fill(0);
+  for (let i: usize = 0; i < 15; i += 1) {
+    o[i] = t[i] + 38 * t[i + 16];
+  }
+  o[15] = t[15];
+  car25519(o);
+  car25519(o);
+  return o;
+}
+
+function gfSq(a: Array<i64, 16>): Array<i64, 16> {
+  return gfMul(a, a);
+}
+
+function inv25519(i: Array<i64, 16>): Array<i64, 16> {
+  let c = gfCopy(i);
+  for (let a: i32 = 253; a >= 0; a -= 1) {
+    c = gfSq(c);
+    if (a !== 2 && a !== 4) {
+      c = gfMul(c, i);
+    }
+  }
+  return c;
+}
+
+function pow2523(i: Array<i64, 16>): Array<i64, 16> {
+  let c = gfCopy(i);
+  for (let a: i32 = 250; a >= 0; a -= 1) {
+    c = gfSq(c);
+    if (a !== 1) {
+      c = gfMul(c, i);
+    }
+  }
+  return c;
+}
+
+function unpack25519(n: Pointer<u8>): Array<i64, 16> {
+  let o: Array<i64, 16> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const lo = n.add(2 * i).read() as i64;
+      const hi = n.add(2 * i + 1).read() as i64;
+      o[i] = lo + (hi << 8);
+    }
+  }
+  o[15] &= 0x7fff;
+  return o;
+}
+
+function pack25519(out: Pointer<u8>, n: Array<i64, 16>): void {
+  let t = gfCopy(n);
+  car25519(t);
+  car25519(t);
+  car25519(t);
+  let m: Array<i64, 16> = Array.fill(0);
+  for (let j: usize = 0; j < 2; j += 1) {
+    m[0] = t[0] - 0xffed;
+    for (let i: usize = 1; i < 15; i += 1) {
+      m[i] = t[i] - 0xffff - (m[i - 1] >> 16 & 1);
+      m[i - 1] &= 0xffff;
+    }
+    m[15] = t[15] - 0x7fff - (m[14] >> 16 & 1);
+    const b = m[15] >> 16 & 1;
+    m[14] &= 0xffff;
+    sel25519(Pointer.of(t[0]), Pointer.of(m[0]), 1 - b);
+  }
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(2 * i).write((t[i] & 0xff) as u8);
+      out.add(2 * i + 1).write((t[i] >> 8 & 0xff) as u8);
+    }
+  }
+}
+
+function neq25519(a: Array<i64, 16>, b: Array<i64, 16>): boolean {
+  let c: Array<u8, 32> = Array.fill(0);
+  let d: Array<u8, 32> = Array.fill(0);
+  pack25519(Pointer.of(c[0]), a);
+  pack25519(Pointer.of(d[0]), b);
+  let diff: u8 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    diff |= c[i] ^ d[i];
+  }
+  return diff !== 0;
+}
+
+function par25519(a: Array<i64, 16>): u8 {
+  let d: Array<u8, 32> = Array.fill(0);
+  pack25519(Pointer.of(d[0]), a);
+  return d[0] & 1;
+}
+
+export function x25519Soft(scalar: Bytes, uCoord: Bytes): Bytes {
+  let z: Array<u8, 32> = Array.fill(0);
+  const _cp = unsafe memcpy(Pointer.of(z[0]), scalar.pointer(), 32);
+  z[31] = z[31] & 127 | 64;
+  z[0] &= 248;
+
+  const x = unpack25519(uCoord.pointer());
+  let a = gfOne();
+  let b = gfCopy(x);
+  let c = gfZero();
+  let d = gfOne();
+
+  for (let i: i32 = 254; i >= 0; i -= 1) {
+    const r = (z[(i >> 3) as usize] as i64) >> ((i & 7) as i64) & 1;
+    sel25519(Pointer.of(a[0]), Pointer.of(b[0]), r);
+    sel25519(Pointer.of(c[0]), Pointer.of(d[0]), r);
+    const e = gfAdd(a, c);
+    const aSub = gfSub(a, c);
+    const cAdd = gfAdd(b, d);
+    const bSub = gfSub(b, d);
+    const dSq = gfSq(e);
+    const fSq = gfSq(aSub);
+    const aMul = gfMul(cAdd, aSub);
+    const cMul = gfMul(bSub, e);
+    const e2 = gfAdd(aMul, cMul);
+    const a2 = gfSub(aMul, cMul);
+    const b2 = gfSq(a2);
+    const c2 = gfSub(dSq, fSq);
+    const a3 = gfMul(c2, GF_121665);
+    const a4 = gfAdd(a3, dSq);
+    c = gfMul(c2, a4);
+    a = gfMul(dSq, fSq);
+    d = gfMul(b2, x);
+    b = gfSq(e2);
+    sel25519(Pointer.of(a[0]), Pointer.of(b[0]), r);
+    sel25519(Pointer.of(c[0]), Pointer.of(d[0]), r);
+  }
+
+  const invC = inv25519(c);
+  const res = gfMul(a, invC);
+  const out = bytesAlloc(32);
+  pack25519(out.pointer(), res);
+  return out;
+}
+
+export function x25519BaseSoft(scalar: Bytes): Bytes {
+  const base = bytesAlloc(32);
+  unsafe {
+    base.pointer().write(9);
+  }
+  return x25519Soft(scalar, base);
+}
+
+type EdPoint = {
+  x: Array<i64, 16>;
+  y: Array<i64, 16>;
+  z: Array<i64, 16>;
+  t: Array<i64, 16>;
+};
+
+function edNeutral(): EdPoint {
+  return { x: gfZero(), y: gfOne(), z: gfOne(), t: gfZero() };
+}
+
+function edBase(): EdPoint {
+  return {
+    x: gfCopy(GF_X),
+    y: gfCopy(GF_Y),
+    z: gfOne(),
+    t: gfMul(GF_X, GF_Y),
+  };
+}
+
+function edAdd(p: EdPoint, q: EdPoint): EdPoint {
+  const a = gfMul(gfSub(p.y, p.x), gfSub(q.y, q.x));
+  const b = gfMul(gfAdd(p.y, p.x), gfAdd(q.y, q.x));
+  const c = gfMul(gfMul(p.t, q.t), GF_D2);
+  const d = gfMul(gfAdd(p.z, p.z), q.z);
+  const e = gfSub(b, a);
+  const f = gfSub(d, c);
+  const g = gfAdd(d, c);
+  const h = gfAdd(b, a);
+  return {
+    x: gfMul(e, f),
+    y: gfMul(h, g),
+    z: gfMul(g, f),
+    t: gfMul(e, h),
+  };
+}
+
+function edCswap(mut p: EdPoint, mut q: EdPoint, b: i64): void {
+  sel25519(Pointer.of(p.x[0]), Pointer.of(q.x[0]), b);
+  sel25519(Pointer.of(p.y[0]), Pointer.of(q.y[0]), b);
+  sel25519(Pointer.of(p.z[0]), Pointer.of(q.z[0]), b);
+  sel25519(Pointer.of(p.t[0]), Pointer.of(q.t[0]), b);
+}
+
+function edScalarmult(qIn: EdPoint, s: Pointer<u8>): EdPoint {
+  let p = edNeutral();
+  let q: EdPoint = {
+    x: gfCopy(qIn.x),
+    y: gfCopy(qIn.y),
+    z: gfCopy(qIn.z),
+    t: gfCopy(qIn.t),
+  };
+  for (let i: i32 = 255; i >= 0; i -= 1) {
+    const sb = unsafe s.add((i >> 3) as usize).read() as i64;
+    const b = sb >> ((i & 7) as i64) & 1;
+    edCswap(p, q, b);
+    q = edAdd(q, p);
+    p = edAdd(p, p);
+    edCswap(p, q, b);
+  }
+  return p;
+}
+
+function edScalarbase(s: Pointer<u8>): EdPoint {
+  return edScalarmult(edBase(), s);
+}
+
+function edPack(out: Pointer<u8>, p: EdPoint): void {
+  const zi = inv25519(p.z);
+  const tx = gfMul(p.x, zi);
+  const ty = gfMul(p.y, zi);
+  pack25519(out, ty);
+  unsafe {
+    const last = out.add(31).read();
+    out.add(31).write(last ^ par25519(tx) << 7);
+  }
+}
+
+function edUnpackNeg(pBytes: Pointer<u8>): EdPoint? {
+  const y = unpack25519(pBytes);
+  const z = gfOne();
+  const num = gfSub(gfSq(y), z);
+  const den = gfAdd(gfMul(gfSq(y), GF_D), z);
+  const den2 = gfSq(den);
+  const den4 = gfSq(den2);
+  const uv3 = gfMul(gfMul(den2, den), num);
+  let x = pow2523(gfMul(uv3, den4));
+  x = gfMul(x, uv3);
+
+  let chk = gfMul(gfSq(x), den);
+  if (neq25519(chk, num)) {
+    x = gfMul(x, GF_I);
+  }
+  chk = gfMul(gfSq(x), den);
+  if (neq25519(chk, num)) {
+    return null;
+  }
+  const signBit = unsafe pBytes.add(31).read() >> 7;
+  if (par25519(x) === signBit) {
+    x = gfSub(gfZero(), x);
+  }
+  const t = gfMul(x, y);
+  return { x, y, z, t };
+}
+
+function modL(out: Pointer<u8>, mut x: Array<i64, 64>): void {
+  for (let i: i32 = 63; i >= 32; i -= 1) {
+    let carry: i64 = 0;
+    const xi = x[i as usize];
+    const start = (i - 32) as usize;
+    const end = (i - 12) as usize;
+    for (let j: usize = start; j < end; j += 1) {
+      x[j] += carry - 16 * xi * (ED_L[j - start] as i64);
+      carry = x[j] + 128 >> 8;
+      x[j] -= carry << 8;
+    }
+    x[end] += carry;
+    x[i as usize] = 0;
+  }
+  let carry: i64 = 0;
+  for (let j: usize = 0; j < 32; j += 1) {
+    x[j] += carry - (x[31] >> 4) * (ED_L[j] as i64);
+    carry = x[j] >> 8;
+    x[j] &= 255;
+  }
+  for (let j: usize = 0; j < 32; j += 1) {
+    x[j] -= carry * (ED_L[j] as i64);
+  }
+  for (let i: usize = 0; i < 32; i += 1) {
+    x[i + 1] += x[i] >> 8;
+    unsafe {
+      out.add(i).write((x[i] & 255) as u8);
+    }
+  }
+}
+
+function reduceScalar(r: Pointer<u8>): void {
+  let x: Array<i64, 64> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 64; i += 1) {
+      x[i] = r.add(i).read() as i64;
+    }
+  }
+  modL(r, x);
+}
+
+function isCanonicalScalar(s: Pointer<u8>): boolean {
+  for (let i: i32 = 31; i >= 0; i -= 1) {
+    const sb = unsafe s.add(i as usize).read();
+    const lb = ED_L[i as usize];
+    if (sb < lb) {
+      return true;
+    }
+    if (sb > lb) {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function ed25519PublicKeySoft(seed: Bytes): Bytes {
+  const h = Sha512.bytes(seed);
+  unsafe {
+    const p = h.pointer();
+    p.write(p.read() & 248);
+    p.add(31).write(p.add(31).read() & 127 | 64);
+  }
+  const pt = edScalarbase(h.pointer());
+  const pub = bytesAlloc(32);
+  edPack(pub.pointer(), pt);
+  return pub;
+}
+
+export function ed25519SignSoft(seed: Bytes, message: Bytes): Bytes {
+  const h = Sha512.bytes(seed);
+  unsafe {
+    const p = h.pointer();
+    p.write(p.read() & 248);
+    p.add(31).write(p.add(31).read() & 127 | 64);
+  }
+
+  const pubPt = edScalarbase(h.pointer());
+  const pub = bytesAlloc(32);
+  edPack(pub.pointer(), pubPt);
+
+  const msgLen = message.length as usize;
+  const rInput = bytesAlloc(32 + msgLen);
+  unsafe {
+    const _c1 = memcpy(rInput.pointer(), h.pointer().add(32), 32);
+    if (msgLen > 0) {
+      const _c2 = memcpy(rInput.pointer().add(32), message.pointer(), msgLen);
+    }
+  }
+  const rHash = Sha512.bytes(rInput);
+  reduceScalar(rHash.pointer());
+
+  const rPt = edScalarbase(rHash.pointer());
+  const sig = bytesAlloc(64);
+  edPack(sig.pointer(), rPt);
+
+  const kInput = bytesAlloc(64 + msgLen);
+  unsafe {
+    const _c3 = memcpy(kInput.pointer(), sig.pointer(), 32);
+    const _c4 = memcpy(kInput.pointer().add(32), pub.pointer(), 32);
+    if (msgLen > 0) {
+      const _c5 = memcpy(kInput.pointer().add(64), message.pointer(), msgLen);
+    }
+  }
+  const kHash = Sha512.bytes(kInput);
+  reduceScalar(kHash.pointer());
+
+  let x: Array<i64, 64> = Array.fill(0);
+  unsafe {
+    const rPtr = rHash.pointer();
+    const kPtr = kHash.pointer();
+    const hPtr = h.pointer();
+    for (let i: usize = 0; i < 32; i += 1) {
+      x[i] = rPtr.add(i).read() as i64;
+    }
+    for (let i: usize = 0; i < 32; i += 1) {
+      const ki = kPtr.add(i).read() as i64;
+      for (let j: usize = 0; j < 32; j += 1) {
+        x[i + j] += ki * (hPtr.add(j).read() as i64);
+      }
+    }
+    modL(sig.pointer().add(32), x);
+  }
+  return sig;
+}
+
+export function ed25519VerifySoft(
+  publicKey: Bytes,
+  message: Bytes,
+  signature: Bytes,
+): boolean {
+  const sigPtr = signature.pointer();
+  if (!isCanonicalScalar(unsafe sigPtr.add(32))) {
+    return false;
+  }
+  const negA = edUnpackNeg(publicKey.pointer());
+  if (negA === null) {
+    return false;
+  }
+  const msgLen = message.length as usize;
+  const kInput = bytesAlloc(64 + msgLen);
+  unsafe {
+    const _c1 = memcpy(kInput.pointer(), sigPtr, 32);
+    const _c2 = memcpy(kInput.pointer().add(32), publicKey.pointer(), 32);
+    if (msgLen > 0) {
+      const _c3 = memcpy(kInput.pointer().add(64), message.pointer(), msgLen);
+    }
+  }
+  const kHash = Sha512.bytes(kInput);
+  reduceScalar(kHash.pointer());
+
+  const kNegA = edScalarmult(negA, kHash.pointer());
+  const sB = edScalarbase(unsafe sigPtr.add(32));
+  const rCheck = edAdd(sB, kNegA);
+
+  let packed: Array<u8, 32> = Array.fill(0);
+  edPack(Pointer.of(packed[0]), rCheck);
+
+  let diff: u8 = 0;
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      diff |= packed[i] ^ sigPtr.add(i).read();
+    }
+  }
+  return diff === 0;
+}

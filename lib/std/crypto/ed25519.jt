@@ -1,4 +1,9 @@
 import { Pointer } from "std/mem";
+import {
+  ed25519PublicKeySoft,
+  ed25519SignSoft,
+  ed25519VerifySoft,
+} from "std/crypto/curve25519";
 import { CryptoError } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
 import { randomBytes } from "std/crypto/random";
@@ -18,7 +23,7 @@ export class Ed25519 {
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
-      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+      return Ok(ed25519PublicKeySoft(privateKey));
     }
     const nc = unsafe ncPtr.read();
     if (
@@ -27,7 +32,7 @@ export class Ed25519 {
       nc.pkeyGetRawPub.isNull() ||
       nc.pkeyFree.isNull()
     ) {
-      return Err(new CryptoError("Ed25519 symbols unavailable in libcrypto"));
+      return Ok(ed25519PublicKeySoft(privateKey));
     }
     const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
       EVP_PKEY_ED25519,
@@ -60,7 +65,7 @@ export class Ed25519 {
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
-      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+      return Ok(ed25519SignSoft(privateKey, message));
     }
     const nc = unsafe ncPtr.read();
     if (
@@ -72,7 +77,7 @@ export class Ed25519 {
       nc.digestSignInit.isNull() ||
       nc.digestSign.isNull()
     ) {
-      return Err(new CryptoError("Ed25519 signing symbols unavailable in libcrypto"));
+      return Ok(ed25519SignSoft(privateKey, message));
     }
     const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
       EVP_PKEY_ED25519,
@@ -127,7 +132,7 @@ export class Ed25519 {
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
-      return Err(new CryptoError("native crypto library (libcrypto) not found"));
+      return Ok(ed25519VerifySoft(publicKey, message, signature));
     }
     const nc = unsafe ncPtr.read();
     if (
@@ -139,7 +144,7 @@ export class Ed25519 {
       nc.digestVerifyInit.isNull() ||
       nc.digestVerify.isNull()
     ) {
-      return Err(new CryptoError("Ed25519 verify symbols unavailable in libcrypto"));
+      return Ok(ed25519VerifySoft(publicKey, message, signature));
     }
     const pkey = unsafe nc.pkeyNewRawPub.call<Pointer<u8>>(
       EVP_PKEY_ED25519,

@@ -227,6 +227,8 @@ export {
   winChildRead as platformChildRead,
   winChildWrite as platformChildWrite,
   winChmod as platformChmod,
+  winAesGcmDecrypt as platformAesGcmDecrypt,
+  winAesGcmEncrypt as platformAesGcmEncrypt,
   winCloseFd as platformCloseFd,
   winCloseSocket as platformCloseSocket,
   winConnect as platformConnect,
@@ -581,7 +583,15 @@ export function platformGaiStrerror(errcode: i32): string {
 
 @target("windows")
 export function platformTlsLibNames(): string[] {
-  return ["libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl-3.dll"];
+  return [
+    "libssl-3-x64.dll",
+    "libssl-1_1-x64.dll",
+    "libssl-3.dll",
+    "C:\\Program Files\\OpenSSL-Win64\\bin\\libssl-3-x64.dll",
+    "C:\\Program Files\\Git\\mingw64\\bin\\libssl-3-x64.dll",
+    "C:\\msys64\\ucrt64\\bin\\libssl-3-x64.dll",
+    "C:\\msys64\\mingw64\\bin\\libssl-3-x64.dll",
+  ];
 }
 
 @target("macos", "ios")
@@ -604,7 +614,15 @@ export function platformTlsLibNames(): string[] {
 
 @target("windows")
 export function platformCryptoLibNames(): string[] {
-  return ["libcrypto-3-x64.dll", "libcrypto-1_1-x64.dll", "libcrypto-3.dll"];
+  return [
+    "libcrypto-3-x64.dll",
+    "libcrypto-1_1-x64.dll",
+    "libcrypto-3.dll",
+    "C:\\Program Files\\OpenSSL-Win64\\bin\\libcrypto-3-x64.dll",
+    "C:\\Program Files\\Git\\mingw64\\bin\\libcrypto-3-x64.dll",
+    "C:\\msys64\\ucrt64\\bin\\libcrypto-3-x64.dll",
+    "C:\\msys64\\mingw64\\bin\\libcrypto-3-x64.dll",
+  ];
 }
 
 @target("macos", "ios")
@@ -751,3 +769,31 @@ export function platformSignalPipeDrain(_readFd: i32): void {}
 
 @target("windows")
 export function platformSignalPipeClose(_slot: i32, _readFd: i32, _writeFd: i32): void {}
+
+@target("!windows")
+export function platformAesGcmEncrypt(
+  _keyPtr: Pointer<u8>,
+  _noncePtr: Pointer<u8>,
+  _ptPtr: Pointer<u8>,
+  _ptLen: usize,
+  _aadPtr: Pointer<u8>,
+  _aadLen: usize,
+  _outCtPtr: Pointer<u8>,
+  _outTagPtr: Pointer<u8>,
+): i32 {
+  return -1;
+}
+
+@target("!windows")
+export function platformAesGcmDecrypt(
+  _keyPtr: Pointer<u8>,
+  _noncePtr: Pointer<u8>,
+  _ctPtr: Pointer<u8>,
+  _ctLen: usize,
+  _tagPtr: Pointer<u8>,
+  _aadPtr: Pointer<u8>,
+  _aadLen: usize,
+  _outPtPtr: Pointer<u8>,
+): i32 {
+  return -1;
+}
