@@ -112,9 +112,9 @@ function main(): void {
 
 In `loadConfig`, `try Fs.readText(path)` returns `Err(e)` early if reading fails, and otherwise binds the file contents to `text`. In `main`, `catch "default"` supplies a fallback value so `cfg` has type `string`.
 
-### 2. One absent value: `null`
+### 2. Optional values: `T?` and `null`
 
-A value that may be absent has type `T?`. The compiler requires you to narrow a `T?` value before using it:
+Jolt uses `null` (with no `undefined`) to represent a missing value. A value that may be `null` has type `T?`, and the compiler requires you to narrow it before use:
 
 ```ts
 function greet(name: string?): string {
