@@ -442,13 +442,26 @@ A name declared from a borrowed field or result works with its leave. After
 `home` is allowed while `lead` is in use. A change through `lead` is not
 allowed while `home` is.
 
-Disjoint field paths and constant index slots (`0`–`15`) can be borrowed and
+Disjoint field paths and constant index slots (`0` to `15`) can be borrowed and
 mutated independently: destructuring a tuple (`const [a, b] = pair`), indexing
 distinct constant slots (`pair[0]` vs `pair[1]`, `accts[0]` vs `accts[1]`), or
 calling a method or local closure that only touches another field of the same
 object does not conflict with an active borrow of a sibling field. Dynamic
 indices (`accts[i]`) and resizing operations (`accts.push(...)`) still overlap
 every element slot.
+
+If a nullable borrow is proven `null` on a branch (through `=== null`,
+`!== null`, `!`, `&&`, `||`, or `??`), the borrow does not hold on that branch,
+so you can mutate its source right away:
+
+```ts
+const existing = cache.get(id);
+if (existing === null) {
+  cache.set(id, { name: "ada", age: 36 });
+} else {
+  console.log(existing.name);
+}
+```
 
 **Narrowing ends when the value might have changed.** After
 `if (typeof s.v === "string")` or `if (s.nick !== null)`, the compiler
@@ -770,6 +783,53 @@ function save(path: string, data: Bytes): Result<void, Error> {
   const f = try File.create(path);
   try f.write(data);
   return Ok();
+}
+```
+
+### `@mustUse` and `@linear`
+
+Automatic scope-exit cleanup works well for handles that have one obvious
+teardown action (closing a file or socket). Two attributes let libraries opt
+into stricter consumption checks per type or function:
+
+- **`@mustUse`** (or `@mustUse("reason")`) applies to `function`, `class`,
+  `type`, `interface`, `enum`, and class/interface method declarations.
+  Ignoring a return value from a `@mustUse` function or method, or a value of
+  a `@mustUse` type, triggers a `must-use` warning. To discard a value on
+  purpose, bind it to `_` (`const _ = ...`, which can be repeated in the same
+  scope) or any `_`-prefixed name such as `const _ok = ...`.
+- **`@linear`** applies to `class` declarations whose instances must be
+  consumed explicitly rather than silently dropped (for example, a database
+  transaction that must either `commit` or `rollback`). Leaving a `@linear`
+  value unused at scope exit, discarding it as a statement or `const _`, or
+  consuming it on only one branch (including early exits from `try`) is an
+  `unused-linear` compile error. A `@linear` class cannot define
+  `[Symbol.dispose]()`.
+
+```ts
+@mustUse("check whether the lock was acquired")
+function tryLock(): boolean {
+  return true;
+}
+
+@linear
+class Tx {
+  constructor(public id: number) {}
+  commit(own this): void {}
+  rollback(own this): void {}
+}
+
+function run(ok: boolean): void {
+  if (!tryLock()) return;       // normal use
+  tryLock();                    // warning: must-use
+  const _ = tryLock();          // intentionally ignored (or const _ok = ...)
+
+  const tx = new Tx(1);
+  if (ok) {
+    tx.commit();
+  } else {
+    tx.rollback();
+  }
 }
 ```
 

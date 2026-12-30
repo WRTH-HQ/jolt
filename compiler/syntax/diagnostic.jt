@@ -106,6 +106,8 @@ export enum ErrorName {
   SelfComparison,
   RedundantBoolean,
   EmptyBranch,
+  UnusedLinear,
+  MustUse,
 }
 
 export enum Severity {
@@ -211,6 +213,8 @@ export function errorNameText(name: ErrorName): string {
     case ErrorName.SelfComparison: return "self-comparison";
     case ErrorName.RedundantBoolean: return "redundant-boolean";
     case ErrorName.EmptyBranch: return "empty-branch";
+    case ErrorName.UnusedLinear: return "unused-linear";
+    case ErrorName.MustUse: return "must-use";
   }
 }
 

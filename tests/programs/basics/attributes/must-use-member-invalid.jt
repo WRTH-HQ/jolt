@@ -1,0 +1,17 @@
+// basics #attributes: reject invalid attributes on class and interface members
+class Bad {
+  // error: invalid-attribute
+  @mustUse
+  x: i32 = 1;
+
+  // error: invalid-attribute
+  @linear
+  f(): i32 {
+    return this.x;
+  }
+}
+
+function main(): void {
+  const b = new Bad();
+  const _ = b.f();
+}

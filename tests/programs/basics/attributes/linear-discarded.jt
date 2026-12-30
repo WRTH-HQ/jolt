@@ -1,0 +1,26 @@
+// basics #attributes: @linear temporary discarded or only borrowed is rejected
+@linear
+class Tx {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  commit(own this): void {}
+}
+
+function openTx(): Tx {
+  return new Tx(1);
+}
+
+function peek(tx: Tx): i32 {
+  return tx.id;
+}
+
+function main(): void {
+  // error: unused-linear
+  new Tx(1);
+  // error: unused-linear
+  openTx();
+  // error: unused-linear
+  console.log(peek(new Tx(2)));
+}

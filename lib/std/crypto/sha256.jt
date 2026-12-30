@@ -194,6 +194,7 @@ function hmacIntoPtr(
 }
 
 export class Sha256 {
+  @mustUse
   static bytes(data: Bytes): Bytes {
     const digest = bytesAlloc(32);
     const len = data.length as usize;
@@ -201,6 +202,7 @@ export class Sha256 {
     return digest;
   }
 
+  @mustUse
   static hash(text: string): string {
     const slot = unsafe Pointer.of(text).cast<u8>();
     const len = stringViewLen(slot);
@@ -209,6 +211,7 @@ export class Sha256 {
     return digestToHexString(Pointer.of(digest[0]));
   }
 
+  @mustUse
   static hmacBytes(key: Bytes, data: Bytes): Bytes {
     const digest = bytesAlloc(32);
     const keyLen = key.length as usize;
@@ -223,6 +226,7 @@ export class Sha256 {
     return digest;
   }
 
+  @mustUse
   static hmac(key: string, data: string): string {
     const kSlot = unsafe Pointer.of(key).cast<u8>();
     const dSlot = unsafe Pointer.of(data).cast<u8>();

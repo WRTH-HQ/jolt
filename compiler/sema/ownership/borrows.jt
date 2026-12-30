@@ -18,6 +18,7 @@ import { Ty, TypeKind, ViewKind, tyError, viewKindFromExtra } from "../types/ty.
 import { Types } from "../types/tables.jt";
 import { Bits } from "./bits.jt";
 import { Modes, SecondNameKind, containsVar } from "./modes.jt";
+import { stepKey } from "./promises.jt";
 
 type Borrow = {
   name: VariableId;
@@ -825,6 +826,85 @@ export function protectedBorrows(
   }
 
   const borrowCount = checker.borrows.length as usize;
+  const nullInBlock: Bits[] = [];
+  for (let b: usize = 0; b < count; b += 1) {
+    nullInBlock.push(new Bits(borrowCount));
+  }
+  for (let ni: usize = 0; ni < (flow.nullIn.length as usize); ni += 1) {
+    const entry = flow.nullIn[ni];
+    if (entry.block < count) {
+      const num = checker.numberOf.get(entry.variable);
+      if (num !== null) {
+        nullInBlock[entry.block].set(num, true);
+      }
+    }
+  }
+  const givenNullSteps = new Set<u64>();
+  for (let gi: usize = 0; gi < (flow.givenNull.length as usize); gi += 1) {
+    givenNullSteps.add(stepKey(flow.givenNull[gi].block, flow.givenNull[gi].step));
+  }
+
+  // Forward intersection dataflow: a borrow proven null on every path into a
+  // block cannot reference its owner until a Set step reinitializes it.
+  const hasNullBefore: boolean[] = [];
+  const mustNullBefore: Bits[] = [];
+  for (let b: usize = 0; b < count; b += 1) {
+    hasNullBefore.push(false);
+    mustNullBefore.push(new Bits(borrowCount));
+  }
+  hasNullBefore[0] = true;
+  const nullWorklist: usize[] = [0];
+  while (nullWorklist.length > 0) {
+    const block = nullWorklist.pop();
+    if (block === null) {
+      break;
+    }
+    const curNull = mustNullBefore[block].cloneBits();
+    curNull.addAll(nullInBlock[block]);
+    const steps = flow.blocks[block].steps;
+    for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+      const s = steps[si];
+      if (s.kind === StepKind.Set) {
+        const num = checker.numberOf.get(s.variable);
+        if (num !== null) {
+          curNull.set(num, givenNullSteps.has(stepKey(block, si)));
+        }
+      }
+    }
+    const nexts = flow.blocks[block].next;
+    for (let ni: usize = 0; ni < (nexts.length as usize); ni += 1) {
+      const nxt = nexts[ni];
+      if (!hasNullBefore[nxt]) {
+        hasNullBefore[nxt] = true;
+        mustNullBefore[nxt] = curNull.cloneBits();
+        nullWorklist.push(nxt);
+      } else if (mustNullBefore[nxt].andAll(curNull)) {
+        nullWorklist.push(nxt);
+      }
+    }
+  }
+
+  const blockStepNulls: Bits[][] = [];
+  const blockExitNull: Bits[] = [];
+  for (let b: usize = 0; b < count; b += 1) {
+    const stepNulls: Bits[] = [];
+    const curNull = mustNullBefore[b].cloneBits();
+    curNull.addAll(nullInBlock[b]);
+    const steps = flow.blocks[b].steps;
+    for (let si: usize = 0; si < (steps.length as usize); si += 1) {
+      stepNulls.push(curNull.cloneBits());
+      const s = steps[si];
+      if (s.kind === StepKind.Set) {
+        const num = checker.numberOf.get(s.variable);
+        if (num !== null) {
+          curNull.set(num, givenNullSteps.has(stepKey(b, si)));
+        }
+      }
+    }
+    blockStepNulls.push(stepNulls);
+    blockExitNull.push(curNull);
+  }
+
   const inUseBefore: Bits[] = [];
   const inUseAfter: Bits[] = [];
   const unfinished: usize[] = [];
@@ -842,11 +922,14 @@ export function protectedBorrows(
       break;
     }
     const inUse = inUseAfter[block].cloneBits();
+    inUse.subtractAll(blockExitNull[block]);
     const steps = flow.blocks[block].steps;
+    const stepNulls = blockStepNulls[block];
     let si = steps.length as usize;
     while (si > 0) {
       si -= 1;
       checker.before(inUse, steps[si]);
+      inUse.subtractAll(stepNulls[si]);
     }
     if (inUse.equals(inUseBefore[block])) {
       continue;
@@ -867,15 +950,19 @@ export function protectedBorrows(
       continue;
     }
     const inUse = inUseAfter[b].cloneBits();
+    inUse.subtractAll(blockExitNull[b]);
     const steps = flow.blocks[b].steps;
+    const stepNulls = blockStepNulls[b];
     let si = steps.length as usize;
     while (si > 0) {
       si -= 1;
+      inUse.subtractAll(stepNulls[si]);
       const d = checker.conflict(tree, names, types, flows, modes, flow, steps[si], inUse);
       if (d !== null) {
         diagnostics.push(d);
       }
       checker.before(inUse, steps[si]);
+      inUse.subtractAll(stepNulls[si]);
     }
   }
   sortDiagnosticsByStart(diagnostics);

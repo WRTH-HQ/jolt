@@ -1,0 +1,59 @@
+// objects #interfaces: non-escaping interface and recursive optional boxes work across loops, mutation, and cleanup
+interface Counter {
+  bump(mut this, n: i32): i32;
+}
+
+class BoxCounter {
+  total: i32;
+  label: string;
+  constructor(total: i32, label: string) {
+    this.total = total;
+    this.label = label;
+  }
+  bump(mut this, n: i32): i32 {
+    this.total += n;
+    return this.total;
+  }
+}
+
+class Node {
+  val: i32;
+  label: string;
+  next: Node?;
+  constructor(val: i32, label: string, next: Node?) {
+    this.val = val;
+    this.label = label;
+    this.next = next;
+  }
+}
+
+function applyBump(mut c: Counter, delta: i32): i32 {
+  return c.bump(delta);
+}
+
+function sumNodes(n: Node?): i32 {
+  if (n === null) {
+    return 0;
+  }
+  return n.val + sumNodes(n.next);
+}
+
+function main(): void {
+  let acc: i32 = 0;
+  for (let i: i32 = 0; i < 5; i += 1) {
+    const a: Counter = new BoxCounter(i, `item-${i}`);
+    acc += a.bump(1);
+    acc += applyBump(new BoxCounter(i, `tmp-${i}`), 2);
+    const c = new BoxCounter(i, `local-${i}`);
+    acc += applyBump(c, 3);
+    acc += c.total;
+
+    const n: Node? = new Node(i, `n-${i}`, null);
+    acc += sumNodes(n);
+    acc += sumNodes(new Node(i, `t-${i}`, null));
+    const n2 = new Node(i, `p-${i}`, null);
+    acc += sumNodes(n2);
+  }
+  // prints: 115
+  console.log(acc);
+}

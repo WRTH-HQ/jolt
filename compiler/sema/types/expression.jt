@@ -701,6 +701,25 @@ function madeWithNew(
   hasExpected: boolean,
   expected: Ty,
 ): Ty {
+  const ty = madeWithNewInner(c, tree, names, flows, eng, body, id, hasExpected, expected);
+  const resName = names.result(id);
+  if (resName !== null) {
+    c.variables.set(resName, ty.clone());
+  }
+  return ty;
+}
+
+function madeWithNewInner(
+  mut c: TypeState,
+  tree: Tree,
+  names: Names,
+  flows: Flows,
+  eng: TypeEngine,
+  mut body: Body,
+  id: ExprId,
+  hasExpected: boolean,
+  expected: Ty,
+): Ty {
   const e = tree.expr(id);
   const callee = e.a;
   const typeArgs = readTypeArgs(tree, e.b, e.c);

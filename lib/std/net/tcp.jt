@@ -66,6 +66,103 @@ declare function jolt_reactor_wait_abortable(
   abortHandle: usize,
 ): Promise<i32>;
 
+@target("linux")
+@extern("C")
+declare function jolt_linux_uring_active(): u8;
+
+@target("linux")
+declare function jolt_uring_recv_submit(
+  fd: i32,
+  maxLen: usize,
+  timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Promise<i32>;
+
+@target("linux")
+declare function jolt_uring_send_submit(
+  fd: i32,
+  data: Pointer<u8>,
+  len: usize,
+  timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Promise<i32>;
+
+@target("linux")
+@extern("C")
+declare function jolt_uring_slot_take(slotIdx: i32, dst: Pointer<u8>, maxLen: usize): i32;
+
+@target("linux")
+@extern("C")
+declare function jolt_uring_slot_release(slotIdx: i32): void;
+
+@target("linux")
+@extern("C")
+declare function jolt_uring_slot_abandon(slotIdx: i32, gen: u32): void;
+
+@target("linux")
+async function tryUringRecv(fd: i32, dst: Pointer<u8>, cap: usize, timeoutMs: i64): Promise<i32> {
+  if ((unsafe jolt_linux_uring_active()) === 0 || cap > 16384) {
+    return -38;
+  }
+  let slot: i32 = -1;
+  let gen: u32 = 0;
+  const res = await jolt_uring_recv_submit(fd, cap, timeoutMs, Pointer.of(slot), Pointer.of(gen));
+  if (slot < 0) {
+    return -38;
+  }
+  if (res === -110) {
+    unsafe jolt_uring_slot_abandon(slot, gen);
+    return -110;
+  }
+  if (res >= 0) {
+    return unsafe jolt_uring_slot_take(slot, dst, cap);
+  }
+  unsafe jolt_uring_slot_release(slot);
+  return res;
+}
+
+@target("!linux")
+async function tryUringRecv(_fd: i32, _dst: Pointer<u8>, _cap: usize, _timeoutMs: i64): Promise<i32> {
+  return -38;
+}
+
+@target("linux")
+async function tryUringSend(
+  fd: i32,
+  src: Pointer<u8>,
+  len: usize,
+  timeoutMs: i64,
+): Promise<i32> {
+  if ((unsafe jolt_linux_uring_active()) === 0 || len === 0) {
+    return -38;
+  }
+  const sendLen: usize = len < 16384 ? len : 16384;
+  let slot: i32 = -1;
+  let gen: u32 = 0;
+  const res = await jolt_uring_send_submit(fd, src, sendLen, timeoutMs, Pointer.of(slot), Pointer.of(gen));
+  if (slot < 0) {
+    return -38;
+  }
+  if (res === -110) {
+    unsafe jolt_uring_slot_abandon(slot, gen);
+    return -110;
+  }
+  unsafe jolt_uring_slot_release(slot);
+  return res;
+}
+
+@target("!linux")
+async function tryUringSend(
+  _fd: i32,
+  _src: Pointer<u8>,
+  _len: usize,
+  _timeoutMs: i64,
+): Promise<i32> {
+  return -38;
+}
+
 const MAX_READ_CAP: usize = 16 * 1024 * 1024;
 
 @layout("C")
@@ -81,6 +178,7 @@ type AddrInfo = {
   next: Pointer<u8>;
 };
 
+@mustUse
 export class NetError implements Error {
   constructor(
     public kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other",
@@ -222,6 +320,24 @@ export async function tcpReadChunk(
       continue;
     }
     if (err === platformErrEagain()) {
+      const ures = await tryUringRecv(fd, buf, cap, timeoutMs);
+      if (ures >= 0) {
+        const out = bytesFromPtr(buf, ures as usize);
+        unsafe free(buf);
+        return Ok(out);
+      }
+      if (ures === -110) {
+        unsafe free(buf);
+        return Err(new NetError("timed-out", "read timed out"));
+      }
+      if (ures !== -38) {
+        const uerr = -ures;
+        if (uerr === ERR_EINTR || uerr === platformErrEagain()) {
+          continue;
+        }
+        unsafe free(buf);
+        return Err(netErrorFromErrno(uerr));
+      }
       const ready = await jolt_reactor_wait(fd, POLLIN, timeoutMs);
       if (ready === 0) {
         unsafe free(buf);
@@ -261,6 +377,24 @@ export async function tcpWriteChunk(
       continue;
     }
     if (err === platformErrEagain()) {
+      const ures = await tryUringSend(fd, unsafe data.pointer().add(written), len - written, timeoutMs);
+      if (ures > 0) {
+        written += ures as usize;
+        continue;
+      }
+      if (ures === 0) {
+        break;
+      }
+      if (ures === -110) {
+        return Err(new NetError("timed-out", "write timed out"));
+      }
+      if (ures !== -38) {
+        const uerr = -ures;
+        if (uerr === ERR_EINTR || uerr === platformErrEagain()) {
+          continue;
+        }
+        return Err(netErrorFromErrno(uerr));
+      }
       const ready = await jolt_reactor_wait(fd, POLLOUT, timeoutMs);
       if (ready === 0) {
         return Err(new NetError("timed-out", "write timed out"));

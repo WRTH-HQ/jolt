@@ -1,0 +1,25 @@
+// basics #attributes: @linear value dropped on try early exit is rejected
+@linear
+class Tx {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  commit(own this): void {}
+}
+
+function mayFail(): i32? {
+  return null;
+}
+
+function work(): i32? {
+  // error: unused-linear
+  const tx = new Tx(1);
+  const v = try mayFail();
+  tx.commit();
+  return v;
+}
+
+function main(): void {
+  const _ = work();
+}

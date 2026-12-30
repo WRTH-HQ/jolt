@@ -70,6 +70,15 @@ import {
   jolt_reactor_wait,
   jolt_reactor_wait_abortable,
   jolt_task_later_blocking,
+  jolt_uring_complete_task,
+} from "./taskIo.jt";
+@target("linux")
+import {
+  jolt_uring_recv_submit,
+  jolt_uring_send_submit,
+  jolt_uring_slot_abandon,
+  jolt_uring_slot_release,
+  jolt_uring_slot_take,
 } from "./taskIo.jt";
 
 @target("!linux")
@@ -90,6 +99,53 @@ export function jolt_uring_write(_fd: i32, _buf: Pointer<u8>, _len: usize, _offs
   return -38;
 }
 
+@target("!linux")
+@extern("C")
+export function jolt_uring_recv_submit(
+  _fd: i32,
+  _maxLen: usize,
+  _timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Pointer<u8> {
+  unsafe {
+    outSlot.write(-1);
+    outGen.write(0);
+  }
+  return Pointer.null<u8>();
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_send_submit(
+  _fd: i32,
+  _data: Pointer<u8>,
+  _len: usize,
+  _timeoutMs: i64,
+  outSlot: Pointer<i32>,
+  outGen: Pointer<u32>,
+): Pointer<u8> {
+  unsafe {
+    outSlot.write(-1);
+    outGen.write(0);
+  }
+  return Pointer.null<u8>();
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_slot_take(_slotIdx: i32, _dst: Pointer<u8>, _maxLen: usize): i32 {
+  return -38;
+}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_slot_release(_slotIdx: i32): void {}
+
+@target("!linux")
+@extern("C")
+export function jolt_uring_slot_abandon(_slotIdx: i32, _gen: u32): void {}
+
 function keepCoreModules(): usize {
   const _a = jolt_hash_integer(0) ^ (jolt_cttz_u64(1) as u64);
   const _b = jolt_math_round(0.0);
@@ -109,6 +165,12 @@ function keepCoreModules(): usize {
       const s = jolt_shown_new().cast<u8>();
       const _ur = jolt_uring_read(0, s, 0, 0);
       const _uw = jolt_uring_write(0, s, 0, 0);
+      jolt_uring_complete_task(s, 0);
+      const _urs = jolt_uring_recv_submit(0, 0, 0, s.cast<i32>(), s.cast<u32>());
+      const _uss = jolt_uring_send_submit(0, s, 0, 0, s.cast<i32>(), s.cast<u32>());
+      const _ust = jolt_uring_slot_take(0, s, 0);
+      jolt_uring_slot_release(0);
+      jolt_uring_slot_abandon(0, 0);
       const _tb = jolt_tbox_new(32, 8);
       jolt_tbox_retain(_tb, 8);
       jolt_tbox_free(_tb, 32, 8);

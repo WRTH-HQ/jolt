@@ -12,6 +12,7 @@ function readEnv(name: string): string? {
   return stringFromPtr(p, len);
 }
 
+@mustUse
 export class DateTimeError implements Error {
   constructor(public message: string) {}
 }

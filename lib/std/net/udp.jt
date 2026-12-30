@@ -55,6 +55,7 @@ type UdpAddrInfo = {
   next: Pointer<u8>;
 };
 
+@mustUse
 export class Datagram {
   constructor(
     public data: Bytes,

@@ -1,0 +1,32 @@
+// basics #attributes: @mustUse on functions, classes, types, and enums compiles and runs
+@mustUse("check result")
+function compute(x: i32): i32 {
+  return x + 1;
+}
+
+@mustUse
+class Token {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+}
+
+@mustUse("inspect status")
+enum Status {
+  Ok,
+  Err,
+}
+
+function statusOf(ok: boolean): Status {
+  return ok ? Status.Ok : Status.Err;
+}
+
+function main(): void {
+  const n = compute(41);
+  const t = new Token(n);
+  const s = statusOf(true);
+  const _ = compute(1);
+  // prints: 42 true
+  console.log(`${t.id} ${s === Status.Ok}`);
+}

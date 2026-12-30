@@ -14,6 +14,7 @@ export interface Iterator<T> {
 ///   panic("unexpected sum");
 /// }
 /// ```
+@mustUse
 export class RangeIter implements Iterator<i64> {
   private cur: i64;
   private endVal: i64;

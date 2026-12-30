@@ -8,6 +8,7 @@ const EVP_CTRL_GCM_GET_TAG: i32 = 16;
 const EVP_CTRL_GCM_SET_TAG: i32 = 17;
 
 export class AesGcm {
+  @mustUse
   static encrypt(
     key: Bytes,
     nonce: Bytes,
@@ -126,6 +127,7 @@ export class AesGcm {
     return Ok(out);
   }
 
+  @mustUse
   static decrypt(
     key: Bytes,
     nonce: Bytes,

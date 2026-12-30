@@ -6,7 +6,7 @@ This document records the core design choices behind Jolt and the reasoning behi
 
 ## Purpose
 
-Jolt lets JavaScript and TypeScript developers write systems software—command-line tools, network services, databases, runtimes, and libraries—with familiar syntax, compile-time memory and concurrency safety, zero garbage collection, and native LLVM performance.
+Jolt lets JavaScript and TypeScript developers write systems software (command-line tools, network services, databases, runtimes, and libraries) with familiar syntax, compile-time memory and concurrency safety, zero garbage collection, and native LLVM performance.
 
 ## Principles
 
@@ -15,7 +15,7 @@ Every feature in Jolt is evaluated against five principles, in priority order:
 1. **Familiar to TypeScript developers, yet its own language.** Jolt adopts TypeScript syntax and familiar method names (`map`, `filter`, `push`, `split`, `trim`, `includes`, `Map`, `Set`, `Math`, `console`). It does not emulate Node.js or JavaScript's historical quirks, and it hides no heap allocation, global state, or implicit failure.
 2. **No silent semantic traps.** When familiar TypeScript syntax would behave differently in Jolt, the compiler rejects it with an error and a concrete fix rather than silently doing something unexpected. The deliberate exceptions are listed under [where identical code differs](#where-the-same-code-still-differs).
 3. **Safe by default.** Use-after-free, data races, null dereferences, and resource leaks are prevented at compile time. Low-level `unsafe` blocks and C FFI are opt-in per package (`"unsafe": true` in `jolt.json`).
-4. **Visible costs.** Heap allocation appears explicitly in types (`Box`, `Shared`, `Channel`, `Promise`, dynamic arrays), objects are never implicitly deep-copied (explicit `.clone()` is required), and slices/views borrow rather than copy.
+4. **Visible costs.** Heap allocation appears explicitly in types (`Shared`, `Channel`, `Promise`, dynamic arrays, and escaping interface or recursive boxes), objects are never implicitly deep-copied (explicit `.clone()` is required), and slices/views borrow rather than copy.
 5. **One clear way to do each thing.** Prefer a small, orthogonal set of rules over overlapping features.
 
 ## Core language and type system
@@ -23,7 +23,7 @@ Every feature in Jolt is evaluated against five principles, in priority order:
 | Area | Decision | Rationale |
 | --- | --- | --- |
 | Syntax | TypeScript syntax wherever practical | Minimizes learning curve for TypeScript developers (1) |
-| Primitive types | `string`, `number` (`f64`), `boolean`, sized integers `i8`–`i64`, `u8`–`u64`, `isize`, `usize`, `f32`, `f64` | Covers both everyday TypeScript numeric code and exact systems layouts |
+| Primitive types | `string`, `number` (`f64`), `boolean`, sized integers `i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64` | Covers both everyday TypeScript numeric code and exact systems layouts |
 | Removed types | No `any`, `unknown`, or `undefined`; `null` is the single absent value | Eliminates untyped escape hatches and the `null` vs `undefined` split (3, 5) |
 | Optionals | `T?` (also accepts `T \| null`); `!` is runtime-checked | Single nullable model with explicit null handling and no silent null propagation (2, 3) |
 | Generics | Monomorphized per concrete type argument | Zero-cost abstraction with full LLVM specialization (4) |
@@ -43,11 +43,12 @@ Every feature in Jolt is evaluated against five principles, in priority order:
 
 ## Ownership, borrowing, and `mut` / `own` / `ref`
 
-Jolt manages memory with single ownership and lexical lifetimes—no garbage collector and no lifetime annotations.
+Jolt manages memory with single ownership and lexical lifetimes, with no garbage collector and no lifetime annotations.
 
 - **Move on whole-variable binding:** `const b = a` or `let b = a` moves owned values (objects, arrays, maps, handles with cleanup) so `a` cannot be used afterward. Primitives (`number`, `boolean`, integers) and refcounted strings copy; `.clone()` requests an explicit copy.
 - **Borrowing by default:** Reading a field (`app.config`), indexing (`users[0]`), slicing (`View<T>`), or passing an argument borrows without copying.
-- **Deterministic cleanup:** Objects implementing `[Symbol.dispose]()` are always cleaned up automatically when their owning scope ends—no `using` keyword to forget.
+- **Deterministic cleanup:** Objects implementing `[Symbol.dispose]()` are always cleaned up automatically when their owning scope ends, with no `using` keyword to forget.
+- **Opt-in strict consumption:** `@mustUse` warns when a return value is ignored, and `@linear` on a `class` requires every instance to be explicitly consumed instead of silently dropped.
 
 ### Why `mut`, `own`, and `ref` exist
 
@@ -56,7 +57,7 @@ Three parameter/return modifiers express access modes: `mut` (mutates the argume
 | Question | Answer |
 | --- | --- |
 | Why not infer them everywhere? | Interface methods, stored callback types, and `@extern("C")` declarations have no body to inspect, and library boundaries need explicit contracts. |
-| Where must they be written? | On interface methods, function types in fields/aliases, `@extern("C")` declarations, and functions that consume an argument and return it (`own`). Everywhere else—including regular functions, methods, and inline callbacks—modes are inferred automatically. |
+| Where must they be written? | On interface methods, function types in fields/aliases, `@extern("C")` declarations, and functions that consume an argument and return it (`own`). Everywhere else (regular functions, methods, and inline callbacks), modes are inferred automatically. |
 | Why these names? | `mut` is concise and familiar; `own` matches ownership terminology directly without implying a wrapper type (`Owned<T>`) or being ambiguous (`take`). Unmarked parameters default to read-only borrow, so omitting a modifier is always safe. |
 | How do views work? | `arr.slice(a, b)` returns a zero-copy `View<T>` (pointer + length). Mutating through a view requires an exclusive `mut` view (`const part = mut arr.slice(1, 3)`). Views cannot outlive the array they borrow from. |
 

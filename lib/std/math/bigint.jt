@@ -11,6 +11,7 @@ function stringFromBytes(bytes: Bytes): string {
   return jolt_string_from_bytes(bytes);
 }
 
+@mustUse
 export class BigIntError implements Error {
   constructor(public message: string) {}
 }
@@ -426,6 +427,7 @@ function pow2F64(exp: i32): f64 {
   return result;
 }
 
+@mustUse
 export class BigInt {
   private negative: boolean;
   private limbs: u32[];

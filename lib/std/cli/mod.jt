@@ -40,6 +40,7 @@ function platformIsTty(fd: i32): boolean {
   return (unsafe isatty(fd)) !== 0;
 }
 
+@mustUse
 export class CliError implements Error {
   constructor(public message: string) {}
 }
@@ -52,6 +53,7 @@ export type FlagSpec = {
   defaultValue: string?;
 };
 
+@mustUse
 export class ParsedArgs {
   constructor(
     public positionals: string[],

@@ -1,0 +1,51 @@
+// basics #names: bare `_` repeats as a discard binding and cleans up owned values
+class Guard {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  [Symbol.dispose](): void {
+    console.log(`drop ${this.id}`);
+  }
+}
+
+@mustUse("check result")
+function compute(x: i32): i32 {
+  return x + 1;
+}
+
+function ignorePair(_: i32, _: i32): i32 {
+  return 7;
+}
+
+function fail(): Result<i32, string> {
+  return Err("boom");
+}
+
+function catchFallback(): i32 {
+  const value = fail() catch (_) {
+    const _ = compute(5);
+    const _ = compute(6);
+    return 11;
+  };
+  return value;
+}
+
+function main(): void {
+  const _ = compute(1);
+  const _ = compute(2);
+  let _ = compute(3);
+  let _ = compute(4);
+  const [_, _] = [10, 20];
+  const { a: _, b: _ } = { a: 1, b: 2 };
+  const f = (_: i32, _: i32): i32 => 9;
+  const fallback = catchFallback();
+  {
+    const _ = new Guard(1);
+    const _ = new Guard(2);
+  }
+  // prints: drop 2
+  // prints: drop 1
+  // prints: 7 9 11
+  console.log(`${ignorePair(1, 2)} ${f(3, 4)} ${fallback}`);
+}

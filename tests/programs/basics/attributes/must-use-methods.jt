@@ -1,0 +1,52 @@
+// basics #attributes: @mustUse on class, static, generic, and interface methods compiles and runs
+interface Scorer {
+  @mustUse("use the computed score")
+  score(): i32;
+}
+
+class Counter implements Scorer {
+  value: i32;
+  constructor(value: i32) {
+    this.value = value;
+  }
+
+  @mustUse("capture the incremented value")
+  plus(n: i32): i32 {
+    return this.value + n;
+  }
+
+  @mustUse
+  static zero(): Counter {
+    return new Counter(0);
+  }
+
+  score(): i32 {
+    return this.value * 2;
+  }
+}
+
+class Box<T> {
+  item: T;
+  constructor(item: T) {
+    this.item = item;
+  }
+
+  @mustUse
+  unwrap(): T {
+    return this.item;
+  }
+}
+
+function scoreAny(s: Scorer): i32 {
+  return s.score();
+}
+
+function main(): void {
+  const c = Counter.zero();
+  const a = c.plus(21);
+  const b = new Box<i32>(a);
+  const u = b.unwrap();
+  const s = scoreAny(new Counter(u));
+  // prints: 21 42
+  console.log(`${u} ${s}`);
+}

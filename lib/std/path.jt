@@ -28,6 +28,7 @@ function toPosixSlashes(path: string): string {
 }
 
 export class Path {
+  @mustUse
   static isAbsolute(path: string): boolean {
     if (IS_WINDOWS) {
       const clean = path.replaceAll("\\", "/");
@@ -43,6 +44,7 @@ export class Path {
     return path.startsWith("/");
   }
 
+  @mustUse
   static normalize(path: string): string {
     if (path === "") {
       return ".";
@@ -90,6 +92,7 @@ export class Path {
     return drivePrefix + joined;
   }
 
+  @mustUse
   static join(base: string, part: string): string {
     if (part === "") {
       return Path.normalize(base);
@@ -100,6 +103,7 @@ export class Path {
     return Path.normalize(base + "/" + part);
   }
 
+  @mustUse
   static basename(path: string): string {
     const clean = Path.normalize(path);
     if (clean === "/" || clean === ".") {
@@ -109,6 +113,7 @@ export class Path {
     return parts[parts.length - 1].clone();
   }
 
+  @mustUse
   static dirname(path: string): string {
     const clean = Path.normalize(path);
     if (clean === "/") {
@@ -149,6 +154,7 @@ export class Path {
     return out;
   }
 
+  @mustUse
   static ext(path: string): string {
     const name = Path.basename(path);
     if (name === "." || name === ".." || name === "/") {

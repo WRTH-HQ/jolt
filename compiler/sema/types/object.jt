@@ -98,6 +98,7 @@ import {
   signatureKnownResult,
   takerPlace,
 } from "./state.jt";
+import { hasLinearAttr, isMetaAttr, mustUseMessage } from "../../syntax/target.jt";
 import { readLayoutAttributes } from "./lowlevel.jt";
 
 type Given = {
@@ -148,7 +149,7 @@ function itemAttributes(tree: Tree, item: ItemNode): Attribute[] {
   const out: Attribute[] = [];
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attr = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
-    if (tree.text(attr.name.symbol) !== "target") {
+    if (!isMetaAttr(tree, attr)) {
       out.push(attr);
     }
   }
@@ -254,8 +255,25 @@ function readDeclaredType(
     const attrs = itemAttributes(tree, item);
     const layout = readLayoutAttributes(c, tree, attrs);
     const ty = classType(c, tree, names, flows, eng, stmt, item);
-    if (layoutHasAny(layout) && ty.kind === TypeKind.Object) {
-      c.objects.setLayout(ty.id, layout);
+    if (ty.kind === TypeKind.Object) {
+      if (layoutHasAny(layout)) {
+        c.objects.setLayout(ty.id, layout);
+      }
+      if (hasLinearAttr(tree, item.attributes)) {
+        c.objects.markLinear(ty.id);
+        if (c.classes.cleanup(ty.id) !== null) {
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "a `@linear` class cannot define `[Symbol.dispose]`",
+            item.name.span.clone(),
+            "automatic cleanup contradicts `@linear` explicit consumption",
+          ));
+        }
+      }
+      const mu = mustUseMessage(tree, item.attributes);
+      if (mu !== null) {
+        c.objects.setMustUse(ty.id, mu);
+      }
     }
     return ty;
   }
@@ -286,13 +304,17 @@ function readDeclaredType(
     ty = itTy;
   } else {
     const resolved = eng.writtenType(c, tree, names, flows, item.c);
-    if (layoutHasAny(layout)) {
+    const mu = mustUseMessage(tree, item.attributes);
+    if (layoutHasAny(layout) || mu !== null) {
       if (resolved.kind === TypeKind.Object) {
         const fields = c.objects.fields(resolved.id);
         const nominal = c.objects.declareWithLayout(fields, item.name.symbol, layout);
+        if (mu !== null) {
+          c.objects.setMustUse(nominal, mu);
+        }
         return tyObject(nominal);
       }
-      if (resolved.kind !== TypeKind.Error) {
+      if (layoutHasAny(layout) && resolved.kind !== TypeKind.Error) {
         const span = attrs.length > 0 ? attrs[0].name.span.clone() : tree.typeSpan(item.c);
         c.diagnostics.push(new Diagnostic(
           ErrorName.InvalidAttribute,
@@ -3760,6 +3782,7 @@ export function interfaceMethodCall(
     }
     return tyError();
   }
+  c.interfaceMethodsCalled.set(tree.expr(id).a, fnId);
   const ms = c.interfaces.methodSignature(iface, name.symbol);
   if (ms !== null) {
     eng.libraryArguments(c, tree, names, flows, body, id, name, ms.params.clone(), 0, args);

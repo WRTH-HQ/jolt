@@ -62,14 +62,32 @@ export type Parsed = {
   diagnostics: Diagnostic[];
 };
 
-type Checkpoint = {
+class Checkpoint {
   position: usize;
   tree: TreeLength;
   diagnostics: usize;
   errorCount: usize;
   recovering: boolean;
   stopped: boolean;
-};
+
+  constructor(
+    position: usize,
+    tree: TreeLength,
+    diagnostics: usize,
+    errorCount: usize,
+    recovering: boolean,
+    stopped: boolean,
+  ) {
+    this.position = position;
+    this.tree = tree;
+    this.diagnostics = diagnostics;
+    this.errorCount = errorCount;
+    this.recovering = recovering;
+    this.stopped = stopped;
+  }
+
+  consume(own this): void {}
+}
 
 type ResultTypeInfo = {
   isRef: boolean;
@@ -299,14 +317,14 @@ class Parser {
   }
 
   checkpoint(): Checkpoint {
-    const cp: Checkpoint = {
-      position: this.position,
-      tree: this.tree.length(),
-      diagnostics: this.diagnostics.length as usize,
-      errorCount: this.errorCount,
-      recovering: this.recovering,
-      stopped: this.stopped,
-    };
+    const cp = new Checkpoint(
+      this.position,
+      this.tree.length(),
+      this.diagnostics.length as usize,
+      this.errorCount,
+      this.recovering,
+      this.stopped,
+    );
     this.recovering = false;
     return cp;
   }
@@ -315,7 +333,7 @@ class Parser {
     return this.errorCount > cp.errorCount;
   }
 
-  rewind(cp: Checkpoint): void {
+  rewind(own cp: Checkpoint): void {
     this.position = cp.position;
     this.tree.truncate(cp.tree);
     while (this.diagnostics.length > cp.diagnostics) {
@@ -324,12 +342,14 @@ class Parser {
     this.errorCount = cp.errorCount;
     this.recovering = cp.recovering;
     this.stopped = cp.stopped;
+    cp.consume();
   }
 
-  commit(cp: Checkpoint): void {
+  commit(own cp: Checkpoint): void {
     if (cp.recovering) {
       this.recovering = true;
     }
+    cp.consume();
   }
 
   closingBracket(ahead: usize): usize? {
@@ -848,15 +868,22 @@ class Parser {
     return false;
   }
 
-  parseItem(): StmtId {
-    const start = this.start();
+  parseAttrList(): Range {
+    if (!this.at(Punct.At)) {
+      return emptyRange();
+    }
     const attrs: Attribute[] = [];
     while (this.eat(Punct.At)) {
       const name = this.parseName("an attribute name");
       const args = this.at(Punct.LParen) ? this.parseArguments() : emptyRange();
       attrs.push({ name, args });
     }
-    const attrRange = this.tree.pushAttrs(attrs);
+    return this.tree.pushAttrs(attrs);
+  }
+
+  parseItem(): StmtId {
+    const start = this.start();
+    const attrRange = this.parseAttrList();
     if (this.atKeyword(Keyword.Import)) {
       return this.parseImport(start, attrRange);
     }
@@ -1211,6 +1238,7 @@ class Parser {
     if (this.eat(Punct.Semicolon)) {
       return null;
     }
+    const attributes = this.parseAttrList();
     let modifiers = defaultModifiers();
     while (this.peek().tag === TokenTag.Ident && this.prefixesMember()) {
       const w = this.source.slice(this.peek().span);
@@ -1253,6 +1281,7 @@ class Parser {
       return {
         kind: ClassMemberKind.Method,
         span: this.spanFrom(mStart),
+        attributes,
         modifiers,
         name,
         a: fnId,
@@ -1269,6 +1298,7 @@ class Parser {
     return {
       kind: ClassMemberKind.Field,
       span: this.spanFrom(mStart),
+      attributes,
       modifiers,
       name,
       a: ty,
@@ -1797,6 +1827,7 @@ class Parser {
   }
 
   parseTypeMember(mStart: u32): TypeMember {
+    const attributes = this.parseAttrList();
     if (
       this.at(Punct.LBracket) &&
       this.peekAt(1).tag === TokenTag.Ident &&
@@ -1830,6 +1861,7 @@ class Parser {
         kind: TypeMemberKind.Method,
         readonly: false,
         span: this.spanFrom(mStart),
+        attributes,
         name,
         id: fnId,
       };
@@ -1844,6 +1876,7 @@ class Parser {
       kind: TypeMemberKind.Field,
       readonly,
       span: this.spanFrom(mStart),
+      attributes,
       name,
       id: ty,
     };

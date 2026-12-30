@@ -28,6 +28,7 @@ import {
   platformSpawnCommand,
 } from "std/sys/platform";
 
+@mustUse
 export class ProcessError implements Error {
   constructor(
     public kind: "not-found" | "denied" | "other",
@@ -46,6 +47,7 @@ function procErrorFromErrno(errnum: i32, customMsg: string): ProcessError {
   return new ProcessError(kind, msg);
 }
 
+@mustUse
 export class Output {
   constructor(
     public status: number,
@@ -239,6 +241,7 @@ export class Child {
   }
 }
 
+@mustUse("call .output(), .status(), or .spawn() to run the command")
 export class Command {
   private programName: string;
   private argList: string[] = [];
