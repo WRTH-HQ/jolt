@@ -3,6 +3,39 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.11
+
+Release v0.8.11 includes 5 features, 1 fix, 3 performance improvements, 2 refactors: allow repeated _ discard bindings; annotate error, builder, and pure APIs with @mustUse; support @mustUse on class and interface methods.
+
+feat:
+- **sema:** allow repeated _ discard bindings ([`5be5c06`](https://github.com/WRTH-HQ/jolt/commit/5be5c067ea6b851af6becbfcc931400db8ddda2ab73a0b8dca987ebf30a8bd5f))
+- **std:** annotate error, builder, and pure APIs with @mustUse ([`89835fe`](https://github.com/WRTH-HQ/jolt/commit/89835fe0e6cd2476a03875468fc046f2fdda49c404849aa010df8fa42e68f293))
+- **sema:** support @mustUse on class and interface methods ([`4acdb8e`](https://github.com/WRTH-HQ/jolt/commit/4acdb8ede185348e06e863fe122a4c1e731a92ef239b21d6c7d428d4d75c35d0))
+- **sema:** add path-sensitive CFG null-borrow precision ([`3807832`](https://github.com/WRTH-HQ/jolt/commit/380783237defe342d6c0c6f9e86c402e28db3e34735effcff414993761c4c049))
+- **sema:** add @mustUse and @linear attributes ([`582efa3`](https://github.com/WRTH-HQ/jolt/commit/582efa3fbd8c607864a3e9737ccd4600a6d84866fac38e1462daa70afc83ef36))
+
+fix:
+- **sema:** track interface method calls in ownership flow ([`7906875`](https://github.com/WRTH-HQ/jolt/commit/7906875b9af14c3be70c67d00c0917e4ca700a497c92b323e5e77a69d7fea7de))
+
+perf:
+- **runtime:** add completion-based io_uring buffer pool ([`fb96683`](https://github.com/WRTH-HQ/jolt/commit/fb9668392ddf73fde753cd67d80e72eeb9612673cf9681e59ef63c626cfce7c0))
+- **codegen:** add Perceus in-place box reuse ([`e0b575e`](https://github.com/WRTH-HQ/jolt/commit/e0b575efd962c89d290ee3b867e5c2736a4b93c553f23bd01cbfbcce232cb937))
+- **codegen:** add escape analysis stack promotion ([`5063757`](https://github.com/WRTH-HQ/jolt/commit/50637576defa3f1edfacea74e27bf385f9002646f0f598e6f78cc763c43d27cc))
+
+refactor:
+- **runtime:** enforce @linear lock guards in core ([`10f6554`](https://github.com/WRTH-HQ/jolt/commit/10f65549fd3315205f70b62e255c05bfe84760c60cb8eeca7a6025087e715e81))
+- **compiler:** enforce @linear tokens for checkpoints and scopes ([`a673a1c`](https://github.com/WRTH-HQ/jolt/commit/a673a1c7bbdfa9e62b85bf5b82c4f03a29b0f72c9d64ee06becb96c4e07c7cad))
+
+docs:
+- document _ discard bindings and @mustUse usage ([`0500a27`](https://github.com/WRTH-HQ/jolt/commit/0500a27b7ea980f2cc537fd83c993124ce85755a5a996eb48eaa1ac60b48e449))
+- remove em dashes and tighten prose ([`09565ee`](https://github.com/WRTH-HQ/jolt/commit/09565ee5a4572bd964707d9759e80d79db5b6a7e6f294d6e09413a15f71c3be9))
+- document @mustUse, @linear, and runtime optimizations ([`45cd0e5`](https://github.com/WRTH-HQ/jolt/commit/45cd0e59975f2433d458ec42f0217f089faa4d24fdc714f9a10ef8866ce09fd1))
+
+chore:
+- **bootstrap:** defer @linear annotations until v0.8.11 seed ([`27a382d`](https://github.com/WRTH-HQ/jolt/commit/27a382dfd22f2e081acdc64d4f8a7549c3adf5ea728fadf7f3388087976dfe60))
+
+**Full Changelog**: [`v0.8.10...v0.8.11`](https://github.com/WRTH-HQ/jolt/compare/v0.8.10...v0.8.11)
+
 ## v0.8.10
 
 Release v0.8.10 includes 9 features, 1 fix, 8 performance improvements, 6 refactors: add soa_sim and arena_burst workloads; emit SoA LLVM IR for MultiArray<T>; add MultiArray<T> builtin type and checking.
