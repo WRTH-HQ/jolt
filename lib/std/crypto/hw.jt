@@ -1,0 +1,186 @@
+import { Atomic, Pointer } from "std/mem";
+
+declare function jolt_ct_barrier_u64(x: u64): u64;
+declare function jolt_ct_barrier_u8(x: u8): u8;
+declare function jolt_volatile_zero(ptr: Pointer<u8>, len: usize): void;
+
+@target("x86_64")
+declare function jolt_x86_cpuid(leaf: u32, subleaf: u32, out: Pointer<u32>): void;
+
+export declare function jolt_v128_load(p: Pointer<u8>): u128;
+export declare function jolt_v128_store(p: Pointer<u8>, v: u128): void;
+export declare function jolt_v128_xor(a: u128, b: u128): u128;
+export declare function jolt_v128_and(a: u128, b: u128): u128;
+export declare function jolt_v128_or(a: u128, b: u128): u128;
+export declare function jolt_v128_add32(a: u128, b: u128): u128;
+export declare function jolt_v128_add64(a: u128, b: u128): u128;
+export declare function jolt_v128_bswap(a: u128): u128;
+export declare function jolt_v128_bswap32(a: u128): u128;
+export declare function jolt_v128_swap64(a: u128): u128;
+export declare function jolt_v128_shl_bytes(a: u128, n: u32): u128;
+export declare function jolt_v128_shr_bytes(a: u128, n: u32): u128;
+export declare function jolt_v128_splat32(a: u128, lane: u32): u128;
+export declare function jolt_v128_shuf32(
+  a: u128,
+  b: u128,
+  i0: u32,
+  i1: u32,
+  i2: u32,
+  i3: u32,
+): u128;
+export declare function jolt_v128_from_u64(lo: u64, hi: u64): u128;
+export declare function jolt_v128_from_u32(a: u32, b: u32, c: u32, d: u32): u128;
+export declare function jolt_v128_lane64(a: u128, lane: u32): u64;
+export declare function jolt_v128_lane32(a: u128, lane: u32): u32;
+
+@target("x86_64")
+export declare function jolt_x86_aesenc(state: u128, rk: u128): u128;
+@target("x86_64")
+export declare function jolt_x86_aesenclast(state: u128, rk: u128): u128;
+@target("x86_64")
+export declare function jolt_x86_aeskeygenassist(a: u128, imm: u8): u128;
+@target("x86_64")
+export declare function jolt_x86_pclmulqdq(a: u128, b: u128, imm: u8): u128;
+@target("x86_64")
+export declare function jolt_x86_sha256rnds2(cdgh: u128, abef: u128, wk: u128): u128;
+@target("x86_64")
+export declare function jolt_x86_sha256msg1(w0: u128, w1: u128): u128;
+@target("x86_64")
+export declare function jolt_x86_sha256msg2(w3: u128, w2: u128): u128;
+
+@target("aarch64")
+export declare function jolt_arm_aese(data: u128, key: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_aesmc(data: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_pmull64(a: u64, b: u64): u128;
+@target("aarch64")
+export declare function jolt_arm_sha256h(abcd: u128, efgh: u128, wk: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha256h2(efgh: u128, abcd: u128, wk: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha256su0(w0: u128, w1: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha256su1(w0: u128, w2: u128, w3: u128): u128;
+
+export const CPU_X86_AES_PCLMUL: u32 = 1;
+export const CPU_X86_SHA: u32 = 2;
+export const CPU_ARM_AES_PMULL: u32 = 4;
+export const CPU_ARM_SHA2: u32 = 8;
+export const CPU_X86_AVX_AES_PCLMUL: u32 = 16;
+
+const CPU_INIT_FLAG: u32 = 0x8000_0000;
+const CPU_FEATURES_CACHE: Atomic<u32> = new Atomic<u32>(0);
+
+export function ctBarrierU64(x: u64): u64 {
+  return jolt_ct_barrier_u64(x);
+}
+
+export function ctBarrierU8(x: u8): u8 {
+  return jolt_ct_barrier_u8(x);
+}
+
+export function wipePtr(ptr: Pointer<u8>, len: usize): void {
+  if (len > 0) {
+    jolt_volatile_zero(ptr, len);
+  }
+}
+
+@target("x86_64")
+function detectCpuFeaturesRaw(): u32 {
+  let regs: Array<u32, 4> = [0, 0, 0, 0];
+  let flags: u32 = 0;
+  unsafe {
+    const p = Pointer.of(regs[0]);
+    jolt_x86_cpuid(0, 0, p);
+    const maxLeaf = regs[0];
+    if (maxLeaf >= 1) {
+      jolt_x86_cpuid(1, 0, p);
+      const ecx = regs[2];
+      const hasPclmul = (ecx & (1 << 1)) !== 0;
+      const hasSsse3 = (ecx & (1 << 9)) !== 0;
+      const hasSse41 = (ecx & (1 << 19)) !== 0;
+      const hasAes = (ecx & (1 << 25)) !== 0;
+      const hasOsxsave = (ecx & (1 << 27)) !== 0;
+      const hasAvx = (ecx & (1 << 28)) !== 0;
+      if (hasAes && hasPclmul && hasSsse3) {
+        flags |= CPU_X86_AES_PCLMUL;
+        if (hasAvx && hasOsxsave) {
+          flags |= CPU_X86_AVX_AES_PCLMUL;
+        }
+      }
+      if (maxLeaf >= 7 && hasSsse3 && hasSse41) {
+        jolt_x86_cpuid(7, 0, p);
+        const ebx = regs[1];
+        if ((ebx & (1 << 29)) !== 0) {
+          flags |= CPU_X86_SHA;
+        }
+      }
+    }
+  }
+  return flags;
+}
+
+@target("linux", "aarch64")
+@extern("C")
+declare function getauxval(kind: usize): usize;
+
+@target("android", "aarch64")
+@extern("C")
+declare function getauxval(kind: usize): usize;
+
+@target("linux", "aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  const hwcap = unsafe getauxval(16);
+  let flags: u32 = 0;
+  if ((hwcap & (1 << 3)) !== 0 && (hwcap & (1 << 4)) !== 0) {
+    flags |= CPU_ARM_AES_PMULL;
+  }
+  if ((hwcap & (1 << 6)) !== 0) {
+    flags |= CPU_ARM_SHA2;
+  }
+  return flags;
+}
+
+@target("android", "aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  const hwcap = unsafe getauxval(16);
+  let flags: u32 = 0;
+  if ((hwcap & (1 << 3)) !== 0 && (hwcap & (1 << 4)) !== 0) {
+    flags |= CPU_ARM_AES_PMULL;
+  }
+  if ((hwcap & (1 << 6)) !== 0) {
+    flags |= CPU_ARM_SHA2;
+  }
+  return flags;
+}
+
+@target("macos", "aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2;
+}
+
+@target("ios", "aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2;
+}
+
+@target("windows", "aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  return 0;
+}
+
+@target("!x86_64", "!aarch64")
+function detectCpuFeaturesRaw(): u32 {
+  return 0;
+}
+
+export function cpuCryptoFeatures(): u32 {
+  const cached = CPU_FEATURES_CACHE.load();
+  if ((cached & CPU_INIT_FLAG) !== 0) {
+    return cached & (~CPU_INIT_FLAG);
+  }
+  const detected = detectCpuFeaturesRaw();
+  CPU_FEATURES_CACHE.store(detected | CPU_INIT_FLAG);
+  return detected;
+}

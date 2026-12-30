@@ -1,487 +1,857 @@
-import { Pointer } from "std/mem";
-import { Sha512 } from "std/crypto/sha512";
-import { bytesAlloc, memcpy } from "std/sys/libc";
+import { wrap } from "std/math";
+import { Atomic, Pointer, sizeOf } from "std/mem";
+import { ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { sha512MultiPtr } from "std/crypto/sha512";
+import { bytesAlloc, calloc } from "std/sys/libc";
 
-const GF_D: Array<i64, 16> = [
-  0x78a3,
-  0x1359,
-  0x4dca,
-  0x75eb,
-  0xd8ab,
-  0x4141,
-  0x0a4d,
-  0x0070,
-  0xe898,
-  0x7779,
-  0x4079,
-  0x8cc7,
-  0xfe73,
-  0x2b6f,
-  0x6cee,
-  0x5203,
-];
+const MASK51: u64 = 0x7_ffff_ffff_ffff;
+const P4_0: u64 = 0x1f_ffff_ffff_ffb4;
+const P4_1: u64 = 0x1f_ffff_ffff_fffc;
 
-const GF_D2: Array<i64, 16> = [
-  0xf159,
-  0x26b2,
-  0x9b94,
-  0xebd6,
-  0xb156,
-  0x8283,
-  0x149a,
-  0x00e0,
-  0xd130,
-  0xeef3,
-  0x80f2,
-  0x198e,
-  0xfce7,
-  0x56df,
-  0xd9dc,
-  0x2406,
-];
-
-const GF_X: Array<i64, 16> = [
-  0xd51a,
-  0x8f25,
-  0x2d60,
-  0xc956,
-  0xa7b2,
-  0x9525,
-  0xc760,
-  0x692c,
-  0xdc5c,
-  0xfdd6,
-  0xe231,
-  0xc0a4,
-  0x53fe,
-  0xcd6e,
-  0x36d3,
-  0x2169,
-];
-
-const GF_Y: Array<i64, 16> = [
-  0x6658,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-  0x6666,
-];
-
-const GF_I: Array<i64, 16> = [
-  0xa0b0,
-  0x4a0e,
-  0x1b27,
-  0xc4ee,
-  0xe478,
-  0xad2f,
-  0x1806,
-  0x2f43,
-  0xd7a7,
-  0x3dfb,
-  0x0099,
-  0x2b4d,
-  0xdf0b,
-  0x4fc1,
-  0x2480,
-  0x2b83,
-];
-
-const GF_121665: Array<i64, 16> = [
-  0xdb41,
-  1,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-  0,
-];
-
-const ED_L: Array<u8, 32> = [
-  0xed,
-  0xd3,
-  0xf5,
-  0x5c,
-  0x1a,
-  0x63,
-  0x12,
-  0x58,
-  0xd6,
-  0x9c,
-  0xf7,
-  0xa2,
-  0xde,
-  0xf9,
-  0xde,
-  0x14,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x00,
-  0x10,
-];
-
-function gfZero(): Array<i64, 16> {
-  return Array.fill(0 as i64);
-}
-
-function gfOne(): Array<i64, 16> {
-  let o: Array<i64, 16> = Array.fill(0);
-  o[0] = 1;
-  return o;
-}
-
-function gfCopy(a: Array<i64, 16>): Array<i64, 16> {
-  let o: Array<i64, 16> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    o[i] = a[i];
-  }
-  return o;
-}
-
-function car25519(mut o: Array<i64, 16>): void {
-  for (let i: usize = 0; i < 16; i += 1) {
-    o[i] += 65536;
-    const c = o[i] >> 16;
-    if (i < 15) {
-      o[i + 1] += c - 1;
-    } else {
-      o[0] += (c - 1) * 38;
-    }
-    o[i] -= c << 16;
-  }
-}
-
-function sel25519(p: Pointer<i64>, q: Pointer<i64>, b: i64): void {
-  const c = ~(b - 1);
-  unsafe {
-    for (let i: usize = 0; i < 16; i += 1) {
-      const pi = p.add(i).read();
-      const qi = q.add(i).read();
-      const t = c & (pi ^ qi);
-      p.add(i).write(pi ^ t);
-      q.add(i).write(qi ^ t);
-    }
-  }
-}
-
-function gfAdd(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
-  let o: Array<i64, 16> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    o[i] = a[i] + b[i];
-  }
-  return o;
-}
-
-function gfSub(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
-  let o: Array<i64, 16> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    o[i] = a[i] - b[i];
-  }
-  return o;
-}
-
-function gfMul(a: Array<i64, 16>, b: Array<i64, 16>): Array<i64, 16> {
-  let t: Array<i64, 31> = Array.fill(0);
-  for (let i: usize = 0; i < 16; i += 1) {
-    const ai = a[i];
-    for (let j: usize = 0; j < 16; j += 1) {
-      t[i + j] += ai * b[j];
-    }
-  }
-  let o: Array<i64, 16> = Array.fill(0);
-  for (let i: usize = 0; i < 15; i += 1) {
-    o[i] = t[i] + 38 * t[i + 16];
-  }
-  o[15] = t[15];
-  car25519(o);
-  car25519(o);
-  return o;
-}
-
-function gfSq(a: Array<i64, 16>): Array<i64, 16> {
-  return gfMul(a, a);
-}
-
-function inv25519(i: Array<i64, 16>): Array<i64, 16> {
-  let c = gfCopy(i);
-  for (let a: i32 = 253; a >= 0; a -= 1) {
-    c = gfSq(c);
-    if (a !== 2 && a !== 4) {
-      c = gfMul(c, i);
-    }
-  }
-  return c;
-}
-
-function pow2523(i: Array<i64, 16>): Array<i64, 16> {
-  let c = gfCopy(i);
-  for (let a: i32 = 250; a >= 0; a -= 1) {
-    c = gfSq(c);
-    if (a !== 1) {
-      c = gfMul(c, i);
-    }
-  }
-  return c;
-}
-
-function unpack25519(n: Pointer<u8>): Array<i64, 16> {
-  let o: Array<i64, 16> = Array.fill(0);
-  unsafe {
-    for (let i: usize = 0; i < 16; i += 1) {
-      const lo = n.add(2 * i).read() as i64;
-      const hi = n.add(2 * i + 1).read() as i64;
-      o[i] = lo + (hi << 8);
-    }
-  }
-  o[15] &= 0x7fff;
-  return o;
-}
-
-function pack25519(out: Pointer<u8>, n: Array<i64, 16>): void {
-  let t = gfCopy(n);
-  car25519(t);
-  car25519(t);
-  car25519(t);
-  let m: Array<i64, 16> = Array.fill(0);
-  for (let j: usize = 0; j < 2; j += 1) {
-    m[0] = t[0] - 0xffed;
-    for (let i: usize = 1; i < 15; i += 1) {
-      m[i] = t[i] - 0xffff - (m[i - 1] >> 16 & 1);
-      m[i - 1] &= 0xffff;
-    }
-    m[15] = t[15] - 0x7fff - (m[14] >> 16 & 1);
-    const b = m[15] >> 16 & 1;
-    m[14] &= 0xffff;
-    sel25519(Pointer.of(t[0]), Pointer.of(m[0]), 1 - b);
-  }
-  unsafe {
-    for (let i: usize = 0; i < 16; i += 1) {
-      out.add(2 * i).write((t[i] & 0xff) as u8);
-      out.add(2 * i + 1).write((t[i] >> 8 & 0xff) as u8);
-    }
-  }
-}
-
-function neq25519(a: Array<i64, 16>, b: Array<i64, 16>): boolean {
-  let c: Array<u8, 32> = Array.fill(0);
-  let d: Array<u8, 32> = Array.fill(0);
-  pack25519(Pointer.of(c[0]), a);
-  pack25519(Pointer.of(d[0]), b);
-  let diff: u8 = 0;
-  for (let i: usize = 0; i < 32; i += 1) {
-    diff |= c[i] ^ d[i];
-  }
-  return diff !== 0;
-}
-
-function par25519(a: Array<i64, 16>): u8 {
-  let d: Array<u8, 32> = Array.fill(0);
-  pack25519(Pointer.of(d[0]), a);
-  return d[0] & 1;
-}
-
-export function x25519Soft(scalar: Bytes, uCoord: Bytes): Bytes {
-  let z: Array<u8, 32> = Array.fill(0);
-  const _cp = unsafe memcpy(Pointer.of(z[0]), scalar.pointer(), 32);
-  z[31] = z[31] & 127 | 64;
-  z[0] &= 248;
-
-  const x = unpack25519(uCoord.pointer());
-  let a = gfOne();
-  let b = gfCopy(x);
-  let c = gfZero();
-  let d = gfOne();
-
-  for (let i: i32 = 254; i >= 0; i -= 1) {
-    const r = (z[(i >> 3) as usize] as i64) >> ((i & 7) as i64) & 1;
-    sel25519(Pointer.of(a[0]), Pointer.of(b[0]), r);
-    sel25519(Pointer.of(c[0]), Pointer.of(d[0]), r);
-    const e = gfAdd(a, c);
-    const aSub = gfSub(a, c);
-    const cAdd = gfAdd(b, d);
-    const bSub = gfSub(b, d);
-    const dSq = gfSq(e);
-    const fSq = gfSq(aSub);
-    const aMul = gfMul(cAdd, aSub);
-    const cMul = gfMul(bSub, e);
-    const e2 = gfAdd(aMul, cMul);
-    const a2 = gfSub(aMul, cMul);
-    const b2 = gfSq(a2);
-    const c2 = gfSub(dSq, fSq);
-    const a3 = gfMul(c2, GF_121665);
-    const a4 = gfAdd(a3, dSq);
-    c = gfMul(c2, a4);
-    a = gfMul(dSq, fSq);
-    d = gfMul(b2, x);
-    b = gfSq(e2);
-    sel25519(Pointer.of(a[0]), Pointer.of(b[0]), r);
-    sel25519(Pointer.of(c[0]), Pointer.of(d[0]), r);
-  }
-
-  const invC = inv25519(c);
-  const res = gfMul(a, invC);
-  const out = bytesAlloc(32);
-  pack25519(out.pointer(), res);
-  return out;
-}
-
-export function x25519BaseSoft(scalar: Bytes): Bytes {
-  const base = bytesAlloc(32);
-  unsafe {
-    base.pointer().write(9);
-  }
-  return x25519Soft(scalar, base);
-}
-
-type EdPoint = {
-  x: Array<i64, 16>;
-  y: Array<i64, 16>;
-  z: Array<i64, 16>;
-  t: Array<i64, 16>;
+type Fe = {
+  d0: u64;
+  d1: u64;
+  d2: u64;
+  d3: u64;
+  d4: u64;
 };
 
-function edNeutral(): EdPoint {
-  return { x: gfZero(), y: gfOne(), z: gfOne(), t: gfZero() };
+type GeP3 = {
+  x: Fe;
+  y: Fe;
+  z: Fe;
+  t: Fe;
+};
+
+type GeNiels = {
+  yPlusX: Fe;
+  yMinusX: Fe;
+  xy2d: Fe;
+};
+
+type GeCached = {
+  yPlusX: Fe;
+  yMinusX: Fe;
+  z: Fe;
+  t2d: Fe;
+};
+
+@layout("C")
+type EdBaseTables = {
+  comb: Array<u64, 3840>;
+  wnaf: Array<u64, 240>;
+};
+
+const ED_TABLE_STATE: Atomic<u32> = new Atomic<u32>(0);
+const ED_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
+
+const ED_L: Array<u8, 32> = [
+  0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
+  0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+];
+
+function feZero(): Fe {
+  return { d0: 0, d1: 0, d2: 0, d3: 0, d4: 0 };
 }
 
-function edBase(): EdPoint {
+function feOne(): Fe {
+  return { d0: 1, d1: 0, d2: 0, d3: 0, d4: 0 };
+}
+
+function feD(): Fe {
   return {
-    x: gfCopy(GF_X),
-    y: gfCopy(GF_Y),
-    z: gfOne(),
-    t: gfMul(GF_X, GF_Y),
+    d0: 0x3_4dca_1359_78a3,
+    d1: 0x1_a828_3b15_6ebd,
+    d2: 0x5_e7a2_6001_c029,
+    d3: 0x7_39c6_63a0_3cbb,
+    d4: 0x5_2036_cee2_b6ff,
   };
 }
 
-function edAdd(p: EdPoint, q: EdPoint): EdPoint {
-  const a = gfMul(gfSub(p.y, p.x), gfSub(q.y, q.x));
-  const b = gfMul(gfAdd(p.y, p.x), gfAdd(q.y, q.x));
-  const c = gfMul(gfMul(p.t, q.t), GF_D2);
-  const d = gfMul(gfAdd(p.z, p.z), q.z);
-  const e = gfSub(b, a);
-  const f = gfSub(d, c);
-  const g = gfAdd(d, c);
-  const h = gfAdd(b, a);
+function feD2(): Fe {
   return {
-    x: gfMul(e, f),
-    y: gfMul(h, g),
-    z: gfMul(g, f),
-    t: gfMul(e, h),
+    d0: 0x6_9b94_26b2_f159,
+    d1: 0x3_5050_762a_dd7a,
+    d2: 0x3_cf44_c003_8052,
+    d3: 0x6_738c_c740_7977,
+    d4: 0x2_406d_9dc5_6dff,
   };
 }
 
-function edCswap(mut p: EdPoint, mut q: EdPoint, b: i64): void {
-  sel25519(Pointer.of(p.x[0]), Pointer.of(q.x[0]), b);
-  sel25519(Pointer.of(p.y[0]), Pointer.of(q.y[0]), b);
-  sel25519(Pointer.of(p.z[0]), Pointer.of(q.z[0]), b);
-  sel25519(Pointer.of(p.t[0]), Pointer.of(q.t[0]), b);
+function feSqrtM1(): Fe {
+  return {
+    d0: 0x6_1b27_4a0e_a0b0,
+    d1: 0x0_d5a5_fc8f_189d,
+    d2: 0x7_ef5e_9cbd_0c60,
+    d3: 0x7_8595_a680_4c9e,
+    d4: 0x2_b832_4804_fc1d,
+  };
 }
 
-function edScalarmult(qIn: EdPoint, s: Pointer<u8>): EdPoint {
-  let p = edNeutral();
-  let q: EdPoint = {
-    x: gfCopy(qIn.x),
-    y: gfCopy(qIn.y),
-    z: gfCopy(qIn.z),
-    t: gfCopy(qIn.t),
+function feBx(): Fe {
+  return {
+    d0: 0x6_2d60_8f25_d51a,
+    d1: 0x4_12a4_b4f6_592a,
+    d2: 0x7_5b71_71a4_b31d,
+    d3: 0x1_ff60_5271_18fe,
+    d4: 0x2_1693_6d3c_d6e5,
   };
-  for (let i: i32 = 255; i >= 0; i -= 1) {
-    const sb = unsafe s.add((i >> 3) as usize).read() as i64;
-    const b = sb >> ((i & 7) as i64) & 1;
-    edCswap(p, q, b);
-    q = edAdd(q, p);
-    p = edAdd(p, p);
-    edCswap(p, q, b);
+}
+
+function feBy(): Fe {
+  return {
+    d0: 0x6_6666_6666_6658,
+    d1: 0x4_cccc_cccc_cccc,
+    d2: 0x1_9999_9999_9999,
+    d3: 0x3_3333_3333_3333,
+    d4: 0x6_6666_6666_6666,
+  };
+}
+
+function feCarry(a: Fe): Fe {
+  let d0 = a.d0;
+  let d1 = a.d1;
+  let d2 = a.d2;
+  let d3 = a.d3;
+  let d4 = a.d4;
+  let c = d0 >> 51;
+  d0 &= MASK51;
+  d1 = wrap.add(d1, c);
+  c = d1 >> 51;
+  d1 &= MASK51;
+  d2 = wrap.add(d2, c);
+  c = d2 >> 51;
+  d2 &= MASK51;
+  d3 = wrap.add(d3, c);
+  c = d3 >> 51;
+  d3 &= MASK51;
+  d4 = wrap.add(d4, c);
+  c = d4 >> 51;
+  d4 &= MASK51;
+  d0 = wrap.add(d0, wrap.mul(c, 19));
+  c = d0 >> 51;
+  d0 &= MASK51;
+  d1 = wrap.add(d1, c);
+  return { d0, d1, d2, d3, d4 };
+}
+
+function feAdd(a: Fe, b: Fe): Fe {
+  return {
+    d0: wrap.add(a.d0, b.d0),
+    d1: wrap.add(a.d1, b.d1),
+    d2: wrap.add(a.d2, b.d2),
+    d3: wrap.add(a.d3, b.d3),
+    d4: wrap.add(a.d4, b.d4),
+  };
+}
+
+function feSub(a: Fe, b: Fe): Fe {
+  return feCarry({
+    d0: wrap.sub(wrap.add(a.d0, P4_0), b.d0),
+    d1: wrap.sub(wrap.add(a.d1, P4_1), b.d1),
+    d2: wrap.sub(wrap.add(a.d2, P4_1), b.d2),
+    d3: wrap.sub(wrap.add(a.d3, P4_1), b.d3),
+    d4: wrap.sub(wrap.add(a.d4, P4_1), b.d4),
+  });
+}
+
+function feNeg(a: Fe): Fe {
+  return feSub(feZero(), a);
+}
+
+function feMul(a: Fe, b: Fe): Fe {
+  const a0 = a.d0 as u128;
+  const a1 = a.d1 as u128;
+  const a2 = a.d2 as u128;
+  const a3 = a.d3 as u128;
+  const a4 = a.d4 as u128;
+  const b0 = b.d0 as u128;
+  const b1 = b.d1 as u128;
+  const b2 = b.d2 as u128;
+  const b3 = b.d3 as u128;
+  const b4 = b.d4 as u128;
+  const b1_19 = wrap.mul(b.d1, 19) as u128;
+  const b2_19 = wrap.mul(b.d2, 19) as u128;
+  const b3_19 = wrap.mul(b.d3, 19) as u128;
+  const b4_19 = wrap.mul(b.d4, 19) as u128;
+
+  let t0 = a0 * b0 + a1 * b4_19 + a2 * b3_19 + a3 * b2_19 + a4 * b1_19;
+  let t1 = a0 * b1 + a1 * b0 + a2 * b4_19 + a3 * b3_19 + a4 * b2_19;
+  let t2 = a0 * b2 + a1 * b1 + a2 * b0 + a3 * b4_19 + a4 * b3_19;
+  let t3 = a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * b4_19;
+  let t4 = a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0;
+
+  const m51 = MASK51 as u128;
+  let r0 = (t0 & m51) as u64;
+  t1 += t0 >> 51;
+  let r1 = (t1 & m51) as u64;
+  t2 += t1 >> 51;
+  const r2 = (t2 & m51) as u64;
+  t3 += t2 >> 51;
+  const r3 = (t3 & m51) as u64;
+  t4 += t3 >> 51;
+  const r4 = (t4 & m51) as u64;
+  const c = (t4 >> 51) as u64;
+
+  r0 = wrap.add(r0, wrap.mul(c, 19));
+  const c2 = r0 >> 51;
+  r0 &= MASK51;
+  r1 = wrap.add(r1, c2);
+  return { d0: r0, d1: r1, d2: r2, d3: r3, d4: r4 };
+}
+
+function feSq(a: Fe): Fe {
+  const a0 = a.d0 as u128;
+  const a1 = a.d1 as u128;
+  const a2 = a.d2 as u128;
+  const a3 = a.d3 as u128;
+  const a4 = a.d4 as u128;
+  const a0_2 = (a.d0 << 1) as u128;
+  const a1_2 = (a.d1 << 1) as u128;
+  const a3_19 = wrap.mul(a.d3, 19) as u128;
+  const a3_38 = wrap.mul(a.d3, 38) as u128;
+  const a4_19 = wrap.mul(a.d4, 19) as u128;
+  const a4_38 = wrap.mul(a.d4, 38) as u128;
+
+  let t0 = a0 * a0 + a1 * a4_38 + a2 * a3_38;
+  let t1 = a0_2 * a1 + a2 * a4_38 + a3 * a3_19;
+  let t2 = a0_2 * a2 + a1 * a1 + a3 * a4_38;
+  let t3 = a0_2 * a3 + a1_2 * a2 + a4 * a4_19;
+  let t4 = a0_2 * a4 + a1_2 * a3 + a2 * a2;
+
+  const m51 = MASK51 as u128;
+  let r0 = (t0 & m51) as u64;
+  t1 += t0 >> 51;
+  let r1 = (t1 & m51) as u64;
+  t2 += t1 >> 51;
+  const r2 = (t2 & m51) as u64;
+  t3 += t2 >> 51;
+  const r3 = (t3 & m51) as u64;
+  t4 += t3 >> 51;
+  const r4 = (t4 & m51) as u64;
+  const c = (t4 >> 51) as u64;
+
+  r0 = wrap.add(r0, wrap.mul(c, 19));
+  const c2 = r0 >> 51;
+  r0 &= MASK51;
+  r1 = wrap.add(r1, c2);
+  return { d0: r0, d1: r1, d2: r2, d3: r3, d4: r4 };
+}
+
+function feCopy(a: Fe): Fe {
+  return { d0: a.d0, d1: a.d1, d2: a.d2, d3: a.d3, d4: a.d4 };
+}
+
+function feSqN(a: Fe, n: i32): Fe {
+  let r = feSq(a);
+  for (let i: i32 = 1; i < n; i += 1) {
+    r = feSq(r);
   }
-  return p;
+  return r;
 }
 
-function edScalarbase(s: Pointer<u8>): EdPoint {
-  return edScalarmult(edBase(), s);
+function feMul121666(a: Fe): Fe {
+  let t0 = (a.d0 as u128) * 121666;
+  let t1 = (a.d1 as u128) * 121666;
+  let t2 = (a.d2 as u128) * 121666;
+  let t3 = (a.d3 as u128) * 121666;
+  let t4 = (a.d4 as u128) * 121666;
+
+  const m51 = MASK51 as u128;
+  let r0 = (t0 & m51) as u64;
+  t1 += t0 >> 51;
+  let r1 = (t1 & m51) as u64;
+  t2 += t1 >> 51;
+  const r2 = (t2 & m51) as u64;
+  t3 += t2 >> 51;
+  const r3 = (t3 & m51) as u64;
+  t4 += t3 >> 51;
+  const r4 = (t4 & m51) as u64;
+  const c = (t4 >> 51) as u64;
+
+  r0 = wrap.add(r0, wrap.mul(c, 19));
+  const c2 = r0 >> 51;
+  r0 &= MASK51;
+  r1 = wrap.add(r1, c2);
+  return { d0: r0, d1: r1, d2: r2, d3: r3, d4: r4 };
 }
 
-function edPack(out: Pointer<u8>, p: EdPoint): void {
-  const zi = inv25519(p.z);
-  const tx = gfMul(p.x, zi);
-  const ty = gfMul(p.y, zi);
-  pack25519(out, ty);
+function feInvert(z: Fe): Fe {
+  const t0 = feSq(z);
+  const t1 = feSq(feSq(t0));
+  const t2 = feMul(z, t1);
+  const t3 = feMul(t0, t2);
+  const t4 = feSq(t3);
+  const t5 = feMul(t2, t4);
+  const t6 = feSqN(t5, 5);
+  const t7 = feMul(t6, t5);
+  const t8 = feSqN(t7, 10);
+  const t9 = feMul(t8, t7);
+  const t10 = feSqN(t9, 20);
+  const t11 = feMul(t10, t9);
+  const t12 = feSqN(t11, 10);
+  const t13 = feMul(t12, t7);
+  const t14 = feSqN(t13, 50);
+  const t15 = feMul(t14, t13);
+  const t16 = feSqN(t15, 100);
+  const t17 = feMul(t16, t15);
+  const t18 = feSqN(t17, 50);
+  const t19 = feMul(t18, t13);
+  const t20 = feSqN(t19, 5);
+  return feMul(t20, t3);
+}
+
+function fePow22523(z: Fe): Fe {
+  const t0 = feSq(z);
+  const t1 = feSq(feSq(t0));
+  const t2 = feMul(z, t1);
+  const t3 = feMul(t0, t2);
+  const t4 = feSq(t3);
+  const t5 = feMul(t2, t4);
+  const t6 = feSqN(t5, 5);
+  const t7 = feMul(t6, t5);
+  const t8 = feSqN(t7, 10);
+  const t9 = feMul(t8, t7);
+  const t10 = feSqN(t9, 20);
+  const t11 = feMul(t10, t9);
+  const t12 = feSqN(t11, 10);
+  const t13 = feMul(t12, t7);
+  const t14 = feSqN(t13, 50);
+  const t15 = feMul(t14, t13);
+  const t16 = feSqN(t15, 100);
+  const t17 = feMul(t16, t15);
+  const t18 = feSqN(t17, 50);
+  const t19 = feMul(t18, t13);
+  const t20 = feSqN(t19, 2);
+  return feMul(t20, z);
+}
+
+function feCmov(a: Fe, b: Fe, bit: u64): Fe {
+  const mask = ctBarrierU64(wrap.sub(0 as u64, bit));
+  return {
+    d0: a.d0 ^ (mask & (a.d0 ^ b.d0)),
+    d1: a.d1 ^ (mask & (a.d1 ^ b.d1)),
+    d2: a.d2 ^ (mask & (a.d2 ^ b.d2)),
+    d3: a.d3 ^ (mask & (a.d3 ^ b.d3)),
+    d4: a.d4 ^ (mask & (a.d4 ^ b.d4)),
+  };
+}
+
+function readU64Le(p: Pointer<u8>, off: usize): u64 {
   unsafe {
-    const last = out.add(31).read();
-    out.add(31).write(last ^ par25519(tx) << 7);
+    return (p.add(off).read() as u64) |
+      ((p.add(off + 1).read() as u64) << 8) |
+      ((p.add(off + 2).read() as u64) << 16) |
+      ((p.add(off + 3).read() as u64) << 24) |
+      ((p.add(off + 4).read() as u64) << 32) |
+      ((p.add(off + 5).read() as u64) << 40) |
+      ((p.add(off + 6).read() as u64) << 48) |
+      ((p.add(off + 7).read() as u64) << 56);
   }
 }
 
-function edUnpackNeg(pBytes: Pointer<u8>): EdPoint? {
-  const y = unpack25519(pBytes);
-  const z = gfOne();
-  const num = gfSub(gfSq(y), z);
-  const den = gfAdd(gfMul(gfSq(y), GF_D), z);
-  const den2 = gfSq(den);
-  const den4 = gfSq(den2);
-  const uv3 = gfMul(gfMul(den2, den), num);
-  let x = pow2523(gfMul(uv3, den4));
-  x = gfMul(x, uv3);
-
-  let chk = gfMul(gfSq(x), den);
-  if (neq25519(chk, num)) {
-    x = gfMul(x, GF_I);
+function writeU64Le(p: Pointer<u8>, off: usize, v: u64): void {
+  unsafe {
+    p.add(off).write((v & 0xff) as u8);
+    p.add(off + 1).write(((v >> 8) & 0xff) as u8);
+    p.add(off + 2).write(((v >> 16) & 0xff) as u8);
+    p.add(off + 3).write(((v >> 24) & 0xff) as u8);
+    p.add(off + 4).write(((v >> 32) & 0xff) as u8);
+    p.add(off + 5).write(((v >> 40) & 0xff) as u8);
+    p.add(off + 6).write(((v >> 48) & 0xff) as u8);
+    p.add(off + 7).write(((v >> 56) & 0xff) as u8);
   }
-  chk = gfMul(gfSq(x), den);
-  if (neq25519(chk, num)) {
-    return null;
-  }
-  const signBit = unsafe pBytes.add(31).read() >> 7;
-  if (par25519(x) === signBit) {
-    x = gfSub(gfZero(), x);
-  }
-  const t = gfMul(x, y);
-  return { x, y, z, t };
 }
 
-function modL(out: Pointer<u8>, mut x: Array<i64, 64>): void {
-  for (let i: i32 = 63; i >= 32; i -= 1) {
+function feFromBytes(src: Pointer<u8>): Fe {
+  const u0 = readU64Le(src, 0);
+  const u1 = readU64Le(src, 8);
+  const u2 = readU64Le(src, 16);
+  const u3 = readU64Le(src, 24);
+  return {
+    d0: u0 & MASK51,
+    d1: ((u0 >> 51) | (u1 << 13)) & MASK51,
+    d2: ((u1 >> 38) | (u2 << 26)) & MASK51,
+    d3: ((u2 >> 25) | (u3 << 39)) & MASK51,
+    d4: (u3 >> 12) & MASK51,
+  };
+}
+
+function feToBytes(fe: Fe, out: Pointer<u8>): void {
+  const r = feCarry(feCarry(fe));
+  let d0 = r.d0;
+  let d1 = r.d1;
+  let d2 = r.d2;
+  let d3 = r.d3;
+  let d4 = r.d4;
+
+  let q = (d0 + 19) >> 51;
+  q = (d1 + q) >> 51;
+  q = (d2 + q) >> 51;
+  q = (d3 + q) >> 51;
+  q = ctBarrierU64((d4 + q) >> 51);
+
+  d0 += 19 * q;
+  let c = d0 >> 51;
+  d0 &= MASK51;
+  d1 += c;
+  c = d1 >> 51;
+  d1 &= MASK51;
+  d2 += c;
+  c = d2 >> 51;
+  d2 &= MASK51;
+  d3 += c;
+  c = d3 >> 51;
+  d3 &= MASK51;
+  d4 += c;
+  d4 &= MASK51;
+
+  writeU64Le(out, 0, d0 | (d1 << 51));
+  writeU64Le(out, 8, (d1 >> 13) | (d2 << 38));
+  writeU64Le(out, 16, (d2 >> 26) | (d3 << 25));
+  writeU64Le(out, 24, (d3 >> 39) | (d4 << 12));
+}
+
+function feIsNegative(a: Fe): u8 {
+  let b: Array<u8, 32> = Array.fill(0);
+  feToBytes(a, Pointer.of(b[0]));
+  return b[0] & 1;
+}
+
+function feIsZero(a: Fe): boolean {
+  let b: Array<u8, 32> = Array.fill(0);
+  feToBytes(a, Pointer.of(b[0]));
+  let diff: u8 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    diff |= b[i];
+  }
+  return ctBarrierU8(diff) === 0;
+}
+
+function geIdentity(): GeP3 {
+  return { x: feZero(), y: feOne(), z: feOne(), t: feZero() };
+}
+
+function geCopy(p: GeP3): GeP3 {
+  return { x: feCopy(p.x), y: feCopy(p.y), z: feCopy(p.z), t: feCopy(p.t) };
+}
+
+function geBasepoint(): GeP3 {
+  const bx = feBx();
+  const by = feBy();
+  const t = feMul(bx, by);
+  return { x: bx, y: by, z: feOne(), t };
+}
+
+function geDouble(p: GeP3): GeP3 {
+  const a = feSq(p.x);
+  const b = feSq(p.y);
+  const z2 = feSq(p.z);
+  const c = feAdd(z2, z2);
+  const h = feAdd(a, b);
+  const xy = feAdd(p.x, p.y);
+  const e = feSub(h, feSq(xy));
+  const g = feSub(a, b);
+  const f = feAdd(c, g);
+  return {
+    x: feMul(e, f),
+    y: feMul(g, h),
+    z: feMul(f, g),
+    t: feMul(e, h),
+  };
+}
+
+function geToCached(p: GeP3): GeCached {
+  return {
+    yPlusX: feAdd(p.y, p.x),
+    yMinusX: feSub(p.y, p.x),
+    z: feCopy(p.z),
+    t2d: feMul(p.t, feD2()),
+  };
+}
+
+function geToNiels(p: GeP3): GeNiels {
+  const zi = feInvert(p.z);
+  const x = feMul(p.x, zi);
+  const y = feMul(p.y, zi);
+  const xy = feMul(x, y);
+  return {
+    yPlusX: feCarry(feAdd(y, x)),
+    yMinusX: feSub(y, x),
+    xy2d: feMul(xy, feD2()),
+  };
+}
+
+function geAddNiels(p: GeP3, q: GeNiels): GeP3 {
+  const ypx = feAdd(p.y, p.x);
+  const ymx = feSub(p.y, p.x);
+  const a = feMul(ymx, q.yMinusX);
+  const b = feMul(ypx, q.yPlusX);
+  const c = feMul(p.t, q.xy2d);
+  const d = feAdd(p.z, p.z);
+  const e = feSub(b, a);
+  const f = feSub(d, c);
+  const g = feAdd(d, c);
+  const h = feAdd(b, a);
+  return {
+    x: feMul(e, f),
+    y: feMul(g, h),
+    z: feMul(f, g),
+    t: feMul(e, h),
+  };
+}
+
+function geSubNiels(p: GeP3, q: GeNiels): GeP3 {
+  const ypx = feAdd(p.y, p.x);
+  const ymx = feSub(p.y, p.x);
+  const a = feMul(ymx, q.yPlusX);
+  const b = feMul(ypx, q.yMinusX);
+  const c = feMul(p.t, q.xy2d);
+  const d = feAdd(p.z, p.z);
+  const e = feSub(b, a);
+  const f = feAdd(d, c);
+  const g = feSub(d, c);
+  const h = feAdd(b, a);
+  return {
+    x: feMul(e, f),
+    y: feMul(g, h),
+    z: feMul(f, g),
+    t: feMul(e, h),
+  };
+}
+
+function geAddCached(p: GeP3, q: GeCached): GeP3 {
+  const ypx = feAdd(p.y, p.x);
+  const ymx = feSub(p.y, p.x);
+  const a = feMul(ymx, q.yMinusX);
+  const b = feMul(ypx, q.yPlusX);
+  const c = feMul(p.t, q.t2d);
+  const zz = feMul(p.z, q.z);
+  const d = feAdd(zz, zz);
+  const e = feSub(b, a);
+  const f = feSub(d, c);
+  const g = feAdd(d, c);
+  const h = feAdd(b, a);
+  return {
+    x: feMul(e, f),
+    y: feMul(g, h),
+    z: feMul(f, g),
+    t: feMul(e, h),
+  };
+}
+
+function geSubCached(p: GeP3, q: GeCached): GeP3 {
+  const ypx = feAdd(p.y, p.x);
+  const ymx = feSub(p.y, p.x);
+  const a = feMul(ymx, q.yPlusX);
+  const b = feMul(ypx, q.yMinusX);
+  const c = feMul(p.t, q.t2d);
+  const zz = feMul(p.z, q.z);
+  const d = feAdd(zz, zz);
+  const e = feSub(b, a);
+  const f = feAdd(d, c);
+  const g = feSub(d, c);
+  const h = feAdd(b, a);
+  return {
+    x: feMul(e, f),
+    y: feMul(g, h),
+    z: feMul(f, g),
+    t: feMul(e, h),
+  };
+}
+
+function storeNiels(dst: Pointer<u64>, n: GeNiels): void {
+  unsafe {
+    dst.add(0).write(n.yPlusX.d0);
+    dst.add(1).write(n.yPlusX.d1);
+    dst.add(2).write(n.yPlusX.d2);
+    dst.add(3).write(n.yPlusX.d3);
+    dst.add(4).write(n.yPlusX.d4);
+    dst.add(5).write(n.yMinusX.d0);
+    dst.add(6).write(n.yMinusX.d1);
+    dst.add(7).write(n.yMinusX.d2);
+    dst.add(8).write(n.yMinusX.d3);
+    dst.add(9).write(n.yMinusX.d4);
+    dst.add(10).write(n.xy2d.d0);
+    dst.add(11).write(n.xy2d.d1);
+    dst.add(12).write(n.xy2d.d2);
+    dst.add(13).write(n.xy2d.d3);
+    dst.add(14).write(n.xy2d.d4);
+  }
+}
+
+function loadNiels(src: Pointer<u64>): GeNiels {
+  unsafe {
+    return {
+      yPlusX: {
+        d0: src.add(0).read(),
+        d1: src.add(1).read(),
+        d2: src.add(2).read(),
+        d3: src.add(3).read(),
+        d4: src.add(4).read(),
+      },
+      yMinusX: {
+        d0: src.add(5).read(),
+        d1: src.add(6).read(),
+        d2: src.add(7).read(),
+        d3: src.add(8).read(),
+        d4: src.add(9).read(),
+      },
+      xy2d: {
+        d0: src.add(10).read(),
+        d1: src.add(11).read(),
+        d2: src.add(12).read(),
+        d3: src.add(13).read(),
+        d4: src.add(14).read(),
+      },
+    };
+  }
+}
+
+function getBaseTables(): Pointer<EdBaseTables> {
+  if (ED_TABLE_STATE.load() === 2) {
+    return unsafe Pointer.fromAddress<EdBaseTables>(ED_TABLE_PTR.load());
+  }
+  if (ED_TABLE_STATE.compareExchange(0, 1)) {
+    const raw = unsafe calloc(1, sizeOf<EdBaseTables>());
+    const tbl = unsafe (raw ?? Pointer.null<u8>()).cast<EdBaseTables>();
+    const combBase = unsafe tbl.cast<u64>();
+    const wnafBase = unsafe combBase.add(3840);
+
+    let base = geBasepoint();
+    for (let pos: usize = 0; pos < 32; pos += 1) {
+      const baseCached = geToCached(base);
+      let cur = geCopy(base);
+      for (let j: usize = 0; j < 8; j += 1) {
+        storeNiels(unsafe combBase.add((pos * 8 + j) * 15), geToNiels(cur));
+        if (j < 7) {
+          cur = geAddCached(cur, baseCached);
+        }
+      }
+      for (let d: i32 = 0; d < 8; d += 1) {
+        base = geDouble(base);
+      }
+    }
+
+    const b1 = geBasepoint();
+    const b2 = geDouble(b1);
+    const b2Cached = geToCached(b2);
+    let odd = b1;
+    for (let i: usize = 0; i < 16; i += 1) {
+      storeNiels(unsafe wnafBase.add(i * 15), geToNiels(odd));
+      if (i < 15) {
+        odd = geAddCached(odd, b2Cached);
+      }
+    }
+
+    ED_TABLE_PTR.store(tbl.address());
+    ED_TABLE_STATE.store(2);
+    return tbl;
+  }
+  while (ED_TABLE_STATE.load() !== 2) {
+  }
+  return unsafe Pointer.fromAddress<EdBaseTables>(ED_TABLE_PTR.load());
+}
+
+function nielsSelectCt(row: Pointer<u64>, digit: i32): GeNiels {
+  const negBit: u64 = ((digit >> 31) & 1) as u64;
+  const negMask: i32 = digit >> 31;
+  const absDigit: u64 = ((digit ^ negMask) - negMask) as u64;
+
+  let ypx = feOne();
+  let ymx = feOne();
+  let xy2d = feZero();
+
+  for (let j: u64 = 1; j <= 8; j += 1) {
+    const diff = absDigit ^ j;
+    const isEq = ((wrap.sub(diff, 1) & ~diff) >> 63) & 1;
+    const cand = loadNiels(unsafe row.add(((j - 1) as usize) * 15));
+    ypx = feCmov(ypx, cand.yPlusX, isEq);
+    ymx = feCmov(ymx, cand.yMinusX, isEq);
+    xy2d = feCmov(xy2d, cand.xy2d, isEq);
+  }
+
+  const finalYpx = feCmov(ypx, ymx, negBit);
+  const finalYmx = feCmov(ymx, ypx, negBit);
+  const finalXy2d = feCmov(xy2d, feNeg(xy2d), negBit);
+  return { yPlusX: finalYpx, yMinusX: finalYmx, xy2d: finalXy2d };
+}
+
+function edScalarbase(scalar: Pointer<u8>): GeP3 {
+  let e: Array<i32, 64> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      const b = scalar.add(i).read() as i32;
+      e[2 * i] = b & 15;
+      e[2 * i + 1] = (b >> 4) & 15;
+    }
+  }
+  let carry: i32 = 0;
+  for (let i: usize = 0; i < 63; i += 1) {
+    e[i] += carry;
+    carry = (e[i] + 8) >> 4;
+    e[i] -= carry << 4;
+  }
+  e[63] += carry;
+
+  const combBase = unsafe getBaseTables().cast<u64>();
+  let acc = geIdentity();
+
+  for (let i: usize = 1; i < 64; i += 2) {
+    const row = unsafe combBase.add((i >> 1) * 8 * 15);
+    const pt = nielsSelectCt(row, e[i]);
+    acc = geAddNiels(acc, pt);
+  }
+  acc = geDouble(geDouble(geDouble(geDouble(acc))));
+  for (let i: usize = 0; i < 64; i += 2) {
+    const row = unsafe combBase.add((i >> 1) * 8 * 15);
+    const pt = nielsSelectCt(row, e[i]);
+    acc = geAddNiels(acc, pt);
+  }
+  wipePtr(unsafe Pointer.of(e[0]).cast<u8>(), 256);
+  return acc;
+}
+
+function edPack(out: Pointer<u8>, p: GeP3): void {
+  const zi = feInvert(p.z);
+  const x = feMul(p.x, zi);
+  const y = feMul(p.y, zi);
+  feToBytes(y, out);
+  const sign = feIsNegative(x);
+  unsafe out.add(31).write(out.add(31).read() | (sign << 7));
+}
+
+function edUnpackNeg(src: Pointer<u8>): GeP3? {
+  const y = feFromBytes(src);
+  const y2 = feSq(y);
+  const u = feSub(y2, feOne());
+  const v = feAdd(feMul(y2, feD()), feOne());
+  const v3 = feMul(feSq(v), v);
+  const v7 = feMul(feSq(v3), v);
+  let x = feMul(feMul(u, v3), fePow22523(feMul(u, v7)));
+
+  const vxx = feMul(v, feSq(x));
+  if (!feIsZero(feSub(vxx, u))) {
+    if (!feIsZero(feAdd(vxx, u))) {
+      return null;
+    }
+    x = feMul(x, feSqrtM1());
+  }
+  const signBit: u8 = ((unsafe src.add(31).read()) >> 7) & 1;
+  if (feIsNegative(x) === signBit) {
+    x = feNeg(x);
+  }
+  const t = feMul(x, y);
+  return { x, y, z: feOne(), t };
+}
+
+function slideWnaf(scalar: Pointer<u8>, width: i32, out: Pointer<i8>): void {
+  let bits: Array<i32, 256> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 256; i += 1) {
+      bits[i] = ((scalar.add(i >> 3).read() >> ((i & 7) as u8)) & 1) as i32;
+      out.add(i).write(0);
+    }
+  }
+  const half: i32 = (1 as i32) << (width - 1);
+  const full: i32 = (1 as i32) << width;
+  let i: usize = 0;
+  while (i < 256) {
+    if (bits[i] === 0) {
+      i += 1;
+      continue;
+    }
+    let val = bits[i];
+    let k: usize = 1;
+    while (k < (width as usize) && i + k < 256) {
+      val += bits[i + k] << (k as i32);
+      k += 1;
+    }
+    if (val >= half) {
+      val -= full;
+      let j = i + k;
+      while (j < 256) {
+        if (bits[j] === 0) {
+          bits[j] = 1;
+          break;
+        }
+        bits[j] = 0;
+        j += 1;
+      }
+    }
+    unsafe out.add(i).write(val as i8);
+    i += k;
+  }
+}
+
+function edDoubleScalarBaseVartime(kScalar: Pointer<u8>, negA: GeP3, sScalar: Pointer<u8>): GeP3 {
+  let aNaf: Array<i8, 256> = Array.fill(0);
+  let bNaf: Array<i8, 256> = Array.fill(0);
+  slideWnaf(kScalar, 5, Pointer.of(aNaf[0]));
+  slideWnaf(sScalar, 6, Pointer.of(bNaf[0]));
+
+  const a2 = geDouble(negA);
+  const a2Cached = geToCached(a2);
+  let aTable: Array<GeCached, 8> = [
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+    geToCached(negA),
+  ];
+  let curA = geCopy(negA);
+  for (let idx: usize = 1; idx < 8; idx += 1) {
+    curA = geAddCached(curA, a2Cached);
+    aTable[idx] = geToCached(curA);
+  }
+
+  const wnafBase = unsafe getBaseTables().cast<u64>().add(3840);
+  let top: i32 = 255;
+  while (top >= 0 && aNaf[top as usize] === 0 && bNaf[top as usize] === 0) {
+    top -= 1;
+  }
+
+  let acc = geIdentity();
+  while (top >= 0) {
+    acc = geDouble(acc);
+    const ad = aNaf[top as usize] as i32;
+    if (ad > 0) {
+      acc = geAddCached(acc, aTable[((ad - 1) >> 1) as usize]);
+    } else if (ad < 0) {
+      acc = geSubCached(acc, aTable[(((-ad) - 1) >> 1) as usize]);
+    }
+    const bd = bNaf[top as usize] as i32;
+    if (bd > 0) {
+      const nb = loadNiels(unsafe wnafBase.add((((bd - 1) >> 1) as usize) * 15));
+      acc = geAddNiels(acc, nb);
+    } else if (bd < 0) {
+      const nb = loadNiels(unsafe wnafBase.add(((((-bd) - 1) >> 1) as usize) * 15));
+      acc = geSubNiels(acc, nb);
+    }
+    top -= 1;
+  }
+  return acc;
+}
+
+function modL(r: Pointer<u8>, mut x: Array<i64, 64>): void {
+  let i: usize = 63;
+  while (i >= 32) {
     let carry: i64 = 0;
-    const xi = x[i as usize];
-    const start = (i - 32) as usize;
-    const end = (i - 12) as usize;
-    for (let j: usize = start; j < end; j += 1) {
-      x[j] += carry - 16 * xi * (ED_L[j - start] as i64);
-      carry = x[j] + 128 >> 8;
+    const k = i - 32;
+    const limit = i - 12;
+    for (let j: usize = k; j < limit; j += 1) {
+      x[j] += carry - 16 * x[i] * (ED_L[j - k] as i64);
+      carry = (x[j] + 128) >> 8;
       x[j] -= carry << 8;
     }
-    x[end] += carry;
-    x[i as usize] = 0;
+    x[limit] += carry;
+    x[i] = 0;
+    i -= 1;
   }
   let carry: i64 = 0;
   for (let j: usize = 0; j < 32; j += 1) {
@@ -492,11 +862,11 @@ function modL(out: Pointer<u8>, mut x: Array<i64, 64>): void {
   for (let j: usize = 0; j < 32; j += 1) {
     x[j] -= carry * (ED_L[j] as i64);
   }
-  for (let i: usize = 0; i < 32; i += 1) {
-    x[i + 1] += x[i] >> 8;
-    unsafe {
-      out.add(i).write((x[i] & 255) as u8);
+  for (let j: usize = 0; j < 32; j += 1) {
+    if (j + 1 < 32) {
+      x[j + 1] += x[j] >> 8;
     }
+    unsafe r.add(j).write((x[j] & 255) as u8);
   }
 }
 
@@ -505,13 +875,15 @@ function reduceScalar(r: Pointer<u8>): void {
   unsafe {
     for (let i: usize = 0; i < 64; i += 1) {
       x[i] = r.add(i).read() as i64;
+      r.add(i).write(0);
     }
   }
   modL(r, x);
 }
 
 function isCanonicalScalar(s: Pointer<u8>): boolean {
-  for (let i: i32 = 31; i >= 0; i -= 1) {
+  let i: i32 = 31;
+  while (i >= 0) {
     const sb = unsafe s.add(i as usize).read();
     const lb = ED_L[i as usize];
     if (sb < lb) {
@@ -520,77 +892,146 @@ function isCanonicalScalar(s: Pointer<u8>): boolean {
     if (sb > lb) {
       return false;
     }
+    i -= 1;
   }
   return false;
 }
 
-export function ed25519PublicKeySoft(seed: Bytes): Bytes {
-  const h = Sha512.bytes(seed);
+export function x25519Soft(scalar: Bytes, point: Bytes): Bytes {
+  let e: Array<u8, 32> = Array.fill(0);
   unsafe {
-    const p = h.pointer();
-    p.write(p.read() & 248);
-    p.add(31).write(p.add(31).read() & 127 | 64);
+    const sp = scalar.pointer();
+    for (let i: usize = 0; i < 32; i += 1) {
+      e[i] = sp.add(i).read();
+    }
   }
-  const pt = edScalarbase(h.pointer());
+  e[0] &= 248;
+  e[31] &= 127;
+  e[31] |= 64;
+
+  const x1 = feFromBytes(point.pointer());
+  let x2 = feOne();
+  let z2 = feZero();
+  let x3 = feCopy(x1);
+  let z3 = feOne();
+  let swap: u64 = 0;
+
+  let pos: i32 = 254;
+  while (pos >= 0) {
+    const bit: u64 = ((e[(pos >> 3) as usize] >> ((pos & 7) as u8)) & 1) as u64;
+    const doSwap = swap ^ bit;
+    swap = bit;
+
+    const nx2 = feCmov(x2, x3, doSwap);
+    const nx3 = feCmov(x3, x2, doSwap);
+    const nz2 = feCmov(z2, z3, doSwap);
+    const nz3 = feCmov(z3, z2, doSwap);
+    x2 = nx2;
+    x3 = nx3;
+    z2 = nz2;
+    z3 = nz3;
+
+    const a = feAdd(x2, z2);
+    const aa = feSq(a);
+    const b = feSub(x2, z2);
+    const bb = feSq(b);
+    const ee = feSub(aa, bb);
+    const c = feAdd(x3, z3);
+    const d = feSub(x3, z3);
+    const da = feMul(d, a);
+    const cb = feMul(c, b);
+    x3 = feSq(feAdd(da, cb));
+    z3 = feMul(x1, feSq(feSub(da, cb)));
+    x2 = feMul(aa, bb);
+    z2 = feMul(ee, feAdd(bb, feMul121666(ee)));
+    pos -= 1;
+  }
+
+  const fx2 = feCmov(x2, x3, swap);
+  const fz2 = feCmov(z2, z3, swap);
+  const out = bytesAlloc(32);
+  feToBytes(feMul(fx2, feInvert(fz2)), out.pointer());
+  wipePtr(Pointer.of(e[0]), 32);
+  return out;
+}
+
+export function x25519BaseSoft(scalar: Bytes): Bytes {
+  let e: Array<u8, 32> = Array.fill(0);
+  unsafe {
+    const sp = scalar.pointer();
+    for (let i: usize = 0; i < 32; i += 1) {
+      e[i] = sp.add(i).read();
+    }
+  }
+  e[0] &= 248;
+  e[31] &= 127;
+  e[31] |= 64;
+
+  const pt = edScalarbase(Pointer.of(e[0]));
+  const num = feAdd(pt.z, pt.y);
+  const den = feSub(pt.z, pt.y);
+  const out = bytesAlloc(32);
+  feToBytes(feMul(num, feInvert(den)), out.pointer());
+  wipePtr(Pointer.of(e[0]), 32);
+  return out;
+}
+
+export function ed25519PublicKeySoft(seed: Bytes): Bytes {
+  let h: Array<u8, 64> = Array.fill(0);
+  const nullPtr = Pointer.null<u8>();
+  sha512MultiPtr(seed.pointer(), 32, nullPtr, 0, nullPtr, 0, Pointer.of(h[0]));
+  h[0] &= 248;
+  h[31] = (h[31] & 127) | 64;
+
+  const pt = edScalarbase(Pointer.of(h[0]));
   const pub = bytesAlloc(32);
   edPack(pub.pointer(), pt);
+  wipePtr(Pointer.of(h[0]), 64);
   return pub;
 }
 
 export function ed25519SignSoft(seed: Bytes, message: Bytes): Bytes {
-  const h = Sha512.bytes(seed);
-  unsafe {
-    const p = h.pointer();
-    p.write(p.read() & 248);
-    p.add(31).write(p.add(31).read() & 127 | 64);
-  }
+  let h: Array<u8, 64> = Array.fill(0);
+  const nullPtr = Pointer.null<u8>();
+  sha512MultiPtr(seed.pointer(), 32, nullPtr, 0, nullPtr, 0, Pointer.of(h[0]));
+  h[0] &= 248;
+  h[31] = (h[31] & 127) | 64;
 
-  const pubPt = edScalarbase(h.pointer());
-  const pub = bytesAlloc(32);
-  edPack(pub.pointer(), pubPt);
+  const hPtr = Pointer.of(h[0]);
+  const pubPt = edScalarbase(hPtr);
+  let pub: Array<u8, 32> = Array.fill(0);
+  edPack(Pointer.of(pub[0]), pubPt);
 
   const msgLen = message.length as usize;
-  const rInput = bytesAlloc(32 + msgLen);
-  unsafe {
-    const _c1 = memcpy(rInput.pointer(), h.pointer().add(32), 32);
-    if (msgLen > 0) {
-      const _c2 = memcpy(rInput.pointer().add(32), message.pointer(), msgLen);
-    }
-  }
-  const rHash = Sha512.bytes(rInput);
-  reduceScalar(rHash.pointer());
+  let dummy: u8 = 0;
+  const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
 
-  const rPt = edScalarbase(rHash.pointer());
+  let rHash: Array<u8, 64> = Array.fill(0);
+  sha512MultiPtr(unsafe hPtr.add(32), 32, msgPtr, msgLen, nullPtr, 0, Pointer.of(rHash[0]));
+  reduceScalar(Pointer.of(rHash[0]));
+
+  const rPt = edScalarbase(Pointer.of(rHash[0]));
   const sig = bytesAlloc(64);
   edPack(sig.pointer(), rPt);
 
-  const kInput = bytesAlloc(64 + msgLen);
-  unsafe {
-    const _c3 = memcpy(kInput.pointer(), sig.pointer(), 32);
-    const _c4 = memcpy(kInput.pointer().add(32), pub.pointer(), 32);
-    if (msgLen > 0) {
-      const _c5 = memcpy(kInput.pointer().add(64), message.pointer(), msgLen);
-    }
-  }
-  const kHash = Sha512.bytes(kInput);
-  reduceScalar(kHash.pointer());
+  let kHash: Array<u8, 64> = Array.fill(0);
+  sha512MultiPtr(sig.pointer(), 32, Pointer.of(pub[0]), 32, msgPtr, msgLen, Pointer.of(kHash[0]));
+  reduceScalar(Pointer.of(kHash[0]));
 
   let x: Array<i64, 64> = Array.fill(0);
-  unsafe {
-    const rPtr = rHash.pointer();
-    const kPtr = kHash.pointer();
-    const hPtr = h.pointer();
-    for (let i: usize = 0; i < 32; i += 1) {
-      x[i] = rPtr.add(i).read() as i64;
-    }
-    for (let i: usize = 0; i < 32; i += 1) {
-      const ki = kPtr.add(i).read() as i64;
-      for (let j: usize = 0; j < 32; j += 1) {
-        x[i + j] += ki * (hPtr.add(j).read() as i64);
-      }
-    }
-    modL(sig.pointer().add(32), x);
+  for (let i: usize = 0; i < 32; i += 1) {
+    x[i] = rHash[i] as i64;
   }
+  for (let i: usize = 0; i < 32; i += 1) {
+    const ki = kHash[i] as i64;
+    for (let j: usize = 0; j < 32; j += 1) {
+      x[i + j] += ki * (h[j] as i64);
+    }
+  }
+  modL(unsafe sig.pointer().add(32), x);
+
+  wipePtr(hPtr, 64);
+  wipePtr(Pointer.of(rHash[0]), 64);
   return sig;
 }
 
@@ -607,21 +1048,20 @@ export function ed25519VerifySoft(
   if (negA === null) {
     return false;
   }
-  const msgLen = message.length as usize;
-  const kInput = bytesAlloc(64 + msgLen);
-  unsafe {
-    const _c1 = memcpy(kInput.pointer(), sigPtr, 32);
-    const _c2 = memcpy(kInput.pointer().add(32), publicKey.pointer(), 32);
-    if (msgLen > 0) {
-      const _c3 = memcpy(kInput.pointer().add(64), message.pointer(), msgLen);
-    }
-  }
-  const kHash = Sha512.bytes(kInput);
-  reduceScalar(kHash.pointer());
 
-  const kNegA = edScalarmult(negA, kHash.pointer());
-  const sB = edScalarbase(unsafe sigPtr.add(32));
-  const rCheck = edAdd(sB, kNegA);
+  const msgLen = message.length as usize;
+  let dummy: u8 = 0;
+  const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
+
+  let kHash: Array<u8, 64> = Array.fill(0);
+  sha512MultiPtr(sigPtr, 32, publicKey.pointer(), 32, msgPtr, msgLen, Pointer.of(kHash[0]));
+  reduceScalar(Pointer.of(kHash[0]));
+
+  const rCheck = edDoubleScalarBaseVartime(
+    Pointer.of(kHash[0]),
+    negA,
+    unsafe sigPtr.add(32),
+  );
 
   let packed: Array<u8, 32> = Array.fill(0);
   edPack(Pointer.of(packed[0]), rCheck);
@@ -632,5 +1072,5 @@ export function ed25519VerifySoft(
       diff |= packed[i] ^ sigPtr.add(i).read();
     }
   }
-  return diff === 0;
+  return ctBarrierU8(diff) === 0;
 }

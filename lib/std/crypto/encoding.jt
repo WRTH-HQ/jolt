@@ -1,3 +1,4 @@
+import { ctBarrierU8 } from "std/crypto/hw";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
 @mustUse
@@ -289,7 +290,7 @@ export function secureEqual(a: Bytes, b: Bytes): boolean {
   for (let i: usize = 0; i < lenA; i += 1) {
     diff = diff | (a[i] ^ b[i]);
   }
-  return diff === 0;
+  return ctBarrierU8(diff) === 0;
 }
 
 export function secureEqualText(a: string, b: string): boolean {

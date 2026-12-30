@@ -1,4 +1,5 @@
 import { Pointer } from "std/mem";
+import { aes256GcmDecryptHw, aes256GcmEncryptHw, hasAesGcmHw } from "std/crypto/aesgcm_hw";
 import { aes256GcmDecryptSoft, aes256GcmEncryptSoft } from "std/crypto/aesgcm_soft";
 import { CryptoError } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
@@ -82,6 +83,9 @@ export class AesGcm {
     }
     if (nonce.length !== 12) {
       return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
+    }
+    if (hasAesGcmHw()) {
+      return aes256GcmEncryptHw(key, nonce, plaintext, aad);
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {
@@ -204,6 +208,9 @@ export class AesGcm {
     }
     if (ciphertextAndTag.length < 16) {
       return Err(new CryptoError("AES-256-GCM ciphertext must include 16-byte authentication tag"));
+    }
+    if (hasAesGcmHw()) {
+      return aes256GcmDecryptHw(key, nonce, ciphertextAndTag, aad);
     }
     const ncPtr = getNativeCrypto();
     if (ncPtr.isNull()) {

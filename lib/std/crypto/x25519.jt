@@ -1,67 +1,19 @@
-import { Pointer } from "std/mem";
 import { x25519BaseSoft, x25519Soft } from "std/crypto/curve25519";
 import { CryptoError } from "std/crypto/encoding";
-import { getNativeCrypto } from "std/crypto/native";
+import { ctBarrierU8 } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
-import { bytesAlloc } from "std/sys/libc";
-
-const EVP_PKEY_X25519: i32 = 1034;
 
 export type X25519KeyPair = {
   publicKey: Bytes;
   privateKey: Bytes;
 };
 
-function sharedSecretSoft(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
-  const secret = x25519Soft(privateKey, peerPublicKey);
-  let acc: u8 = 0;
-  unsafe {
-    const p = secret.pointer();
-    for (let i: usize = 0; i < 32; i += 1) {
-      acc |= p.add(i).read();
-    }
-  }
-  if (acc === 0) {
-    return Err(new CryptoError("X25519 shared secret derivation failed"));
-  }
-  return Ok(secret);
-}
-
 export class X25519 {
   static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("X25519 private key must be 32 bytes"));
     }
-    const ncPtr = getNativeCrypto();
-    if (ncPtr.isNull()) {
-      return Ok(x25519BaseSoft(privateKey));
-    }
-    const nc = unsafe ncPtr.read();
-    if (
-      nc.ok === 0 ||
-      nc.pkeyNewRawPriv.isNull() ||
-      nc.pkeyGetRawPub.isNull() ||
-      nc.pkeyFree.isNull()
-    ) {
-      return Ok(x25519BaseSoft(privateKey));
-    }
-    const pkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
-      EVP_PKEY_X25519,
-      Pointer.null<u8>(),
-      privateKey.pointer(),
-      32 as usize,
-    );
-    if (pkey.isNull()) {
-      return Err(new CryptoError("failed to initialize X25519 private key"));
-    }
-    const pub = bytesAlloc(32);
-    let pubLen: usize = 32;
-    const rc = unsafe nc.pkeyGetRawPub.call<i32>(pkey, pub.pointer(), Pointer.of(pubLen));
-    unsafe nc.pkeyFree.call<void>(pkey);
-    if (rc !== 1 || pubLen !== 32) {
-      return Err(new CryptoError("failed to derive X25519 public key"));
-    }
-    return Ok(pub);
+    return Ok(x25519BaseSoft(privateKey));
   }
 
   static generate(): Result<X25519KeyPair, CryptoError> {
@@ -77,66 +29,15 @@ export class X25519 {
     if (peerPublicKey.length !== 32) {
       return Err(new CryptoError("X25519 peer public key must be 32 bytes"));
     }
-    const ncPtr = getNativeCrypto();
-    if (ncPtr.isNull()) {
-      return sharedSecretSoft(privateKey, peerPublicKey);
+    const secret = x25519Soft(privateKey, peerPublicKey);
+    let acc: u8 = 0;
+    unsafe {
+      const p = secret.pointer();
+      for (let i: usize = 0; i < 32; i += 1) {
+        acc |= p.add(i).read();
+      }
     }
-    const nc = unsafe ncPtr.read();
-    if (
-      nc.ok === 0 ||
-      nc.pkeyNewRawPriv.isNull() ||
-      nc.pkeyNewRawPub.isNull() ||
-      nc.pkeyFree.isNull() ||
-      nc.pkeyCtxNew.isNull() ||
-      nc.pkeyCtxFree.isNull() ||
-      nc.pkeyDeriveInit.isNull() ||
-      nc.pkeyDeriveSetPeer.isNull() ||
-      nc.pkeyDerive.isNull()
-    ) {
-      return sharedSecretSoft(privateKey, peerPublicKey);
-    }
-    const nullPtr = Pointer.null<u8>();
-    const privPkey = unsafe nc.pkeyNewRawPriv.call<Pointer<u8>>(
-      EVP_PKEY_X25519,
-      nullPtr,
-      privateKey.pointer(),
-      32 as usize,
-    );
-    if (privPkey.isNull()) {
-      return Err(new CryptoError("failed to initialize X25519 private key"));
-    }
-    const peerPkey = unsafe nc.pkeyNewRawPub.call<Pointer<u8>>(
-      EVP_PKEY_X25519,
-      nullPtr,
-      peerPublicKey.pointer(),
-      32 as usize,
-    );
-    if (peerPkey.isNull()) {
-      unsafe nc.pkeyFree.call<void>(privPkey);
-      return Err(new CryptoError("failed to initialize X25519 peer public key"));
-    }
-    const ctx = unsafe nc.pkeyCtxNew.call<Pointer<u8>>(privPkey, nullPtr);
-    if (ctx.isNull()) {
-      unsafe nc.pkeyFree.call<void>(peerPkey);
-      unsafe nc.pkeyFree.call<void>(privPkey);
-      return Err(new CryptoError("failed to allocate EVP_PKEY_CTX"));
-    }
-    const secret = bytesAlloc(32);
-    let secretLen: usize = 32;
-    let ok = true;
-    if ((unsafe nc.pkeyDeriveInit.call<i32>(ctx)) !== 1) {
-      ok = false;
-    }
-    if (ok && (unsafe nc.pkeyDeriveSetPeer.call<i32>(ctx, peerPkey)) !== 1) {
-      ok = false;
-    }
-    if (ok && (unsafe nc.pkeyDerive.call<i32>(ctx, secret.pointer(), Pointer.of(secretLen))) !== 1) {
-      ok = false;
-    }
-    unsafe nc.pkeyCtxFree.call<void>(ctx);
-    unsafe nc.pkeyFree.call<void>(peerPkey);
-    unsafe nc.pkeyFree.call<void>(privPkey);
-    if (!ok || secretLen !== 32) {
+    if (ctBarrierU8(acc) === 0) {
       return Err(new CryptoError("X25519 shared secret derivation failed"));
     }
     return Ok(secret);

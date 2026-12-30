@@ -1,0 +1,1222 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import {
+  CPU_ARM_AES_PMULL,
+  CPU_X86_AES_PCLMUL,
+  CPU_X86_AVX_AES_PCLMUL,
+  cpuCryptoFeatures,
+  ctBarrierU64,
+  ctBarrierU8,
+  jolt_v128_add32,
+  jolt_v128_bswap,
+  jolt_v128_from_u32,
+  jolt_v128_from_u64,
+  jolt_v128_lane64,
+  jolt_v128_load,
+  jolt_v128_shl_bytes,
+  jolt_v128_shr_bytes,
+  jolt_v128_splat32,
+  jolt_v128_store,
+  jolt_v128_swap64,
+  jolt_v128_xor,
+  wipePtr,
+} from "std/crypto/hw";
+@target("x86_64")
+import {
+  jolt_x86_aesenc,
+  jolt_x86_aesenclast,
+  jolt_x86_aeskeygenassist,
+  jolt_x86_pclmulqdq,
+} from "std/crypto/hw";
+@target("aarch64")
+import {
+  jolt_arm_aese,
+  jolt_arm_aesmc,
+  jolt_arm_pmull64,
+} from "std/crypto/hw";
+import { CryptoError } from "std/crypto/encoding";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+const GHASH_POLY_HI: u64 = 0xc200_0000_0000_0000;
+
+function ghashShiftX(h0: u128): u128 {
+  const lo = jolt_v128_lane64(h0, 0);
+  const hi = jolt_v128_lane64(h0, 1);
+  const carry = hi >> 63;
+  const mask = wrap.sub(0 as u64, carry);
+  const nlo = (lo << 1) ^ (mask & 1);
+  const nhi = ((hi << 1) | (lo >> 63)) ^ (mask & GHASH_POLY_HI);
+  return jolt_v128_from_u64(nlo, nhi);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aes256Assist1(t1In: u128, t2In: u128): u128 {
+  const t2 = jolt_v128_splat32(t2In, 3);
+  let t1 = t1In;
+  let t4 = jolt_v128_shl_bytes(t1, 4);
+  t1 = jolt_v128_xor(t1, t4);
+  t4 = jolt_v128_shl_bytes(t4, 4);
+  t1 = jolt_v128_xor(t1, t4);
+  t4 = jolt_v128_shl_bytes(t4, 4);
+  t1 = jolt_v128_xor(t1, t4);
+  return jolt_v128_xor(t1, t2);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aes256Assist2(t1: u128, t3In: u128): u128 {
+  const t4a = jolt_x86_aeskeygenassist(t1, 0x00);
+  const t2 = jolt_v128_splat32(t4a, 2);
+  let t3 = t3In;
+  let t4 = jolt_v128_shl_bytes(t3, 4);
+  t3 = jolt_v128_xor(t3, t4);
+  t4 = jolt_v128_shl_bytes(t4, 4);
+  t3 = jolt_v128_xor(t3, t4);
+  t4 = jolt_v128_shl_bytes(t4, 4);
+  t3 = jolt_v128_xor(t3, t4);
+  return jolt_v128_xor(t3, t2);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aes256ExpandX86(keyPtr: Pointer<u8>, rk: Pointer<u128>): void {
+  unsafe {
+    let k0 = jolt_v128_load(keyPtr);
+    let k1 = jolt_v128_load(keyPtr.add(16));
+    rk.add(0).write(k0);
+    rk.add(1).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x01));
+    rk.add(2).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(3).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x02));
+    rk.add(4).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(5).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x04));
+    rk.add(6).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(7).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x08));
+    rk.add(8).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(9).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x10));
+    rk.add(10).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(11).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x20));
+    rk.add(12).write(k0);
+    k1 = aes256Assist2(k0, k1);
+    rk.add(13).write(k1);
+    k0 = aes256Assist1(k0, jolt_x86_aeskeygenassist(k1, 0x40));
+    rk.add(14).write(k0);
+  }
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aes256EncBlockX86(block: u128, rk: Pointer<u128>): u128 {
+  unsafe {
+    let s = jolt_v128_xor(block, rk.add(0).read());
+    s = jolt_x86_aesenc(s, rk.add(1).read());
+    s = jolt_x86_aesenc(s, rk.add(2).read());
+    s = jolt_x86_aesenc(s, rk.add(3).read());
+    s = jolt_x86_aesenc(s, rk.add(4).read());
+    s = jolt_x86_aesenc(s, rk.add(5).read());
+    s = jolt_x86_aesenc(s, rk.add(6).read());
+    s = jolt_x86_aesenc(s, rk.add(7).read());
+    s = jolt_x86_aesenc(s, rk.add(8).read());
+    s = jolt_x86_aesenc(s, rk.add(9).read());
+    s = jolt_x86_aesenc(s, rk.add(10).read());
+    s = jolt_x86_aesenc(s, rk.add(11).read());
+    s = jolt_x86_aesenc(s, rk.add(12).read());
+    s = jolt_x86_aesenc(s, rk.add(13).read());
+    return jolt_x86_aesenclast(s, rk.add(14).read());
+  }
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function ghashReduceX86(loIn: u128, hi: u128, poly: u128): u128 {
+  let lo = loIn;
+  let t = jolt_x86_pclmulqdq(lo, poly, 0x10);
+  lo = jolt_v128_xor(jolt_v128_swap64(lo), t);
+  t = jolt_x86_pclmulqdq(lo, poly, 0x10);
+  lo = jolt_v128_xor(jolt_v128_swap64(lo), t);
+  return jolt_v128_xor(hi, lo);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function ghashMulX86(a: u128, b: u128, poly: u128): u128 {
+  const t1 = jolt_x86_pclmulqdq(a, b, 0x00);
+  const t4 = jolt_x86_pclmulqdq(a, b, 0x11);
+  const t2 = jolt_x86_pclmulqdq(a, b, 0x10);
+  const t3 = jolt_x86_pclmulqdq(a, b, 0x01);
+  const mid = jolt_v128_xor(t2, t3);
+  const lo = jolt_v128_xor(t1, jolt_v128_shl_bytes(mid, 8));
+  const hi = jolt_v128_xor(t4, jolt_v128_shr_bytes(mid, 8));
+  return ghashReduceX86(lo, hi, poly);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function ghashUpdatePtrX86(
+  accIn: u128,
+  data: Pointer<u8>,
+  len: usize,
+  h1: u128,
+  poly: u128,
+): u128 {
+  let acc = accIn;
+  let pos: usize = 0;
+  while (pos + 16 <= len) {
+    const blk = jolt_v128_bswap(jolt_v128_load(unsafe data.add(pos)));
+    acc = ghashMulX86(jolt_v128_xor(acc, blk), h1, poly);
+    pos += 16;
+  }
+  if (pos < len) {
+    let tail: Array<u8, 16> = Array.fill(0);
+    const rem = len - pos;
+    const _c = unsafe memcpy(Pointer.of(tail[0]), data.add(pos), rem);
+    const blk = jolt_v128_bswap(jolt_v128_load(Pointer.of(tail[0])));
+    acc = ghashMulX86(jolt_v128_xor(acc, blk), h1, poly);
+  }
+  return acc;
+}
+
+@target("x86_64")
+@targetFeature("+avx,+aes,+pclmul")
+function aes256GcmX86Avx(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): void {
+  let rkArr: Array<u128, 15> = Array.fill(0);
+  const rk = Pointer.of(rkArr[0]);
+  aes256ExpandX86(keyPtr, rk);
+
+  const zero: u128 = 0;
+  const poly = jolt_v128_from_u64(1, GHASH_POLY_HI);
+  const h0 = jolt_v128_bswap(aes256EncBlockX86(zero, rk));
+  const h1 = ghashShiftX(h0);
+
+  let j0Buf: Array<u8, 16> = Array.fill(0);
+  const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
+  j0Buf[15] = 1;
+  const j0 = jolt_v128_load(Pointer.of(j0Buf[0]));
+  const eJ0 = aes256EncBlockX86(j0, rk);
+
+  const step1 = jolt_v128_from_u32(1, 0, 0, 0);
+  let ctrLe = jolt_v128_add32(jolt_v128_bswap(j0), step1);
+
+  let acc: u128 = 0;
+  if (aadLen > 0) {
+    acc = ghashUpdatePtrX86(acc, aadPtr, aadLen, h1, poly);
+  }
+
+  let pos: usize = 0;
+  // 6 blocks (96 bytes) fits 6 AES states + 3 GHASH accumulators inside 16 XMM registers with 3-operand VEX.
+  if (len >= 96) {
+    let hp: Array<u128, 6> = Array.fill(0);
+    let hk: Array<u128, 6> = Array.fill(0);
+    hp[0] = h1;
+    hp[1] = ghashMulX86(h1, h1, poly);
+    hp[2] = ghashMulX86(hp[1], h1, poly);
+    hp[3] = ghashMulX86(hp[2], h1, poly);
+    hp[4] = ghashMulX86(hp[3], h1, poly);
+    hp[5] = ghashMulX86(hp[4], h1, poly);
+    for (let i: usize = 0; i < 6; i += 1) {
+      hk[i] = jolt_v128_xor(hp[i], jolt_v128_swap64(hp[i]));
+    }
+    const rkLoop = unsafe Pointer.fromAddress<u128>(ctBarrierU64(rk.address() as u64) as usize);
+    const hpPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(Pointer.of(hp[0]).address() as u64) as usize);
+    const hkPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(Pointer.of(hk[0]).address() as u64) as usize);
+
+    if (isDecrypt) {
+      while (pos + 96 <= len) {
+        unsafe {
+          const r0 = rkLoop.add(0).read();
+          let s0 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s1 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s2 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s3 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s4 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s5 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+
+          const g0 = jolt_v128_xor(acc, jolt_v128_bswap(jolt_v128_load(inPtr.add(pos))));
+          let accLo = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x00);
+          let accHi = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x11);
+          let accMid = jolt_x86_pclmulqdq(jolt_v128_xor(g0, jolt_v128_swap64(g0)), hkPtr.add(5).read(), 0x00);
+          const r1 = rkLoop.add(1).read();
+          s0 = jolt_x86_aesenc(s0, r1);
+          s1 = jolt_x86_aesenc(s1, r1);
+          s2 = jolt_x86_aesenc(s2, r1);
+          s3 = jolt_x86_aesenc(s3, r1);
+          s4 = jolt_x86_aesenc(s4, r1);
+          s5 = jolt_x86_aesenc(s5, r1);
+
+          const g1 = jolt_v128_bswap(jolt_v128_load(inPtr.add(pos + 16)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g1, hpPtr.add(4).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g1, hpPtr.add(4).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g1, jolt_v128_swap64(g1)), hkPtr.add(4).read(), 0x00));
+          const r2 = rkLoop.add(2).read();
+          s0 = jolt_x86_aesenc(s0, r2);
+          s1 = jolt_x86_aesenc(s1, r2);
+          s2 = jolt_x86_aesenc(s2, r2);
+          s3 = jolt_x86_aesenc(s3, r2);
+          s4 = jolt_x86_aesenc(s4, r2);
+          s5 = jolt_x86_aesenc(s5, r2);
+
+          const g2 = jolt_v128_bswap(jolt_v128_load(inPtr.add(pos + 32)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g2, hpPtr.add(3).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g2, hpPtr.add(3).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g2, jolt_v128_swap64(g2)), hkPtr.add(3).read(), 0x00));
+          const r3 = rkLoop.add(3).read();
+          s0 = jolt_x86_aesenc(s0, r3);
+          s1 = jolt_x86_aesenc(s1, r3);
+          s2 = jolt_x86_aesenc(s2, r3);
+          s3 = jolt_x86_aesenc(s3, r3);
+          s4 = jolt_x86_aesenc(s4, r3);
+          s5 = jolt_x86_aesenc(s5, r3);
+
+          const g3 = jolt_v128_bswap(jolt_v128_load(inPtr.add(pos + 48)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g3, hpPtr.add(2).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g3, hpPtr.add(2).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g3, jolt_v128_swap64(g3)), hkPtr.add(2).read(), 0x00));
+          const r4 = rkLoop.add(4).read();
+          s0 = jolt_x86_aesenc(s0, r4);
+          s1 = jolt_x86_aesenc(s1, r4);
+          s2 = jolt_x86_aesenc(s2, r4);
+          s3 = jolt_x86_aesenc(s3, r4);
+          s4 = jolt_x86_aesenc(s4, r4);
+          s5 = jolt_x86_aesenc(s5, r4);
+
+          const g4 = jolt_v128_bswap(jolt_v128_load(inPtr.add(pos + 64)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g4, hpPtr.add(1).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g4, hpPtr.add(1).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g4, jolt_v128_swap64(g4)), hkPtr.add(1).read(), 0x00));
+          const r5 = rkLoop.add(5).read();
+          s0 = jolt_x86_aesenc(s0, r5);
+          s1 = jolt_x86_aesenc(s1, r5);
+          s2 = jolt_x86_aesenc(s2, r5);
+          s3 = jolt_x86_aesenc(s3, r5);
+          s4 = jolt_x86_aesenc(s4, r5);
+          s5 = jolt_x86_aesenc(s5, r5);
+
+          const g5 = jolt_v128_bswap(jolt_v128_load(inPtr.add(pos + 80)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g5, hpPtr.add(0).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g5, hpPtr.add(0).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g5, jolt_v128_swap64(g5)), hkPtr.add(0).read(), 0x00));
+          const r6 = rkLoop.add(6).read();
+          s0 = jolt_x86_aesenc(s0, r6);
+          s1 = jolt_x86_aesenc(s1, r6);
+          s2 = jolt_x86_aesenc(s2, r6);
+          s3 = jolt_x86_aesenc(s3, r6);
+          s4 = jolt_x86_aesenc(s4, r6);
+          s5 = jolt_x86_aesenc(s5, r6);
+
+          const mid = jolt_v128_xor(accMid, jolt_v128_xor(accLo, accHi));
+          let redLo = jolt_v128_xor(accLo, jolt_v128_shl_bytes(mid, 8));
+          const redHi = jolt_v128_xor(accHi, jolt_v128_shr_bytes(mid, 8));
+          const r7 = rkLoop.add(7).read();
+          s0 = jolt_x86_aesenc(s0, r7);
+          s1 = jolt_x86_aesenc(s1, r7);
+          s2 = jolt_x86_aesenc(s2, r7);
+          s3 = jolt_x86_aesenc(s3, r7);
+          s4 = jolt_x86_aesenc(s4, r7);
+          s5 = jolt_x86_aesenc(s5, r7);
+
+          redLo = jolt_v128_xor(jolt_v128_swap64(redLo), jolt_x86_pclmulqdq(redLo, poly, 0x10));
+          const r8 = rkLoop.add(8).read();
+          s0 = jolt_x86_aesenc(s0, r8);
+          s1 = jolt_x86_aesenc(s1, r8);
+          s2 = jolt_x86_aesenc(s2, r8);
+          s3 = jolt_x86_aesenc(s3, r8);
+          s4 = jolt_x86_aesenc(s4, r8);
+          s5 = jolt_x86_aesenc(s5, r8);
+
+          redLo = jolt_v128_xor(jolt_v128_swap64(redLo), jolt_x86_pclmulqdq(redLo, poly, 0x10));
+          acc = jolt_v128_xor(redHi, redLo);
+          const r9 = rkLoop.add(9).read();
+          s0 = jolt_x86_aesenc(s0, r9);
+          s1 = jolt_x86_aesenc(s1, r9);
+          s2 = jolt_x86_aesenc(s2, r9);
+          s3 = jolt_x86_aesenc(s3, r9);
+          s4 = jolt_x86_aesenc(s4, r9);
+          s5 = jolt_x86_aesenc(s5, r9);
+
+          const r10 = rkLoop.add(10).read();
+          s0 = jolt_x86_aesenc(s0, r10);
+          s1 = jolt_x86_aesenc(s1, r10);
+          s2 = jolt_x86_aesenc(s2, r10);
+          s3 = jolt_x86_aesenc(s3, r10);
+          s4 = jolt_x86_aesenc(s4, r10);
+          s5 = jolt_x86_aesenc(s5, r10);
+
+          const r11 = rkLoop.add(11).read();
+          s0 = jolt_x86_aesenc(s0, r11);
+          s1 = jolt_x86_aesenc(s1, r11);
+          s2 = jolt_x86_aesenc(s2, r11);
+          s3 = jolt_x86_aesenc(s3, r11);
+          s4 = jolt_x86_aesenc(s4, r11);
+          s5 = jolt_x86_aesenc(s5, r11);
+
+          const r12 = rkLoop.add(12).read();
+          s0 = jolt_x86_aesenc(s0, r12);
+          s1 = jolt_x86_aesenc(s1, r12);
+          s2 = jolt_x86_aesenc(s2, r12);
+          s3 = jolt_x86_aesenc(s3, r12);
+          s4 = jolt_x86_aesenc(s4, r12);
+          s5 = jolt_x86_aesenc(s5, r12);
+
+          const r13 = rkLoop.add(13).read();
+          s0 = jolt_x86_aesenc(s0, r13);
+          s1 = jolt_x86_aesenc(s1, r13);
+          s2 = jolt_x86_aesenc(s2, r13);
+          s3 = jolt_x86_aesenc(s3, r13);
+          s4 = jolt_x86_aesenc(s4, r13);
+          s5 = jolt_x86_aesenc(s5, r13);
+
+          const r14 = rkLoop.add(14).read();
+          jolt_v128_store(outPtr.add(pos), jolt_v128_xor(jolt_v128_load(inPtr.add(pos)), jolt_x86_aesenclast(s0, r14)));
+          jolt_v128_store(outPtr.add(pos + 16), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 16)), jolt_x86_aesenclast(s1, r14)));
+          jolt_v128_store(outPtr.add(pos + 32), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 32)), jolt_x86_aesenclast(s2, r14)));
+          jolt_v128_store(outPtr.add(pos + 48), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 48)), jolt_x86_aesenclast(s3, r14)));
+          jolt_v128_store(outPtr.add(pos + 64), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 64)), jolt_x86_aesenclast(s4, r14)));
+          jolt_v128_store(outPtr.add(pos + 80), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 80)), jolt_x86_aesenclast(s5, r14)));
+        }
+        pos += 96;
+      }
+    } else {
+      unsafe {
+        const r0 = rkLoop.add(0).read();
+        let s0 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        let s1 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        let s2 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        let s3 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        let s4 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        let s5 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+        ctrLe = jolt_v128_add32(ctrLe, step1);
+        for (let r: usize = 1; r <= 13; r += 1) {
+          const rr = rkLoop.add(r).read();
+          s0 = jolt_x86_aesenc(s0, rr);
+          s1 = jolt_x86_aesenc(s1, rr);
+          s2 = jolt_x86_aesenc(s2, rr);
+          s3 = jolt_x86_aesenc(s3, rr);
+          s4 = jolt_x86_aesenc(s4, rr);
+          s5 = jolt_x86_aesenc(s5, rr);
+        }
+        const r14 = rkLoop.add(14).read();
+        jolt_v128_store(outPtr.add(0), jolt_v128_xor(jolt_v128_load(inPtr.add(0)), jolt_x86_aesenclast(s0, r14)));
+        jolt_v128_store(outPtr.add(16), jolt_v128_xor(jolt_v128_load(inPtr.add(16)), jolt_x86_aesenclast(s1, r14)));
+        jolt_v128_store(outPtr.add(32), jolt_v128_xor(jolt_v128_load(inPtr.add(32)), jolt_x86_aesenclast(s2, r14)));
+        jolt_v128_store(outPtr.add(48), jolt_v128_xor(jolt_v128_load(inPtr.add(48)), jolt_x86_aesenclast(s3, r14)));
+        jolt_v128_store(outPtr.add(64), jolt_v128_xor(jolt_v128_load(inPtr.add(64)), jolt_x86_aesenclast(s4, r14)));
+        jolt_v128_store(outPtr.add(80), jolt_v128_xor(jolt_v128_load(inPtr.add(80)), jolt_x86_aesenclast(s5, r14)));
+      }
+      pos = 96;
+
+      while (pos + 96 <= len) {
+        const prevPos = pos - 96;
+        unsafe {
+          const r0 = rkLoop.add(0).read();
+          let s0 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s1 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s2 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s3 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s4 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+          let s5 = jolt_v128_xor(jolt_v128_bswap(ctrLe), r0);
+          ctrLe = jolt_v128_add32(ctrLe, step1);
+
+          const g0 = jolt_v128_xor(acc, jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos))));
+          let accLo = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x00);
+          let accHi = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x11);
+          let accMid = jolt_x86_pclmulqdq(jolt_v128_xor(g0, jolt_v128_swap64(g0)), hkPtr.add(5).read(), 0x00);
+          const r1 = rkLoop.add(1).read();
+          s0 = jolt_x86_aesenc(s0, r1);
+          s1 = jolt_x86_aesenc(s1, r1);
+          s2 = jolt_x86_aesenc(s2, r1);
+          s3 = jolt_x86_aesenc(s3, r1);
+          s4 = jolt_x86_aesenc(s4, r1);
+          s5 = jolt_x86_aesenc(s5, r1);
+
+          const g1 = jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos + 16)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g1, hpPtr.add(4).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g1, hpPtr.add(4).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g1, jolt_v128_swap64(g1)), hkPtr.add(4).read(), 0x00));
+          const r2 = rkLoop.add(2).read();
+          s0 = jolt_x86_aesenc(s0, r2);
+          s1 = jolt_x86_aesenc(s1, r2);
+          s2 = jolt_x86_aesenc(s2, r2);
+          s3 = jolt_x86_aesenc(s3, r2);
+          s4 = jolt_x86_aesenc(s4, r2);
+          s5 = jolt_x86_aesenc(s5, r2);
+
+          const g2 = jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos + 32)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g2, hpPtr.add(3).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g2, hpPtr.add(3).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g2, jolt_v128_swap64(g2)), hkPtr.add(3).read(), 0x00));
+          const r3 = rkLoop.add(3).read();
+          s0 = jolt_x86_aesenc(s0, r3);
+          s1 = jolt_x86_aesenc(s1, r3);
+          s2 = jolt_x86_aesenc(s2, r3);
+          s3 = jolt_x86_aesenc(s3, r3);
+          s4 = jolt_x86_aesenc(s4, r3);
+          s5 = jolt_x86_aesenc(s5, r3);
+
+          const g3 = jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos + 48)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g3, hpPtr.add(2).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g3, hpPtr.add(2).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g3, jolt_v128_swap64(g3)), hkPtr.add(2).read(), 0x00));
+          const r4 = rkLoop.add(4).read();
+          s0 = jolt_x86_aesenc(s0, r4);
+          s1 = jolt_x86_aesenc(s1, r4);
+          s2 = jolt_x86_aesenc(s2, r4);
+          s3 = jolt_x86_aesenc(s3, r4);
+          s4 = jolt_x86_aesenc(s4, r4);
+          s5 = jolt_x86_aesenc(s5, r4);
+
+          const g4 = jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos + 64)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g4, hpPtr.add(1).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g4, hpPtr.add(1).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g4, jolt_v128_swap64(g4)), hkPtr.add(1).read(), 0x00));
+          const r5 = rkLoop.add(5).read();
+          s0 = jolt_x86_aesenc(s0, r5);
+          s1 = jolt_x86_aesenc(s1, r5);
+          s2 = jolt_x86_aesenc(s2, r5);
+          s3 = jolt_x86_aesenc(s3, r5);
+          s4 = jolt_x86_aesenc(s4, r5);
+          s5 = jolt_x86_aesenc(s5, r5);
+
+          const g5 = jolt_v128_bswap(jolt_v128_load(outPtr.add(prevPos + 80)));
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(g5, hpPtr.add(0).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(g5, hpPtr.add(0).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(g5, jolt_v128_swap64(g5)), hkPtr.add(0).read(), 0x00));
+          const r6 = rkLoop.add(6).read();
+          s0 = jolt_x86_aesenc(s0, r6);
+          s1 = jolt_x86_aesenc(s1, r6);
+          s2 = jolt_x86_aesenc(s2, r6);
+          s3 = jolt_x86_aesenc(s3, r6);
+          s4 = jolt_x86_aesenc(s4, r6);
+          s5 = jolt_x86_aesenc(s5, r6);
+
+          const mid = jolt_v128_xor(accMid, jolt_v128_xor(accLo, accHi));
+          let redLo = jolt_v128_xor(accLo, jolt_v128_shl_bytes(mid, 8));
+          const redHi = jolt_v128_xor(accHi, jolt_v128_shr_bytes(mid, 8));
+          const r7 = rkLoop.add(7).read();
+          s0 = jolt_x86_aesenc(s0, r7);
+          s1 = jolt_x86_aesenc(s1, r7);
+          s2 = jolt_x86_aesenc(s2, r7);
+          s3 = jolt_x86_aesenc(s3, r7);
+          s4 = jolt_x86_aesenc(s4, r7);
+          s5 = jolt_x86_aesenc(s5, r7);
+
+          redLo = jolt_v128_xor(jolt_v128_swap64(redLo), jolt_x86_pclmulqdq(redLo, poly, 0x10));
+          const r8 = rkLoop.add(8).read();
+          s0 = jolt_x86_aesenc(s0, r8);
+          s1 = jolt_x86_aesenc(s1, r8);
+          s2 = jolt_x86_aesenc(s2, r8);
+          s3 = jolt_x86_aesenc(s3, r8);
+          s4 = jolt_x86_aesenc(s4, r8);
+          s5 = jolt_x86_aesenc(s5, r8);
+
+          redLo = jolt_v128_xor(jolt_v128_swap64(redLo), jolt_x86_pclmulqdq(redLo, poly, 0x10));
+          acc = jolt_v128_xor(redHi, redLo);
+          const r9 = rkLoop.add(9).read();
+          s0 = jolt_x86_aesenc(s0, r9);
+          s1 = jolt_x86_aesenc(s1, r9);
+          s2 = jolt_x86_aesenc(s2, r9);
+          s3 = jolt_x86_aesenc(s3, r9);
+          s4 = jolt_x86_aesenc(s4, r9);
+          s5 = jolt_x86_aesenc(s5, r9);
+
+          const r10 = rkLoop.add(10).read();
+          s0 = jolt_x86_aesenc(s0, r10);
+          s1 = jolt_x86_aesenc(s1, r10);
+          s2 = jolt_x86_aesenc(s2, r10);
+          s3 = jolt_x86_aesenc(s3, r10);
+          s4 = jolt_x86_aesenc(s4, r10);
+          s5 = jolt_x86_aesenc(s5, r10);
+
+          const r11 = rkLoop.add(11).read();
+          s0 = jolt_x86_aesenc(s0, r11);
+          s1 = jolt_x86_aesenc(s1, r11);
+          s2 = jolt_x86_aesenc(s2, r11);
+          s3 = jolt_x86_aesenc(s3, r11);
+          s4 = jolt_x86_aesenc(s4, r11);
+          s5 = jolt_x86_aesenc(s5, r11);
+
+          const r12 = rkLoop.add(12).read();
+          s0 = jolt_x86_aesenc(s0, r12);
+          s1 = jolt_x86_aesenc(s1, r12);
+          s2 = jolt_x86_aesenc(s2, r12);
+          s3 = jolt_x86_aesenc(s3, r12);
+          s4 = jolt_x86_aesenc(s4, r12);
+          s5 = jolt_x86_aesenc(s5, r12);
+
+          const r13 = rkLoop.add(13).read();
+          s0 = jolt_x86_aesenc(s0, r13);
+          s1 = jolt_x86_aesenc(s1, r13);
+          s2 = jolt_x86_aesenc(s2, r13);
+          s3 = jolt_x86_aesenc(s3, r13);
+          s4 = jolt_x86_aesenc(s4, r13);
+          s5 = jolt_x86_aesenc(s5, r13);
+
+          const r14 = rkLoop.add(14).read();
+          jolt_v128_store(outPtr.add(pos), jolt_v128_xor(jolt_v128_load(inPtr.add(pos)), jolt_x86_aesenclast(s0, r14)));
+          jolt_v128_store(outPtr.add(pos + 16), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 16)), jolt_x86_aesenclast(s1, r14)));
+          jolt_v128_store(outPtr.add(pos + 32), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 32)), jolt_x86_aesenclast(s2, r14)));
+          jolt_v128_store(outPtr.add(pos + 48), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 48)), jolt_x86_aesenclast(s3, r14)));
+          jolt_v128_store(outPtr.add(pos + 64), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 64)), jolt_x86_aesenclast(s4, r14)));
+          jolt_v128_store(outPtr.add(pos + 80), jolt_v128_xor(jolt_v128_load(inPtr.add(pos + 80)), jolt_x86_aesenclast(s5, r14)));
+        }
+        pos += 96;
+      }
+
+      const lastPos = pos - 96;
+      unsafe {
+        const g0 = jolt_v128_xor(acc, jolt_v128_bswap(jolt_v128_load(outPtr.add(lastPos))));
+        let accLo = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x00);
+        let accHi = jolt_x86_pclmulqdq(g0, hpPtr.add(5).read(), 0x11);
+        let accMid = jolt_x86_pclmulqdq(jolt_v128_xor(g0, jolt_v128_swap64(g0)), hkPtr.add(5).read(), 0x00);
+        for (let k: usize = 1; k < 6; k += 1) {
+          const gk = jolt_v128_bswap(jolt_v128_load(outPtr.add(lastPos + k * 16)));
+          const hiIdx = 5 - k;
+          accLo = jolt_v128_xor(accLo, jolt_x86_pclmulqdq(gk, hpPtr.add(hiIdx).read(), 0x00));
+          accHi = jolt_v128_xor(accHi, jolt_x86_pclmulqdq(gk, hpPtr.add(hiIdx).read(), 0x11));
+          accMid = jolt_v128_xor(accMid, jolt_x86_pclmulqdq(jolt_v128_xor(gk, jolt_v128_swap64(gk)), hkPtr.add(hiIdx).read(), 0x00));
+        }
+        const mid = jolt_v128_xor(accMid, jolt_v128_xor(accLo, accHi));
+        const fullLo = jolt_v128_xor(accLo, jolt_v128_shl_bytes(mid, 8));
+        const fullHi = jolt_v128_xor(accHi, jolt_v128_shr_bytes(mid, 8));
+        acc = ghashReduceX86(fullLo, fullHi, poly);
+      }
+    }
+
+    wipePtr(unsafe Pointer.of(hp[0]).cast<u8>(), 96);
+    wipePtr(unsafe Pointer.of(hk[0]).cast<u8>(), 96);
+  }
+
+  while (pos + 16 <= len) {
+    const ks = aes256EncBlockX86(jolt_v128_bswap(ctrLe), rk);
+    ctrLe = jolt_v128_add32(ctrLe, step1);
+    const inBlk = jolt_v128_load(unsafe inPtr.add(pos));
+    const outBlk = jolt_v128_xor(inBlk, ks);
+    jolt_v128_store(unsafe outPtr.add(pos), outBlk);
+    const gBlk = jolt_v128_bswap(isDecrypt ? inBlk : outBlk);
+    acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
+    pos += 16;
+  }
+
+  if (pos < len) {
+    const rem = len - pos;
+    const ks = aes256EncBlockX86(jolt_v128_bswap(ctrLe), rk);
+    let ksBuf: Array<u8, 16> = Array.fill(0);
+    let ctTail: Array<u8, 16> = Array.fill(0);
+    jolt_v128_store(Pointer.of(ksBuf[0]), ks);
+    unsafe {
+      for (let i: usize = 0; i < rem; i += 1) {
+        const b = inPtr.add(pos + i).read();
+        const o = b ^ ksBuf[i];
+        outPtr.add(pos + i).write(o);
+        ctTail[i] = isDecrypt ? b : o;
+      }
+    }
+    const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
+    acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
+    wipePtr(Pointer.of(ksBuf[0]), 16);
+  }
+
+  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  acc = ghashMulX86(jolt_v128_xor(acc, lenBlk), h1, poly);
+  const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
+  jolt_v128_store(tagOut, tag);
+
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
+  wipePtr(Pointer.of(j0Buf[0]), 16);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aes256GcmX86Sse(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): void {
+  let rkArr: Array<u128, 15> = Array.fill(0);
+  const rk = Pointer.of(rkArr[0]);
+  aes256ExpandX86(keyPtr, rk);
+
+  const zero: u128 = 0;
+  const poly = jolt_v128_from_u64(1, GHASH_POLY_HI);
+  const h0 = jolt_v128_bswap(aes256EncBlockX86(zero, rk));
+  const h1 = ghashShiftX(h0);
+
+  let j0Buf: Array<u8, 16> = Array.fill(0);
+  const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
+  j0Buf[15] = 1;
+  const j0 = jolt_v128_load(Pointer.of(j0Buf[0]));
+  const eJ0 = aes256EncBlockX86(j0, rk);
+
+  const step1 = jolt_v128_from_u32(1, 0, 0, 0);
+  let ctrLe = jolt_v128_add32(jolt_v128_bswap(j0), step1);
+
+  let acc: u128 = 0;
+  if (aadLen > 0) {
+    acc = ghashUpdatePtrX86(acc, aadPtr, aadLen, h1, poly);
+  }
+
+  let pos: usize = 0;
+  while (pos + 16 <= len) {
+    const ks = aes256EncBlockX86(jolt_v128_bswap(ctrLe), rk);
+    ctrLe = jolt_v128_add32(ctrLe, step1);
+    const inBlk = jolt_v128_load(unsafe inPtr.add(pos));
+    const outBlk = jolt_v128_xor(inBlk, ks);
+    jolt_v128_store(unsafe outPtr.add(pos), outBlk);
+    const gBlk = jolt_v128_bswap(isDecrypt ? inBlk : outBlk);
+    acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
+    pos += 16;
+  }
+
+  if (pos < len) {
+    const rem = len - pos;
+    const ks = aes256EncBlockX86(jolt_v128_bswap(ctrLe), rk);
+    let ksBuf: Array<u8, 16> = Array.fill(0);
+    let ctTail: Array<u8, 16> = Array.fill(0);
+    jolt_v128_store(Pointer.of(ksBuf[0]), ks);
+    unsafe {
+      for (let i: usize = 0; i < rem; i += 1) {
+        const b = inPtr.add(pos + i).read();
+        const o = b ^ ksBuf[i];
+        outPtr.add(pos + i).write(o);
+        ctTail[i] = isDecrypt ? b : o;
+      }
+    }
+    const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
+    acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
+    wipePtr(Pointer.of(ksBuf[0]), 16);
+  }
+
+  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  acc = ghashMulX86(jolt_v128_xor(acc, lenBlk), h1, poly);
+  const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
+  jolt_v128_store(tagOut, tag);
+
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
+  wipePtr(Pointer.of(j0Buf[0]), 16);
+}
+
+@target("aarch64")
+const ARM_AES_SBOX: Array<u8, 256> = [
+  0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+  0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+  0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+  0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+  0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+  0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+  0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+  0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+  0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+  0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+  0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+  0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+  0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+  0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+  0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+  0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+];
+
+@target("aarch64")
+function aes256ExpandArm64(keyPtr: Pointer<u8>, rk: Pointer<u128>): void {
+  let bytes: Array<u8, 240> = Array.fill(0);
+  const _ck = unsafe memcpy(Pointer.of(bytes[0]), keyPtr, 32);
+  let rcon: u8 = 1;
+  let off: usize = 32;
+  let i: usize = 8;
+  while (i < 60) {
+    let t0 = bytes[off - 4];
+    let t1 = bytes[off - 3];
+    let t2 = bytes[off - 2];
+    let t3 = bytes[off - 1];
+    if ((i & 7) === 0) {
+      const s0 = ARM_AES_SBOX[t1 as usize] ^ rcon;
+      const s1 = ARM_AES_SBOX[t2 as usize];
+      const s2 = ARM_AES_SBOX[t3 as usize];
+      const s3 = ARM_AES_SBOX[t0 as usize];
+      t0 = s0;
+      t1 = s1;
+      t2 = s2;
+      t3 = s3;
+      rcon = (rcon << 1) as u8;
+    } else if ((i & 7) === 4) {
+      t0 = ARM_AES_SBOX[t0 as usize];
+      t1 = ARM_AES_SBOX[t1 as usize];
+      t2 = ARM_AES_SBOX[t2 as usize];
+      t3 = ARM_AES_SBOX[t3 as usize];
+    }
+    bytes[off] = bytes[off - 32] ^ t0;
+    bytes[off + 1] = bytes[off - 31] ^ t1;
+    bytes[off + 2] = bytes[off - 30] ^ t2;
+    bytes[off + 3] = bytes[off - 29] ^ t3;
+    off += 4;
+    i += 1;
+  }
+  const bp = Pointer.of(bytes[0]);
+  for (let r: usize = 0; r < 15; r += 1) {
+    unsafe rk.add(r).write(jolt_v128_load(bp.add(r * 16)));
+  }
+  wipePtr(bp, 240);
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function aes256EncBlockArm64(block: u128, rk: Pointer<u128>): u128 {
+  unsafe {
+    let s = block;
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(0).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(1).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(2).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(3).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(4).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(5).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(6).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(7).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(8).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(9).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(10).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(11).read()));
+    s = jolt_arm_aesmc(jolt_arm_aese(s, rk.add(12).read()));
+    s = jolt_arm_aese(s, rk.add(13).read());
+    return jolt_v128_xor(s, rk.add(14).read());
+  }
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function ghashReduceArm64(loIn: u128, hi: u128): u128 {
+  let lo = loIn;
+  let t = jolt_arm_pmull64(jolt_v128_lane64(lo, 0), GHASH_POLY_HI);
+  lo = jolt_v128_xor(jolt_v128_swap64(lo), t);
+  t = jolt_arm_pmull64(jolt_v128_lane64(lo, 0), GHASH_POLY_HI);
+  lo = jolt_v128_xor(jolt_v128_swap64(lo), t);
+  return jolt_v128_xor(hi, lo);
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function ghashMulArm64(a: u128, b: u128): u128 {
+  const a0 = jolt_v128_lane64(a, 0);
+  const a1 = jolt_v128_lane64(a, 1);
+  const b0 = jolt_v128_lane64(b, 0);
+  const b1 = jolt_v128_lane64(b, 1);
+  const t1 = jolt_arm_pmull64(a0, b0);
+  const t4 = jolt_arm_pmull64(a1, b1);
+  const mid = jolt_v128_xor(jolt_arm_pmull64(a0 ^ a1, b0 ^ b1), jolt_v128_xor(t1, t4));
+  const lo = jolt_v128_xor(t1, jolt_v128_shl_bytes(mid, 8));
+  const hi = jolt_v128_xor(t4, jolt_v128_shr_bytes(mid, 8));
+  return ghashReduceArm64(lo, hi);
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function aes256GcmArm64(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): void {
+  let rkArr: Array<u128, 15> = Array.fill(0);
+  const rk = Pointer.of(rkArr[0]);
+  aes256ExpandArm64(keyPtr, rk);
+
+  const zero: u128 = 0;
+  const h0 = jolt_v128_bswap(aes256EncBlockArm64(zero, rk));
+  const h1 = ghashShiftX(h0);
+
+  let j0Buf: Array<u8, 16> = Array.fill(0);
+  const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
+  j0Buf[15] = 1;
+  const j0 = jolt_v128_load(Pointer.of(j0Buf[0]));
+  const eJ0 = aes256EncBlockArm64(j0, rk);
+
+  const step1 = jolt_v128_from_u32(1, 0, 0, 0);
+  let ctrLe = jolt_v128_add32(jolt_v128_bswap(j0), step1);
+
+  let acc: u128 = 0;
+  let aadPos: usize = 0;
+  while (aadPos + 16 <= aadLen) {
+    const blk = jolt_v128_bswap(jolt_v128_load(unsafe aadPtr.add(aadPos)));
+    acc = ghashMulArm64(jolt_v128_xor(acc, blk), h1);
+    aadPos += 16;
+  }
+  if (aadPos < aadLen) {
+    let tail: Array<u8, 16> = Array.fill(0);
+    const _c = unsafe memcpy(Pointer.of(tail[0]), aadPtr.add(aadPos), aadLen - aadPos);
+    const blk = jolt_v128_bswap(jolt_v128_load(Pointer.of(tail[0])));
+    acc = ghashMulArm64(jolt_v128_xor(acc, blk), h1);
+  }
+
+  let pos: usize = 0;
+  if (len >= 64) {
+    let hp: Array<u128, 4> = Array.fill(0);
+    hp[0] = h1;
+    hp[1] = ghashMulArm64(h1, h1);
+    hp[2] = ghashMulArm64(hp[1], h1);
+    hp[3] = ghashMulArm64(hp[2], h1);
+
+    const h0Lo = jolt_v128_lane64(hp[0], 0);
+    const h0Hi = jolt_v128_lane64(hp[0], 1);
+    const h0Xor = h0Lo ^ h0Hi;
+    const h1Lo = jolt_v128_lane64(hp[1], 0);
+    const h1Hi = jolt_v128_lane64(hp[1], 1);
+    const h1Xor = h1Lo ^ h1Hi;
+    const h2Lo = jolt_v128_lane64(hp[2], 0);
+    const h2Hi = jolt_v128_lane64(hp[2], 1);
+    const h2Xor = h2Lo ^ h2Hi;
+    const h3Lo = jolt_v128_lane64(hp[3], 0);
+    const h3Hi = jolt_v128_lane64(hp[3], 1);
+    const h3Xor = h3Lo ^ h3Hi;
+
+    const rk0 = rkArr[0];
+    const rk1 = rkArr[1];
+    const rk2 = rkArr[2];
+    const rk3 = rkArr[3];
+    const rk4 = rkArr[4];
+    const rk5 = rkArr[5];
+    const rk6 = rkArr[6];
+    const rk7 = rkArr[7];
+    const rk8 = rkArr[8];
+    const rk9 = rkArr[9];
+    const rk10 = rkArr[10];
+    const rk11 = rkArr[11];
+    const rk12 = rkArr[12];
+    const rk13 = rkArr[13];
+    const rk14 = rkArr[14];
+
+    while (pos + 64 <= len) {
+      let s0 = jolt_v128_bswap(ctrLe);
+      ctrLe = jolt_v128_add32(ctrLe, step1);
+      let s1 = jolt_v128_bswap(ctrLe);
+      ctrLe = jolt_v128_add32(ctrLe, step1);
+      let s2 = jolt_v128_bswap(ctrLe);
+      ctrLe = jolt_v128_add32(ctrLe, step1);
+      let s3 = jolt_v128_bswap(ctrLe);
+      ctrLe = jolt_v128_add32(ctrLe, step1);
+
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk0));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk0));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk0));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk0));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk1));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk1));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk1));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk1));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk2));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk2));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk2));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk2));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk3));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk3));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk3));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk3));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk4));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk4));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk4));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk4));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk5));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk5));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk5));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk5));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk6));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk6));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk6));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk6));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk7));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk7));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk7));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk7));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk8));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk8));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk8));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk8));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk9));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk9));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk9));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk9));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk10));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk10));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk10));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk10));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk11));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk11));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk11));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk11));
+      s0 = jolt_arm_aesmc(jolt_arm_aese(s0, rk12));
+      s1 = jolt_arm_aesmc(jolt_arm_aese(s1, rk12));
+      s2 = jolt_arm_aesmc(jolt_arm_aese(s2, rk12));
+      s3 = jolt_arm_aesmc(jolt_arm_aese(s3, rk12));
+      s0 = jolt_v128_xor(jolt_arm_aese(s0, rk13), rk14);
+      s1 = jolt_v128_xor(jolt_arm_aese(s1, rk13), rk14);
+      s2 = jolt_v128_xor(jolt_arm_aese(s2, rk13), rk14);
+      s3 = jolt_v128_xor(jolt_arm_aese(s3, rk13), rk14);
+
+      const in0 = jolt_v128_load(unsafe inPtr.add(pos));
+      const in1 = jolt_v128_load(unsafe inPtr.add(pos + 16));
+      const in2 = jolt_v128_load(unsafe inPtr.add(pos + 32));
+      const in3 = jolt_v128_load(unsafe inPtr.add(pos + 48));
+
+      const out0 = jolt_v128_xor(in0, s0);
+      const out1 = jolt_v128_xor(in1, s1);
+      const out2 = jolt_v128_xor(in2, s2);
+      const out3 = jolt_v128_xor(in3, s3);
+
+      jolt_v128_store(unsafe outPtr.add(pos), out0);
+      jolt_v128_store(unsafe outPtr.add(pos + 16), out1);
+      jolt_v128_store(unsafe outPtr.add(pos + 32), out2);
+      jolt_v128_store(unsafe outPtr.add(pos + 48), out3);
+
+      const g0 = jolt_v128_xor(acc, jolt_v128_bswap(isDecrypt ? in0 : out0));
+      const g1 = jolt_v128_bswap(isDecrypt ? in1 : out1);
+      const g2 = jolt_v128_bswap(isDecrypt ? in2 : out2);
+      const g3 = jolt_v128_bswap(isDecrypt ? in3 : out3);
+
+      const g0Lo = jolt_v128_lane64(g0, 0);
+      const g0Hi = jolt_v128_lane64(g0, 1);
+      const g1Lo = jolt_v128_lane64(g1, 0);
+      const g1Hi = jolt_v128_lane64(g1, 1);
+      const g2Lo = jolt_v128_lane64(g2, 0);
+      const g2Hi = jolt_v128_lane64(g2, 1);
+      const g3Lo = jolt_v128_lane64(g3, 0);
+      const g3Hi = jolt_v128_lane64(g3, 1);
+
+      let accLo = jolt_arm_pmull64(g0Lo, h3Lo);
+      let accHi = jolt_arm_pmull64(g0Hi, h3Hi);
+      let accMid = jolt_arm_pmull64(g0Lo ^ g0Hi, h3Xor);
+
+      accLo = jolt_v128_xor(accLo, jolt_arm_pmull64(g1Lo, h2Lo));
+      accHi = jolt_v128_xor(accHi, jolt_arm_pmull64(g1Hi, h2Hi));
+      accMid = jolt_v128_xor(accMid, jolt_arm_pmull64(g1Lo ^ g1Hi, h2Xor));
+
+      accLo = jolt_v128_xor(accLo, jolt_arm_pmull64(g2Lo, h1Lo));
+      accHi = jolt_v128_xor(accHi, jolt_arm_pmull64(g2Hi, h1Hi));
+      accMid = jolt_v128_xor(accMid, jolt_arm_pmull64(g2Lo ^ g2Hi, h1Xor));
+
+      accLo = jolt_v128_xor(accLo, jolt_arm_pmull64(g3Lo, h0Lo));
+      accHi = jolt_v128_xor(accHi, jolt_arm_pmull64(g3Hi, h0Hi));
+      accMid = jolt_v128_xor(accMid, jolt_arm_pmull64(g3Lo ^ g3Hi, h0Xor));
+
+      const mid = jolt_v128_xor(accMid, jolt_v128_xor(accLo, accHi));
+      const fullLo = jolt_v128_xor(accLo, jolt_v128_shl_bytes(mid, 8));
+      const fullHi = jolt_v128_xor(accHi, jolt_v128_shr_bytes(mid, 8));
+      acc = ghashReduceArm64(fullLo, fullHi);
+
+      pos += 64;
+    }
+    wipePtr(unsafe Pointer.of(hp[0]).cast<u8>(), 64);
+  }
+
+  while (pos + 16 <= len) {
+    const ks = aes256EncBlockArm64(jolt_v128_bswap(ctrLe), rk);
+    ctrLe = jolt_v128_add32(ctrLe, step1);
+    const inBlk = jolt_v128_load(unsafe inPtr.add(pos));
+    const outBlk = jolt_v128_xor(inBlk, ks);
+    jolt_v128_store(unsafe outPtr.add(pos), outBlk);
+    const gBlk = jolt_v128_bswap(isDecrypt ? inBlk : outBlk);
+    acc = ghashMulArm64(jolt_v128_xor(acc, gBlk), h1);
+    pos += 16;
+  }
+
+  if (pos < len) {
+    const rem = len - pos;
+    const ks = aes256EncBlockArm64(jolt_v128_bswap(ctrLe), rk);
+    let ksBuf: Array<u8, 16> = Array.fill(0);
+    let ctTail: Array<u8, 16> = Array.fill(0);
+    jolt_v128_store(Pointer.of(ksBuf[0]), ks);
+    unsafe {
+      for (let i: usize = 0; i < rem; i += 1) {
+        const b = inPtr.add(pos + i).read();
+        const o = b ^ ksBuf[i];
+        outPtr.add(pos + i).write(o);
+        ctTail[i] = isDecrypt ? b : o;
+      }
+    }
+    const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
+    acc = ghashMulArm64(jolt_v128_xor(acc, gBlk), h1);
+    wipePtr(Pointer.of(ksBuf[0]), 16);
+  }
+
+  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  acc = ghashMulArm64(jolt_v128_xor(acc, lenBlk), h1);
+  const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
+  jolt_v128_store(tagOut, tag);
+
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
+  wipePtr(Pointer.of(j0Buf[0]), 16);
+}
+
+@target("x86_64")
+function dispatchAesGcmHw(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): boolean {
+  const f = cpuCryptoFeatures();
+  if ((f & CPU_X86_AVX_AES_PCLMUL) !== 0) {
+    aes256GcmX86Avx(keyPtr, noncePtr, inPtr, len, aadPtr, aadLen, outPtr, tagOut, isDecrypt);
+    return true;
+  }
+  if ((f & CPU_X86_AES_PCLMUL) !== 0) {
+    aes256GcmX86Sse(keyPtr, noncePtr, inPtr, len, aadPtr, aadLen, outPtr, tagOut, isDecrypt);
+    return true;
+  }
+  return false;
+}
+
+@target("aarch64")
+function dispatchAesGcmHw(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): boolean {
+  if ((cpuCryptoFeatures() & CPU_ARM_AES_PMULL) === 0) {
+    return false;
+  }
+  aes256GcmArm64(keyPtr, noncePtr, inPtr, len, aadPtr, aadLen, outPtr, tagOut, isDecrypt);
+  return true;
+}
+
+@target("!x86_64", "!aarch64")
+function dispatchAesGcmHw(
+  _keyPtr: Pointer<u8>,
+  _noncePtr: Pointer<u8>,
+  _inPtr: Pointer<u8>,
+  _len: usize,
+  _aadPtr: Pointer<u8>,
+  _aadLen: usize,
+  _outPtr: Pointer<u8>,
+  _tagOut: Pointer<u8>,
+  _isDecrypt: boolean,
+): boolean {
+  return false;
+}
+
+export function hasAesGcmHw(): boolean {
+  const f = cpuCryptoFeatures();
+  return (f & (CPU_X86_AES_PCLMUL | CPU_ARM_AES_PMULL)) !== 0;
+}
+
+export function aes256GcmEncryptHw(
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const ptLen = plaintext.length as usize;
+  const out = bytesAlloc(ptLen + 16);
+  let dummy: u8 = 0;
+  const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
+  const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+  const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+  const _ok = dispatchAesGcmHw(
+    key.pointer(),
+    nonce.pointer(),
+    ptPtr,
+    ptLen,
+    aadPtr,
+    aadLen,
+    out.pointer(),
+    unsafe out.pointer().add(ptLen),
+    false,
+  );
+  return Ok(out);
+}
+
+export function aes256GcmDecryptHw(
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const ctLen = (ciphertextAndTag.length as usize) - 16;
+  const out = bytesAlloc(ctLen);
+  let dummy: u8 = 0;
+  const ctPtr = ctLen > 0 ? ciphertextAndTag.pointer() : Pointer.of(dummy);
+  const outPtr = ctLen > 0 ? out.pointer() : Pointer.of(dummy);
+  const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+  const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+  let expectedTag: Array<u8, 16> = Array.fill(0);
+  const _ok = dispatchAesGcmHw(
+    key.pointer(),
+    nonce.pointer(),
+    ctPtr,
+    ctLen,
+    aadPtr,
+    aadLen,
+    outPtr,
+    Pointer.of(expectedTag[0]),
+    true,
+  );
+  let diff: u8 = 0;
+  unsafe {
+    const gotTag = ciphertextAndTag.pointer().add(ctLen);
+    for (let i: usize = 0; i < 16; i += 1) {
+      diff = diff | (expectedTag[i] ^ gotTag.add(i).read());
+    }
+  }
+  wipePtr(Pointer.of(expectedTag[0]), 16);
+  if (ctBarrierU8(diff) !== 0) {
+    if (ctLen > 0) {
+      wipePtr(outPtr, ctLen);
+    }
+    return Err(new CryptoError("AES-256-GCM authentication failed"));
+  }
+  return Ok(out);
+}
