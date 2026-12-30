@@ -9,6 +9,7 @@ import { removeDirTree } from "../codegen/compile.jt";
 import { TARGET_OS_WINDOWS } from "../codegen/target.jt";
 import { resolveExecutablePath } from "../syntax/sysroot.jt";
 import { stdoutColor } from "../syntax/term.jt";
+import { printUsageHint } from "./help.jt";
 
 const UPGRADE_REPO = "WRTH-HQ/jolt";
 
@@ -309,16 +310,6 @@ export function cleanupStaleUpgradeBinary(): void {
   }
 }
 
-function upgradeUsage(): i32 {
-  console.error(
-    "usage: jolt upgrade [--version <tag>] [--force] [--dry-run]\n" +
-      "  --version <tag>   upgrade or pin to a specific release tag (e.g. v0.8.3)\n" +
-      "  --force           reinstall even if already on the target version\n" +
-      "  --dry-run         print resolved version, target, and URL without modifying files",
-  );
-  return 2;
-}
-
 export function upgradeCommand(argv: string[], currentVersion: string): i32 {
   let requestedVersion = "";
   let force = false;
@@ -330,7 +321,7 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
     if (arg === "--version") {
       if (i + 1 >= (argv.length as usize)) {
         console.error("error: `--version` requires a tag");
-        return 2;
+        return printUsageHint("upgrade");
       }
       requestedVersion = normalizeTag(argv[i + 1]);
       i += 2;
@@ -340,11 +331,9 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
     } else if (arg === "--dry-run") {
       dryRun = true;
       i += 1;
-    } else if (arg === "-h" || arg === "--help") {
-      return upgradeUsage();
     } else {
       console.error(`error: unknown option \`${arg}\``);
-      return upgradeUsage();
+      return printUsageHint("upgrade");
     }
   }
 

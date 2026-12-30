@@ -1,0 +1,653 @@
+import { closest } from "../sema/names.jt";
+import {
+  stderrColor,
+  stdoutColor,
+  styleBold,
+  styleBoldCyan,
+  styleBoldGreen,
+  styleBoldRed,
+  styleBoldYellow,
+  styleCyan,
+  styleDim,
+} from "../syntax/term.jt";
+
+type HelpOption = {
+  flag: string;
+  arg: string;
+  desc: string;
+};
+
+type CommandDoc = {
+  name: string;
+  summary: string;
+  usage: string;
+  options: HelpOption[];
+  examples: string[];
+};
+
+const ALL_COMMANDS: string[] = [
+  "run",
+  "build",
+  "check",
+  "watch",
+  "test",
+  "bench",
+  "fmt",
+  "lint",
+  "fix",
+  "doc",
+  "init",
+  "add",
+  "remove",
+  "install",
+  "update",
+  "tree",
+  "audit",
+  "publish",
+  "lsp",
+  "upgrade",
+  "help",
+];
+
+function padRight(text: string, width: usize): string {
+  const len = text.byteLength as usize;
+  if (len >= width) {
+    return text;
+  }
+  return `${text}${" ".repeat((width - len) as number)}`;
+}
+
+function writeOut(text: string, toStderr: boolean): void {
+  if (toStderr) {
+    console.error(text);
+  } else {
+    console.log(text);
+  }
+}
+
+function useColor(toStderr: boolean): boolean {
+  return toStderr ? stderrColor() : stdoutColor();
+}
+
+function formatCmdLine(name: string, desc: string, color: boolean): string {
+  const padded = padRight(name, 11);
+  return `  ${styleBoldGreen(padded, color)} ${desc}`;
+}
+
+function formatOptionLine(
+  opt: HelpOption,
+  colWidth: usize,
+  color: boolean,
+): string {
+  const rawLen =
+    (opt.flag.byteLength as usize) +
+    (opt.arg.byteLength > 0 ? 1 + (opt.arg.byteLength as usize) : 0);
+  const pad = rawLen < colWidth
+    ? " ".repeat((colWidth - rawLen) as number)
+    : "  ";
+  const styledFlag = styleBoldGreen(opt.flag, color);
+  const styledArg = opt.arg.byteLength > 0
+    ? ` ${styleCyan(opt.arg, color)}`
+    : "";
+  return `  ${styledFlag}${styledArg}${pad}${opt.desc}`;
+}
+
+function opt(flag: string, arg: string, desc: string): HelpOption {
+  return { flag, arg, desc };
+}
+
+function commandDoc(name: string): CommandDoc? {
+  switch (name) {
+    case "run":
+      return {
+        name: "run",
+        summary: "Build and run a Jolt program",
+        usage: "jolt run [options] [<file>] [<args>...]",
+        options: [
+          opt(
+            "--runtime",
+            "<mode>",
+            "Runtime mode: default or none (freestanding)",
+          ),
+          opt("--sanitize", "<kind>", "Enable sanitizer: address or undefined"),
+          opt("--no-cache", "", "Bypass the incremental build cache"),
+          opt(
+            "--runtime-lib",
+            "<path>",
+            "Link against a custom libjolt_core archive",
+          ),
+          opt("-L", "<dir>", "Add a native library search directory"),
+          opt("-l", "<lib>", "Link against a native library"),
+          opt("--link-arg", "<arg>", "Pass a raw argument to the linker"),
+        ],
+        examples: ["jolt run", "jolt run src/main.jt --port 8080"],
+      };
+    case "build":
+      return {
+        name: "build",
+        summary: "Compile a program or native library",
+        usage: "jolt build [options] [<file>]",
+        options: [
+          opt("--release", "", "Build with full LLVM optimizations and LTO"),
+          opt("-o", "<path>", "Write output binary or artifact to <path>"),
+          opt("-p, --package", "<pkg>", "Build a specific workspace package"),
+          opt(
+            "--target",
+            "<triple>",
+            "Cross-compile for a target triple or alias",
+          ),
+          opt("--cpu", "<name>", "Tune code generation for a specific CPU"),
+          opt("--static", "", "Link statically (for example musl on Linux)"),
+          opt("--emit", "<kind>", "Emit obj, bc, shared, or static"),
+          opt(
+            "--runtime",
+            "<mode>",
+            "Runtime mode: default or none (freestanding)",
+          ),
+          opt("--sanitize", "<kind>", "Enable sanitizer: address or undefined"),
+          opt("--pgo-gen", "", "Instrument binary to collect PGO profile data"),
+          opt(
+            "--pgo-use",
+            "<profdata>",
+            "Optimize using collected PGO profile data",
+          ),
+          opt("-j, --jobs", "<n>", "Number of parallel codegen units"),
+          opt("--no-cache", "", "Bypass the incremental build cache"),
+          opt("--json", "", "Emit diagnostics as JSON"),
+          opt(
+            "--runtime-lib",
+            "<path>",
+            "Link against a custom libjolt_core archive",
+          ),
+          opt("-L", "<dir>", "Add a native library search directory"),
+          opt("-l", "<lib>", "Link against a native library"),
+          opt("--link-arg", "<arg>", "Pass a raw argument to the linker"),
+        ],
+        examples: [
+          "jolt build --release",
+          "jolt build --release src/main.jt -o app",
+          "jolt build --release --target linux-arm64",
+        ],
+      };
+    case "check":
+      return {
+        name: "check",
+        summary: "Type-check and ownership-check files without emitting binaries",
+        usage: "jolt check [options] [<file>...]",
+        options: [
+          opt("-p, --package", "<pkg>", "Check a specific workspace package"),
+          opt("--runtime", "<mode>", "Runtime mode: default or none"),
+          opt("--target", "<triple>", "Check against a specific target triple"),
+          opt("--no-cache", "", "Bypass the incremental cache"),
+          opt("--json", "", "Emit diagnostics as JSON"),
+        ],
+        examples: ["jolt check", "jolt check src/main.jt"],
+      };
+    case "watch":
+      return {
+        name: "watch",
+        summary: "Re-run check, test, or run automatically on .jt file changes",
+        usage: "jolt watch [options] <check|test|run> [args...]",
+        options: [
+          opt("--once", "", "Run once and exit without continuing to watch"),
+        ],
+        examples: [
+          "jolt watch check",
+          "jolt watch test -k parser",
+          "jolt watch run src/main.jt",
+        ],
+      };
+    case "test":
+      return {
+        name: "test",
+        summary: "Run *.test.jt test suites and doc tests",
+        usage: "jolt test [options] [<path>...]",
+        options: [
+          opt(
+            "-p, --package",
+            "<pkg>",
+            "Run tests for a specific workspace package",
+          ),
+          opt(
+            "-k, --filter",
+            "<pat>",
+            "Run only tests matching <pat> (also -f)",
+          ),
+          opt("--doc", "", "Run documentation code tests"),
+          opt("--list", "", "List matching tests without running them"),
+          opt("--failed", "", "Re-run only tests that failed on the last run"),
+          opt("--slowest", "<n>", "Print the <n> slowest tests"),
+          opt("-x, --fail-fast", "", "Stop after the first failing test"),
+          opt(
+            "--check-memory",
+            "",
+            "Enable memory leak and use-after-free checks",
+          ),
+          opt(
+            "--deterministic",
+            "",
+            "Run async tasks with a deterministic scheduler",
+          ),
+          opt("--seed", "<n>", "Seed for deterministic task scheduling"),
+          opt("--coverage", "", "Collect and report line coverage"),
+          opt("--sanitize", "<kind>", "Enable sanitizer: address or undefined"),
+          opt("--bench", "", "Include benchmark blocks"),
+          opt("--release", "", "Compile tests with release optimizations"),
+          opt("--timing", "", "Print per-test timing breakdown"),
+          opt("--no-cache", "", "Bypass the incremental build cache"),
+        ],
+        examples: [
+          "jolt test",
+          "jolt test --check-memory -k net",
+          "jolt test --deterministic --seed 42",
+        ],
+      };
+    case "bench":
+      return {
+        name: "bench",
+        summary: "Run release benchmarks and compare saved baselines",
+        usage: "jolt bench [options] [<path>...]",
+        options: [
+          opt(
+            "-p, --package",
+            "<pkg>",
+            "Benchmark a specific workspace package",
+          ),
+          opt(
+            "-k, --filter",
+            "<pat>",
+            "Run only benchmarks matching <pat> (also -f)",
+          ),
+          opt("--save", "<file>", "Save benchmark results to a JSON file"),
+          opt(
+            "--compare",
+            "<file>",
+            "Compare results against a saved JSON baseline",
+          ),
+        ],
+        examples: [
+          "jolt bench",
+          "jolt bench --save baseline.json",
+          "jolt bench --compare baseline.json",
+        ],
+      };
+    case "fmt":
+      return {
+        name: "fmt",
+        summary: "Format Jolt source files in the standard layout",
+        usage: "jolt fmt [--check] <file>...",
+        options: [
+          opt(
+            "--check",
+            "",
+            "List files that would change without modifying them",
+          ),
+        ],
+        examples: ["jolt fmt src/main.jt", "jolt fmt --check src/main.jt"],
+      };
+    case "lint":
+      return {
+        name: "lint",
+        summary: "Report compiler warnings and dead code",
+        usage: "jolt lint [options] [<file>...]",
+        options: [
+          opt("--dead", "", "Report unused functions, types, and bindings"),
+          opt(
+            "--deny-warnings",
+            "",
+            "Exit with a non-zero code if any warning is emitted",
+          ),
+          opt("-p, --package", "<pkg>", "Lint a specific workspace package"),
+          opt("--runtime", "<mode>", "Runtime mode: default or none"),
+          opt("--target", "<triple>", "Lint against a specific target triple"),
+          opt("--json", "", "Emit diagnostics as JSON"),
+        ],
+        examples: ["jolt lint", "jolt lint --dead --deny-warnings"],
+      };
+    case "fix":
+      return {
+        name: "fix",
+        summary: "Apply automatic compiler fix suggestions",
+        usage: "jolt fix [options] [<file>...]",
+        options: [
+          opt("--dry-run", "", "Preview edits without modifying files"),
+          opt("-p, --package", "<pkg>", "Fix a specific workspace package"),
+          opt("--runtime", "<mode>", "Runtime mode: default or none"),
+          opt("--target", "<triple>", "Check against a specific target triple"),
+        ],
+        examples: ["jolt fix --dry-run", "jolt fix src/main.jt"],
+      };
+    case "doc":
+      return {
+        name: "doc",
+        summary: "Generate API documentation from /// doc comments",
+        usage: "jolt doc [options] [<path>...]",
+        options: [
+          opt("-o, --out", "<dir>", "Output directory for generated docs"),
+          opt("--format", "<fmt>", "Output format: html or md"),
+        ],
+        examples: ["jolt doc", "jolt doc --format md -o docs/api"],
+      };
+    case "init":
+      return {
+        name: "init",
+        summary: "Create a new jolt.json project",
+        usage: "jolt init [<name>]",
+        options: [],
+        examples: ["jolt init", "jolt init my-app"],
+      };
+    case "add":
+      return {
+        name: "add",
+        summary: "Add a dependency to jolt.json",
+        usage: "jolt add [<name>] <source> [options]",
+        options: [
+          opt("--path", "<dir>", "Add a local path dependency"),
+          opt("--git", "<url>", "Add a Git repository dependency"),
+          opt("--registry", "<url>", "Use a custom package registry URL"),
+          opt("--tag", "<ref>", "Pin a Git tag (also --rev or --branch)"),
+          opt(
+            "--allow",
+            "<perms>",
+            "Grant capability permissions (fs, net, os, io, unsafe)",
+          ),
+        ],
+        examples: [
+          "jolt add router@^1.0.0",
+          "jolt add mylib --path ../mylib",
+          "jolt add http-ext --git https://example.com/repo.git --tag v1.0.0 --allow net",
+        ],
+      };
+    case "remove":
+      return {
+        name: "remove",
+        summary: "Remove a dependency from jolt.json",
+        usage: "jolt remove <name>",
+        options: [],
+        examples: ["jolt remove router"],
+      };
+    case "install":
+      return {
+        name: "install",
+        summary: "Install dependencies and update jolt.lock",
+        usage: "jolt install [options]",
+        options: [
+          opt("--frozen", "", "Fail if jolt.lock is missing or out of date"),
+        ],
+        examples: ["jolt install", "jolt install --frozen"],
+      };
+    case "update":
+      return {
+        name: "update",
+        summary: "Update dependencies and rewrite jolt.lock",
+        usage: "jolt update [<name>]",
+        options: [],
+        examples: ["jolt update", "jolt update router"],
+      };
+    case "tree":
+      return {
+        name: "tree",
+        summary: "Display the resolved dependency tree",
+        usage: "jolt tree",
+        options: [],
+        examples: ["jolt tree"],
+      };
+    case "audit":
+      return {
+        name: "audit",
+        summary: "Audit dependency capability permissions and lockfile pinning",
+        usage: "jolt audit [options]",
+        options: [
+          opt("--json", "", "Emit audit report as JSON"),
+          opt(
+            "--deny",
+            "<perm>",
+            "Fail if any dependency uses <perm> (fs, net, os, io, unsafe)",
+          ),
+        ],
+        examples: ["jolt audit", "jolt audit --deny unsafe --deny net"],
+      };
+    case "publish":
+      return {
+        name: "publish",
+        summary: "Package and publish the project to a package registry",
+        usage: "jolt publish [options]",
+        options: [
+          opt("--registry", "<url>", "Publish to a custom registry URL"),
+          opt(
+            "--dry-run",
+            "",
+            "Build and validate the archive without uploading",
+          ),
+        ],
+        examples: ["jolt publish --dry-run"],
+      };
+    case "lsp":
+      return {
+        name: "lsp",
+        summary: "Start the Jolt Language Server on stdio",
+        usage: "jolt lsp",
+        options: [],
+        examples: ["jolt lsp"],
+      };
+    case "upgrade":
+      return {
+        name: "upgrade",
+        summary: "Upgrade Jolt to the latest or a specified release",
+        usage: "jolt upgrade [options]",
+        options: [
+          opt(
+            "--version",
+            "<tag>",
+            "Install or pin a specific release tag (for example v0.8.11)",
+          ),
+          opt("--force", "", "Reinstall even if already on the target version"),
+          opt(
+            "--dry-run",
+            "",
+            "Print resolved version, target, and URL without modifying files",
+          ),
+        ],
+        examples: [
+          "jolt upgrade",
+          "jolt upgrade --version v0.8.11",
+          "jolt upgrade --dry-run",
+        ],
+      };
+    case "help":
+      return {
+        name: "help",
+        summary: "Display help for Jolt or a specific command",
+        usage: "jolt help [<command>]",
+        options: [],
+        examples: ["jolt help", "jolt help build", "jolt help test"],
+      };
+    default:
+      return null;
+  }
+}
+
+export function printMainHelp(version: string, toStderr: boolean): void {
+  const c = useColor(toStderr);
+  const lines: string[] = [
+    `${styleBoldCyan("Jolt", c)} ${styleDim(`v${version}`, c)} - Compiled language with TypeScript syntax`,
+    "",
+    `${styleBoldYellow("Usage:", c)} ${styleBold("jolt", c)} ${styleCyan("[options]", c)} ${styleBoldGreen("<command>", c)} ${styleCyan("[args...]", c)}`,
+    "",
+    styleBoldYellow("Build & Run:", c),
+    formatCmdLine("run", "Build and run a program", c),
+    formatCmdLine("build", "Compile a program or native library", c),
+    formatCmdLine("check", "Type-check files without emitting binaries", c),
+    formatCmdLine("watch", "Re-run check, test, or run on .jt file changes", c),
+    "",
+    styleBoldYellow("Test & Quality:", c),
+    formatCmdLine("test", "Run *.test.jt test suites and doc tests", c),
+    formatCmdLine("bench", "Run release benchmarks and compare baselines", c),
+    formatCmdLine("fmt", "Format Jolt source files", c),
+    formatCmdLine("lint", "Report compiler warnings and dead code", c),
+    formatCmdLine("fix", "Apply automatic compiler fix suggestions", c),
+    formatCmdLine("doc", "Generate API docs from /// comments", c),
+    "",
+    styleBoldYellow("Packages:", c),
+    formatCmdLine("init", "Create a new jolt.json project", c),
+    formatCmdLine("add", "Add a dependency to jolt.json", c),
+    formatCmdLine("remove", "Remove a dependency from jolt.json", c),
+    formatCmdLine("install", "Install dependencies and update jolt.lock", c),
+    formatCmdLine("update", "Update dependencies and rewrite jolt.lock", c),
+    formatCmdLine("tree", "Display the resolved dependency tree", c),
+    formatCmdLine(
+      "audit",
+      "Audit dependency permissions and lockfile pinning",
+      c,
+    ),
+    formatCmdLine("publish", "Package and publish to a registry", c),
+    "",
+    styleBoldYellow("Tools:", c),
+    formatCmdLine("lsp", "Start the Language Server on stdio", c),
+    formatCmdLine(
+      "upgrade",
+      "Upgrade Jolt to the latest or specified release",
+      c,
+    ),
+    formatCmdLine("help", "Display help for a command", c),
+    "",
+    styleBoldYellow("Global Options:", c),
+    formatOptionLine(
+      opt("--color", "<mode>", "Color output: auto, always, never"),
+      20,
+      c,
+    ),
+    formatOptionLine(opt("-h, --help", "", "Print help"), 20, c),
+    formatOptionLine(opt("-V, --version", "", "Print version"), 20, c),
+    "",
+    styleDim(
+      "Run 'jolt <command> --help' for options on a specific command.",
+      c,
+    ),
+  ];
+  writeOut(lines.join("\n"), toStderr);
+}
+
+export function printCommandHelp(cmd: string, toStderr: boolean): boolean {
+  const doc = commandDoc(cmd);
+  if (doc === null) {
+    return false;
+  }
+  const c = useColor(toStderr);
+  const lines: string[] = [
+    styleBold(doc.summary, c),
+    "",
+    `${styleBoldYellow("Usage:", c)} ${styleBold(doc.usage, c)}`,
+  ];
+
+  if (doc.options.length > 0) {
+    let maxW: usize = 16;
+    for (let i: usize = 0; i < (doc.options.length as usize); i += 1) {
+      const o = doc.options[i];
+      const w =
+        (o.flag.byteLength as usize) +
+        (o.arg.byteLength > 0 ? 1 + (o.arg.byteLength as usize) : 0);
+      if (w + 3 > maxW) {
+        maxW = w + 3;
+      }
+    }
+    lines.push("");
+    lines.push(styleBoldYellow("Options:", c));
+    for (let i: usize = 0; i < (doc.options.length as usize); i += 1) {
+      lines.push(formatOptionLine(doc.options[i], maxW, c));
+    }
+  }
+
+  if (doc.examples.length > 0) {
+    lines.push("");
+    lines.push(styleBoldYellow("Examples:", c));
+    for (let i: usize = 0; i < (doc.examples.length as usize); i += 1) {
+      lines.push(`  ${styleDim("$", c)} ${doc.examples[i]}`);
+    }
+  }
+
+  writeOut(lines.join("\n"), toStderr);
+  return true;
+}
+
+export function printUnknownCommand(cmd: string): i32 {
+  const c = stderrColor();
+  console.error(`${styleBoldRed("error:", c)} unknown command \`${cmd}\``);
+  const suggestion = closest(cmd, ALL_COMMANDS);
+  if (suggestion !== null) {
+    console.error(
+      `  ${styleBoldCyan("help:", c)} did you mean \`${styleBoldGreen(suggestion, c)}\`?`,
+    );
+  }
+  console.error("");
+  console.error(styleDim("Run 'jolt --help' for a list of commands.", c));
+  return 2;
+}
+
+export function printUsageHint(cmd: string): i32 {
+  const c = stderrColor();
+  const target = cmd.byteLength > 0 ? `jolt ${cmd} --help` : "jolt --help";
+  console.error(styleDim(`Run '${target}' for usage.`, c));
+  return 2;
+}
+
+function runFlagTakesValue(flag: string): boolean {
+  return flag === "--runtime" ||
+    flag === "--sanitize" ||
+    flag === "--runtime-lib" ||
+    flag === "-L" ||
+    flag === "-l" ||
+    flag === "--link-arg";
+}
+
+export function wantsCommandHelp(cmd: string, args: string[]): boolean {
+  const n = args.length as usize;
+  if (cmd === "run") {
+    let i: usize = 0;
+    while (i < n) {
+      const a = args[i];
+      if (a === "--") {
+        return false;
+      }
+      if (a === "-h" || a === "--help") {
+        return true;
+      }
+      if (runFlagTakesValue(a)) {
+        i += 2;
+        continue;
+      }
+      if (a.startsWith("-")) {
+        i += 1;
+        continue;
+      }
+      // Arguments after the program path belong to the user's program.
+      return false;
+    }
+    return false;
+  }
+  if (cmd === "watch") {
+    let i: usize = 0;
+    while (i < n) {
+      const a = args[i];
+      if (a === "-h" || a === "--help") {
+        return true;
+      }
+      if (a === "--once") {
+        i += 1;
+        continue;
+      }
+      return false;
+    }
+    return false;
+  }
+  for (let i: usize = 0; i < n; i += 1) {
+    const a = args[i];
+    if (a === "--") {
+      return false;
+    }
+    if (a === "-h" || a === "--help") {
+      return true;
+    }
+  }
+  return false;
+}
