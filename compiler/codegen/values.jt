@@ -143,6 +143,7 @@ import {
   ScopeEntry,
   StringParts,
   Writers,
+  ScopeToken,
   bugMessage,
 } from "./state.jt";
 
@@ -2318,7 +2319,7 @@ export function forOfString(
   body: StmtId,
 ): void {
   const varId = prog.names.binding(pattern);
-  enterScope(g);
+  const outerScope = enterScope(g);
   const strVal = eng.value(g, prog, iterable);
   const held = g.room(prog.types, tyString());
   llvmBuildStore(g.builder, strVal, held);
@@ -2342,20 +2343,20 @@ export function forOfString(
     end,
     depth: g.scopes.length as usize,
   });
-  enterScope(g);
+  const bodyScope = enterScope(g);
   if (varId !== null) {
     g.variables.set(varId, pieces.piece);
   }
   own(g, prog, eng, pieces.piece, tyString());
   eng.stmt(g, prog, body);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, test);
   }
 
   llvmPositionAtEnd(g.builder, end);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, outerScope);
 }
 
 export function forOfStringSplit(
@@ -2368,7 +2369,7 @@ export function forOfStringSplit(
   body: StmtId,
 ): void {
   const varId = prog.names.binding(pattern);
-  enterScope(g);
+  const outerScope = enterScope(g);
   const strVal = eng.value(g, prog, strExpr);
   const held = g.room(prog.types, tyString());
   llvmBuildStore(g.builder, strVal, held);
@@ -2395,20 +2396,20 @@ export function forOfStringSplit(
     end,
     depth: g.scopes.length as usize,
   });
-  enterScope(g);
+  const bodyScope = enterScope(g);
   if (varId !== null) {
     g.variables.set(varId, pieces.piece);
   }
   own(g, prog, eng, pieces.piece, tyString());
   eng.stmt(g, prog, body);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, test);
   }
 
   llvmPositionAtEnd(g.builder, end);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, outerScope);
 }
 
 export function newText(mut g: CodegenState, prog: Program): LlvmValue {
@@ -3371,19 +3372,22 @@ function countValue(
   }
 }
 
-export function enterScope(mut g: CodegenState): void {
+export function enterScope(mut g: CodegenState): ScopeToken {
   g.scopes.push([]);
+  return new ScopeToken(g.scopes.length as usize);
 }
 
 export function leaveScope(
   mut g: CodegenState,
   prog: Program,
   eng: CodegenEngine,
+  own token: ScopeToken,
 ): void {
   if (!g.ended()) {
     releaseScopesFrom(g, prog, eng, (g.scopes.length as usize) - 1);
   }
   g.scopes.pop();
+  token.consume();
 }
 
 export function own(

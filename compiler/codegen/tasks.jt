@@ -992,7 +992,7 @@ function defineSpawned(
     : result.clone();
   g.returning = gives.clone();
   taskBegin(g, prog, gives.clone());
-  eng.enterScope(g);
+  const taskScope = eng.enterScope(g);
   const goesOn = llvmGetLastParam(code);
   const worked = workedWith(prog, s);
   const capBase: usize = s.kind === SpawnedKind.Function
@@ -1054,7 +1054,7 @@ function defineSpawned(
   } else if (result.kind !== TypeKind.Void) {
     val = given;
   }
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, taskScope);
   giveBack(g, prog, val.hasValue, val.value);
   taskEnd(g, prog, eng);
 }
@@ -1712,7 +1712,7 @@ export function forAwait(
   if (variable === null) {
     return;
   }
-  eng.enterScope(g);
+  const outerScope = eng.enterScope(g);
   const handle = eng.value(g, prog, iterable);
   const held = g.room(prog.types, ty.clone());
   llvmBuildStore(g.builder, handle, held);
@@ -1737,7 +1737,7 @@ export function forAwait(
     end,
     depth: g.scopes.length as usize,
   });
-  eng.enterScope(g);
+  const bodyScope = eng.enterScope(g);
   const place = g.room(prog.types, sent.clone());
   const val = eng.unwrapped(g, prog, next.value, given);
   llvmBuildStore(g.builder, val, place);
@@ -1746,14 +1746,14 @@ export function forAwait(
     eng.ownPlace(g, place, sent);
   }
   eng.stmt(g, prog, body);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, round);
   }
 
   llvmPositionAtEnd(g.builder, end);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, outerScope);
 }
 
 // concurrency #two-ways-for-tasks-to-exchange-data
@@ -2223,7 +2223,7 @@ function defineIsolated(
   const handle = taskHandle(g);
   const onCrash = isolatedCrashHandler(g, prog, eng, resultTy.clone());
   g.call(g.runtime.taskIsolate, [handle, onCrash], "");
-  eng.enterScope(g);
+  const isoScope = eng.enterScope(g);
   const goesOn = llvmGetLastParam(code);
   const worked = isolatedWorkedWith(prog, key.targetKind, key.targetId);
   const capBase: usize = key.targetKind === IsolatedTargetKind.Function
@@ -2267,7 +2267,7 @@ function defineIsolated(
 
   const okObj = outcomeObject(g, prog, outcome.ok.clone(), true, innerVal.hasValue, innerVal.value);
   const okUnion = eng.widen(g, prog, okObj, outcome.ok, resultTy);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, isoScope);
   giveBack(g, prog, true, okUnion);
   taskEnd(g, prog, eng);
 }

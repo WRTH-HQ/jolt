@@ -62,14 +62,33 @@ export type Parsed = {
   diagnostics: Diagnostic[];
 };
 
-type Checkpoint = {
+@linear
+class Checkpoint {
   position: usize;
   tree: TreeLength;
   diagnostics: usize;
   errorCount: usize;
   recovering: boolean;
   stopped: boolean;
-};
+
+  constructor(
+    position: usize,
+    tree: TreeLength,
+    diagnostics: usize,
+    errorCount: usize,
+    recovering: boolean,
+    stopped: boolean,
+  ) {
+    this.position = position;
+    this.tree = tree;
+    this.diagnostics = diagnostics;
+    this.errorCount = errorCount;
+    this.recovering = recovering;
+    this.stopped = stopped;
+  }
+
+  consume(own this): void {}
+}
 
 type ResultTypeInfo = {
   isRef: boolean;
@@ -299,14 +318,14 @@ class Parser {
   }
 
   checkpoint(): Checkpoint {
-    const cp: Checkpoint = {
-      position: this.position,
-      tree: this.tree.length(),
-      diagnostics: this.diagnostics.length as usize,
-      errorCount: this.errorCount,
-      recovering: this.recovering,
-      stopped: this.stopped,
-    };
+    const cp = new Checkpoint(
+      this.position,
+      this.tree.length(),
+      this.diagnostics.length as usize,
+      this.errorCount,
+      this.recovering,
+      this.stopped,
+    );
     this.recovering = false;
     return cp;
   }
@@ -315,7 +334,7 @@ class Parser {
     return this.errorCount > cp.errorCount;
   }
 
-  rewind(cp: Checkpoint): void {
+  rewind(own cp: Checkpoint): void {
     this.position = cp.position;
     this.tree.truncate(cp.tree);
     while (this.diagnostics.length > cp.diagnostics) {
@@ -324,12 +343,14 @@ class Parser {
     this.errorCount = cp.errorCount;
     this.recovering = cp.recovering;
     this.stopped = cp.stopped;
+    cp.consume();
   }
 
-  commit(cp: Checkpoint): void {
+  commit(own cp: Checkpoint): void {
     if (cp.recovering) {
       this.recovering = true;
     }
+    cp.consume();
   }
 
   closingBracket(ahead: usize): usize? {

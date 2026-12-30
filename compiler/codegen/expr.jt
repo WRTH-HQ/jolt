@@ -2541,11 +2541,11 @@ export function stmt(
       return;
     case StmtKind.Block:
     case StmtKind.Unsafe: {
-      enterScope(g);
+      const scope = enterScope(g);
       for (let i: u32 = 0; i < s.b; i += 1) {
         eng.stmt(g, prog, prog.tree.extraIds[(s.a + i) as usize]);
       }
-      leaveScope(g, prog, eng);
+      leaveScope(g, prog, eng, scope);
       return;
     }
     case StmtKind.Item: {
@@ -2573,7 +2573,7 @@ export function stmt(
       loopStatement(g, prog, eng, s.b, NO_ID, s.a, false);
       return;
     case StmtKind.For: {
-      enterScope(g);
+      const scope = enterScope(g);
       if (s.a !== NO_ID) {
         eng.stmt(g, prog, s.a);
       }
@@ -2588,7 +2588,7 @@ export function stmt(
           loopStatement(g, prog, eng, s.b, s.c, s.d, true);
         }
       }
-      leaveScope(g, prog, eng);
+      leaveScope(g, prog, eng, scope);
       return;
     }
     case StmtKind.Return:
@@ -2818,9 +2818,9 @@ function returnedInResult(g: CodegenState, prog: Program, valueId: ExprId): Retu
 }
 
 function scoped(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: StmtId): void {
-  enterScope(g);
+  const scope = enterScope(g);
   eng.stmt(g, prog, id);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, scope);
 }
 
 function declarator(
@@ -3415,7 +3415,7 @@ function versionedWhileLoop(
     safeArrays: safeSet,
     affineSafe: [],
   });
-  enterScope(g);
+  const loopScope = enterScope(g);
   const bodyNode = prog.tree.stmt(body);
   for (let i: u32 = 0; i + 1 < bodyNode.b; i += 1) {
     if (g.ended()) {
@@ -3432,7 +3432,7 @@ function versionedWhileLoop(
       : stepNext;
     llvmBuildStore(g.builder, nextIdxVal, idxPlace);
   }
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, loopScope);
   g.loopBce.pop();
   g.breakables.pop();
   if (!g.ended()) {
@@ -3461,7 +3461,7 @@ function switchStatement(
   const llvm = g.llvmType(prog.types, ty.clone());
   const depth = g.scopes.length as usize;
 
-  enterScope(g);
+  const outerScope = enterScope(g);
   const val = eng.value(g, prog, subject);
   const placeVal = g.room(prog.types, ty.clone());
   llvmBuildStore(g.builder, val, placeVal);
@@ -3503,11 +3503,11 @@ function switchStatement(
   for (let i: u32 = 0; i < casesLen; i += 1) {
     const c = prog.tree.extraCases[(casesStart + i) as usize];
     llvmPositionAtEnd(g.builder, bodies[i as usize]);
-    enterScope(g);
+    const caseScope = enterScope(g);
     for (let j: u32 = 0; j < c.body.len; j += 1) {
       eng.stmt(g, prog, prog.tree.extraIds[(c.body.start + j) as usize]);
     }
-    leaveScope(g, prog, eng);
+    leaveScope(g, prog, eng, caseScope);
     if (!g.ended()) {
       const following = i + 1 < casesLen ? bodies[(i + 1) as usize] : after;
       llvmBuildBr(g.builder, following);
@@ -3516,7 +3516,7 @@ function switchStatement(
   g.breakables.pop();
 
   llvmPositionAtEnd(g.builder, after);
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, outerScope);
   llvmBuildBr(g.builder, end);
   llvmPositionAtEnd(g.builder, end);
 }

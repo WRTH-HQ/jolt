@@ -309,14 +309,44 @@ export type Breakable = {
   depth: usize;
 };
 
-export type SavedBuilder = {
+@linear
+export class SavedBuilder {
   hasBlock: boolean;
   block: LlvmBlock;
   hasLocation: boolean;
   location: LlvmValue;
   hasScope: boolean;
   scope: ActiveScope;
-};
+
+  constructor(
+    hasBlock: boolean,
+    block: LlvmBlock,
+    hasLocation: boolean,
+    location: LlvmValue,
+    hasScope: boolean,
+    scope: ActiveScope,
+  ) {
+    this.hasBlock = hasBlock;
+    this.block = block;
+    this.hasLocation = hasLocation;
+    this.location = location;
+    this.hasScope = hasScope;
+    this.scope = scope;
+  }
+
+  consume(own this): void {}
+}
+
+@linear
+export class ScopeToken {
+  depth: usize;
+
+  constructor(depth: usize) {
+    this.depth = depth;
+  }
+
+  consume(own this): void {}
+}
 
 export enum Holds {
   Places,
@@ -1614,17 +1644,17 @@ export class CodegenState {
     const loc = llvmGetCurrentDebugLocation(this.builder);
     const scope = this.debug.takeScope();
     llvmSetCurrentDebugLocation(this.builder, Pointer.null<u8>());
-    return {
-      hasBlock: !block.isNull(),
+    return new SavedBuilder(
+      !block.isNull(),
       block,
-      hasLocation: !loc.isNull(),
-      location: loc,
-      hasScope: scope !== null,
-      scope: scope !== null ? scope : { scope: Pointer.null<u8>(), file: Pointer.null<u8>() },
-    };
+      !loc.isNull(),
+      loc,
+      scope !== null,
+      scope !== null ? scope : { scope: Pointer.null<u8>(), file: Pointer.null<u8>() },
+    );
   }
 
-  leaveInternalFunction(saved: SavedBuilder): void {
+  leaveInternalFunction(own saved: SavedBuilder): void {
     if (saved.hasScope) {
       this.debug.restoreScope(saved.scope);
     } else {
@@ -1638,6 +1668,7 @@ export class CodegenState {
     } else {
       llvmSetCurrentDebugLocation(this.builder, Pointer.null<u8>());
     }
+    saved.consume();
   }
 }
 
@@ -1683,8 +1714,8 @@ export interface CodegenEngine {
   nothingHeld(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue?;
   retain(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
   release(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
-  enterScope(mut g: CodegenState): void;
-  leaveScope(mut g: CodegenState, prog: Program): void;
+  enterScope(mut g: CodegenState): ScopeToken;
+  leaveScope(mut g: CodegenState, prog: Program, own token: ScopeToken): void;
   ownPlace(mut g: CodegenState, place: LlvmValue, ty: Ty): void;
   releaseScopesFrom(mut g: CodegenState, prog: Program, depth: usize): void;
   releaseScopes(mut g: CodegenState, prog: Program): void;

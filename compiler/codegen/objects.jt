@@ -2893,7 +2893,7 @@ export function caught(
       }
     }
   } else if (kind === CatchKind.Block) {
-    eng.enterScope(g);
+    const scope = eng.enterScope(g);
     const caughtVar = prog.names.caughtVar(id);
     if (caughtVar !== null) {
       const p = g.room(prog.types, outcome.error.clone());
@@ -2905,7 +2905,7 @@ export function caught(
       eng.endValue(g, prog, error, outcome.error.clone());
     }
     eng.stmt(g, prog, target);
-    eng.leaveScope(g, prog);
+    eng.leaveScope(g, prog, scope);
   } else {
     const fallen = handlerCalled(g, prog, eng, target, error, outcome.error.clone());
     if (givesValue && fallen.hasValue) {

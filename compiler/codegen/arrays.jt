@@ -1049,7 +1049,7 @@ function forOfCollection(
 
   const ptrTy = g.ptrType();
   const obj = objectPlace(g, prog, eng, iterable);
-  eng.enterScope(g);
+  const outerScope = eng.enterScope(g);
   if (obj.temp.present) {
     ownIfHeld(g, prog, eng, obj.temp.place, obj.temp.ty);
   }
@@ -1080,7 +1080,7 @@ function forOfCollection(
     end,
     depth: g.scopes.length as usize,
   });
-  eng.enterScope(g);
+  const bodyScope = eng.enterScope(g);
   for (let i: usize = 0; i < (patNames.length as usize); i += 1) {
     const variable = prog.names.binding(patNames[i]);
     if (variable === null) {
@@ -1095,7 +1095,7 @@ function forOfCollection(
     elementNamed(g, prog, eng, variable, current, elemTy);
   }
   eng.stmt(g, prog, body);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, step);
@@ -1108,7 +1108,7 @@ function forOfCollection(
   llvmBuildBr(g.builder, test);
 
   llvmPositionAtEnd(g.builder, end);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, outerScope);
 }
 
 export function forOf(
@@ -1158,7 +1158,7 @@ export function forOf(
   const elemTy = elementTyOf(prog, iterTy);
   const ptrTy = g.ptrType();
   const obj = objectPlace(g, prog, eng, iterable);
-  eng.enterScope(g);
+  const outerScope = eng.enterScope(g);
   if (obj.temp.present) {
     ownIfHeld(g, prog, eng, obj.temp.place, obj.temp.ty);
   }
@@ -1187,13 +1187,13 @@ export function forOf(
     end,
     depth: g.scopes.length as usize,
   });
-  eng.enterScope(g);
+  const bodyScope = eng.enterScope(g);
   const elems = arrayElementsNonNull(g, block);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
   const current = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [index], "element");
   eng.bindPatternFromPlace(g, prog, pattern, current, elemTy);
   eng.stmt(g, prog, body);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, step);
@@ -1206,7 +1206,7 @@ export function forOf(
   llvmBuildBr(g.builder, test);
 
   llvmPositionAtEnd(g.builder, end);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, outerScope);
 }
 
 export function showElements(
@@ -2850,7 +2850,7 @@ export function forOfView(
   const elemTy = iterTy.kind === TypeKind.FixedArray
     ? prog.types.fixedArrays.element(iterTy.id)
     : elementTyOf(prog, iterTy);
-  eng.enterScope(g);
+  const outerScope = eng.enterScope(g);
   const eff = prog.types.effects.get(iterable);
   let hasPicked = false;
   let fromExpr = iterable;
@@ -2886,7 +2886,7 @@ export function forOfView(
     end,
     depth: g.scopes.length as usize,
   });
-  eng.enterScope(g);
+  const bodyScope = eng.enterScope(g);
   const elemLlvm = g.llvmType(prog.types, elemTy.clone());
   const current = llvmBuildGEP2(g.builder, elemLlvm, parts.elements, [index], "element");
   if (hasPicked) {
@@ -2897,7 +2897,7 @@ export function forOfView(
   }
   eng.bindPatternFromPlace(g, prog, pattern, current, elemTy);
   eng.stmt(g, prog, body);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, bodyScope);
   g.breakables.pop();
   if (!g.ended()) {
     llvmBuildBr(g.builder, step);
@@ -2910,7 +2910,7 @@ export function forOfView(
   llvmBuildBr(g.builder, test);
 
   llvmPositionAtEnd(g.builder, end);
-  eng.leaveScope(g, prog);
+  eng.leaveScope(g, prog, outerScope);
 }
 
 export function multiArrayMade(mut g: CodegenState, prog: Program, id: ExprId): LlvmValue {

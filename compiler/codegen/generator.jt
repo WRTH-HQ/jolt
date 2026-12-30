@@ -192,6 +192,7 @@ import {
   Program,
   StringParts,
   ViewParts,
+  ScopeToken,
   Writers,
 } from "./state.jt";
 import {
@@ -527,12 +528,12 @@ class Engine implements CodegenEngine {
     release(g, prog, this, val, ty.clone());
   }
 
-  enterScope(mut g: CodegenState): void {
-    enterScope(g);
+  enterScope(mut g: CodegenState): ScopeToken {
+    return enterScope(g);
   }
 
-  leaveScope(mut g: CodegenState, prog: Program): void {
-    leaveScope(g, prog, this);
+  leaveScope(mut g: CodegenState, prog: Program, own token: ScopeToken): void {
+    leaveScope(g, prog, this, token);
   }
 
   ownPlace(mut g: CodegenState, placeVal: LlvmValue, ty: Ty): void {
@@ -1271,7 +1272,7 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
     g.hasTraceFrame = true;
     g.traceFrame = frame;
   }
-  enterScope(g);
+  const fnScope = enterScope(g);
   const pTypes = g.paramTypes(prog.tree, prog.names, prog.types, id);
   for (let idx: usize = 0; idx < (pTypes.length as usize); idx += 1) {
     const variable = pTypes[idx].variable;
@@ -1366,7 +1367,7 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
       returned(g, prog, eng, true, fnNode.bodyId);
     }
   }
-  leaveScope(g, prog, eng);
+  leaveScope(g, prog, eng, fnScope);
   if (isAsync) {
     if (!g.ended()) {
       giveBack(g, prog, false, Pointer.null<u8>());
