@@ -12,7 +12,14 @@ import {
   bufWithPrefixCapacity,
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
-import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
+import {
+  isMemoryChecked,
+  memoryFreed,
+  memoryMade,
+  memoryUsedAfterFree,
+  slabAllocBlock,
+  slabFreeBlockAuto,
+} from "./memory.jt";
 import { sysIsMultiThreaded } from "./sys/mod.jt";
 import {
   pushDecI128,
@@ -44,6 +51,8 @@ export const SSO_MAX: usize = 23;
 const HEADER_SIZE: usize = sizeOf<StringHeader>();
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 const FREED_BYTE: u8 = 0xff;
+const STRING_SLAB_BIT: usize = 0x8000_0000_0000_0000;
+const STRING_SLAB_MAX_BYTES: usize = 2048;
 
 const EMPTY_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const EMPTY_SIZE: Atomic<usize> = new Atomic<usize>(0);
@@ -89,10 +98,18 @@ export function joltStringNull(): JoltString {
 
 export function joltStringAllocData(length: usize): Pointer<u8> {
   const total = HEADER_SIZE + length;
-  const block = rawAllocAligned(total, 16);
+  let block = Pointer.null<u8>();
+  let storedLen = length;
+  if (!isMemoryChecked() && total <= STRING_SLAB_MAX_BYTES) {
+    let dummy: usize = 0;
+    block = slabAllocBlock(total, Pointer.of(dummy));
+    storedLen = length | STRING_SLAB_BIT;
+  } else {
+    block = rawAllocAligned(total, 16);
+  }
   unsafe {
     block.cast<usize>().write(1);
-    block.add(8).cast<usize>().write(length);
+    block.add(8).cast<usize>().write(storedLen);
     memoryMade();
     return block.add(HEADER_SIZE);
   }
@@ -151,7 +168,7 @@ export function jolt_string_own(
     unsafe result.write(joltStringNew(start, length));
     return;
   }
-  const held = unsafe buffer.sub(HEADER_SIZE).add(8).cast<usize>().read();
+  const held = (unsafe buffer.sub(HEADER_SIZE).add(8).cast<usize>().read()) & (~STRING_SLAB_BIT);
   if (length === held) {
     unsafe result.write(joltStringPart(buffer, start, length));
     return;
@@ -264,12 +281,17 @@ export function jolt_string_release(buffer: Pointer<u8>): void {
       return;
     }
     memoryFreed();
+    const rawSize = unsafe block.add(8).cast<usize>().read();
     if (isMemoryChecked()) {
-      const size = unsafe block.add(8).cast<usize>().read();
+      const size = rawSize & (~STRING_SLAB_BIT);
       unsafe {
         countPtr.write(FREED_MARK);
         memset(buffer, FREED_BYTE as i32, size);
       }
+      return;
+    }
+    if ((rawSize & STRING_SLAB_BIT) !== 0) {
+      slabFreeBlockAuto(block);
       return;
     }
     unsafe free(block);
@@ -290,12 +312,17 @@ export function jolt_string_release(buffer: Pointer<u8>): void {
     }
   }
   memoryFreed();
+  const rawSize = unsafe block.add(8).cast<usize>().read();
   if (isMemoryChecked()) {
-    const size = unsafe block.add(8).cast<usize>().read();
+    const size = rawSize & (~STRING_SLAB_BIT);
     unsafe {
       countPtr[0].store(FREED_MARK);
       memset(buffer, FREED_BYTE as i32, size);
     }
+    return;
+  }
+  if ((rawSize & STRING_SLAB_BIT) !== 0) {
+    slabFreeBlockAuto(block);
     return;
   }
   unsafe free(block);

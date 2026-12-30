@@ -14,7 +14,13 @@ import {
   rawRealloc,
   writeLit,
 } from "./libc.jt";
-import { memoryFreed, memoryMade } from "./memory.jt";
+import {
+  isMemoryChecked,
+  memoryFreed,
+  memoryMade,
+  slabAllocBlock,
+  slabFreeBlock,
+} from "./memory.jt";
 import {
   sysCondBroadcast,
   sysCondInitMonotonic,
@@ -26,9 +32,6 @@ import {
   sysMutexLock,
   sysMutexUnlock,
   sysRealtimeNs,
-  sysTlsCreate,
-  sysTlsGet,
-  sysTlsSet,
 } from "./sys/mod.jt";
 
 export const TASK_CODE: usize = 16;
@@ -81,11 +84,7 @@ const WORKER_BUSY_OFF: usize = 104;
 const WORKER_STEAL_RNG_OFF: usize = 112;
 const DEQUE_CAP: usize = 4096;
 const DEQUE_MASK: usize = 4095;
-
-const FREELIST_BUCKETS: usize = 4;
-const WORKER_FL_STRIDE: usize = 64;
-const WORKER_FL_BUCKET_STRIDE: usize = 16;
-const FREELIST_BUCKET_CAP: usize = 256;
+const TASK_SLAB_MAX_BYTES: usize = 2048;
 
 @layout("C")
 export type TaskHeader = {
@@ -138,10 +137,7 @@ const SCHED_ROOT_TASK: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const JOLT_TLS_WORKER_ID: Atomic<usize> = new Atomic<usize>(0);
-const CUR_TASK_TLS_STATE: Atomic<u32> = new Atomic<u32>(0);
-const CUR_TASK_TLS_KEY: Atomic<usize> = new Atomic<usize>(0);
-
-const WORKER_FL_PTR: Atomic<usize> = new Atomic<usize>(0);
+const JOLT_TLS_CUR_TASK: Atomic<usize> = new Atomic<usize>(0);
 
 export function alignUp16(n: usize): usize {
   return ((n + 15) >> 4) << 4;
@@ -195,11 +191,11 @@ export function initWorkerDeques(count: usize): void {
 }
 
 export function setCurrentWorkerId(wid: usize): void {
-  JOLT_TLS_WORKER_ID.store(wid + 1);
+  unsafe Pointer.of(JOLT_TLS_WORKER_ID).cast<usize>().write(wid + 1);
 }
 
 export function currentWorkerId(): isize {
-  const addr = JOLT_TLS_WORKER_ID.load();
+  const addr = unsafe Pointer.of(JOLT_TLS_WORKER_ID).cast<usize>().read();
   return addr === 0 ? -1 : (addr - 1) as isize;
 }
 
@@ -920,29 +916,13 @@ export function timersPopFirstLocked(): Pointer<u8> {
   }
 }
 
-function curTaskTlsKey(): usize {
-  if (CUR_TASK_TLS_STATE.load() === 2) {
-    return CUR_TASK_TLS_KEY.load();
-  }
-  if (CUR_TASK_TLS_STATE.compareExchange(0, 1)) {
-    const key = sysTlsCreate();
-    CUR_TASK_TLS_KEY.store(key);
-    CUR_TASK_TLS_STATE.store(2);
-    return key;
-  }
-  while (CUR_TASK_TLS_STATE.load() !== 2) {}
-  return CUR_TASK_TLS_KEY.load();
-}
-
 export function setCurrentThreadTask(task: Pointer<u8>): void {
-  sysTlsSet(curTaskTlsKey(), task);
+  unsafe Pointer.of(JOLT_TLS_CUR_TASK).cast<usize>().write(task.address());
 }
 
 export function currentThreadTask(): Pointer<u8> {
-  if (CUR_TASK_TLS_STATE.load() !== 2) {
-    return Pointer.null<u8>();
-  }
-  return sysTlsGet(CUR_TASK_TLS_KEY.load()) ?? Pointer.null<u8>();
+  const addr = unsafe Pointer.of(JOLT_TLS_CUR_TASK).cast<usize>().read();
+  return addr === 0 ? Pointer.null<u8>() : (unsafe Pointer.fromAddress<u8>(addr));
 }
 
 function isolatedAddEntryLocked(addr: usize, owner: Pointer<u8>, onCrash: Pointer<u8>): void {
@@ -1295,78 +1275,16 @@ export function taskStuck(): void {
   unsafe exit(TASK_BUG_EXIT);
 }
 
-function getWorkerFreelists(): Pointer<u8> {
-  const existing = WORKER_FL_PTR.load();
-  if (existing !== 0) {
-    return unsafe Pointer.fromAddress<u8>(existing);
-  }
-  const block = rawAllocZeroed(MAX_WORKERS * WORKER_FL_STRIDE);
-  if (WORKER_FL_PTR.compareExchange(0, block.address())) {
-    return block;
-  }
-  unsafe free(block);
-  return unsafe Pointer.fromAddress<u8>(WORKER_FL_PTR.load());
-}
-
-function freelistBucketForNeed(need: usize): isize {
-  if (need <= 64) { return 0; }
-  if (need <= 128) { return 1; }
-  if (need <= 256) { return 2; }
-  if (need <= 512) { return 3; }
-  return -1;
-}
-
-function freelistBucketSize(bucket: usize): usize {
-  if (bucket === 0) { return 64; }
-  if (bucket === 1) { return 128; }
-  if (bucket === 2) { return 256; }
-  return 512;
-}
-
-function freelistBucketForAlloc(allocSize: usize): isize {
-  if (allocSize === 64) { return 0; }
-  if (allocSize === 128) { return 1; }
-  if (allocSize === 256) { return 2; }
-  if (allocSize === 512) { return 3; }
-  return -1;
-}
-
 @extern("C")
 export function jolt_task_room(size: usize): Pointer<u8> {
   const need = size + TASK_BEFORE;
-  const bucket = freelistBucketForNeed(need);
-  if (bucket >= 0) {
-    const allocSize = freelistBucketSize(bucket as usize);
-    const wid = currentWorkerId();
-    let room = Pointer.null<u8>();
-    if (wid >= 0 && (wid as usize) < MAX_WORKERS) {
-      const fl = getWorkerFreelists();
-      const slot = unsafe fl.add((wid as usize) * WORKER_FL_STRIDE + (bucket as usize) * WORKER_FL_BUCKET_STRIDE);
-      const headPtr = unsafe slot.cast<Pointer<u8>>();
-      const head = unsafe headPtr.read();
-      if (!head.isNull()) {
-        unsafe {
-          const next = head.add(TASK_BEFORE).cast<Pointer<u8>>().read();
-          headPtr.write(next);
-          const countPtr = slot.add(8).cast<usize>();
-          countPtr.write(countPtr.read() - 1);
-        }
-        room = head;
-      }
-    }
-    if (room.isNull()) {
-      room = rawAllocAligned(allocSize, TASK_ALIGN);
-    }
-    memoryMade();
-    unsafe {
-      room.cast<usize>().write(allocSize);
-      return room.add(TASK_BEFORE);
-    }
-  }
-  const room = rawAllocAligned(need, TASK_ALIGN);
+  let storedSize: usize = need;
+  const room = (!isMemoryChecked() && need <= TASK_SLAB_MAX_BYTES)
+    ? slabAllocBlock(need, Pointer.of(storedSize))
+    : rawAllocAligned(need, TASK_ALIGN);
   memoryMade();
   unsafe {
-    room.cast<usize>().write(need);
+    room.cast<usize>().write(storedSize);
     return room.add(TASK_BEFORE);
   }
 }
@@ -1379,24 +1297,9 @@ export function jolt_task_free(block: Pointer<u8>): void {
   const room = unsafe block.sub(TASK_BEFORE);
   const allocSize = unsafe room.cast<usize>().read();
   memoryFreed();
-  const bucket = freelistBucketForAlloc(allocSize);
-  if (bucket >= 0) {
-    const wid = currentWorkerId();
-    if (wid >= 0 && (wid as usize) < MAX_WORKERS) {
-      const fl = getWorkerFreelists();
-      const slot = unsafe fl.add((wid as usize) * WORKER_FL_STRIDE + (bucket as usize) * WORKER_FL_BUCKET_STRIDE);
-      const countPtr = unsafe slot.add(8).cast<usize>();
-      const count = unsafe countPtr.read();
-      if (count < FREELIST_BUCKET_CAP) {
-        unsafe {
-          const headPtr = slot.cast<Pointer<u8>>();
-          room.add(TASK_BEFORE).cast<Pointer<u8>>().write(headPtr.read());
-          headPtr.write(room);
-          countPtr.write(count + 1);
-        }
-        return;
-      }
-    }
+  if (!isMemoryChecked() && allocSize <= TASK_SLAB_MAX_BYTES) {
+    slabFreeBlock(room, allocSize);
+    return;
   }
   unsafe free(room);
 }
