@@ -795,8 +795,9 @@ into stricter consumption checks per type or function:
 - **`@mustUse`** (or `@mustUse("reason")`) applies to `function`, `class`,
   `type`, `interface`, `enum`, and class/interface method declarations.
   Ignoring a return value from a `@mustUse` function or method, or a value of
-  a `@mustUse` type, triggers a `must-use` warning; explicitly discard with
-  `const _ = ...` when intentional.
+  a `@mustUse` type, triggers a `must-use` warning. To discard a value on
+  purpose, bind it to `_` (`const _ = ...`, which can be repeated in the same
+  scope) or any `_`-prefixed name such as `const _ok = ...`.
 - **`@linear`** applies to `class` declarations whose instances must be
   consumed explicitly rather than silently dropped (for example, a database
   transaction that must either `commit` or `rollback`). Leaving a `@linear`
@@ -819,7 +820,10 @@ class Tx {
 }
 
 function run(ok: boolean): void {
-  const _ = tryLock();
+  if (!tryLock()) return;       // normal use
+  tryLock();                    // warning: must-use
+  const _ = tryLock();          // intentionally ignored (or const _ok = ...)
+
   const tx = new Tx(1);
   if (ok) {
     tx.commit();

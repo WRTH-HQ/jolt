@@ -41,7 +41,7 @@ function add(a: number, b: number): number {
 
 ### Shadowing and namespaces
 
-Declaring the same name twice in the same block is a compile error (function parameters belong to the function body's block). An inner block may declare a name that already exists in an outer block; inside the inner block, the name refers to the inner declaration.
+Declaring the same name twice in the same block is a compile error (function parameters belong to the function body's block). The single underscore `_` is a discard binding: it cannot be read, and it can be repeated in the same scope (including parameter lists and destructuring patterns). An inner block may declare a name that already exists in an outer block; inside the inner block, the name refers to the inner declaration.
 
 ```ts
 function main() {
