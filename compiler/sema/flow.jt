@@ -9,6 +9,7 @@ import {
   StmtKind,
   SymbolId,
   Tree,
+  TypeMemberKind,
   Visibility,
 } from "../syntax/tree.jt";
 import { Names, VariableId } from "./names.jt";
@@ -947,6 +948,41 @@ export function readFlows(
   }
 
   const flows = new Flows(methods.clone());
+
+  for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
+    const st = tree.stmts[i];
+    if (st.kind !== StmtKind.Item) {
+      continue;
+    }
+    const it = tree.itemNode(st.a);
+    if (it.kind !== ItemKind.Interface) {
+      continue;
+    }
+    for (let j: u32 = 0; j < it.f; j += 1) {
+      const m = tree.extraTypeMembers[(it.e + j) as usize];
+      if (m.kind !== TypeMemberKind.Method) {
+        continue;
+      }
+      const fnId = m.id;
+      const fn = tree.fnNode(fnId);
+      for (let idx: usize = 0; idx < (fn.params.len as usize); idx += 1) {
+        const wp = tree.extraParams[(fn.params.start as usize) + idx];
+        if (wp.mode !== ParamMode.None) {
+          const pk = paramKey({ fnId, index: idx });
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: wp.mode, span: wp.modeSpan.clone() });
+        }
+      }
+      if (fn.hasReceiver) {
+        const recv = tree.extraParams[fn.receiverIndex as usize];
+        if (recv.mode !== ParamMode.None) {
+          const pk = paramKey({ fnId, index: fn.params.len as usize });
+          if (flows.modes.get(pk) === null) { flows.modeKeys.push(pk); }
+          flows.modes.set(pk, { mode: recv.mode, span: recv.modeSpan.clone() });
+        }
+      }
+    }
+  }
 
   for (let fi: usize = 0; fi < (allFns.length as usize); fi += 1) {
     const fnId = allFns[fi];

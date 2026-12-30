@@ -757,6 +757,7 @@ export class TypeState {
   outcomes: Outcomes;
   tried: Map<ExprId, TriedPair>;
   methodsCalled: Map<ExprId, FunctionId>;
+  interfaceMethodsCalled: Map<ExprId, FunctionId>;
   hasSetThrough: boolean;
   setThrough: ExprId;
   staticValues: Map<ExprId, ExprId>;
@@ -873,6 +874,7 @@ export class TypeState {
     this.outcomes = new Outcomes();
     this.tried = new Map<ExprId, TriedPair>();
     this.methodsCalled = new Map<ExprId, FunctionId>();
+    this.interfaceMethodsCalled = new Map<ExprId, FunctionId>();
     this.hasSetThrough = false;
     this.setThrough = NO_ID;
     this.staticValues = new Map<ExprId, ExprId>();
@@ -2137,6 +2139,7 @@ export class TypeState {
     out.outcomes = this.outcomes.clone();
     out.tried = this.tried.clone();
     out.methodsCalled = this.methodsCalled.clone();
+    out.interfaceMethodsCalled = this.interfaceMethodsCalled.clone();
     out.staticValues = this.staticValues.clone();
     out.instanceChecks = this.instanceChecks.clone();
     out.implemented = this.implemented.clone();

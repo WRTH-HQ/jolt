@@ -3782,6 +3782,7 @@ export function interfaceMethodCall(
     }
     return tyError();
   }
+  c.interfaceMethodsCalled.set(tree.expr(id).a, fnId);
   const ms = c.interfaces.methodSignature(iface, name.symbol);
   if (ms !== null) {
     eng.libraryArguments(c, tree, names, flows, body, id, name, ms.params.clone(), 0, args);

@@ -1,0 +1,35 @@
+// basics #attributes: @linear values consumed through interface own parameters compile and run
+@linear
+class Token {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  consume(own this): i32 {
+    return this.id;
+  }
+}
+
+interface Sink {
+  take(own tok: Token): i32;
+}
+
+class Impl implements Sink {
+  constructor() {}
+  take(own tok: Token): i32 {
+    return tok.consume();
+  }
+}
+
+function run(sink: Sink, id: i32): i32 {
+  const tok = new Token(id);
+  return sink.take(tok);
+}
+
+function main(): void {
+  const impl = new Impl();
+  const s: Sink = impl;
+  const r = run(s, 77);
+  // prints: 77
+  console.log(`${r}`);
+}

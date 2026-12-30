@@ -1367,6 +1367,13 @@ class Lowering {
         hasRecv = true;
         recvObj = hasPicked ? pickedFrom : ce.a;
         recvTo = toParameter(fnId, rp.index);
+      } else {
+        const fn = tree.fnNode(fnId);
+        if (fn.hasReceiver) {
+          hasRecv = true;
+          recvObj = hasPicked ? pickedFrom : ce.a;
+          recvTo = toParameter(fnId, fn.params.len as usize);
+        }
       }
     }
     if (ce.kind === ExprKind.Member && !hasRecv) {

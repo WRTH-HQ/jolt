@@ -1300,6 +1300,7 @@ export class Types {
   outcomes: Outcomes;
   tried: Map<ExprId, TriedPair>;
   methodsCalled: Map<ExprId, FunctionId>;
+  interfaceMethodsCalled: Map<ExprId, FunctionId>;
   staticValues: Map<ExprId, ExprId>;
   instanceChecks: Map<ExprId, Ty>;
   implemented: Implemented[];
@@ -1366,6 +1367,7 @@ export class Types {
     this.outcomes = new Outcomes();
     this.tried = new Map<ExprId, TriedPair>();
     this.methodsCalled = new Map<ExprId, FunctionId>();
+    this.interfaceMethodsCalled = new Map<ExprId, FunctionId>();
     this.staticValues = new Map<ExprId, ExprId>();
     this.instanceChecks = new Map<ExprId, Ty>();
     this.implemented = [];

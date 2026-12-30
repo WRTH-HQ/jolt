@@ -164,6 +164,24 @@ function inOrder(diagnostics: Diagnostic[]): Diagnostic[] {
   return out;
 }
 
+function mergeMethods(
+  concrete: Map<ExprId, FunctionId>,
+  iface: Map<ExprId, FunctionId>,
+): Map<ExprId, FunctionId> {
+  const out = concrete.clone();
+  const keys = iface.keys();
+  for (let i: usize = 0; i < (keys.length as usize); i += 1) {
+    const k = keys[i];
+    if (out.get(k) === null) {
+      const v = iface.get(k);
+      if (v !== null) {
+        out.set(k, v);
+      }
+    }
+  }
+  return out;
+}
+
 function methodsEqual(a: Map<ExprId, FunctionId>, b: Map<ExprId, FunctionId>): boolean {
   if (a.size !== b.size) { return false; }
   const keys = a.keys();
@@ -250,10 +268,11 @@ export function checked(
   while (rounds < 128) {
     rounds += 1;
     const copied = instantiateNeeded(tree, types);
-    if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
+    const nextMethods = mergeMethods(types.methodsCalled, types.interfaceMethodsCalled);
+    if (!copied && methodsEqual(nextMethods, methods) && effectsEqual(types.effects, effects)) {
       break;
     }
-    methods = types.methodsCalled.clone();
+    methods = nextMethods;
     effects = types.effects.clone();
     if (copied) {
       names = resolveNames(tree);
@@ -343,10 +362,11 @@ export function analyze(
   let types = checkTypes(tree, names, flows);
   while (true) {
     const copied = instantiateNeeded(tree, types);
-    if (!copied && methodsEqual(types.methodsCalled, methods) && effectsEqual(types.effects, effects)) {
+    const nextMethods = mergeMethods(types.methodsCalled, types.interfaceMethodsCalled);
+    if (!copied && methodsEqual(nextMethods, methods) && effectsEqual(types.effects, effects)) {
       break;
     }
-    methods = types.methodsCalled.clone();
+    methods = nextMethods;
     effects = types.effects.clone();
     if (copied) {
       names = resolveNames(tree);
