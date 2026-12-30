@@ -156,14 +156,20 @@ const OP_SLOTS_CURSOR: Atomic<usize> = new Atomic<usize>(0);
 const WORKER_RING_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
 const WORKER_RING_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
 
-function ringLock(_ring: Pointer<Uring>): void {
-  while (!POLLER_LOCK.compareExchange(0, 1)) {
-    const _y = unsafe sched_yield();
+@linear
+class RingLockGuard {
+  constructor() {}
+
+  unlock(own this): void {
+    POLLER_LOCK.store(0);
   }
 }
 
-function ringUnlock(_ring: Pointer<Uring>): void {
-  POLLER_LOCK.store(0);
+function ringLock(_ring: Pointer<Uring>): RingLockGuard {
+  while (!POLLER_LOCK.compareExchange(0, 1)) {
+    const _y = unsafe sched_yield();
+  }
+  return new RingLockGuard();
 }
 
 function uringDisabledByEnv(): boolean {
@@ -473,7 +479,7 @@ export function uringPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
     return false;
   }
   const ring = getPollerRing();
-  ringLock(ring);
+  const lk = ringLock(ring);
   unsafe {
     let rv = ring.read();
     rv.wakeFd = wakeFd;
@@ -483,7 +489,7 @@ export function uringPollerAddWake(pollerFd: i32, wakeFd: i32): boolean {
   if (ok) {
     flushSqLocked(ring);
   }
-  ringUnlock(ring);
+  lk.unlock();
   return ok;
 }
 
@@ -492,9 +498,9 @@ export function uringPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
     return false;
   }
   const ring = getPollerRing();
-  ringLock(ring);
+  const lk = ringLock(ring);
   if (isFdActiveLocked(ring, fd)) {
-    ringUnlock(ring);
+    lk.unlock();
     return true;
   }
   const ok = queuePollAddLocked(
@@ -506,7 +512,7 @@ export function uringPollerAddPersistent(pollerFd: i32, fd: i32): boolean {
   if (ok) {
     setFdActiveLocked(ring, fd, 1);
   }
-  ringUnlock(ring);
+  lk.unlock();
   return ok;
 }
 
@@ -515,7 +521,7 @@ export function uringPollerArmOut(pollerFd: i32, fd: i32): void {
     return;
   }
   const ring = getPollerRing();
-  ringLock(ring);
+  const lk = ringLock(ring);
   const sqe = getSqeLocked(ring);
   if (!sqe.isNull()) {
     unsafe {
@@ -527,7 +533,7 @@ export function uringPollerArmOut(pollerFd: i32, fd: i32): void {
     }
     commitSqeLocked(ring);
   }
-  ringUnlock(ring);
+  lk.unlock();
 }
 
 export function uringPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
@@ -538,7 +544,7 @@ export function uringPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
   let mask: u32 = 0;
   if ((pollMask & 1) !== 0) { mask = mask | POLL_IN; }
   if ((pollMask & 4) !== 0) { mask = mask | POLL_OUT; }
-  ringLock(ring);
+  const lk = ringLock(ring);
   if (isFdActiveLocked(ring, fd)) {
     queuePollRemoveLocked(ring, (fd as u32) as u64);
   }
@@ -547,7 +553,7 @@ export function uringPollerSetFd(pollerFd: i32, fd: i32, pollMask: i16): void {
     setFdActiveLocked(ring, fd, 1);
   }
   flushSqLocked(ring);
-  ringUnlock(ring);
+  lk.unlock();
 }
 
 export function uringPollerDelFd(pollerFd: i32, fd: i32): void {
@@ -555,14 +561,14 @@ export function uringPollerDelFd(pollerFd: i32, fd: i32): void {
     return;
   }
   const ring = getPollerRing();
-  ringLock(ring);
+  const lk = ringLock(ring);
   if (isFdActiveLocked(ring, fd)) {
     setFdActiveLocked(ring, fd, 0);
     queuePollRemoveLocked(ring, (fd as u32) as u64);
     queuePollRemoveLocked(ring, UD_OUT_BIT | ((fd as u32) as u64));
     flushSqLocked(ring);
   }
-  ringUnlock(ring);
+  lk.unlock();
 }
 
 function getOpSlots(): Pointer<UringOpSlot> {
@@ -642,10 +648,10 @@ function submitAsyncOp(
   unsafe outGen.write(gen);
 
   const ud: u64 = UD_OP_BIT | ((gen as u64) << 16) | ((slotIdx as u32) as u64);
-  ringLock(ring);
+  const lk = ringLock(ring);
   const sqe = getSqeLocked(ring);
   if (sqe.isNull()) {
-    ringUnlock(ring);
+    lk.unlock();
     sv.task = Pointer.null<u8>();
     unsafe slot.write(sv);
     unsafe opSlotStateAtom(slot)[0].store(OP_STATE_FREE);
@@ -661,7 +667,7 @@ function submitAsyncOp(
     sqe.add(32).cast<u64>().write(ud);
   }
   commitSqeLocked(ring);
-  ringUnlock(ring);
+  lk.unlock();
   return slotIdx;
 }
 
@@ -724,7 +730,7 @@ export function uringOpAbandon(slotIdx: i32, gen: u32): void {
     const ring = getPollerRing();
     if (!ring.isNull()) {
       const targetUd: u64 = UD_OP_BIT | ((gen as u64) << 16) | ((slotIdx as u32) as u64);
-      ringLock(ring);
+      const lk = ringLock(ring);
       const sqe = getSqeLocked(ring);
       if (!sqe.isNull()) {
         unsafe {
@@ -735,7 +741,7 @@ export function uringOpAbandon(slotIdx: i32, gen: u32): void {
         commitSqeLocked(ring);
         flushSqLocked(ring);
       }
-      ringUnlock(ring);
+      lk.unlock();
     }
     return;
   }
@@ -760,7 +766,7 @@ export function uringPollerWait(
     return -1;
   }
   const ring = getPollerRing();
-  ringLock(ring);
+  const lk1 = ringLock(ring);
   const rv = unsafe ring.read();
   const toSubmit = rv.sqPending;
   if (toSubmit > 0) {
@@ -774,7 +780,7 @@ export function uringPollerWait(
   const cqTailBefore = unsafe rv.cqTail.cast<Atomic<u32>>()[0].load();
   const alreadyReady = cqTailBefore - cqHeadBefore;
   const sqFlags = unsafe rv.sqFlags.cast<Atomic<u32>>()[0].load();
-  ringUnlock(ring);
+  lk1.unlock();
 
   const minComplete: i64 = timeoutMs === 0 || alreadyReady > 0 ? 0 : 1;
   const needTaskrun = (sqFlags & IORING_SQ_TASKRUN) !== 0;
@@ -813,7 +819,7 @@ export function uringPollerWait(
   let doneRes: Array<i32, 64> = Array.fill(0);
   let doneCount: usize = 0;
 
-  ringLock(ring);
+  const lk2 = ringLock(ring);
   const rv2 = unsafe ring.read();
   const mask = unsafe rv2.cqMask.read();
   let head = unsafe rv2.cqHead.read();
@@ -902,7 +908,7 @@ export function uringPollerWait(
     }
   }
   unsafe rv2.cqHead.cast<Atomic<u32>>()[0].store(head);
-  ringUnlock(ring);
+  lk2.unlock();
 
   for (let i: usize = 0; i < doneCount; i += 1) {
     const task = doneTasks[i];
