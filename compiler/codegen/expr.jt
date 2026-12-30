@@ -29,6 +29,7 @@ import {
 import { Builtin, DefKind, Global, VariableId, builtinFromId } from "../sema/names.jt";
 import { Value, ValueKind } from "../sema/evaluate.jt";
 import { EnumValueKind, StartKind } from "../sema/types/tables.jt";
+import { objectFieldOrder, objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntLiteral,
   Integer,
@@ -1078,9 +1079,10 @@ export function constValueToLlvm(
   if (val.kind === ValueKind.Object && ty.kind === TypeKind.Object) {
     const layout = prog.types.objects.layout(ty.id);
     const fields = prog.types.objects.fields(ty.id);
+    const order = objectFieldOrder(prog.types, ty.id);
     const llvmFields: LlvmValue[] = [];
-    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-      const field = fields[i];
+    for (let i: usize = 0; i < (order.length as usize); i += 1) {
+      const field = fields[order[i] as usize];
       let foundIdx: usize = val.fields.length as usize;
       for (let j: usize = 0; j < (val.fields.length as usize); j += 1) {
         if (val.fields[j].symbol === field.name) {
@@ -2204,7 +2206,8 @@ export function made(
         retain(g, prog, eng, val, kept);
       }
     }
-    const fieldPtr = llvmBuildStructGEP2(g.builder, llvmTy, placeVal, fieldIdx, "field");
+    const slot = objectFieldSlot(prog.types, obj, fieldIdx);
+    const fieldPtr = llvmBuildStructGEP2(g.builder, llvmTy, placeVal, slot, "field");
     llvmBuildStore(g.builder, val, fieldPtr);
   }
   return placeVal;
@@ -2902,7 +2905,8 @@ export function blank(
     const fields = prog.types.objects.fields(ty.id);
     for (let i: usize = 0; i < (fields.length as usize); i += 1) {
       const b = blank(g, prog, eng, fields[i].ty.clone());
-      madeVal = llvmBuildInsertValue(g.builder, madeVal, b, i as u32, "blank");
+      const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+      madeVal = llvmBuildInsertValue(g.builder, madeVal, b, slot, "blank");
     }
     return madeVal;
   }

@@ -27,7 +27,7 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
-import { alignOf, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
+import { alignOf, objectFieldOrder, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
 import {
   Linkage,
   LlvmAttribute,
@@ -1327,9 +1327,10 @@ export class CodegenState {
     }
     const layout = types.objects.layout(obj);
     const objFields = types.objects.fields(obj);
+    const order = objectFieldOrder(types, obj);
     const fields: LlvmType[] = [];
-    for (let i: usize = 0; i < (objFields.length as usize); i += 1) {
-      fields.push(this.llvmType(types, objFields[i].ty));
+    for (let i: usize = 0; i < (order.length as usize); i += 1) {
+      fields.push(this.llvmType(types, objFields[order[i] as usize].ty));
     }
     const raw = llvmStructType(this.context, fields, layout.packed);
     if (layout.hasAlign) {

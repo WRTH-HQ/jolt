@@ -25,6 +25,7 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { ArrayMake, ArrayMakeKind } from "../sema/types/tables.jt";
+import { objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -916,7 +917,8 @@ function objectCloneHelper(
     if (!holdsArray(g, prog, eng, fieldTy.clone())) {
       continue;
     }
-    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, i as u32, "field");
+    const slot = objectFieldSlot(prog.types, obj, i as u32);
+    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, slot, "field");
     if (
       fieldTy.kind === TypeKind.Object &&
       !prog.types.interfaces.hasMethods(fieldTy.id) &&
@@ -3031,7 +3033,8 @@ export function multiArrayMethod(
     const itemVal = eng.value(g, prog, args[0].value);
     for (let i: usize = 0; i < (cols.length as usize); i += 1) {
       const colPtr = llvmBuildStructGEP2(g.builder, maLlvm, place.place, i as u32, "ma_col_ptr");
-      const fieldVal = llvmBuildExtractValue(g.builder, itemVal, i as u32, "ma_field");
+      const phys = objectFieldSlot(prog.types, elemTy.id, i as u32);
+      const fieldVal = llvmBuildExtractValue(g.builder, itemVal, phys, "ma_field");
       push(g, prog, eng, colPtr, tyArray(cols[i]), fieldVal, false);
     }
     if (place.temp.present) {
@@ -3065,7 +3068,8 @@ export function multiArrayMethod(
       const fieldLlvm = g.llvmType(prog.types, fields[i].ty.clone());
       const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [nextLen], "slot");
       const val = llvmBuildLoad2(g.builder, fieldLlvm, slot, "val");
-      item = llvmBuildInsertValue(g.builder, item, val, i as u32, "item");
+      const phys = objectFieldSlot(prog.types, elemTy.id, i as u32);
+      item = llvmBuildInsertValue(g.builder, item, val, phys, "item");
     }
     const someVal = eng.someValue(g, prog, item, resultTy.clone());
     const takeEnd = llvmGetInsertBlock(g.builder);
@@ -3103,7 +3107,8 @@ export function multiArrayMethod(
       const val = holdsArray(g, prog, eng, fieldTy.clone())
         ? copied(g, prog, eng, raw, fieldTy)
         : raw;
-      item = llvmBuildInsertValue(g.builder, item, val, i as u32, "item");
+      const phys = objectFieldSlot(prog.types, elemTy.id, i as u32);
+      item = llvmBuildInsertValue(g.builder, item, val, phys, "item");
     }
     if (place.temp.present) {
       eng.releaseTemporary(g, prog, place.temp.place, place.temp.ty);
@@ -3126,7 +3131,8 @@ export function multiArrayMethod(
       const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [idx], "slot");
       const old = llvmBuildLoad2(g.builder, fieldLlvm, slot, "old");
       eng.endValue(g, prog, old, fieldTy);
-      const newVal = llvmBuildExtractValue(g.builder, itemVal, i as u32, "new_val");
+      const phys = objectFieldSlot(prog.types, elemTy.id, i as u32);
+      const newVal = llvmBuildExtractValue(g.builder, itemVal, phys, "new_val");
       const store = llvmBuildStore(g.builder, newVal, slot);
       g.tagData(store);
     }
@@ -3179,7 +3185,8 @@ export function multiArrayMethod(
     const fieldLlvm = g.llvmType(prog.types, fields[i].ty.clone());
     const slot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [idxVal], "slot");
     const removed = llvmBuildLoad2(g.builder, fieldLlvm, slot, "removed");
-    item = llvmBuildInsertValue(g.builder, item, removed, i as u32, "item");
+    const phys = objectFieldSlot(prog.types, elemTy.id, i as u32);
+    item = llvmBuildInsertValue(g.builder, item, removed, phys, "item");
     const lastSlot = llvmBuildInBoundsGEP2(g.builder, fieldLlvm, elems, [last], "last_slot");
     const lastVal = llvmBuildLoad2(g.builder, fieldLlvm, lastSlot, "last_val");
     const store = llvmBuildStore(g.builder, lastVal, slot);

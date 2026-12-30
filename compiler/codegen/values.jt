@@ -30,6 +30,7 @@ import {
   tyNumber,
   tyString,
 } from "../sema/types/ty.jt";
+import { objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -2688,7 +2689,8 @@ export function hashOf(
       let hash = llvmConstNull(word);
       const fields = prog.types.objects.fields(ty.id);
       for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const part = llvmBuildExtractValue(g.builder, val, i as u32, "part");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        const part = llvmBuildExtractValue(g.builder, val, slot, "part");
         const partHash = hashOf(g, prog, eng, part, fields[i].ty.clone());
         hash = hashed(g, g.runtime.hashBoth, [hash, partHash]);
       }
@@ -2990,7 +2992,8 @@ export function nothingHeld(
         if (part === null) {
           return null;
         }
-        nothing = llvmBuildInsertValue(g.builder, nothing, part, i as u32, "nothing");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        nothing = llvmBuildInsertValue(g.builder, nothing, part, slot, "nothing");
       }
       return nothing;
     }
@@ -3114,7 +3117,8 @@ function objectCountHelper(
     if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
       continue;
     }
-    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, i as u32, "field");
+    const slot = objectFieldSlot(prog.types, objId, i as u32);
+    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, slot, "field");
     if (
       fieldTy.kind === TypeKind.Object &&
       shouldOutlineObjectCount(g, prog, eng, mode, fieldTy.id)
@@ -3178,7 +3182,8 @@ function countValue(
         if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
           continue;
         }
-        const inside = llvmBuildExtractValue(g.builder, val, i as u32, "inside");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        const inside = llvmBuildExtractValue(g.builder, val, slot, "inside");
         countValue(g, prog, eng, mode, inside, fieldTy);
       }
       return;

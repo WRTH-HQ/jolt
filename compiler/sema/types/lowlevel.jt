@@ -38,6 +38,8 @@ import {
   tyVoid,
 } from "./ty.jt";
 import {
+  AlwaysKind,
+  Field,
   JsonCallKind,
   Layout,
   MemCallKind,
@@ -934,6 +936,64 @@ function alignUp(offset: u64, align: u64): u64 {
   return offset + (align - rem);
 }
 
+function isDiscriminantField(types: Types, field: Field): boolean {
+  if (field.always.kind === AlwaysKind.Boolean) {
+    return true;
+  }
+  return field.ty.kind === TypeKind.StringSet && types.stringSets.onlyString(field.ty.id) !== null;
+}
+
+export function objectFieldOrder(types: Types, obj: u32): u32[] {
+  const fields = types.objects.fields(obj);
+  const n = fields.length as usize;
+  const order: u32[] = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    order.push(i as u32);
+  }
+  if (n <= 1) {
+    return order;
+  }
+  const layout = types.objects.layout(obj);
+  if (
+    layout.cLayout ||
+    layout.packed ||
+    types.objects.isTuple(obj) ||
+    types.collections.get(obj) !== null
+  ) {
+    return order;
+  }
+  // Keep a leading literal discriminant at slot 0 so discriminated unions can drop their outer tag.
+  const start: usize = isDiscriminantField(types, fields[0]) ? 1 : 0;
+  if (n - start <= 1) {
+    return order;
+  }
+  const aligns: u64[] = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    aligns.push(typeLayout(types, fields[i].ty).align);
+  }
+  for (let i: usize = start + 1; i < n; i += 1) {
+    const idx = order[i];
+    const al = aligns[idx as usize];
+    let j = i;
+    while (j > start && aligns[order[j - 1] as usize] < al) {
+      order[j] = order[j - 1];
+      j -= 1;
+    }
+    order[j] = idx;
+  }
+  return order;
+}
+
+export function objectFieldSlot(types: Types, obj: u32, logical: u32): u32 {
+  const order = objectFieldOrder(types, obj);
+  for (let i: usize = 0; i < (order.length as usize); i += 1) {
+    if (order[i] === logical) {
+      return i as u32;
+    }
+  }
+  return logical;
+}
+
 // low-level #controlling-layout
 function optionalNichePathSeen(
   types: Types,
@@ -969,10 +1029,11 @@ function optionalNichePathSeen(
       }
       seen.add(ty.id);
       const fields = types.objects.fields(ty.id);
-      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const sub = optionalNichePathSeen(types, fields[i].ty, false, seen);
+      const order = objectFieldOrder(types, ty.id);
+      for (let slot: usize = 0; slot < (order.length as usize); slot += 1) {
+        const sub = optionalNichePathSeen(types, fields[order[slot] as usize].ty, false, seen);
         if (sub !== null) {
-          const out: u32[] = [i as u32];
+          const out: u32[] = [slot as u32];
           for (let j: usize = 0; j < (sub.length as usize); j += 1) {
             out.push(sub[j]);
           }
@@ -1059,10 +1120,11 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       }
       const layout = types.objects.layout(ty.id);
       const fields = types.objects.fields(ty.id);
+      const order = objectFieldOrder(types, ty.id);
       let offset: u64 = 0;
       let naturalAlign: u64 = 1;
-      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const fl = typeLayout(types, fields[i].ty);
+      for (let i: usize = 0; i < (order.length as usize); i += 1) {
+        const fl = typeLayout(types, fields[order[i] as usize].ty);
         if (layout.packed) {
           offset += fl.size;
         } else {
