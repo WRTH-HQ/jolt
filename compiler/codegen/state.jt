@@ -27,7 +27,14 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
-import { alignOf, objectFieldOrder, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
+import {
+  alignOf,
+  objectFieldOrder,
+  optionalNichePath,
+  sizeOf,
+  unionInlineDiscriminant,
+  unionPayloadAlign,
+} from "../sema/types/lowlevel.jt";
 import {
   Linkage,
   LlvmAttribute,
@@ -1364,14 +1371,28 @@ export class CodegenState {
 
   unionType(types: Types, unionId: u32): LlvmType {
     const members = types.unions.members(unionId);
-    let maxBytes: u64 = 8;
-    let maxAlign: u32 = 8;
+    let maxBytes: u64 = 1;
+    let maxAlign: u64 = 1;
     for (let i: usize = 0; i < (members.length as usize); i += 1) {
       const mTy = this.llvmType(types, members[i]);
       const bytes = llvmAbiSizeOfType(this.target, mTy);
       if (bytes > maxBytes) { maxBytes = bytes; }
-      const align = llvmAbiAlignmentOfType(this.target, mTy);
+      const align = llvmAbiAlignmentOfType(this.target, mTy) as u64;
       if (align > maxAlign) { maxAlign = align; }
+    }
+    if (unionInlineDiscriminant(types, unionId) !== null) {
+      const elemAlign = unionPayloadAlign(maxAlign);
+      const elemTy = elemAlign === 16
+        ? llvmIntType(this.context, 128)
+        : elemAlign === 8
+        ? llvmInt64Type(this.context)
+        : elemAlign === 4
+        ? llvmInt32Type(this.context)
+        : elemAlign === 2
+        ? llvmInt16Type(this.context)
+        : llvmInt8Type(this.context);
+      const count = ((maxBytes + elemAlign - 1).div(elemAlign)) as u32;
+      return llvmArrayType(elemTy, count > 0 ? count : 1);
     }
     if (maxAlign > 8) {
       const quads = ((maxBytes + 15).div(16)) as u32;
@@ -1771,10 +1792,10 @@ export interface CodegenEngine {
   tagValue(g: CodegenState, prog: Program, unionTy: Ty, member: Ty): LlvmValue;
   placeInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, member: Ty): LlvmValue;
   fieldPlaceInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, name: Name): PlaceTy;
-  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue;
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue;
   unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
-  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue;
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, member: Ty): LlvmValue;
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, retain: boolean): void;
   unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue;
   unionHash(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue;

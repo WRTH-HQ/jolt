@@ -744,8 +744,8 @@ class Engine implements CodegenEngine {
     return fieldPlaceInUnion(g, prog, this, placeVal, unionTy.clone(), name.clone());
   }
 
-  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
-    return heldTag(g, prog, val);
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue {
+    return heldTag(g, prog, val, unionTy.clone());
   }
 
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue {
@@ -756,8 +756,8 @@ class Engine implements CodegenEngine {
     return unionToInterface(g, prog, this, val, from.clone(), to.clone());
   }
 
-  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue {
-    return outOfUnion(g, prog, val, member.clone());
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, member: Ty): LlvmValue {
+    return outOfUnion(g, prog, val, unionTy.clone(), member.clone());
   }
 
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, doRetain: boolean): void {

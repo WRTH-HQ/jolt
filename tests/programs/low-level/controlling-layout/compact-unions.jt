@@ -1,0 +1,59 @@
+// low-level #controlling-layout: inline-discriminant and compact union layouts
+import { sizeOf } from "std/mem";
+
+type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "rect"; w: number; h: number };
+
+type ShapeOrNum = Shape | number;
+
+function makeOk(v: i64): Result<i64, i64> {
+  return Ok(v);
+}
+
+function makeErr(e: i64): Result<i64, i64> {
+  return Err(e);
+}
+
+function checkUnit(fail: boolean): Result<void, string> {
+  if (fail) {
+    return Err("failed");
+  }
+  return Ok();
+}
+
+function describeShape(s: ShapeOrNum): string {
+  if (typeof s === "number") {
+    return `num:${s}`;
+  }
+  if (s.kind === "circle") {
+    return `circle:${s.radius}`;
+  }
+  return `rect:${s.w}x${s.h}`;
+}
+
+function main() {
+  // prints: 2 2 8 16 32
+  console.log(
+    `${sizeOf<Result<void, u8>>()} ${sizeOf<Result<u8, u8>>()} ${sizeOf<Result<u32, u32>>()} ${sizeOf<Result<i64, i64>>()} ${sizeOf<Result<void, string>>()}`,
+  );
+  // prints: 24 16
+  console.log(`${sizeOf<Shape>()} ${sizeOf<i32 | boolean>()}`);
+
+  const a = makeOk(42);
+  const b = makeErr(7);
+  // prints: true 42 false 7
+  console.log(`${a.ok} ${a.ok ? a.value : 0} ${b.ok} ${b.ok ? 0 : b.error}`);
+  // prints: false true
+  console.log(`${a === b} ${a === makeOk(42)}`);
+
+  const u1 = checkUnit(false);
+  const u2 = checkUnit(true);
+  // prints: true false failed
+  console.log(`${u1.ok} ${u2.ok} ${u2.ok ? "" : u2.error}`);
+
+  const c: Shape = { kind: "circle", radius: 5 };
+  const r: Shape = { kind: "rect", w: 3, h: 4 };
+  // prints: circle:5 rect:3x4 num:9
+  console.log(`${describeShape(c)} ${describeShape(r)} ${describeShape(9)}`);
+}

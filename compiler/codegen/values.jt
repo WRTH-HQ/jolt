@@ -3216,7 +3216,7 @@ function countValue(
       }
       const fn = g.currentFunction();
       const after = llvmAppendBasicBlock(g.context, fn, "after");
-      const tag = eng.heldTag(g, prog, val);
+      const tag = eng.heldTag(g, prog, val, ty.clone());
       const start = llvmGetInsertBlock(g.builder);
       const members = prog.types.unions.members(ty.id);
       const cases: SwitchCase[] = [];
@@ -3228,7 +3228,7 @@ function countValue(
         const block = llvmAppendBasicBlock(g.context, fn, "holds");
         cases.push({ value: eng.tagValue(g, prog, ty.clone(), member.clone()), block });
         llvmPositionAtEnd(g.builder, block);
-        const inside = eng.outOfUnion(g, prog, val, member.clone());
+        const inside = eng.outOfUnion(g, prog, val, ty.clone(), member.clone());
         countValue(g, prog, eng, mode, inside, member);
         llvmBuildBr(g.builder, after);
       }

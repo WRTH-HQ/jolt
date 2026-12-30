@@ -1331,7 +1331,7 @@ export function logValue(
     }
     const fn = g.currentFunction();
     const after = llvmAppendBasicBlock(g.context, fn, "after");
-    const tag = eng.heldTag(g, prog, val);
+    const tag = eng.heldTag(g, prog, val, ty.clone());
     const start = llvmGetInsertBlock(g.builder);
     const members = prog.types.unions.members(ty.id);
     const cases: SwitchCase[] = [];
@@ -1340,7 +1340,7 @@ export function logValue(
       const block = llvmAppendBasicBlock(g.context, fn, "holds");
       cases.push({ value: eng.tagValue(g, prog, ty.clone(), m.clone()), block });
       llvmPositionAtEnd(g.builder, block);
-      const inside = eng.outOfUnion(g, prog, val, m.clone());
+      const inside = eng.outOfUnion(g, prog, val, ty.clone(), m.clone());
       logValue(g, prog, eng, stream, inside, m);
       llvmBuildBr(g.builder, after);
     }
@@ -1465,7 +1465,7 @@ export function showValue(
       const outcome = prog.types.outcomes.of(ty.clone());
       const fn = g.currentFunction();
       const after = llvmAppendBasicBlock(g.context, fn, "after");
-      const tag = eng.heldTag(g, prog, val);
+      const tag = eng.heldTag(g, prog, val, ty.clone());
       const start = llvmGetInsertBlock(g.builder);
       const members = prog.types.unions.members(ty.id);
       const cases: SwitchCase[] = [];
@@ -1474,7 +1474,7 @@ export function showValue(
         const block = llvmAppendBasicBlock(g.context, fn, "holds");
         cases.push({ value: eng.tagValue(g, prog, ty.clone(), m.clone()), block });
         llvmPositionAtEnd(g.builder, block);
-        const inside = eng.outOfUnion(g, prog, val, m.clone());
+        const inside = eng.outOfUnion(g, prog, val, ty.clone(), m.clone());
         if (outcome !== null) {
           showOutcome(g, prog, eng, shown, inside, m, outcome.clone());
         } else {
@@ -2750,7 +2750,7 @@ export function worked(
   ty: Ty,
 ): LlvmValue {
   const outcome = prog.types.outcomes.of(ty.clone());
-  const held = eng.heldTag(g, prog, val);
+  const held = eng.heldTag(g, prog, val, ty.clone());
   const okTy = outcome !== null ? outcome.ok : tyBoolean();
   const okTag = eng.tagValue(g, prog, ty, okTy);
   return llvmBuildICmp(g.builder, IntPredicate.Eq, held, okTag, "worked");
@@ -2764,7 +2764,7 @@ export function heldIn(
   ty: Ty,
   isOk: boolean,
 ): LlvmValue {
-  const outcome = prog.types.outcomes.of(ty);
+  const outcome = prog.types.outcomes.of(ty.clone());
   if (outcome === null) {
     return val;
   }
@@ -2773,7 +2773,7 @@ export function heldIn(
   const fields = prog.types.objects.fields(side.id);
   const idx = findFieldIndex(fields, sym) as u32;
   const slot = objectFieldSlot(prog.types, side.id, idx);
-  const obj = eng.outOfUnion(g, prog, val, side);
+  const obj = eng.outOfUnion(g, prog, val, ty, side);
   return llvmBuildExtractValue(g.builder, obj, slot, "held");
 }
 
