@@ -50,7 +50,7 @@ def _doc_url_for(src_rel: str) -> str:
     return f"docs/{rel.with_suffix('').as_posix()}/"
 
 
-def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
+def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]], bool]]:
     section_dirs = sorted(
         {p.parent for p in DOCS_DIR.rglob("_section.json") if p.parent != DOCS_DIR},
         key=lambda d: (
@@ -60,12 +60,13 @@ def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]
     )
     section_dir_set = set(section_dirs)
 
-    sections: list[tuple[str, str, list[tuple[str, str, str]]]] = []
+    sections: list[tuple[str, str, list[tuple[str, str, str]], bool]] = []
     for sdir in section_dirs:
         meta_path = sdir / "_section.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
         section_title = meta.get("title") or sdir.name.replace("-", " ").title()
         nav_key = meta.get("nav") or "docs"
+        collapsible = bool(meta.get("collapsible", False))
 
         items: list[tuple[str, str, str]] = []
         seen: set[str] = set()
@@ -109,7 +110,7 @@ def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]
             seen.add(rel)
 
         if items:
-            sections.append((section_title, nav_key, items))
+            sections.append((section_title, nav_key, items, collapsible))
 
     return sections
 
@@ -629,7 +630,7 @@ def highlight_code(code: str, lang: str) -> str:
 
 def build_doc_url_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
-    for _, _, items in DOC_SECTIONS:
+    for _, _, items, _ in DOC_SECTIONS:
         for src_rel, _, url_path in items:
             mapping[src_rel] = url_path
     return mapping
@@ -1752,23 +1753,44 @@ def build_changelog_page(version: str) -> str:
 
 def build_sidebar(current_url: str, base: str) -> str:
     groups_html: list[str] = []
-    for group_name, _, items in DOC_SECTIONS:
+    chevron = (
+        '<svg class="sidebar-chevron" width="12" height="12" viewBox="0 0 24 24" '
+        'fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">'
+        '<path d="M9 6l6 6-6 6"/></svg>'
+    )
+    for group_name, _, items, collapsible in DOC_SECTIONS:
         links = "".join(
             f'<li><a href="{base}{url}" class="{"active" if url == current_url else ""}">{html.escape(label)}</a></li>'
             for _, label, url in items
         )
-        groups_html.append(
-            f'<div class="sidebar-group">'
-            f'<div class="sidebar-heading">{html.escape(group_name)}</div>'
-            f'<ul class="sidebar-list">{links}</ul>'
-            f"</div>"
-        )
+        if collapsible:
+            is_open = any(url == current_url for _, _, url in items)
+            has_readme = any(src.endswith("/README.md") or src == "README.md" for src, _, _ in items)
+            count = len(items) - 1 if has_readme and len(items) > 1 else len(items)
+            open_attr = " open" if is_open else ""
+            groups_html.append(
+                f'<details class="sidebar-group sidebar-collapsible"{open_attr}>'
+                f'<summary class="sidebar-heading sidebar-toggle">'
+                f'<span class="sidebar-toggle-label">{html.escape(group_name)}'
+                f'<span class="sidebar-count">{count}</span></span>'
+                f"{chevron}"
+                f"</summary>"
+                f'<ul class="sidebar-list">{links}</ul>'
+                f"</details>"
+            )
+        else:
+            groups_html.append(
+                f'<div class="sidebar-group">'
+                f'<div class="sidebar-heading">{html.escape(group_name)}</div>'
+                f'<ul class="sidebar-list">{links}</ul>'
+                f"</div>"
+            )
     return "".join(groups_html)
 
 
 def build_docs(version: str) -> list[dict[str, str]]:
     flat_docs: list[tuple[str, str, str, str, str]] = []
-    for section, nav_key, items in DOC_SECTIONS:
+    for section, nav_key, items, _ in DOC_SECTIONS:
         for src_rel, label, url in items:
             if (DOCS_DIR / src_rel).exists():
                 flat_docs.append((section, nav_key, src_rel, label, url))
