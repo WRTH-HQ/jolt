@@ -309,6 +309,7 @@ export type Breakable = {
   depth: usize;
 };
 
+@linear
 export class SavedBuilder {
   hasBlock: boolean;
   block: LlvmBlock;
@@ -336,6 +337,7 @@ export class SavedBuilder {
   consume(own this): void {}
 }
 
+@linear
 export class ScopeToken {
   depth: usize;
 
