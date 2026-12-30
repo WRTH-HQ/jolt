@@ -1,6 +1,6 @@
 {
   "name": "jolt_core",
-  "version": "0.8.11",
+  "version": "0.8.12",
   "entry": "mod.jt",
   "runtime": "none",
   "unsafe": true
