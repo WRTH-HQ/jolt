@@ -1,4 +1,11 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import {
+  spinPause,
+  storeReleaseIsize,
+  storeReleaseU8,
+  storeReleaseU32,
+  storeReleaseUsize,
+} from "./atomics.jt";
 import { consoleStopping } from "./console.jt";
 import {
   exit,
@@ -171,7 +178,9 @@ function getSchedBase(): Pointer<u8> {
     SCHED_STATE.store(2);
     return raw;
   }
-  while (SCHED_STATE.load() !== 2) {}
+  while (SCHED_STATE.load() !== 2) {
+    spinPause();
+  }
   return unsafe Pointer.fromAddress<u8>(SCHED_PTR.load());
 }
 
@@ -256,7 +265,9 @@ function initDeterministicFromEnv(): void {
     DET_INIT.store(2);
     return;
   }
-  while (DET_INIT.load() !== 2) {}
+  while (DET_INIT.load() !== 2) {
+    spinPause();
+  }
 }
 
 export function schedIsDeterministic(): boolean {
@@ -317,7 +328,7 @@ export function workerPushLocalNoWake(wid: usize, task: Pointer<u8>): isize {
   }
   const slot = workerSlot(wid);
   const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
-  unsafe runAtom[0].store(RUN_QUEUED);
+  storeReleaseU8(runAtom, RUN_QUEUED);
 
   const runnextPtr = unsafe slot.add(WORKER_RUNNEXT_OFF).cast<Atomic<usize>>();
   const prevAddr = unsafe runnextPtr[0].exchange(task.address());
@@ -337,10 +348,8 @@ export function workerPushLocalNoWake(wid: usize, task: Pointer<u8>): isize {
     return prevLen + 1;
   }
   const buf = ensureWorkerBuf(slot);
-  unsafe {
-    buf.add((b as usize) & DEQUE_MASK)[0].store(prevAddr);
-    botPtr[0].store(b + 1);
-  }
+  storeReleaseUsize(unsafe buf.add((b as usize) & DEQUE_MASK), prevAddr);
+  storeReleaseIsize(botPtr, b + 1);
   return prevLen + 1;
 }
 
@@ -416,17 +425,17 @@ function popRunnext(slot: Pointer<u8>): Pointer<u8> {
   const busyAtom = unsafe slot.add(WORKER_BUSY_OFF).cast<Atomic<usize>>();
   const _bInc = unsafe busyAtom[0].add(1);
   const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
-  unsafe ownerPop[0].store(1);
+  storeReleaseU32(ownerPop, 1);
   const addr = unsafe runnextPtr[0].exchange(0);
   if (addr === 0) {
-    unsafe ownerPop[0].store(0);
+    storeReleaseU32(ownerPop, 0);
     const _bDec = unsafe busyAtom[0].sub(1);
     return Pointer.null<u8>();
   }
   const task = unsafe Pointer.fromAddress<u8>(addr);
   const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
   const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
-  unsafe ownerPop[0].store(0);
+  storeReleaseU32(ownerPop, 0);
   if (claimed) {
     return task;
   }
@@ -466,7 +475,7 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
         break;
       }
       const _bInc = unsafe busyAtom[0].add(1);
-      unsafe ownerPop[0].store(1);
+      storeReleaseU32(ownerPop, 1);
       const b = curB - 1;
       unsafe botPtr[0].store(b);
       const t = unsafe topPtr[0].load();
@@ -475,30 +484,30 @@ export function workerPopLocal(wid: usize): Pointer<u8> {
         let won = true;
         if (t === b) {
           won = unsafe topPtr[0].compareExchange(t, t + 1);
-          unsafe botPtr[0].store(b + 1);
+          storeReleaseIsize(botPtr, b + 1);
         }
         if (!won) {
-          unsafe ownerPop[0].store(0);
+          storeReleaseU32(ownerPop, 0);
           const _bDec = unsafe busyAtom[0].sub(1);
           break;
         }
         if (addr === 0) {
-          unsafe ownerPop[0].store(0);
+          storeReleaseU32(ownerPop, 0);
           const _bDec = unsafe busyAtom[0].sub(1);
           continue;
         }
         const task = unsafe Pointer.fromAddress<u8>(addr);
         const runAtom = unsafe taskHeaderPtr(task).cast<Atomic<u8>>().add(1);
         const claimed = unsafe runAtom[0].compareExchange(RUN_QUEUED, RUN_RUNNING);
-        unsafe ownerPop[0].store(0);
+        storeReleaseU32(ownerPop, 0);
         if (claimed) {
           return task;
         }
         const _bDec = unsafe busyAtom[0].sub(1);
         continue;
       }
-      unsafe botPtr[0].store(b + 1);
-      unsafe ownerPop[0].store(0);
+      storeReleaseIsize(botPtr, b + 1);
+      storeReleaseU32(ownerPop, 0);
       const _bDec = unsafe busyAtom[0].sub(1);
       break;
     }
@@ -638,9 +647,13 @@ function localRemoveAll(task: Pointer<u8>): void {
     }
     const stealers = unsafe slot.add(WORKER_STEALERS_OFF).cast<Atomic<u32>>();
     const ownerPop = unsafe slot.add(WORKER_OWNER_POP_OFF).cast<Atomic<u32>>();
-    while ((unsafe stealers[0].load()) !== 0) {}
+    while ((unsafe stealers[0].load()) !== 0) {
+      spinPause();
+    }
     if (currentWorkerId() !== (w as isize)) {
-      while ((unsafe ownerPop[0].load()) !== 0) {}
+      while ((unsafe ownerPop[0].load()) !== 0) {
+        spinPause();
+      }
     }
   }
 }
@@ -1232,7 +1245,7 @@ export function finishTaskFast(task: Pointer<u8>, localWid: isize): Pointer<u8> 
     if (unsafe waiterAtom[0].compareExchange(cur, WAITER_BUSY)) {
       const waiter = unsafe Pointer.fromAddress<u8>(cur);
       const claimed = unsafe taskRunAtom(waiter)[0].compareExchange(RUN_WAITING, RUN_RUNNING);
-      unsafe waiterAtom[0].store(WAITER_DONE);
+      storeReleaseUsize(waiterAtom, WAITER_DONE);
       if (claimed) {
         wake = waiter;
       }
@@ -1366,6 +1379,7 @@ export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
     while (true) {
       const cur = unsafe waiterAtom[0].load();
       if (cur === WAITER_BUSY) {
+        spinPause();
         continue;
       }
       if (cur === WAITER_DONE) {
@@ -1393,6 +1407,7 @@ export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
     while (true) {
       const cur = unsafe waiterAtom[0].load();
       if (cur === WAITER_BUSY) {
+        spinPause();
         continue;
       }
       if (cur === WAITER_DONE) {
@@ -1425,7 +1440,7 @@ export function jolt_task_finished(task: Pointer<u8>): void {
 
 @extern("C")
 export function jolt_task_take(task: Pointer<u8>): void {
-  unsafe taskHeaderPtr(task).cast<Atomic<u8>>()[0].store(STATE_TAKEN);
+  storeReleaseU8(taskStateAtom(task), STATE_TAKEN);
 }
 
 @extern("C")

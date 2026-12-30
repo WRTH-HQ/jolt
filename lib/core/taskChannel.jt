@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { spinPause, storeReleaseU8, storeReleaseU32 } from "./atomics.jt";
 import { consoleStopping } from "./console.jt";
 import { exit, free, memcpy, rawAlloc, rawAllocZeroed, writeLit } from "./libc.jt";
 import { memoryFreed, memoryMade } from "./memory.jt";
@@ -139,6 +140,7 @@ function channelLock(channel: Pointer<u8>): void {
   let spins: u32 = 0;
   while (true) {
     while ((unsafe lock[0].load()) !== 0) {
+      spinPause();
       spins += 1;
       if (spins >= 1024) {
         spins = 0;
@@ -152,7 +154,7 @@ function channelLock(channel: Pointer<u8>): void {
 }
 
 function channelUnlock(channel: Pointer<u8>): void {
-  unsafe channelSpinAtom(channel)[0].store(0);
+  storeReleaseU32(channelSpinAtom(channel), 0);
 }
 
 function chCapacity(base: Pointer<u8>): usize {
@@ -390,7 +392,7 @@ function recycleChannelTask(task: Pointer<u8>): void {
 // Signals completion outside `channelLock` via lock-free task handshake so channel and scheduler locks never nest.
 function finishChannelTask(task: Pointer<u8>, wid: isize): void {
   const wake = finishTaskFast(task, wid);
-  unsafe waitsCompletedAtom(task)[0].store(1);
+  storeReleaseU8(waitsCompletedAtom(task), 1);
   if (!wake.isNull()) {
     workerPushLocal(wid as usize, wake);
   }
@@ -501,13 +503,13 @@ export function jolt_channel_send(channel: Pointer<u8>, sent: Pointer<u8>): Poin
     unsafe chReceivedFn(base).call<void>(sent, taskValuePtr(receiver));
     wakeRecv = receiver;
     task = acquireChannelTaskLocked(KIND_SEND, channel, element, 1);
-    unsafe taskStateAtom(task)[0].store(STATE_DONE);
+    storeReleaseU8(taskStateAtom(task), STATE_DONE);
   } else {
     const ring = chRingPtr(base);
     if (ringLen(ring) < chCapacity(base)) {
       ringPushBack(ring, sent, element);
       task = acquireChannelTaskLocked(KIND_SEND, channel, element, 1);
-      unsafe taskStateAtom(task)[0].store(STATE_DONE);
+      storeReleaseU8(taskStateAtom(task), STATE_DONE);
     } else {
       task = acquireChannelTaskLocked(KIND_SEND, channel, element, 0);
       copyElemFast(taskValuePtr(task), sent, element);
@@ -579,12 +581,12 @@ export function jolt_channel_receive(channel: Pointer<u8>, valueSize: usize): Po
     task = acquireChannelTaskLocked(KIND_RECEIVE, channel, valueSize, 1);
     unsafe chReceivedFn(base).call<void>(slot, taskValuePtr(task));
     ringAdvanceFront(ring);
-    unsafe taskStateAtom(task)[0].store(STATE_DONE);
+    storeReleaseU8(taskStateAtom(task), STATE_DONE);
     wakeSender = popSenderIntoRingLocked(base);
   } else if ((unsafe chClosedAtom(base)[0].load()) !== 0) {
     task = acquireChannelTaskLocked(KIND_RECEIVE, channel, valueSize, 1);
     unsafe chEndedFn(base).call<void>(taskValuePtr(task));
-    unsafe taskStateAtom(task)[0].store(STATE_DONE);
+    storeReleaseU8(taskStateAtom(task), STATE_DONE);
   } else {
     task = acquireChannelTaskLocked(KIND_RECEIVE, channel, valueSize, 0);
     pqPushBack(chReceiversPtr(base), task);
@@ -702,7 +704,7 @@ export function jolt_channel_close(channel: Pointer<u8>): void {
   let wakeList = Pointer.null<Pointer<u8>>();
   let wakeLen: usize = 0;
   channelLock(channel);
-  unsafe chClosedAtom(base)[0].store(1);
+  storeReleaseU8(chClosedAtom(base), 1);
   if (pqLen(chSendersPtr(base)) > 0) {
     channelUnlock(channel);
     consoleStopping();
@@ -792,7 +794,9 @@ export function channelReleaseTask(task: Pointer<u8>): void {
       return;
     }
     // Popper already removed `task` from the queue and is finishing its wakeup handshake.
-    while ((unsafe waitsCompletedAtom(task)[0].load()) === 0) {}
+    while ((unsafe waitsCompletedAtom(task)[0].load()) === 0) {
+      spinPause();
+    }
     completed = 1;
   }
   if (completed !== 0 && kind === KIND_RECEIVE) {

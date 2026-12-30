@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { spinPause } from "./atomics.jt";
 import { runGuardedResume } from "./bug.jt";
 import {
   free,
@@ -657,6 +658,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
     }
 
     if (spinBudget > 0 && (schedBusyLocked() > 0 || reactorHasPending())) {
+      spinPause();
       spinBudget -= 1;
       continue;
     }
