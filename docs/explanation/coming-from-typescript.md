@@ -166,7 +166,9 @@ Jolt turns almost every TypeScript pitfall (`==`, `undefined`, `parseInt`, `s.le
 | `1e21.toFixed(2)` | `"1e+21"` | Fixed decimal digits |
 | `text.replace(a, b)` with `$&` | Pattern expansion | Inserted literally |
 | `console.log(text, n)` with `%d` | Format interpolation | Printed literally |
+| `null` in defaults, spreads, `?.` | Distinct from `undefined` | Single absent value (`null`) |
 | Losers of `Promise.race` / failed `Promise.all` | Keep running in background | Cancelled and disposed automatically |
 | `[Symbol.dispose]` on a `const` object | Requires `using` | Runs automatically at scope exit |
+| Concurrent task execution order | Single-threaded event loop | Multi-core parallel scheduler |
 
 Ready to write your first native Jolt program? Start with [Tutorial 1: Your First Program](../tutorials/01-first-program.md), or browse the [Standard Library Reference](../reference/std/README.md) and [CLI and Manifest Reference](../reference/cli-and-manifest.md).

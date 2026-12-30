@@ -24,62 +24,14 @@ Obtaining a `Pointer<T>` (`array.pointer()`, `Pointer.of(x)`), pointer arithmeti
 - `unsafe expr` applies to the unary/call expression to its right, including chained calls and arguments, stopping at binary operators (`unsafe f(x) + g(y)` covers only `f(x)`).
 - `unsafe { ... }` covers all statements inside the block.
 
-## Raw pointers (`Pointer<T>`)
+## Memory primitives (`std/mem`)
 
-Import `Pointer` from [`std/mem`](std/mem.md). `Pointer<T>` is a `Copy` raw address with no ownership or borrow tracking. `Pointer<T>?` represents a nullable raw pointer (zero-overhead null pointer representation).
+Low-level memory types and intrinsics live in [`std/mem`](std/mem.md):
 
-| Operation | Requires `unsafe` | Description |
-| --- | --- | --- |
-| `array.pointer()` | No | Pointer to first element of `T[]`, `Array<T, N>`, or `View<T>` |
-| `Pointer.of(x)` | No | Pointer to storage of `x` (compile error on `@packed` fields) |
-| `Pointer.fromAddress<T>(addr: usize)` | No | Constructs a pointer from a raw integer address |
-| `p.address()` | No | Returns raw address as `usize` |
-| `p.add(n)` / `p.offset(n)` | No | Advances pointer by `n` elements of size `sizeOf<T>()` |
-| `p.cast<U>()` | No | Reinterprets pointer type as `Pointer<U>` |
-| `p.read()` | Yes | Reads one `T` at offset `0` |
-| `p.write(value)` | Yes | Writes `value` at offset `0` |
-| `p[i]` / `p[i] = value` | Yes | Indexed load or store at element offset `i` |
+- **Safe (no `unsafe` required):** `sizeOf<T>()`, `alignOf<T>()`, `Mem` alignment helpers, `Atomic<T>`, `Arena` (`new Arena`, `Arena.fromBuffer`, `slice<T>`, `reset`), and constructing or offsetting `Pointer<T>`.
+- **Requires `unsafe`:** dereferencing `Pointer<T>` (`read`, `write`, indexing), manual heap management (`alloc`, `realloc`, `free`), memory-mapped register access (`volatile.read`, `volatile.write`), and inline assembly (`asm`).
 
-## Allocators (`Arena`, `alloc`, `realloc`, `free`)
-
-Import from [`std/mem`](std/mem.md):
-
-| API | Requires `unsafe` | Behavior |
-| --- | --- | --- |
-| `new Arena(capacityBytes: usize)` | No | Heap-backed bump allocator; frees backing buffer deterministically on scope exit (`[Symbol.dispose]()`) |
-| `Arena.fromBuffer(ptr: Pointer<u8>, capacityBytes: usize)` | No | Bump allocator over caller-supplied memory (stack or static buffer); works in freestanding mode |
-| `arena.slice<T>(count: usize, fill: T): mut View<T>?` | No | Allocates and initializes a bounds-checked mutable view for plain value types (no heap cleanup); returns `null` if capacity exceeded; borrows `arena` so `reset()` cannot invalidate live views |
-| `arena.alloc<T>(count: usize): Pointer<T>?` | No (deref is `unsafe`) | Uninitialized bump allocation; returns `null` if out of capacity |
-| `arena.reset()` | No | Resets bump offset to `0` for reuse (blocked while any `slice` borrow is active) |
-| `alloc<T>(count: usize): Pointer<T>` | Yes | Raw heap allocation for `count` elements of `T` |
-| `realloc<T>(ptr: Pointer<T>, count: usize): Pointer<T>` | Yes | Resizes a raw allocation |
-| `free<T>(ptr: Pointer<T>): void` | Yes | Frees a raw allocation |
-
-## Atomics (`Atomic<T>`)
-
-Import `Atomic` from [`std/mem`](std/mem.md). Stores an integer (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, `usize`) or `boolean` inline with zero heap allocation. All operations are sequentially consistent, safe (no `unsafe` required), and available in freestanding mode.
-
-| Method | Types | Behavior |
-| --- | --- | --- |
-| `new Atomic<T>(initial)` | All atomic `T` | Initializes inline atomic cell |
-| `load(): T` | All atomic `T` | Atomic read |
-| `store(v: T): void` | All atomic `T` | Atomic write |
-| `exchange(v: T): T` | All atomic `T` | Atomically replaces value and returns previous value |
-| `compareExchange(expected: T, replacement: T): boolean` | All atomic `T` | Swaps to `replacement` if current equals `expected`; returns `true` on swap |
-| `add(v)`, `sub(v)`, `and(v)`, `or(v)`, `xor(v)` | Integer atomic `T` | Atomic read-modify-write returning the previous value |
-
-## Volatile memory access (`volatile`)
-
-Import `volatile` from [`std/mem`](std/mem.md). Prevents the compiler from eliminating, caching, or reordering memory-mapped I/O reads and writes. Requires `unsafe`.
-
-```ts
-import { Pointer, volatile } from "std/mem";
-
-function setFlag(reg: Pointer<u32>, mask: u32): void {
-  const cur = unsafe volatile.read(reg);
-  unsafe volatile.write(reg, cur | mask);
-}
-```
+See [`std/mem`](std/mem.md) for complete signatures and method tables, and [Attributes & Modifiers](attributes.md) for `@layout("C")`, `@packed`, and `@align(N)`.
 
 ## Inline assembly (`asm`)
 
@@ -100,14 +52,6 @@ function addRegs(a: u64, b: u64): u64 {
 
 - Named placeholders (`{name}`) bind to keys in `in` and the `out` operand.
 - Optional `clobbers` array lists clobbered registers, `"memory"`, or `"cc"`.
-
-## Size and alignment queries (`sizeOf`, `alignOf`)
-
-Import `sizeOf` and `alignOf` from [`std/mem`](std/mem.md).
-
-- `sizeOf<T>(): usize` evaluates at compile time to the byte size of `T` (including padding).
-- `alignOf<T>(): usize` evaluates at compile time to the alignment requirement of `T` in bytes.
-- Works in constant expressions and freestanding builds.
 
 ## C ABI mapping
 

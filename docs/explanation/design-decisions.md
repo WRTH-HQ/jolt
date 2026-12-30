@@ -119,26 +119,6 @@ See [Architecture and Roadmap](architecture-and-roadmap.md#deep-modules-connecte
 
 ## Where the same code still differs
 
-Principle 2 turns most TypeScript semantic traps into compile errors. The cases below are the deliberate places where valid TypeScript code also compiles in Jolt with different runtime semantics:
+Principle 2 turns most TypeScript semantic traps into compile errors. For the full list of deliberate cases where valid TypeScript code compiles in Jolt with different runtime semantics (such as structural `===`, UTF-8 indexing, bounds traps, and automatic `[Symbol.dispose]()`), see [Coming from TypeScript](coming-from-typescript.md#where-identical-code-still-behaves-differently).
 
-| Code | TypeScript / JS | Jolt | Why |
-| --- | --- | --- | --- |
-| `a === b` on objects, `switch (a)` | Reference identity | Structural content equality | Objects without `Shared` have value semantics |
-| `map.get({ x: 1 })` | Never matches | Matches equal key contents | Follows from value `===` |
-| `"a" < "b"`, `padStart`, `split("")` | UTF-16 code units | Unicode scalar values (UTF-8) | Correct handling of emoji and non-BMP text |
-| `arr[i]` out of range | `undefined` | Runtime trap (`arr.at(i)` returns `T?`) | No `undefined` type |
-| `x!` on `null` | Silently proceeds with `null` | Runtime trap | `!` is checked at run time |
-| `n.div(0)` / `n % 0` on integers | `NaN` | Runtime trap | Integers have no `NaN` |
-| Negative or fractional counts (`repeat(2.9)`, `padStart(-1)`) | Truncated or clamped | Runtime trap (`invalid-count`) | Invalid counts fail loudly instead of hiding bugs |
-| `(-0).toString()`, `` `${-0}` `` | `"0"` | `"-0"` | Consistent with `console.log(-0)` |
-| `1e21.toFixed(2)` | `"1e+21"` | Fixed decimal digits | `toFixed` always emits fixed decimal notation |
-| Sized integer overflow (`u8`, `i32`, and so on) | N/A | Traps in debug; use `wrap`, `clamp`, or `safe` | Explicit overflow control |
-| `null` in defaults, spreads, `?.` | Distinct from `undefined` | Single absent value (`null`) | One absence model |
-| Dynamic `text.replace(a, b)` with `$&` | Interpreted as replacement pattern | Inserted literally | External input is never treated as a pattern |
-| Dynamic `console.log(text, n)` with `%d` | Format specifier interpolation | Printed literally | Prevents unexpected format injection |
-| Unawaited or dropped `Promise<T>` | Keeps running in background | Compile error or cancelled on drop | Tasks cannot outlive their owner |
-| Losers of `Promise.race` / failed `Promise.all` | Keep running | Cancelled automatically | Structured concurrency |
-| `[Symbol.dispose]` in `const` | Requires `using` | Always runs at scope exit | Prevents resource leaks |
-| Concurrent task execution order | Single-threaded event loop | Multi-core parallel scheduler | True parallel execution |
-
-For deeper discussions of specific subsystems, see [Memory and Ownership](memory-and-ownership.md), [Errors and Safety](errors-and-safety.md), [Concurrency Model](concurrency-model.md), and [Coming from TypeScript](coming-from-typescript.md).
+For deeper discussions of specific subsystems, see [Memory and Ownership](memory-and-ownership.md), [Errors and Safety](errors-and-safety.md), and [Concurrency Model](concurrency-model.md).

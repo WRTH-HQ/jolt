@@ -244,12 +244,7 @@ Even when `runWork` returned early with `Err`, `inner` and then `outer` were cle
 
 ## Step 6: Catching forgotten values with `@mustUse` and `@linear`
 
-Automatic scope-exit cleanup works well when a resource has one obvious teardown action (like closing a file). Two attributes give you even stronger compile-time checks:
-
-- **`@mustUse`** (or `@mustUse("reason")`) warns if a caller ignores a return value (such as a boolean status flag or a computed result). If you intentionally want to discard a `@mustUse` value, bind it to `_` (`const _ = ...`) or any `_`-prefixed name like `const _ok = ...`.
-- **`@linear`** marks a class whose values **must be consumed explicitly** by an `own this` method on every code path. Leaving a `@linear` value unused at scope exit, ignoring it with `const _`, or consuming it on only one side of an `if` is a compile error (`unused-linear`). A `@linear` class cannot define `[Symbol.dispose]()` because silently dropping it is forbidden.
-
-This is ideal for a database transaction that must be either committed or rolled back, never silently abandoned.
+Automatic scope-exit cleanup works well when a resource has one obvious teardown action (like closing a file). When silently ignoring a return value or abandoning a transaction would be a bug, Jolt offers `@mustUse` (warns if a result is ignored) and `@linear` (requires a class instance to be explicitly consumed by an `own this` method on every path; see [Attributes & Modifiers](../reference/attributes.md#resource-and-api-lint-attributes) for the full rules).
 
 Create `must_use_linear.jt`:
 

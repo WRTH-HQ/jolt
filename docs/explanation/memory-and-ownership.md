@@ -229,31 +229,11 @@ class TempFile {
 }
 ```
 
-#### Stricter consumption with `@mustUse` and `@linear`
+#### Why opt-in strict consumption (`@mustUse` and `@linear`) exists
 
-Automatic cleanup works well when a resource has one obvious teardown action (closing a file). Sometimes silently dropping a value is itself a bug. Two attributes let libraries opt into stricter checks:
+Automatic `[Symbol.dispose]()` cleanup handles resources with one obvious teardown action, such as closing a file or releasing a lock. Other workflows have no single safe default: a database transaction must be explicitly committed or rolled back, and a status flag should not be silently discarded.
 
-- **`@mustUse`** (or `@mustUse("reason")`) warns (`must-use`) when a caller ignores a return value from a marked function, method, or type. Intentional discards bind explicitly to `_` (`const _ = tryLock()`).
-- **`@linear`** marks a `class` whose instances must be explicitly consumed by an `own this` method on every control-flow path, including early exits from `try`. For example, a database transaction must call either `tx.commit()` or `tx.rollback()`. Dropping a `@linear` value at scope exit or binding it to `_` is an `unused-linear` compile error, and a `@linear` class cannot define `[Symbol.dispose]()`.
-
-```ts
-@linear
-class Tx {
-  constructor(public id: number) {}
-
-  commit(own this): void {}
-  rollback(own this): void {}
-}
-
-function finish(ok: boolean): void {
-  const tx = new Tx(1);
-  if (ok) {
-    tx.commit();
-  } else {
-    tx.rollback();
-  }
-}
-```
+Keeping strict consumption opt-in lets everyday code rely on effortless automatic cleanup while giving library authors two stronger guarantees when they need them: `@mustUse` turns ignored results into warnings, and `@linear` makes silent drops a compile error on every control-flow path. See [Attributes & Modifiers](../reference/attributes.md#resource-and-api-lint-attributes) for the exact syntax, discard rules, and constraints.
 
 ### Rule 8: Shared ownership is opt-in
 
