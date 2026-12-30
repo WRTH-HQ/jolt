@@ -51,12 +51,16 @@ export type FunctionOptInfo = {
 export type AffineBcePair = {
   arrVar: VariableId;
   baseVar: VariableId;
+  stride: u64;
+  offset: u64;
 };
 
 export type LoopAffineBceEntry = {
   arrVar: VariableId;
   baseVar: VariableId;
   baseVal: LlvmValue;
+  stride: u64;
+  offset: u64;
 };
 
 export type LoopBceEntry = {
@@ -70,6 +74,8 @@ export type BceMatch = {
   shadowIdx: LlvmValue;
   hasBase: boolean;
   baseVal: LlvmValue;
+  stride: u64;
+  offset: u64;
 };
 
 export type CanonicalForInfo = {
@@ -82,6 +88,7 @@ export type CanonicalForInfo = {
 export type VersionedForInfo = {
   idxVar: VariableId;
   initVal: u64;
+  step: u64;
   limitExpr: ExprId;
   inclusive: boolean;
   checks: AffineBcePair[];
@@ -345,29 +352,131 @@ function unwrapIndexVar(prog: CheckedProgram, id: ExprId): VariableId? {
   return varOfExpr(prog, cur);
 }
 
+type LinearForm = {
+  ok: boolean;
+  hasIdx: boolean;
+  baseVar: VariableId;
+  stride: u64;
+  offset: u64;
+};
+
+function linearFail(): LinearForm {
+  return { ok: false, hasIdx: false, baseVar: NO_ID, stride: 0, offset: 0 };
+}
+
+function isAffineArithTy(prog: CheckedProgram, id: ExprId): boolean {
+  const ty = prog.types.of(id);
+  if (ty.kind === TypeKind.Number) {
+    return true;
+  }
+  if (ty.kind === TypeKind.Integer) {
+    const intTy = integerFromId(ty.id);
+    return !integerIsSigned(intTy) && integerBits(intTy) === 64;
+  }
+  return false;
+}
+
+function matchLinearForm(prog: CheckedProgram, idxVar: VariableId, id: ExprId): LinearForm {
+  if (id === NO_ID) {
+    return linearFail();
+  }
+  const direct = unwrapIndexVar(prog, id);
+  if (direct !== null) {
+    if (direct === idxVar) {
+      return { ok: true, hasIdx: true, baseVar: NO_ID, stride: 1, offset: 0 };
+    }
+    if (isUnsigned64Var(prog, direct)) {
+      return { ok: true, hasIdx: false, baseVar: direct, stride: 0, offset: 0 };
+    }
+    return linearFail();
+  }
+  const lit = wholeLiteralOf(prog, id);
+  if (lit !== null) {
+    return { ok: true, hasIdx: false, baseVar: NO_ID, stride: 0, offset: lit };
+  }
+  const e = prog.tree.expr(id);
+  if (e.kind === ExprKind.As) {
+    const dstTy = prog.types.of(id);
+    if (
+      dstTy.kind === TypeKind.Integer &&
+      !integerIsSigned(integerFromId(dstTy.id)) &&
+      integerBits(integerFromId(dstTy.id)) === 64 &&
+      isAffineArithTy(prog, e.a)
+    ) {
+      return matchLinearForm(prog, idxVar, e.a);
+    }
+    return linearFail();
+  }
+  if (e.kind === ExprKind.Binary && isAffineArithTy(prog, id)) {
+    const op = binaryOpFromU8(e.op);
+    if (op === BinaryOp.Add) {
+      const l = matchLinearForm(prog, idxVar, e.a);
+      const r = matchLinearForm(prog, idxVar, e.b);
+      if (!l.ok || !r.ok) {
+        return linearFail();
+      }
+      if (l.hasIdx && r.hasIdx) {
+        return linearFail();
+      }
+      if (l.baseVar !== NO_ID && r.baseVar !== NO_ID) {
+        return linearFail();
+      }
+      if (l.offset > 0xffff_ffff_ffff_ffff - r.offset) {
+        return linearFail();
+      }
+      return {
+        ok: true,
+        hasIdx: l.hasIdx || r.hasIdx,
+        baseVar: l.baseVar !== NO_ID ? l.baseVar : r.baseVar,
+        stride: l.hasIdx ? l.stride : r.stride,
+        offset: l.offset + r.offset,
+      };
+    }
+    if (op === BinaryOp.Multiply) {
+      const l = matchLinearForm(prog, idxVar, e.a);
+      const r = matchLinearForm(prog, idxVar, e.b);
+      if (!l.ok || !r.ok) {
+        return linearFail();
+      }
+      if (l.hasIdx && !r.hasIdx && r.baseVar === NO_ID && l.baseVar === NO_ID && r.offset >= 1 && r.offset <= 1048576) {
+        if (l.stride > 1048576 || l.offset > 1048576) {
+          return linearFail();
+        }
+        return {
+          ok: true,
+          hasIdx: true,
+          baseVar: NO_ID,
+          stride: l.stride * r.offset,
+          offset: l.offset * r.offset,
+        };
+      }
+      if (r.hasIdx && !l.hasIdx && l.baseVar === NO_ID && r.baseVar === NO_ID && l.offset >= 1 && l.offset <= 1048576) {
+        if (r.stride > 1048576 || r.offset > 1048576) {
+          return linearFail();
+        }
+        return {
+          ok: true,
+          hasIdx: true,
+          baseVar: NO_ID,
+          stride: r.stride * l.offset,
+          offset: r.offset * l.offset,
+        };
+      }
+    }
+  }
+  return linearFail();
+}
+
 function matchAffineIndexExpr(
   prog: CheckedProgram,
   idxVar: VariableId,
   indexExpr: ExprId,
-): { matched: boolean; baseVar: VariableId } {
-  const direct = unwrapIndexVar(prog, indexExpr);
-  if (direct !== null && direct === idxVar) {
-    return { matched: true, baseVar: NO_ID };
+): { matched: boolean; baseVar: VariableId; stride: u64; offset: u64 } {
+  const f = matchLinearForm(prog, idxVar, indexExpr);
+  if (!f.ok || !f.hasIdx || f.stride === 0) {
+    return { matched: false, baseVar: NO_ID, stride: 1, offset: 0 };
   }
-  const e = prog.tree.expr(indexExpr);
-  if (e.kind === ExprKind.Binary && binaryOpFromU8(e.op) === BinaryOp.Add) {
-    const leftIdx = unwrapIndexVar(prog, e.a);
-    const rightVar = varOfExpr(prog, e.b);
-    if (leftIdx !== null && leftIdx === idxVar && rightVar !== null && isUnsigned64Var(prog, rightVar)) {
-      return { matched: true, baseVar: rightVar };
-    }
-    const rightIdx = unwrapIndexVar(prog, e.b);
-    const leftVar = varOfExpr(prog, e.a);
-    if (rightIdx !== null && rightIdx === idxVar && leftVar !== null && isUnsigned64Var(prog, leftVar)) {
-      return { matched: true, baseVar: leftVar };
-    }
-  }
-  return { matched: false, baseVar: NO_ID };
+  return { matched: true, baseVar: f.baseVar, stride: f.stride, offset: f.offset };
 }
 
 function recordAffineIndex(
@@ -389,7 +498,12 @@ function recordAffineIndex(
   }
   const m = matchAffineIndexExpr(prog, st.idxVar, indexExpr);
   if (m.matched) {
-    st.affineAccesses.push({ arrVar, baseVar: m.baseVar });
+    st.affineAccesses.push({
+      arrVar,
+      baseVar: m.baseVar,
+      stride: m.stride,
+      offset: m.offset,
+    });
   }
 }
 
@@ -949,50 +1063,61 @@ export function analyzeFunctionOpt(prog: CheckedProgram, fnId: FunctionId): Func
   };
 }
 
-function isOneLiteral(prog: CheckedProgram, id: ExprId): boolean {
+function positiveWholeConst(prog: CheckedProgram, id: ExprId): u64? {
   let cur = id;
   if (cur !== NO_ID && prog.tree.expr(cur).kind === ExprKind.As) {
     cur = prog.tree.expr(cur).a;
   }
   const w = wholeLiteralOf(prog, cur);
-  return w !== null && w === 1;
+  if (w === null || w === 0 || w > 1048576) {
+    return null;
+  }
+  return w;
 }
 
-function isStepIncrementOne(prog: CheckedProgram, stepExpr: ExprId, idxVar: VariableId): boolean {
+function stepIncrementConst(prog: CheckedProgram, stepExpr: ExprId, idxVar: VariableId): u64? {
   if (stepExpr === NO_ID) {
-    return false;
+    return null;
   }
   const e = prog.tree.expr(stepExpr);
   if (e.kind === ExprKind.Postfix && e.op === (PostfixOp.Increment as u8)) {
     const v = varOfExpr(prog, e.a);
-    return v !== null && v === idxVar;
+    return v !== null && v === idxVar ? 1 : null;
   }
   if (e.kind === ExprKind.Unary && unaryOpFromU8(e.op) === UnaryOp.Increment) {
     const v = varOfExpr(prog, e.a);
-    return v !== null && v === idxVar;
+    return v !== null && v === idxVar ? 1 : null;
   }
   if (e.kind === ExprKind.Assign) {
     const lhs = varOfExpr(prog, e.a);
     if (lhs === null || lhs !== idxVar) {
-      return false;
+      return null;
     }
     if (e.flags !== 0) {
-      return binaryOpFromU8(e.op) === BinaryOp.Add && isOneLiteral(prog, e.b);
+      if (binaryOpFromU8(e.op) === BinaryOp.Add) {
+        return positiveWholeConst(prog, e.b);
+      }
+      return null;
     }
     const rhs = prog.tree.expr(e.b);
     if (rhs.kind !== ExprKind.Binary || binaryOpFromU8(rhs.op) !== BinaryOp.Add) {
-      return false;
+      return null;
     }
     const lv = varOfExpr(prog, rhs.a);
     const rv = varOfExpr(prog, rhs.b);
-    if (lv !== null && lv === idxVar && isOneLiteral(prog, rhs.b)) {
-      return true;
+    if (lv !== null && lv === idxVar) {
+      return positiveWholeConst(prog, rhs.b);
     }
-    if (rv !== null && rv === idxVar && isOneLiteral(prog, rhs.a)) {
-      return true;
+    if (rv !== null && rv === idxVar) {
+      return positiveWholeConst(prog, rhs.a);
     }
   }
-  return false;
+  return null;
+}
+
+function isStepIncrementOne(prog: CheckedProgram, stepExpr: ExprId, idxVar: VariableId): boolean {
+  const step = stepIncrementConst(prog, stepExpr, idxVar);
+  return step !== null && step === 1;
 }
 
 export function matchCanonicalForLoop(
@@ -1151,6 +1276,7 @@ function isSimpleLimitExpr(
   prog: CheckedProgram,
   optInfo: FunctionOptInfo,
   mutatedVars: Set<VariableId>,
+  lengthMutatedArrays: Set<VariableId>,
   id: ExprId,
 ): boolean {
   if (id === NO_ID) {
@@ -1164,16 +1290,20 @@ function isSimpleLimitExpr(
       const v = varOfExpr(prog, id);
       return v !== null && optInfo.localVars.has(v) && !mutatedVars.has(v);
     }
+    case ExprKind.Member: {
+      const arr = arrayLengthTarget(prog, id, false);
+      return arr !== null && optInfo.localVars.has(arr) && !lengthMutatedArrays.has(arr);
+    }
     case ExprKind.As:
-      return isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a);
+      return isSimpleLimitExpr(prog, optInfo, mutatedVars, lengthMutatedArrays, e.a);
     case ExprKind.Binary: {
       const op = binaryOpFromU8(e.op);
       if (op !== BinaryOp.Add && op !== BinaryOp.Subtract && op !== BinaryOp.Multiply) {
         return false;
       }
       return (
-        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.a) &&
-        isSimpleLimitExpr(prog, optInfo, mutatedVars, e.b)
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, lengthMutatedArrays, e.a) &&
+        isSimpleLimitExpr(prog, optInfo, mutatedVars, lengthMutatedArrays, e.b)
       );
     }
     default:
@@ -1209,19 +1339,20 @@ export function matchVersionedForLoop(
     return null;
   }
   const idxTy = prog.types.variable(idxVar);
-  if (idxTy.kind !== TypeKind.Integer) {
-    return null;
-  }
-  const idxInt = integerFromId(idxTy.id);
-  const idxBits = integerBits(idxInt);
-  if (idxBits < 32 || idxBits > 64) {
+  if (idxTy.kind === TypeKind.Integer) {
+    const idxBits = integerBits(integerFromId(idxTy.id));
+    if (idxBits < 32 || idxBits > 64) {
+      return null;
+    }
+  } else if (idxTy.kind !== TypeKind.Number) {
     return null;
   }
   const initVal = wholeLiteralOf(prog, decl.init);
-  if (initVal === null) {
+  if (initVal === null || initVal > 2147483647) {
     return null;
   }
-  if (!isStepIncrementOne(prog, stepExpr, idxVar)) {
+  const step = stepIncrementConst(prog, stepExpr, idxVar);
+  if (step === null) {
     return null;
   }
 
@@ -1239,11 +1370,12 @@ export function matchVersionedForLoop(
     return null;
   }
   const limitTy = prog.types.usedAs(cond.b);
-  if (limitTy.kind !== TypeKind.Integer) {
-    return null;
-  }
-  const limitBits = integerBits(integerFromId(limitTy.id));
-  if (limitBits < 32 || limitBits > 64) {
+  if (limitTy.kind === TypeKind.Integer) {
+    const limitBits = integerBits(integerFromId(limitTy.id));
+    if (limitBits < 32 || limitBits > 64) {
+      return null;
+    }
+  } else if (limitTy.kind !== TypeKind.Number) {
     return null;
   }
 
@@ -1252,7 +1384,15 @@ export function matchVersionedForLoop(
   if (bodyState.idxMutated || bodyState.hasNestedLoop || bodyState.stmtCount > 40) {
     return null;
   }
-  if (!isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b)) {
+  if (
+    !isSimpleLimitExpr(
+      prog,
+      optInfo,
+      bodyState.mutatedVars,
+      bodyState.lengthMutatedArrays,
+      cond.b,
+    )
+  ) {
     return null;
   }
 
@@ -1270,14 +1410,24 @@ export function matchVersionedForLoop(
     }
     let dup = false;
     for (let j: usize = 0; j < (checks.length as usize); j += 1) {
-      if (checks[j].arrVar === acc.arrVar && checks[j].baseVar === acc.baseVar) {
+      if (
+        checks[j].arrVar === acc.arrVar &&
+        checks[j].baseVar === acc.baseVar &&
+        checks[j].stride === acc.stride &&
+        checks[j].offset === acc.offset
+      ) {
         dup = true;
         break;
       }
     }
     if (!dup) {
-      checks.push({ arrVar: acc.arrVar, baseVar: acc.baseVar });
-      if (checks.length > 8) {
+      checks.push({
+        arrVar: acc.arrVar,
+        baseVar: acc.baseVar,
+        stride: acc.stride,
+        offset: acc.offset,
+      });
+      if (checks.length > 16) {
         return null;
       }
     }
@@ -1288,6 +1438,7 @@ export function matchVersionedForLoop(
   return {
     idxVar,
     initVal,
+    step,
     limitExpr: cond.b,
     inclusive,
     checks,
@@ -1377,8 +1528,20 @@ export function matchVersionedWhileLoop(
     return null;
   }
   if (
-    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, cond.b) ||
-    !isSimpleLimitExpr(prog, optInfo, bodyState.mutatedVars, stepExpr)
+    !isSimpleLimitExpr(
+      prog,
+      optInfo,
+      bodyState.mutatedVars,
+      bodyState.lengthMutatedArrays,
+      cond.b,
+    ) ||
+    !isSimpleLimitExpr(
+      prog,
+      optInfo,
+      bodyState.mutatedVars,
+      bodyState.lengthMutatedArrays,
+      stepExpr,
+    )
   ) {
     return null;
   }
@@ -1388,6 +1551,8 @@ export function matchVersionedWhileLoop(
     const acc = bodyState.affineAccesses[i];
     if (
       acc.baseVar !== NO_ID ||
+      acc.stride !== 1 ||
+      acc.offset !== 0 ||
       !optInfo.localVars.has(acc.arrVar) ||
       bodyState.lengthMutatedArrays.has(acc.arrVar)
     ) {
@@ -1438,18 +1603,31 @@ export function matchBceIndex(
     i -= 1;
     const entry = loopBce[i];
     if (directIdx !== null && entry.idxVar === directIdx && entry.safeArrays.has(arrVar)) {
-      return { shadowIdx: entry.shadowIdx, hasBase: false, baseVal: Pointer.null<u8>() };
+      return {
+        shadowIdx: entry.shadowIdx,
+        hasBase: false,
+        baseVal: Pointer.null<u8>(),
+        stride: 1,
+        offset: 0,
+      };
     }
     if (entry.affineSafe.length > 0) {
       const m = matchAffineIndexExpr(prog, entry.idxVar, indexExpr);
       if (m.matched) {
         for (let k: usize = 0; k < (entry.affineSafe.length as usize); k += 1) {
           const aff = entry.affineSafe[k];
-          if (aff.arrVar === arrVar && aff.baseVar === m.baseVar) {
+          if (
+            aff.arrVar === arrVar &&
+            aff.baseVar === m.baseVar &&
+            aff.stride === m.stride &&
+            aff.offset === m.offset
+          ) {
             return {
               shadowIdx: entry.shadowIdx,
               hasBase: aff.baseVar !== NO_ID,
               baseVal: aff.baseVal,
+              stride: aff.stride,
+              offset: aff.offset,
             };
           }
         }

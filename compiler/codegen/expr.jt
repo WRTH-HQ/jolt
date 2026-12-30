@@ -70,16 +70,22 @@ import {
   llvmBuildFRem,
   llvmBuildFSub,
   llvmBuildFPExt,
+  llvmBuildFPToUI,
   llvmBuildICmp,
   llvmBuildInsertValue,
   llvmBuildLoad2,
   llvmBuildNUWAdd,
   llvmBuildNot,
+  llvmBuildOr,
   llvmBuildPhi,
   llvmBuildSExtOrBitCast,
+  llvmBuildSelect,
   llvmBuildStore,
   llvmBuildStructGEP2,
+  llvmBuildSub,
   llvmBuildTrunc,
+  llvmBuildUIToFP,
+  llvmBuildURem,
   llvmBuildUnreachable,
   llvmBuildZExtOrBitCast,
   llvmConstAllOnes,
@@ -3007,6 +3013,13 @@ function loopStatement(
   }
 
   llvmPositionAtEnd(g.builder, bodyBlock);
+  const loopFactsSaved = g.rangeFacts.length as usize;
+  if (testFirst && condition !== NO_ID) {
+    const loopFacts = extractCondFacts(prog, g.optInfo, g.rangeFacts, condition, false, body);
+    for (let i: usize = 0; i < (loopFacts.length as usize); i += 1) {
+      g.rangeFacts.push(loopFacts[i].clone());
+    }
+  }
   g.breakables.push({
     hasNext: true,
     next: stepBlock,
@@ -3015,6 +3028,9 @@ function loopStatement(
   });
   scoped(g, prog, eng, body);
   g.breakables.pop();
+  while ((g.rangeFacts.length as usize) > loopFactsSaved) {
+    g.rangeFacts.pop();
+  }
   if (!g.ended()) {
     llvmBuildBr(g.builder, stepBlock);
   }
@@ -3121,6 +3137,8 @@ function allExprVarsBound(g: CodegenState, prog: Program, id: ExprId): boolean {
       }
       return g.variables.get(def.id) !== null;
     }
+    case ExprKind.Member:
+      return allExprVarsBound(g, prog, e.a);
     case ExprKind.As:
       return allExprVarsBound(g, prog, e.a);
     case ExprKind.Binary:
@@ -3172,30 +3190,87 @@ function versionedForLoop(
       return;
     }
   }
-  const ptrTy = g.ptrType();
   const limitTy = prog.types.usedAs(vfor.limitExpr);
-  const limitInt = integerFromId(limitTy.id);
-  const idxInt = integerFromId(prog.types.variable(vfor.idxVar).id);
+  const idxTy = prog.types.variable(vfor.idxVar);
   const rawLimit = eng.value(g, prog, vfor.limitExpr);
-  let allSafe = llvmConstInt(llvmInt1Type(g.context), 1, false);
+  const i1Ty = llvmInt1Type(g.context);
+  const trueVal = llvmConstInt(i1Ty, 1, false);
+  let allSafe = trueVal;
   let limitSize = rawLimit;
-  if (integerIsSigned(limitInt)) {
-    const zeroLimit = llvmConstNull(g.integerType(limitInt));
-    const nonNeg = llvmBuildICmp(g.builder, IntPredicate.Sge, rawLimit, zeroLimit, "lim_nonneg");
-    allSafe = llvmBuildAnd(g.builder, allSafe, nonNeg, "vfor_safe");
-    limitSize = llvmBuildSExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
+  if (limitTy.kind === TypeKind.Number) {
+    const f64Ty = llvmDoubleType(g.context);
+    const nonNeg = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Oge,
+      rawLimit,
+      llvmConstReal(f64Ty, 0.0),
+      "lim_nonneg",
+    );
+    const withinExact = llvmBuildFCmp(
+      g.builder,
+      RealPredicate.Ole,
+      rawLimit,
+      llvmConstReal(f64Ty, 9007199254740991.0),
+      "lim_exact_hi",
+    );
+    const inRange = llvmBuildAnd(g.builder, nonNeg, withinExact, "lim_in_range");
+    const safeF = llvmBuildSelect(
+      g.builder,
+      inRange,
+      rawLimit,
+      llvmConstReal(f64Ty, 0.0),
+      "lim_safe_f",
+    );
+    limitSize = llvmBuildFPToUI(g.builder, safeF, g.sizeType, "lim_sz");
+    const back = llvmBuildUIToFP(g.builder, limitSize, f64Ty, "lim_back");
+    const isWhole = llvmBuildFCmp(g.builder, RealPredicate.Oeq, rawLimit, back, "lim_whole");
+    allSafe = llvmBuildAnd(g.builder, allSafe, llvmBuildAnd(g.builder, inRange, isWhole, "lim_ok"), "vfor_safe");
   } else {
-    limitSize = llvmBuildZExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
-  }
-  if (vfor.inclusive) {
-    const idxMax = llvmConstInt(g.sizeType, intTypeMaxU64(idxInt), false);
-    const stepSafe = llvmBuildICmp(g.builder, IntPredicate.Ult, limitSize, idxMax, "vfor_no_step_ovf");
-    allSafe = llvmBuildAnd(g.builder, allSafe, stepSafe, "vfor_safe");
+    const limitInt = integerFromId(limitTy.id);
+    if (integerIsSigned(limitInt)) {
+      const zeroLimit = llvmConstNull(g.integerType(limitInt));
+      const nonNeg = llvmBuildICmp(g.builder, IntPredicate.Sge, rawLimit, zeroLimit, "lim_nonneg");
+      allSafe = llvmBuildAnd(g.builder, allSafe, nonNeg, "vfor_safe");
+      limitSize = llvmBuildSExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
+    } else {
+      limitSize = llvmBuildZExtOrBitCast(g.builder, rawLimit, g.sizeType, "lim_sz");
+    }
   }
 
-  const lenPred = vfor.inclusive ? IntPredicate.Ult : IntPredicate.Ule;
+  const initConst = llvmConstInt(g.sizeType, vfor.initVal, false);
+  const oneConst = llvmConstInt(g.sizeType, 1, false);
+  const hasTripPred = vfor.inclusive ? IntPredicate.Ule : IntPredicate.Ult;
+  const hasTrip = llvmBuildICmp(g.builder, hasTripPred, initConst, limitSize, "vfor_has_trip");
+  const maxBound = vfor.inclusive
+    ? limitSize
+    : llvmBuildSelect(
+        g.builder,
+        hasTrip,
+        llvmBuildSub(g.builder, limitSize, oneConst, "vfor_max_m1"),
+        initConst,
+        "vfor_max",
+      );
+  let lastI = maxBound;
+  if (vfor.step > 1) {
+    const safeMax = llvmBuildSelect(g.builder, hasTrip, maxBound, initConst, "vfor_smax");
+    const span = llvmBuildSub(g.builder, safeMax, initConst, "vfor_span");
+    const rem = llvmBuildURem(g.builder, span, llvmConstInt(g.sizeType, vfor.step, false), "vfor_rem");
+    lastI = llvmBuildSub(g.builder, safeMax, rem, "vfor_last_i");
+  }
+
+  const idxMaxU64 = idxTy.kind === TypeKind.Number
+    ? (9007199254740991 as u64)
+    : intTypeMaxU64(integerFromId(idxTy.id));
+  const maxSafeLast = llvmConstInt(g.sizeType, idxMaxU64 - vfor.step, false);
+  const stepOk = llvmBuildICmp(g.builder, IntPredicate.Ule, lastI, maxSafeLast, "vfor_no_step_ovf");
+  const stepSafe = llvmBuildOr(g.builder, llvmBuildNot(g.builder, hasTrip, "vfor_no_trip"), stepOk, "vfor_step_safe");
+  allSafe = llvmBuildAnd(g.builder, allSafe, stepSafe, "vfor_safe");
+
   const uaddId = llvmLookupIntrinsicId("llvm.uadd.with.overflow");
   const uaddFn = llvmGetIntrinsicDeclaration(g.module, uaddId, [g.sizeType]);
+  const umulId = llvmLookupIntrinsicId("llvm.umul.with.overflow");
+  const umulFn = llvmGetIntrinsicDeclaration(g.module, umulId, [g.sizeType]);
+  const noTrip = llvmBuildNot(g.builder, hasTrip, "vfor_empty");
   const affineSafe: LoopAffineBceEntry[] = [];
   for (let i: usize = 0; i < (vfor.checks.length as usize); i += 1) {
     const chk = vfor.checks[i];
@@ -3205,26 +3280,44 @@ function versionedForLoop(
       return;
     }
     const arrLen = sequenceVarLength(g, prog, eng, chk.arrVar, arrPlace);
-    if (chk.baseVar === NO_ID) {
-      const ok = llvmBuildICmp(g.builder, lenPred, limitSize, arrLen, "vfor_in_len");
-      allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
-      affineSafe.push({ arrVar: chk.arrVar, baseVar: NO_ID, baseVal: Pointer.null<u8>() });
-    } else {
+    let maxIdx = lastI;
+    let chkOk = trueVal;
+    if (chk.stride > 1) {
+      const mulPair = g.call(umulFn, [maxIdx, llvmConstInt(g.sizeType, chk.stride, false)], "vfor_mul");
+      maxIdx = llvmBuildExtractValue(g.builder, mulPair, 0, "vfor_mul_val");
+      const mulOvf = llvmBuildExtractValue(g.builder, mulPair, 1, "vfor_mul_ovf");
+      chkOk = llvmBuildAnd(g.builder, chkOk, llvmBuildNot(g.builder, mulOvf, "vfor_no_mul_ovf"), "vfor_chk");
+    }
+    let baseVal = Pointer.null<u8>();
+    if (chk.baseVar !== NO_ID) {
       const basePlace = g.variables.get(chk.baseVar);
       if (basePlace === null) {
         loopStatement(g, prog, eng, condition, stepExpr, body, true);
         return;
       }
-      const baseVal = llvmBuildLoad2(g.builder, g.sizeType, basePlace, "vfor_base");
-      const pair = g.call(uaddFn, [baseVal, limitSize], "vfor_end");
-      const endVal = llvmBuildExtractValue(g.builder, pair, 0, "vfor_end_val");
-      const ovf = llvmBuildExtractValue(g.builder, pair, 1, "vfor_ovf");
-      const noOvf = llvmBuildNot(g.builder, ovf, "vfor_no_ovf");
-      const inLen = llvmBuildICmp(g.builder, lenPred, endVal, arrLen, "vfor_in_len");
-      const ok = llvmBuildAnd(g.builder, noOvf, inLen, "vfor_chk");
-      allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
-      affineSafe.push({ arrVar: chk.arrVar, baseVar: chk.baseVar, baseVal });
+      baseVal = llvmBuildLoad2(g.builder, g.sizeType, basePlace, "vfor_base");
+      const addPair = g.call(uaddFn, [baseVal, maxIdx], "vfor_base_add");
+      maxIdx = llvmBuildExtractValue(g.builder, addPair, 0, "vfor_base_val");
+      const addOvf = llvmBuildExtractValue(g.builder, addPair, 1, "vfor_base_ovf");
+      chkOk = llvmBuildAnd(g.builder, chkOk, llvmBuildNot(g.builder, addOvf, "vfor_no_base_ovf"), "vfor_chk");
     }
+    if (chk.offset > 0) {
+      const offPair = g.call(uaddFn, [maxIdx, llvmConstInt(g.sizeType, chk.offset, false)], "vfor_off_add");
+      maxIdx = llvmBuildExtractValue(g.builder, offPair, 0, "vfor_off_val");
+      const offOvf = llvmBuildExtractValue(g.builder, offPair, 1, "vfor_off_ovf");
+      chkOk = llvmBuildAnd(g.builder, chkOk, llvmBuildNot(g.builder, offOvf, "vfor_no_off_ovf"), "vfor_chk");
+    }
+    const inLen = llvmBuildICmp(g.builder, IntPredicate.Ult, maxIdx, arrLen, "vfor_in_len");
+    const tripChk = llvmBuildAnd(g.builder, chkOk, inLen, "vfor_trip_chk");
+    const ok = llvmBuildOr(g.builder, noTrip, tripChk, "vfor_ok");
+    allSafe = llvmBuildAnd(g.builder, allSafe, ok, "vfor_safe");
+    affineSafe.push({
+      arrVar: chk.arrVar,
+      baseVar: chk.baseVar,
+      baseVal,
+      stride: chk.stride,
+      offset: chk.offset,
+    });
   }
 
   const fn = g.currentFunction();
@@ -3240,7 +3333,7 @@ function versionedForLoop(
 
   llvmPositionAtEnd(g.builder, fastEntry);
   const shadowIdx = g.roomOf(g.sizeType);
-  llvmBuildStore(g.builder, llvmConstInt(g.sizeType, vfor.initVal, false), shadowIdx);
+  llvmBuildStore(g.builder, initConst, shadowIdx);
   llvmBuildBr(g.builder, fastTest);
 
   llvmPositionAtEnd(g.builder, fastTest);
@@ -3274,7 +3367,7 @@ function versionedForLoop(
   const stepNext = llvmBuildNUWAdd(
     g.builder,
     stepCur,
-    llvmConstInt(g.sizeType, 1, false),
+    llvmConstInt(g.sizeType, vfor.step, false),
     "vfor_next",
   );
   llvmBuildStore(g.builder, stepNext, shadowIdx);

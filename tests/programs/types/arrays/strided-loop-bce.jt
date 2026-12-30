@@ -1,0 +1,57 @@
+// prints: 136 72 63 33 15 0
+
+function sumStrided4(arr: number[], count: usize): number {
+  let total = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    total += arr[i * 4] + arr[i * 4 + 1] + arr[i * 4 + 2] + arr[i * 4 + 3];
+  }
+  return total;
+}
+
+function sumStep4Number(arr: number[]): number {
+  let total = 0;
+  for (let i = 0; i < arr.length; i += 4) {
+    total += arr[i] + arr[i + 1] + arr[i + 2] + arr[i + 3];
+  }
+  return total;
+}
+
+function sumPairsOffset(arr: number[]): number {
+  let total = 0;
+  for (let i = 0; i < arr.length - 1; i += 1) {
+    total += arr[i] + arr[i + 1];
+  }
+  return total;
+}
+
+function sumBaseStrided(arr: number[], base: usize, count: usize): number {
+  let total = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    total += arr[base + i * 2] + arr[base + i * 2 + 1];
+  }
+  return total;
+}
+
+function sumFractionalLimit(arr: number[], limit: number): number {
+  let total = 0;
+  for (let i = 0; i < limit; i += 1) {
+    total += arr[i];
+  }
+  return total;
+}
+
+function sumEmpty(arr: number[], count: usize): number {
+  let total = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    total += arr[i * 4 + 3];
+  }
+  return total;
+}
+
+function main(): void {
+  const data = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+  const small = [1, 2, 3, 4, 5, 6, 7, 8];
+  console.log(
+    `${sumStrided4(data, 4)} ${sumStep4Number(small) + sumStep4Number(small)} ${sumPairsOffset(small)} ${sumBaseStrided(data, 2, 3)} ${sumFractionalLimit(small, 4.5)} ${sumEmpty(small, 0)}`,
+  );
+}
