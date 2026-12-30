@@ -3,6 +3,48 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.12
+
+Release v0.8.12 includes 1 feature, 1 fix, 9 performance improvements, 1 refactor, 1 CI update: make Standard Library sidebar section collapsible.
+
+feat:
+- **website:** make Standard Library sidebar section collapsible ([`b3c2e12`](https://github.com/WRTH-HQ/jolt/commit/b3c2e12001403d28ec4a5aec0d936756bf9138460de1922e16e5e63dd5352c6d))
+
+fix:
+- **website:** link Docs menu to /docs/ hub ([`9406146`](https://github.com/WRTH-HQ/jolt/commit/940614651a86ce5eb9b305403983bd6e47c6317289dd6fd8299d6702082d0a64))
+
+perf:
+- **core:** carve slab chunks from superblocks and cap slab sizes ([`9768c59`](https://github.com/WRTH-HQ/jolt/commit/9768c59c63ad71a92bf2a875b15b831fbd28d795310b39bc109638d1736ec1ad))
+- **codegen:** inline direct-await completion and coro.destroy ([`d595189`](https://github.com/WRTH-HQ/jolt/commit/d59518940430f508e80b36e8a81a1b4f47447c29884fde007ee5d1e647d988e1))
+- **core:** add symmetric transfer and lock-free task release ([`67c42ca`](https://github.com/WRTH-HQ/jolt/commit/67c42ca925899168f57fb15ed52551b19f85855465026300b7d5922e49da776e))
+- use 1-bit multi-threaded flag for refcounting ([`7ccd6b5`](https://github.com/WRTH-HQ/jolt/commit/7ccd6b5fd8c35214fefd9de86d26cd6ad18c4c9a0e56d3d19756b0fa125a8d78))
+- **core:** use release stores and pause backoff in runtime ([`0c21000`](https://github.com/WRTH-HQ/jolt/commit/0c210003362d79dbfd39d0d7ea3f19661de961149e5765bbe493ca4853d78423))
+- **core:** expand TLS slab allocator to strings and tasks ([`073fbf6`](https://github.com/WRTH-HQ/jolt/commit/073fbf65e8cae3ea98df42daaae091a5d363a9c973d9b543bcf5bf5c19d56952))
+- **codegen:** version strided loops and tag MultiArray TBAA ([`0eb7260`](https://github.com/WRTH-HQ/jolt/commit/0eb726049e1515c7cf13a721b30708aa2584e53821806173b44a353248c54a7d))
+- **codegen:** elide outer tags on discriminated unions ([`8aea8fb`](https://github.com/WRTH-HQ/jolt/commit/8aea8fb57cad791a24e0d7cccf15702068e8595f062d2466242bea7238fabbcd))
+- **codegen:** reorder struct fields by alignment ([`31c1948`](https://github.com/WRTH-HQ/jolt/commit/31c194875d4f207cbf8fa584e4f4efaa2af712c48803a214ef7d050bbc3dc414))
+
+refactor:
+- re-enable @linear on compiler and core guards ([`185624e`](https://github.com/WRTH-HQ/jolt/commit/185624e7b3817ce8f4818a665593909aa0b71e29b839ee2ffadec11d9a9366ff))
+
+docs:
+- deduplicate std/mem, @mustUse/@linear, and TS difference tables ([`7419c31`](https://github.com/WRTH-HQ/jolt/commit/7419c3167fb2c697f387875e0f3416df05b5b6a1397c98a9a1dcfda66c7e42c4))
+- cover numeric and sized integer enums in tutorial and reference ([`376c33b`](https://github.com/WRTH-HQ/jolt/commit/376c33b308682cc66bfa36d50978d75de1d90e01a204715dcde168ad35cf3762))
+- switch index, website, and tests to Diataxis layout ([`a261057`](https://github.com/WRTH-HQ/jolt/commit/a261057cde3f64510993cec8a95b4ddf25daf402461dba32de54654afc86fd19))
+- add explanation quadrant ([`e26aa41`](https://github.com/WRTH-HQ/jolt/commit/e26aa41d01f3274664e3c809a7dc83f79fd0388be0d31c001f81bd1bb3b19f1b))
+- add language, CLI, and stdlib reference quadrant ([`339523e`](https://github.com/WRTH-HQ/jolt/commit/339523e33cfd1fb26d942f4dd181459c3a25acfdad4c2dd2acf8240401ae6269))
+- add how-to guides quadrant ([`db33b3f`](https://github.com/WRTH-HQ/jolt/commit/db33b3f7fbb919baee282be9c999fa6c538b0851fb4b40dc71ea752f58173148))
+- add tutorials quadrant for beginners ([`b92bbd3`](https://github.com/WRTH-HQ/jolt/commit/b92bbd3ea86cc61b69f7f1cbfda1cce228290011eeb2d8ae9c7a1319b27dbf41))
+- clarify optional values heading in getting started ([`4d61859`](https://github.com/WRTH-HQ/jolt/commit/4d6185990a8c34ef7146ab7c9e5703b35c89126303718b86f6c08e47f731d7cf))
+
+ci:
+- skip duplicate merge runs, ignore non-code paths, and cache release deps ([`85af72a`](https://github.com/WRTH-HQ/jolt/commit/85af72aa6ddce38030fd69ef75b6f95051f2074f78f0ec4ac88c2db9011f8d1a))
+
+chore:
+- **agents:** add documentation-writer skill ([`82d549e`](https://github.com/WRTH-HQ/jolt/commit/82d549ee1bb6dc90f5c3ddcfb77cf23759b6e5fb0f3892746e6685e60922d732))
+
+**Full Changelog**: [`v0.8.11...v0.8.12`](https://github.com/WRTH-HQ/jolt/compare/v0.8.11...v0.8.12)
+
 ## v0.8.11
 
 Release v0.8.11 includes 5 features, 1 fix, 3 performance improvements, 2 refactors: allow repeated _ discard bindings; annotate error, builder, and pure APIs with @mustUse; support @mustUse on class and interface methods.
