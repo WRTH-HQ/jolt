@@ -16,6 +16,7 @@ export const MAX_GROUPS: usize = 16;
 export const DFA_MATCH_BIT: i32 = 0x4000_0000;
 export const DFA_STATE_MASK: i32 = 0x3fff_ffff;
 
+@mustUse
 export class RegexError implements Error {
   constructor(public message: string) {}
 }

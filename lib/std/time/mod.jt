@@ -5,6 +5,7 @@ export { TimeZone, ZoneOffset } from "std/time/timezone";
 
 declare function jolt_time_sleep(milliseconds: number): Promise<void>;
 
+@mustUse
 export class TimeoutError implements Error {
   public message: string = "timed out";
 }

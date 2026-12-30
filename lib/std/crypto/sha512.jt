@@ -165,6 +165,7 @@ function sha512IntoPtr(src: Pointer<u8>, len: usize, out64: Pointer<u8>): void {
 }
 
 export class Sha512 {
+  @mustUse
   static bytes(data: Bytes): Bytes {
     const digest = bytesAlloc(64);
     const len = data.length as usize;
@@ -172,10 +173,12 @@ export class Sha512 {
     return digest;
   }
 
+  @mustUse
   static hash(text: string): string {
     return Hex.encode(Sha512.bytes(stringToBytes(text)));
   }
 
+  @mustUse
   static hmacBytes(key: Bytes, data: Bytes): Bytes {
     let kBlock: Array<u8, 128> = Array.fill(0);
     const keyLen = key.length as usize;

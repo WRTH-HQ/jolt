@@ -1,6 +1,7 @@
 import { Pointer } from "std/mem";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
+@mustUse
 export class Utf8Error implements Error {
   constructor(public message: string) {}
 }

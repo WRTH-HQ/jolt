@@ -178,6 +178,7 @@ type AddrInfo = {
   next: Pointer<u8>;
 };
 
+@mustUse
 export class NetError implements Error {
   constructor(
     public kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other",

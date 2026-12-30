@@ -794,9 +794,10 @@ teardown action (closing a file or socket). Two attributes let libraries opt
 into stricter consumption checks per type or function:
 
 - **`@mustUse`** (or `@mustUse("reason")`) applies to `function`, `class`,
-  `type`, `interface`, and `enum` declarations. Ignoring a return value from a
-  `@mustUse` function or a value of a `@mustUse` type triggers a `must-use`
-  warning; explicitly discard with `const _ = ...` when intentional.
+  `type`, `interface`, `enum`, and class/interface method declarations.
+  Ignoring a return value from a `@mustUse` function or method, or a value of
+  a `@mustUse` type, triggers a `must-use` warning; explicitly discard with
+  `const _ = ...` when intentional.
 - **`@linear`** applies to `class` declarations whose instances must be
   consumed explicitly rather than silently dropped (for example, a database
   transaction that must either `commit` or `rollback`). Leaving a `@linear`

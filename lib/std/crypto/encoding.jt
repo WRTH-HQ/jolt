@@ -1,5 +1,6 @@
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
+@mustUse
 export class CryptoError implements Error {
   constructor(public message: string) {}
 }
@@ -22,6 +23,7 @@ function hexVal(ch: u8): i32 {
 }
 
 export class Hex {
+  @mustUse
   static encode(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
@@ -33,6 +35,7 @@ export class Hex {
     return stringFromBytes(out);
   }
 
+  @mustUse
   static decode(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const len = raw.length as usize;
@@ -119,6 +122,7 @@ function b64UrlDecodeVal(ch: u8): i32 {
 }
 
 export class Base64 {
+  @mustUse
   static encode(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
@@ -139,6 +143,7 @@ export class Base64 {
     return stringFromBytes(out);
   }
 
+  @mustUse
   static decode(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const clean: Bytes = [];
@@ -191,6 +196,7 @@ export class Base64 {
     return Ok(out);
   }
 
+  @mustUse
   static encodeUrl(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
@@ -215,6 +221,7 @@ export class Base64 {
     return stringFromBytes(out);
   }
 
+  @mustUse
   static decodeUrl(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const clean: Bytes = [];

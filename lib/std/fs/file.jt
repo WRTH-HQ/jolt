@@ -93,6 +93,7 @@ function writeAllFileFd(fd: i32, src: Pointer<u8>, len: usize): boolean {
   return writeAllFd(fd, src, len);
 }
 
+@mustUse
 export class FileInfo {
   constructor(
     public size: number,

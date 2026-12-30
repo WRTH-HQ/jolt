@@ -18,6 +18,7 @@ import {
 } from "std/sys/libc";
 import { platformReadFd } from "std/sys/platform";
 
+@mustUse
 export class IoError implements Error {
   constructor(
     public kind: "eof" | "broken-pipe" | "not-found" | "denied" | "not-text" | "other",
