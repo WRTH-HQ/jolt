@@ -1,0 +1,14 @@
+{
+  "title": "Tutorials",
+  "order": 1,
+  "nav": "docs",
+  "includeRootReadme": true,
+  "readmeTitle": "Documentation",
+  "pages": [
+    { "file": "01-first-program.md", "title": "1. Your First Program" },
+    { "file": "02-data-and-control-flow.md", "title": "2. Data & Control Flow" },
+    { "file": "03-types-objects-and-errors.md", "title": "3. Types, Objects & Errors" },
+    { "file": "04-ownership-in-practice.md", "title": "4. Ownership in Practice" },
+    { "file": "05-concurrent-web-service.md", "title": "5. Build a Concurrent Web Service" }
+  ]
+}
