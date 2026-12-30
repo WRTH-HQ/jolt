@@ -436,7 +436,6 @@ function getReactor(): Pointer<ReactorState> {
   return unsafe Pointer.fromAddress<ReactorState>(REACTOR_PTR.load());
 }
 
-@linear
 class ReactorLockGuard {
   r: Pointer<ReactorState>;
 

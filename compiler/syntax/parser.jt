@@ -62,7 +62,6 @@ export type Parsed = {
   diagnostics: Diagnostic[];
 };
 
-@linear
 class Checkpoint {
   position: usize;
   tree: TreeLength;
