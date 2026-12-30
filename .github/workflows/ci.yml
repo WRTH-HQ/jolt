@@ -8,6 +8,9 @@ on:
       - "docs/**"
       - "website/**"
       - ".agents/**"
+      - "bench/**"
+      - "examples/**"
+      - "editors/**"
       - "LICENSE"
   pull_request:
     paths-ignore:
@@ -15,6 +18,9 @@ on:
       - "docs/**"
       - "website/**"
       - ".agents/**"
+      - "bench/**"
+      - "examples/**"
+      - "editors/**"
       - "LICENSE"
   workflow_dispatch:
 
@@ -29,7 +35,11 @@ jobs:
   linux:
     if: >-
       github.head_ref != 'release/next' &&
-      !(github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'chore(release): ') || contains(github.event.head_commit.message, '/release/next')))
+      !(github.event_name == 'push' && (
+        startsWith(github.event.head_commit.message, 'chore(release): ') ||
+        startsWith(github.event.head_commit.message, 'Merge pull request #') ||
+        contains(github.event.head_commit.message, '/release/next')
+      ))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

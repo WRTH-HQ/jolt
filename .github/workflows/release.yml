@@ -366,6 +366,14 @@ jobs:
           name: cross-compilers
           path: cross-compilers
 
+      - name: Cache Homebrew LLVM 21 bottles
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: macos-brew-llvm21-${{ runner.os }}-${{ runner.arch }}-v1
+          restore-keys: |
+            macos-brew-llvm21-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install LLVM 21 for linking and bundling
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -494,6 +502,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
+          cache: true
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-llvm
