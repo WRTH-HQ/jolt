@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { spinPause, storeReleaseU8 } from "./atomics.jt";
 import { runGuardedResume } from "./bug.jt";
 import {
   free,
@@ -13,6 +14,7 @@ import { abortReleaseTask } from "./taskAbort.jt";
 import { channelReleaseTask } from "./taskChannel.jt";
 import {
   KIND_ABORT,
+  KIND_COROUTINE,
   KIND_CRASHED,
   KIND_GROUP,
   KIND_IO,
@@ -27,6 +29,7 @@ import {
   STATE_DONE,
   STATE_GOING,
   STATE_TAKEN,
+  WAITER_DONE,
   MAX_WORKERS,
   TASK_CODE,
   TaskHeader,
@@ -54,6 +57,7 @@ import {
   schedBusyDecWorker,
   schedBusyIncWorker,
   schedBusyLocked,
+  schedDestroyFnFast,
   schedDestroyFnLocked,
   schedIoPendingFast,
   schedIoPendingLocked,
@@ -69,11 +73,13 @@ import {
   setCurrentThreadTask,
   setCurrentWorkerId,
   setRootTask,
+  takeDirectNextTask,
   taskHeaderPtr,
   taskRunAtom,
   taskStateAtom,
   taskStuck,
   taskValuePtr,
+  taskWaiterAtom,
   timersCountLocked,
   timersFirstDueLocked,
   timersPopFirstLocked,
@@ -497,6 +503,21 @@ export function jolt_task_release(task: Pointer<u8>): void {
     return;
   }
 
+  if (
+    kind === KIND_COROUTINE &&
+    !hasIsolatedTasks() &&
+    (unsafe taskStateAtom(task)[0].load()) !== STATE_GOING &&
+    (unsafe taskRunAtom(task)[0].load()) === RUN_WAITING &&
+    (unsafe taskWaiterAtom(task)[0].load()) === WAITER_DONE
+  ) {
+    storeReleaseU8(taskRunAtom(task), RUN_ENDED);
+    const destroyFn = schedDestroyFnFast();
+    if (!destroyFn.isNull()) {
+      unsafe destroyFn.call<void>(task);
+      return;
+    }
+  }
+
   whenStoppedLock(task);
   clearTaskWaiterLocked(task);
   unsafe taskRunAtom(task)[0].store(RUN_ENDED);
@@ -516,27 +537,58 @@ export function jolt_task_release(task: Pointer<u8>): void {
 function runPickedTask(
   next: Pointer<u8>,
   wid: isize,
+  until: Pointer<u8>,
   resumeFn: Pointer<u8>,
   hasIso: boolean,
   isoOwner: Pointer<u8>,
   isoOnCrash: Pointer<u8>,
 ): void {
-  const kind = (unsafe taskHeaderPtr(next).read()).kind;
+  let cur = next;
+  let streak: u32 = 0;
   let crashed = false;
   let crashText = joltStringNull();
-  if (kind === KIND_GROUP) {
-    groupRun(next);
-  } else if (kind === KIND_SET) {
-    setRun(next);
-  } else if (hasIso) {
-    setCurrentThreadTask(next);
-    const ok = runGuardedResume(resumeFn, next, Pointer.of(crashText));
-    setCurrentThreadTask(Pointer.null<u8>());
-    if (ok === 0) {
-      crashed = true;
+  while (true) {
+    const kind = (unsafe taskHeaderPtr(cur).read()).kind;
+    if (kind === KIND_GROUP) {
+      groupRun(cur);
+    } else if (kind === KIND_SET) {
+      setRun(cur);
+    } else if (hasIso) {
+      setCurrentThreadTask(cur);
+      const ok = runGuardedResume(resumeFn, cur, Pointer.of(crashText));
+      setCurrentThreadTask(Pointer.null<u8>());
+      if (ok === 0) {
+        crashed = true;
+      }
+    } else {
+      unsafe resumeFn.call<void>(cur);
     }
-  } else {
-    unsafe resumeFn.call<void>(next);
+
+    if (hasIso || crashed) {
+      const pending = takeDirectNextTask();
+      if (!pending.isNull() && wid >= 0) {
+        workerPushLocal(wid as usize, pending);
+      }
+      break;
+    }
+    const direct = takeDirectNextTask();
+    if (direct.isNull()) {
+      break;
+    }
+    if (
+      wid >= 0 &&
+      streak < 32 &&
+      !hasStopWaiters() &&
+      (until.isNull() || (unsafe taskStateAtom(until)[0].load()) === STATE_GOING)
+    ) {
+      cur = direct;
+      streak += 1;
+      continue;
+    }
+    if (wid >= 0) {
+      workerPushLocal(wid as usize, direct);
+    }
+    break;
   }
 
   if (crashed && hasIso) {
@@ -629,7 +681,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
         hasIso = findIsolatedLocked(next, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
         schedulerUnlock();
       }
-      runPickedTask(next, wid as isize, resumeFn, hasIso, isoOwner, isoOnCrash);
+      runPickedTask(next, wid as isize, until, resumeFn, hasIso, isoOwner, isoOnCrash);
       continue;
     }
 
@@ -647,7 +699,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
           hasIso = findIsolatedLocked(directTask, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
           schedulerUnlock();
         }
-        runPickedTask(directTask, wid as isize, resumeFn, hasIso, isoOwner, isoOnCrash);
+        runPickedTask(directTask, wid as isize, until, resumeFn, hasIso, isoOwner, isoOnCrash);
         continue;
       }
       if (polled > 0) {
@@ -657,6 +709,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
     }
 
     if (spinBudget > 0 && (schedBusyLocked() > 0 || reactorHasPending())) {
+      spinPause();
       spinBudget -= 1;
       continue;
     }
@@ -678,7 +731,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
       let isoOnCrash = Pointer.null<u8>();
       const hasIso = findIsolatedLocked(globalNext, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
       schedulerUnlock();
-      runPickedTask(globalNext, wid as isize, resumeFn, hasIso, isoOwner, isoOnCrash);
+      runPickedTask(globalNext, wid as isize, until, resumeFn, hasIso, isoOwner, isoOnCrash);
       continue;
     }
 
@@ -726,7 +779,7 @@ function workLoop(until: Pointer<u8>, wid: usize): void {
           hasIso = findIsolatedLocked(directTask, Pointer.of(isoOwner), Pointer.of(isoOnCrash));
           schedulerUnlock();
         }
-        runPickedTask(directTask, wid as isize, resumeFn, hasIso, isoOwner, isoOnCrash);
+        runPickedTask(directTask, wid as isize, until, resumeFn, hasIso, isoOwner, isoOnCrash);
         continue;
       }
       if (drove >= 0) {

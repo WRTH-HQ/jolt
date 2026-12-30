@@ -1266,6 +1266,51 @@ body.page-docs .site-header {
   padding: 0 10px 7px;
 }
 
+.sidebar-collapsible { margin-bottom: 18px; }
+.sidebar-collapsible[open] { margin-bottom: 24px; }
+
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: color 0.14s var(--ease), background 0.14s var(--ease);
+}
+
+.sidebar-toggle::-webkit-details-marker { display: none; }
+.sidebar-toggle::marker { content: ""; }
+.sidebar-toggle:hover { color: var(--text); background: var(--bg-subtle); }
+.sidebar-collapsible[open] > .sidebar-toggle { color: var(--text-muted); margin-bottom: 4px; }
+
+.sidebar-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-count {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-dim);
+  opacity: 0.8;
+}
+
+.sidebar-chevron {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform 0.16s var(--ease), color 0.14s var(--ease);
+}
+
+.sidebar-toggle:hover .sidebar-chevron { color: var(--text); }
+.sidebar-collapsible[open] > .sidebar-toggle .sidebar-chevron { transform: rotate(90deg); }
+
 .sidebar-list {
   list-style: none;
   margin: 0;

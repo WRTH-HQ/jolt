@@ -19,6 +19,7 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import {
+  AtomicOrdering,
   IntPredicate,
   Linkage,
   LlvmType,
@@ -79,6 +80,7 @@ import {
   llvmPositionAtEnd,
   llvmSetAlignment,
   llvmSetLinkage,
+  llvmSetOrdering,
   llvmStructType,
   llvmTokenType,
   llvmVoidType,
@@ -111,7 +113,7 @@ const KEPT_AT: u64 = 16;
 const EVERY: u64 = 0;
 const EVERY_OR_FAILURE: u64 = 1;
 const FIRST: u64 = 2;
-const CLOSURE_HEADER: u32 = 3;
+const CLOSURE_HEADER: u32 = 4;
 
 function noValue(): CallValueResult {
   return { hasValue: false, value: Pointer.null<u8>() };
@@ -183,6 +185,11 @@ function coroutineEnd(g: CodegenState, handle: LlvmValue): void {
   const unwinds = llvmConstNull(llvmInt1Type(g.context));
   const endFn = coroutineInstruction(g, "llvm.coro.end", []);
   g.call(endFn, [handle, unwinds, noToken(g)], "");
+}
+
+function coroutineDestroy(g: CodegenState, handle: LlvmValue): void {
+  const destroyFn = coroutineInstruction(g, "llvm.coro.destroy", []);
+  g.call(destroyFn, [handle], "");
 }
 
 function markCoroutine(g: CodegenState, fn: LlvmValue): void {
@@ -267,6 +274,7 @@ export function taskParameter(
   if (alwaysOwns) {
     const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), caller, "passed");
     eng.retain(g, prog, held, ty.clone());
+    eng.markShared(g, prog, held, ty.clone());
     llvmBuildStore(g.builder, held, own);
     if (eng.isHeld(g, prog, ty.clone())) {
       eng.armPlace(g, prog, own, ty.clone());
@@ -284,6 +292,7 @@ export function taskParameter(
   llvmPositionAtEnd(g.builder, copy);
   const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), caller, "passed");
   eng.retain(g, prog, held, ty.clone());
+  eng.markShared(g, prog, held, ty.clone());
   llvmBuildStore(g.builder, held, own);
   llvmBuildBr(g.builder, after);
 
@@ -485,6 +494,23 @@ function awaitedChannelReceiveFast(
   return someResult(val);
 }
 
+function isDirectAsyncCall(prog: Program, operand: ExprId): boolean {
+  const opNode = prog.tree.expr(operand);
+  if (opNode.kind !== ExprKind.Call) {
+    return false;
+  }
+  const calleeNode = prog.tree.expr(opNode.a);
+  if (calleeNode.kind === ExprKind.Name) {
+    const def = prog.names.definition(opNode.a);
+    return def !== null && def.kind === DefKind.Function && prog.tree.fnNode(def.id).isAsync;
+  }
+  if (calleeNode.kind === ExprKind.Member && calleeNode.flags === 0) {
+    const method = prog.types.methodsCalled.get(opNode.a);
+    return method !== null && prog.tree.fnNode(method).isAsync;
+  }
+  return false;
+}
+
 export function awaited(
   mut g: CodegenState,
   prog: Program,
@@ -494,6 +520,7 @@ export function awaited(
 ): CallValueResult {
   // concurrency #A
   const opNode = prog.tree.expr(operand);
+  let directCoro = false;
   if (opNode.kind === ExprKind.Call) {
     const calleeNode = prog.tree.expr(opNode.a);
     if (calleeNode.kind === ExprKind.Member && calleeNode.flags === 0) {
@@ -528,7 +555,9 @@ export function awaited(
               sent = eng.value(g, prog, arg0.value);
               usedHeld(g, soFar);
             }
-            const place = g.room(prog.types, prog.types.channels.sent(channelId));
+            const sentTy = prog.types.channels.sent(channelId);
+            eng.markShared(g, prog, sent, sentTy.clone());
+            const place = g.room(prog.types, sentTy);
             llvmBuildStore(g.builder, sent, place);
             const outTaskPlace = g.roomOf(g.ptrType());
             const status = g.call(
@@ -586,6 +615,7 @@ export function awaited(
         }
       }
     }
+    directCoro = isDirectAsyncCall(prog, operand);
     g.hasAwaitedCall = true;
     g.awaitedCall = operand;
   }
@@ -595,7 +625,7 @@ export function awaited(
   const promise = eng.value(g, prog, operand);
   const lent = g.lentToTask.clone();
   g.lentToTask = around;
-  const val = waitedFor(g, prog, eng, promise, prog.types.of(id));
+  const val = waitedForImpl(g, prog, eng, promise, prog.types.of(id), directCoro);
   usedHeld(g, soFar);
   for (let i: usize = 0; i < (lent.length as usize); i += 1) {
     eng.takeBack(g, prog, lent[i].clone());
@@ -610,31 +640,121 @@ export function waitedFor(
   promise: LlvmValue,
   gives: Ty,
 ): CallValueResult {
+  return waitedForImpl(g, prog, eng, promise, gives, false);
+}
+
+function waitedForImpl(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  promise: LlvmValue,
+  gives: Ty,
+  directCoro: boolean,
+): CallValueResult {
   const handle = g.task.handle;
   const freed = g.task.freed;
   const left = g.task.left;
   const fn = g.currentFunction();
   const byteTy = llvmInt8Type(g.context);
-  const wait = llvmAppendBasicBlock(g.context, fn, "wait");
-  const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
-  const got = llvmAppendBasicBlock(g.context, fn, "got");
+  const i64Ty = llvmInt64Type(g.context);
 
-  const isDoneByte = g.call(g.runtime.taskDone, [promise], "is_done");
+  const statePtr = llvmBuildGEP2(
+    g.builder,
+    byteTy,
+    promise,
+    [llvmConstInt(i64Ty, KEPT_AT, false)],
+    "task_state_ptr",
+  );
+  const stateByte = llvmBuildLoad2(g.builder, byteTy, statePtr, "task_state");
+  llvmSetAlignment(stateByte, 1);
+  llvmSetOrdering(stateByte, AtomicOrdering.Acquire);
   const isDone = llvmBuildICmp(
     g.builder,
     IntPredicate.Ne,
-    isDoneByte,
+    stateByte,
     llvmConstNull(byteTy),
     "is_done",
   );
-  llvmBuildCondBr(g.builder, isDone, got, wait);
+
+  if (!directCoro) {
+    const wait = llvmAppendBasicBlock(g.context, fn, "wait");
+    const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
+    const got = llvmAppendBasicBlock(g.context, fn, "got");
+    llvmBuildCondBr(g.builder, isDone, got, wait);
+
+    llvmPositionAtEnd(g.builder, wait);
+    const save = coroutineSave(g, handle);
+    g.call(g.runtime.taskAwait, [handle, promise], "");
+    const how = coroutineSuspend(g, save, false);
+    const sw = llvmBuildSwitch(g.builder, how, left, 2);
+    llvmAddCase(sw, llvmConstNull(byteTy), got);
+    llvmAddCase(sw, llvmConstInt(byteTy, 1, false), letGo);
+
+    llvmPositionAtEnd(g.builder, letGo);
+    g.call(g.runtime.taskRelease, [promise], "");
+    letGoOfHeld(g, prog, eng);
+    eng.releaseScopes(g, prog);
+    llvmBuildBr(g.builder, freed);
+
+    llvmPositionAtEnd(g.builder, got);
+    let res = noValue();
+    if (gives.kind !== TypeKind.Void) {
+      const given = taskValuePlace(g, prog, promise, gives.clone());
+      const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "awaited");
+      res = someResult(val);
+    }
+    g.call(g.runtime.taskTake, [promise], "");
+    g.call(g.runtime.taskRelease, [promise], "");
+    return res;
+  }
+
+  const checkFast = llvmAppendBasicBlock(g.context, fn, "await.check_fast");
+  const gotFast = llvmAppendBasicBlock(g.context, fn, "await.fast");
+  const wait = llvmAppendBasicBlock(g.context, fn, "wait");
+  const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
+  const gotSlow = llvmAppendBasicBlock(g.context, fn, "got");
+  const done = llvmAppendBasicBlock(g.context, fn, "await.done");
+  llvmBuildCondBr(g.builder, isDone, checkFast, wait);
+
+  llvmPositionAtEnd(g.builder, checkFast);
+  const runPtr = llvmBuildGEP2(
+    g.builder,
+    byteTy,
+    promise,
+    [llvmConstInt(i64Ty, KEPT_AT + 1, false)],
+    "task_run_ptr",
+  );
+  const runByte = llvmBuildLoad2(g.builder, byteTy, runPtr, "task_run");
+  llvmSetAlignment(runByte, 1);
+  llvmSetOrdering(runByte, AtomicOrdering.Acquire);
+  const isSettled = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    runByte,
+    llvmConstInt(byteTy, 1, false),
+    "is_settled",
+  );
+  llvmBuildCondBr(g.builder, isSettled, gotFast, gotSlow);
+
+  llvmPositionAtEnd(g.builder, gotFast);
+  let fastVal = Pointer.null<u8>();
+  if (gives.kind !== TypeKind.Void) {
+    const given = taskValuePlace(g, prog, promise, gives.clone());
+    fastVal = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "awaited_fast");
+  }
+  const takenStore = llvmBuildStore(g.builder, llvmConstInt(byteTy, 2, false), statePtr);
+  llvmSetAlignment(takenStore, 1);
+  llvmSetOrdering(takenStore, AtomicOrdering.Release);
+  coroutineDestroy(g, promise);
+  const fastEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, done);
 
   llvmPositionAtEnd(g.builder, wait);
   const save = coroutineSave(g, handle);
   g.call(g.runtime.taskAwait, [handle, promise], "");
   const how = coroutineSuspend(g, save, false);
   const sw = llvmBuildSwitch(g.builder, how, left, 2);
-  llvmAddCase(sw, llvmConstNull(byteTy), got);
+  llvmAddCase(sw, llvmConstNull(byteTy), gotSlow);
   llvmAddCase(sw, llvmConstInt(byteTy, 1, false), letGo);
 
   llvmPositionAtEnd(g.builder, letGo);
@@ -643,16 +763,24 @@ export function waitedFor(
   eng.releaseScopes(g, prog);
   llvmBuildBr(g.builder, freed);
 
-  llvmPositionAtEnd(g.builder, got);
-  let res = noValue();
+  llvmPositionAtEnd(g.builder, gotSlow);
+  let slowVal = Pointer.null<u8>();
   if (gives.kind !== TypeKind.Void) {
     const given = taskValuePlace(g, prog, promise, gives.clone());
-    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "awaited");
-    res = someResult(val);
+    slowVal = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "awaited");
   }
   g.call(g.runtime.taskTake, [promise], "");
   g.call(g.runtime.taskRelease, [promise], "");
-  return res;
+  const slowEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, done);
+  if (gives.kind === TypeKind.Void) {
+    return noValue();
+  }
+  const merged = llvmBuildPhi(g.builder, g.llvmType(prog.types, gives), "awaited_val");
+  llvmAddIncoming(merged, [fastVal, slowVal], [fastEnd, slowEnd]);
+  return someResult(merged);
 }
 
 export function heldSoFar(g: CodegenState): usize {
@@ -1514,13 +1642,17 @@ export function channelMethod(
       prog.tree.exprSpan(id),
       "the channel is closed, and nothing more is sent on it",
     );
+    const sentTy = prog.types.channels.sent(channelId);
     const sent = eng.value(g, prog, args[0].value);
-    const place = g.room(prog.types, prog.types.channels.sent(channelId));
+    eng.markShared(g, prog, sent, sentTy.clone());
+    const place = g.room(prog.types, sentTy);
     llvmBuildStore(g.builder, sent, place);
     given = someResult(g.call(g.runtime.channelSend, [handle, place], "sending"));
   } else if (method === "sendNow") {
+    const sentTy = prog.types.channels.sent(channelId);
     const sent = eng.value(g, prog, args[0].value);
-    const place = g.room(prog.types, prog.types.channels.sent(channelId));
+    eng.markShared(g, prog, sent, sentTy.clone());
+    const place = g.room(prog.types, sentTy);
     llvmBuildStore(g.builder, sent, place);
     const status = g.call(g.runtime.channelSendNow, [handle, place], "send_now");
     given = someResult(channelNowResult(
@@ -1767,6 +1899,7 @@ export function sharedMade(
   const sharedId = prog.types.of(id).id;
   const held = prog.types.shareds.held(sharedId);
   const obj = eng.value(g, prog, args[0].value);
+  eng.markShared(g, prog, obj, held.clone());
   const size = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, held.clone()));
   const sizeVal = llvmConstInt(g.sizeType, size, false);
   const letGo = sharedLetGo(g, prog, eng, held);
@@ -1824,7 +1957,7 @@ export function sharedMethod(
   const method = prog.tree.text(name.symbol);
   let given = noValue();
   if (method === "read" || method === "update") {
-    given = sharedReached(g, prog, eng, id, handle, method === "update", args);
+    given = sharedReached(g, prog, eng, id, ty.id, handle, method === "update", args);
   } else if (method === "weak") {
     given = someResult(g.call(g.runtime.sharedWeak, [handle], "weak"));
   } else if (method === "deref") {
@@ -1850,6 +1983,7 @@ function sharedReached(
   prog: Program,
   eng: CodegenEngine,
   id: ExprId,
+  sharedId: u32,
   handle: LlvmValue,
   changes: boolean,
   args: Argument[],
@@ -1877,6 +2011,11 @@ function sharedReached(
     values.push(lookupVariable(g, captures[i]));
   }
   const call = g.call(lookupFunction(g, fnId), values, "");
+  if (changes) {
+    const held = prog.types.shareds.held(sharedId);
+    const updated = llvmBuildLoad2(g.builder, g.llvmType(prog.types, held.clone()), inside, "updated");
+    eng.markShared(g, prog, updated, held);
+  }
   g.call(g.runtime.sharedUnlock, [handle, changesFlag], "");
   if (prog.types.resultOf(fnId).kind === TypeKind.Void) {
     return noValue();
@@ -2360,7 +2499,8 @@ export function keptFunction(
   const blockTy = blockType(g, prog, used, Holds.Variables);
   const size = llvmConstInt(g.sizeType, llvmAbiSizeOfType(g.target, blockTy), false);
   const dropFn = dropped(g, prog, eng, fnId);
-  const block = g.call(g.runtime.closureNew, [size, dropFn], "kept");
+  const markFn = marked(g, prog, eng, fnId);
+  const block = g.call(g.runtime.closureNewMark, [size, dropFn, markFn], "kept");
   for (let i: usize = 0; i < (used.length as usize); i += 1) {
     const variable = used[i];
     const ty = prog.types.variable(variable);
@@ -2407,6 +2547,7 @@ function blockType(g: CodegenState, prog: Program, used: VariableId[], holds: Ho
   } else {
     fields.push(g.sizeType);
     fields.push(g.sizeType);
+    fields.push(ptrTy);
     fields.push(ptrTy);
     for (let i: usize = 0; i < (used.length as usize); i += 1) {
       fields.push(g.llvmType(prog.types, prog.types.variable(used[i])));
@@ -2464,6 +2605,61 @@ function dropped(
     );
     const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
     eng.endValue(g, prog, held, ty);
+  }
+  llvmBuildRetVoid(g.builder);
+  g.leaveInternalFunction(outside);
+  return code;
+}
+
+function marked(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  kept: FunctionId,
+): LlvmValue {
+  const ptrTy = g.ptrType();
+  if (g.hasClosureMarksEntry.has(kept)) {
+    const existing = g.closureMarks.get(kept);
+    return existing !== null ? existing : llvmConstPointerNull(ptrTy);
+  }
+  const used = prog.names.captures(kept);
+  const varTypes: Ty[] = [];
+  let anyHeld = false;
+  for (let i: usize = 0; i < (used.length as usize); i += 1) {
+    const ty = prog.types.variable(used[i]);
+    if (eng.isHeld(g, prog, ty.clone())) {
+      anyHeld = true;
+    }
+    varTypes.push(ty);
+  }
+  g.hasClosureMarksEntry.add(kept);
+  if (!anyHeld) {
+    return llvmConstPointerNull(ptrTy);
+  }
+  const fnTy = llvmFunctionType(llvmVoidType(g.context), [ptrTy], false);
+  const code = llvmAddFunction(g.module, "jolt.closure.mark", fnTy);
+  llvmSetLinkage(code, Linkage.Internal);
+  g.closureMarks.set(kept, code);
+  const outside = g.enterInternalFunction();
+  const entry = llvmAppendBasicBlock(g.context, code, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+
+  const blockTy = blockType(g, prog, used, Holds.Variables);
+  const block = llvmGetParam(code, 0);
+  for (let i: usize = 0; i < (varTypes.length as usize); i += 1) {
+    const ty = varTypes[i].clone();
+    if (!eng.isHeld(g, prog, ty.clone())) {
+      continue;
+    }
+    const place = llvmBuildStructGEP2(
+      g.builder,
+      blockTy,
+      block,
+      CLOSURE_HEADER + (i as u32),
+      "variable",
+    );
+    const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty.clone()), place, "held");
+    eng.markShared(g, prog, held, ty);
   }
   llvmBuildRetVoid(g.builder);
   g.leaveInternalFunction(outside);

@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { loadAcquireUsize } from "./atomics.jt";
 import {
   ByteBuf,
   INLINE_CAP_BIT,
@@ -12,8 +13,16 @@ import {
   bufWithPrefixCapacity,
 } from "./byteBuf.jt";
 import { free, memcmp, memcpy, memset, rawAlloc, rawAllocAligned } from "./libc.jt";
-import { isMemoryChecked, memoryFreed, memoryMade, memoryUsedAfterFree } from "./memory.jt";
-import { sysIsMultiThreaded } from "./sys/mod.jt";
+import {
+  RC_MT_BIT,
+  isMemoryChecked,
+  memoryFreed,
+  memoryMade,
+  memoryUsedAfterFree,
+  rcMarkShared,
+  slabAllocBlock,
+  slabFreeBlockAuto,
+} from "./memory.jt";
 import {
   pushDecI128,
   pushDecU128,
@@ -44,6 +53,8 @@ export const SSO_MAX: usize = 23;
 const HEADER_SIZE: usize = sizeOf<StringHeader>();
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 const FREED_BYTE: u8 = 0xff;
+const STRING_SLAB_BIT: usize = 0x8000_0000_0000_0000;
+const STRING_SLAB_MAX_BYTES: usize = 256;
 
 const EMPTY_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const EMPTY_SIZE: Atomic<usize> = new Atomic<usize>(0);
@@ -89,10 +100,18 @@ export function joltStringNull(): JoltString {
 
 export function joltStringAllocData(length: usize): Pointer<u8> {
   const total = HEADER_SIZE + length;
-  const block = rawAllocAligned(total, 16);
+  let block = Pointer.null<u8>();
+  let storedLen = length;
+  if (!isMemoryChecked() && total <= STRING_SLAB_MAX_BYTES) {
+    let dummy: usize = 0;
+    block = slabAllocBlock(total, Pointer.of(dummy));
+    storedLen = length | STRING_SLAB_BIT;
+  } else {
+    block = rawAllocAligned(total, 16);
+  }
   unsafe {
     block.cast<usize>().write(1);
-    block.add(8).cast<usize>().write(length);
+    block.add(8).cast<usize>().write(storedLen);
     memoryMade();
     return block.add(HEADER_SIZE);
   }
@@ -151,7 +170,7 @@ export function jolt_string_own(
     unsafe result.write(joltStringNew(start, length));
     return;
   }
-  const held = unsafe buffer.sub(HEADER_SIZE).add(8).cast<usize>().read();
+  const held = (unsafe buffer.sub(HEADER_SIZE).add(8).cast<usize>().read()) & (~STRING_SLAB_BIT);
   if (length === held) {
     unsafe result.write(joltStringPart(buffer, start, length));
     return;
@@ -204,27 +223,20 @@ export function joltStringRetainN(buffer: Pointer<u8>, delta: usize): void {
     return;
   }
   const block = unsafe buffer.sub(HEADER_SIZE);
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === 0) {
-      return;
-    }
-    if (cur === FREED_MARK) {
-      memoryUsedAfterFree("string");
-    }
-    unsafe countPtr.write(cur + delta);
-    return;
-  }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
   if (cur === 0) {
     return;
   }
   if (cur === FREED_MARK) {
     memoryUsedAfterFree("string");
   }
-  unsafe countPtr[0].add(delta);
+  if ((cur & RC_MT_BIT) === 0) {
+    unsafe countPtr.write(cur + delta);
+    return;
+  }
+  const atom = unsafe block.cast<Atomic<usize>>();
+  unsafe atom[0].add(delta);
 }
 
 export function joltStringIsUnique(buffer: Pointer<u8>): boolean {
@@ -232,11 +244,22 @@ export function joltStringIsUnique(buffer: Pointer<u8>): boolean {
     return false;
   }
   const block = unsafe buffer.sub(HEADER_SIZE);
-  if (!sysIsMultiThreaded()) {
-    return (unsafe block.cast<usize>().read()) === 1;
+  const cur = unsafe block.cast<usize>().read();
+  if (cur === 1) {
+    return true;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  return (unsafe countPtr[0].load()) === 1;
+  if (cur === (RC_MT_BIT | 1)) {
+    return loadAcquireUsize(unsafe block.cast<Atomic<usize>>()) === (RC_MT_BIT | 1);
+  }
+  return false;
+}
+
+@extern("C")
+export function jolt_string_mark_shared(buffer: Pointer<u8>): void {
+  if (buffer.isNull() || isSsoBuffer(buffer)) {
+    return;
+  }
+  const _m = rcMarkShared(unsafe buffer.sub(HEADER_SIZE));
 }
 
 @extern("C")
@@ -250,52 +273,40 @@ export function jolt_string_release(buffer: Pointer<u8>): void {
     return;
   }
   const block = unsafe buffer.sub(HEADER_SIZE);
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === 0) {
-      return;
-    }
-    if (cur === FREED_MARK) {
-      memoryUsedAfterFree("string");
-    }
-    if (cur !== 1) {
-      unsafe countPtr.write(cur - 1);
-      return;
-    }
-    memoryFreed();
-    if (isMemoryChecked()) {
-      const size = unsafe block.add(8).cast<usize>().read();
-      unsafe {
-        countPtr.write(FREED_MARK);
-        memset(buffer, FREED_BYTE as i32, size);
-      }
-      return;
-    }
-    unsafe free(block);
-    return;
-  }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
   if (cur === 0) {
     return;
   }
   if (cur === FREED_MARK) {
     memoryUsedAfterFree("string");
   }
-  if (cur !== 1) {
-    const prev = unsafe countPtr[0].sub(1);
-    if (prev !== 1) {
+  if ((cur & RC_MT_BIT) === 0) {
+    if (cur !== 1) {
+      unsafe countPtr.write(cur - 1);
       return;
+    }
+  } else {
+    const atom = unsafe block.cast<Atomic<usize>>();
+    if (cur !== (RC_MT_BIT | 1) || loadAcquireUsize(atom) !== (RC_MT_BIT | 1)) {
+      const prev = unsafe atom[0].sub(1);
+      if (prev !== (RC_MT_BIT | 1)) {
+        return;
+      }
     }
   }
   memoryFreed();
+  const rawSize = unsafe block.add(8).cast<usize>().read();
   if (isMemoryChecked()) {
-    const size = unsafe block.add(8).cast<usize>().read();
+    const size = rawSize & (~STRING_SLAB_BIT);
     unsafe {
-      countPtr[0].store(FREED_MARK);
+      block.cast<Atomic<usize>>()[0].store(FREED_MARK);
       memset(buffer, FREED_BYTE as i32, size);
     }
+    return;
+  }
+  if ((rawSize & STRING_SLAB_BIT) !== 0) {
+    slabFreeBlockAuto(block);
     return;
   }
   unsafe free(block);

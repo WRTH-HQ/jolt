@@ -21,7 +21,12 @@ import {
   tyVoid,
   tyEquals,
 } from "../sema/types/ty.jt";
-import { optionalNichePath } from "../sema/types/lowlevel.jt";
+import {
+  InlineDiscKind,
+  inlineDiscTagValue,
+  optionalNichePath,
+  unionInlineDiscriminant,
+} from "../sema/types/lowlevel.jt";
 import { unionKindName, unionKindOf } from "../sema/types/tables.jt";
 import {
   IntPredicate,
@@ -65,6 +70,7 @@ import {
   llvmGetInsertBlock,
   llvmGetUndef,
   llvmInt1Type,
+  llvmInt8Type,
   llvmInt32Type,
   llvmInt64Type,
   llvmPositionAtEnd,
@@ -336,7 +342,7 @@ export function narrowed(
   if (inside.kind === TypeKind.StringSet && ty.kind === TypeKind.StringSet) {
     return curVal;
   }
-  return outOfUnion(g, prog, curVal, ty);
+  return outOfUnion(g, prog, curVal, inside, ty);
 }
 
 export function narrowedPlace(
@@ -1043,6 +1049,10 @@ export function tagValue(
   unionTy: Ty,
   member: Ty,
 ): LlvmValue {
+  const inline = inlineDiscTagValue(prog.types, unionTy.id, member.clone());
+  if (inline !== null) {
+    return llvmConstInt(llvmInt32Type(g.context), inline as u64, false);
+  }
   const tag = prog.types.unions.tag(unionTy.id, member);
   return llvmConstInt(llvmInt32Type(g.context), (tag ?? 0) as u64, false);
 }
@@ -1054,7 +1064,13 @@ export function placeInUnion(
   unionTy: Ty,
   member: Ty,
 ): LlvmValue {
-  if (member.kind === TypeKind.Union) {
+  if (unionInlineDiscriminant(prog.types, unionTy.id) !== null) {
+    return place;
+  }
+  if (
+    member.kind === TypeKind.Union &&
+    unionInlineDiscriminant(prog.types, member.id) === null
+  ) {
     return place;
   }
   const llvm = g.llvmType(prog.types, unionTy);
@@ -1067,6 +1083,14 @@ function objectHeld(
   place: LlvmValue,
   unionTy: Ty,
 ): LlvmValue {
+  const disc = unionInlineDiscriminant(prog.types, unionTy.id);
+  if (disc !== null) {
+    if (disc.kind === InlineDiscKind.Boolean) {
+      const bit = llvmBuildLoad2(g.builder, llvmInt1Type(g.context), place, "disc");
+      return llvmBuildZExtOrBitCast(g.builder, bit, llvmInt32Type(g.context), "told");
+    }
+    return llvmBuildLoad2(g.builder, llvmInt32Type(g.context), place, "told");
+  }
   const llvm = g.llvmType(prog.types, unionTy);
   const tag = llvmBuildStructGEP2(g.builder, llvm, place, 0, "tag");
   return llvmBuildLoad2(g.builder, llvmInt32Type(g.context), tag, "told");
@@ -1080,6 +1104,12 @@ export function fieldPlaceInUnion(
   unionTy: Ty,
   name: Name,
 ): PlaceTy {
+  const disc = unionInlineDiscriminant(prog.types, unionTy.id);
+  if (disc !== null && disc.field === name.symbol) {
+    const first = prog.types.unions.members(unionTy.id)[0].clone();
+    const slot = eng.fieldSlot(g, prog, first, name);
+    return { place, ty: slot.fieldTy };
+  }
   const fn = g.currentFunction();
   const after = llvmAppendBasicBlock(g.context, fn, "after");
   const tag = objectHeld(g, prog, place, unionTy.clone());
@@ -1116,7 +1146,17 @@ export function fieldPlaceInUnion(
   return { place: fieldPhi, ty: fieldTy };
 }
 
-export function heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
+export function heldTag(
+  mut g: CodegenState,
+  prog: Program,
+  val: LlvmValue,
+  unionTy: Ty,
+): LlvmValue {
+  if (unionInlineDiscriminant(prog.types, unionTy.id) !== null) {
+    const place = g.roomOf(llvmTypeOf(val));
+    llvmBuildStore(g.builder, val, place);
+    return objectHeld(g, prog, place, unionTy);
+  }
   return llvmBuildExtractValue(g.builder, val, 0, "tag");
 }
 
@@ -1134,7 +1174,7 @@ export function instanceOf(
   const held = eng.value(g, prog, value);
   let answer = Pointer.null<u8>();
   if (ty.kind === TypeKind.Union) {
-    const tag = heldTag(g, prog, held);
+    const tag = heldTag(g, prog, held, ty.clone());
     answer = llvmBuildICmp(
       g.builder,
       IntPredicate.Eq,
@@ -1156,7 +1196,7 @@ export function instanceOf(
 
       llvmPositionAtEnd(g.builder, check);
       const unwrappedVal = unwrapped(g, prog, eng, held, ty.clone());
-      const tag = heldTag(g, prog, unwrappedVal);
+      const tag = heldTag(g, prog, unwrappedVal, innerTy.clone());
       const matched = llvmBuildICmp(
         g.builder,
         IntPredicate.Eq,
@@ -1201,13 +1241,17 @@ export function inUnion(
     ) {
       return setAsStringInUnion(g, prog, eng, val, from, fromStr, unionTy);
     }
-    return resized(g, prog, val, unionTy);
+    return resized(g, prog, val, from, unionTy);
   }
   const memberOpt = prog.types.unions.memberFor(unionTy.id, from.clone());
   const member = memberOpt !== null ? memberOpt.clone() : from.clone();
   const widened = eng.widen(g, prog, val, from, member.clone());
   const place = g.room(prog.types, unionTy.clone());
   const ty = g.unionType(prog.types, unionTy.id);
+  if (unionInlineDiscriminant(prog.types, unionTy.id) !== null) {
+    llvmBuildStore(g.builder, widened, place);
+    return llvmBuildLoad2(g.builder, ty, place, "union");
+  }
   const tag = llvmBuildStructGEP2(g.builder, ty, place, 0, "tag");
   llvmBuildStore(g.builder, tagValue(g, prog, unionTy, member), tag);
   const inside = llvmBuildStructGEP2(g.builder, ty, place, 1, "inside");
@@ -1226,7 +1270,7 @@ export function unionToInterface(
   const fn = g.currentFunction();
   const members = prog.types.unions.members(from.id);
   const after = llvmAppendBasicBlock(g.context, fn, "iface_after");
-  const tag = heldTag(g, prog, val);
+  const tag = heldTag(g, prog, val, from.clone());
   const firstBb = llvmAppendBasicBlock(g.context, fn, "iface_0");
   const sw = llvmBuildSwitch(g.builder, tag, firstBb, members.length as u32);
   const incomingVals: LlvmValue[] = [];
@@ -1237,7 +1281,7 @@ export function unionToInterface(
       llvmAddCase(sw, tagValue(g, prog, from.clone(), members[i].clone()), bb);
     }
     llvmPositionAtEnd(g.builder, bb);
-    const inner = outOfUnion(g, prog, val, members[i].clone());
+    const inner = outOfUnion(g, prog, val, from.clone(), members[i].clone());
     const boxed = eng.widen(g, prog, inner, members[i].clone(), to.clone());
     incomingVals.push(boxed);
     incomingBlocks.push(llvmGetInsertBlock(g.builder));
@@ -1261,19 +1305,19 @@ function setAsStringInUnion(
   const fn = g.currentFunction();
   const text = llvmAppendBasicBlock(g.context, fn, "text");
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const resizedVal = resized(g, prog, val, unionTy.clone());
+  const resizedVal = resized(g, prog, val, from.clone(), unionTy.clone());
   const holds = llvmBuildICmp(
     g.builder,
     IntPredicate.Eq,
-    heldTag(g, prog, val),
-    tagValue(g, prog, from, setTy.clone()),
+    heldTag(g, prog, val, from.clone()),
+    tagValue(g, prog, from.clone(), setTy.clone()),
     "holds",
   );
   const start = llvmGetInsertBlock(g.builder);
   llvmBuildCondBr(g.builder, holds, text, after);
 
   llvmPositionAtEnd(g.builder, text);
-  const inside = outOfUnion(g, prog, val, setTy);
+  const inside = outOfUnion(g, prog, val, from, setTy);
   const strVal = eng.stringOfSet(g, prog, inside);
   const asString = inUnion(g, prog, eng, strVal, tyString(), unionTy.clone());
   const textEnd = llvmGetInsertBlock(g.builder);
@@ -1289,51 +1333,137 @@ export function outOfUnion(
   mut g: CodegenState,
   prog: Program,
   val: LlvmValue,
+  fromUnion: Ty,
   ty: Ty,
 ): LlvmValue {
   if (ty.kind === TypeKind.Union) {
-    return resized(g, prog, val, ty);
+    return resized(g, prog, val, fromUnion, ty);
   }
   const llvm = llvmTypeOf(val);
   const place = g.roomOf(llvm);
   llvmBuildStore(g.builder, val, place);
+  if (unionInlineDiscriminant(prog.types, fromUnion.id) !== null) {
+    return llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty), place, "held");
+  }
   const inside = llvmBuildStructGEP2(g.builder, llvm, place, 1, "inside");
   return llvmBuildLoad2(g.builder, g.llvmType(prog.types, ty), inside, "held");
+}
+
+function copyUnionBytes(
+  g: CodegenState,
+  srcPtr: LlvmValue,
+  dstPtr: LlvmValue,
+  byteCount: u64,
+): void {
+  const i64Ty = llvmInt64Type(g.context);
+  const i8Ty = llvmInt8Type(g.context);
+  const words = byteCount.div(8);
+  for (let index: u64 = 0; index < words; index += 1) {
+    const idxVal = llvmConstInt(i64Ty, index, false);
+    const src = llvmBuildGEP2(g.builder, i64Ty, srcPtr, [idxVal], "src");
+    const dst = llvmBuildGEP2(g.builder, i64Ty, dstPtr, [idxVal], "dst");
+    const w = llvmBuildLoad2(g.builder, i64Ty, src, "word");
+    llvmBuildStore(g.builder, w, dst);
+  }
+  for (let off: u64 = words * 8; off < byteCount; off += 1) {
+    const idxVal = llvmConstInt(i64Ty, off, false);
+    const src = llvmBuildGEP2(g.builder, i8Ty, srcPtr, [idxVal], "src_b");
+    const dst = llvmBuildGEP2(g.builder, i8Ty, dstPtr, [idxVal], "dst_b");
+    const b = llvmBuildLoad2(g.builder, i8Ty, src, "byte");
+    llvmBuildStore(g.builder, b, dst);
+  }
 }
 
 function resized(
   mut g: CodegenState,
   prog: Program,
   val: LlvmValue,
+  from: Ty,
   to: Ty,
 ): LlvmValue {
+  const fromDisc = unionInlineDiscriminant(prog.types, from.id);
+  const toDisc = unionInlineDiscriminant(prog.types, to.id);
   const fromTy = llvmTypeOf(val);
-  const toTy = g.llvmType(prog.types, to);
-  const fromRoom = llvmStructGetTypeAtIndex(fromTy, 1);
-  const toRoom = llvmStructGetTypeAtIndex(toTy, 1);
-  const fromBytes = llvmAbiSizeOfType(g.target, fromRoom);
-  const toBytes = llvmAbiSizeOfType(g.target, toRoom);
-  const fromAlign = llvmAbiAlignmentOfType(g.target, fromRoom);
-  const toAlign = llvmAbiAlignmentOfType(g.target, toRoom);
-  if (fromBytes === toBytes && fromAlign === toAlign) {
-    return val;
+  const toTy = g.llvmType(prog.types, to.clone());
+
+  if (fromDisc !== null && toDisc !== null) {
+    const fromBytes = llvmAbiSizeOfType(g.target, fromTy);
+    const toBytes = llvmAbiSizeOfType(g.target, toTy);
+    const fromAlign = llvmAbiAlignmentOfType(g.target, fromTy);
+    const toAlign = llvmAbiAlignmentOfType(g.target, toTy);
+    if (fromBytes === toBytes && fromAlign === toAlign) {
+      return val;
+    }
+    const fromPlace = g.roomOf(fromTy);
+    llvmBuildStore(g.builder, val, fromPlace);
+    const toPlace = g.roomOf(toTy);
+    copyUnionBytes(g, fromPlace, toPlace, fromBytes < toBytes ? fromBytes : toBytes);
+    return llvmBuildLoad2(g.builder, toTy, toPlace, "resized");
   }
+
+  if (fromDisc === null && toDisc === null) {
+    const fromRoom = llvmStructGetTypeAtIndex(fromTy, 1);
+    const toRoom = llvmStructGetTypeAtIndex(toTy, 1);
+    const fromBytes = llvmAbiSizeOfType(g.target, fromRoom);
+    const toBytes = llvmAbiSizeOfType(g.target, toRoom);
+    const fromAlign = llvmAbiAlignmentOfType(g.target, fromRoom);
+    const toAlign = llvmAbiAlignmentOfType(g.target, toRoom);
+    if (fromBytes === toBytes && fromAlign === toAlign) {
+      return val;
+    }
+    const fromPlace = g.roomOf(fromTy);
+    llvmBuildStore(g.builder, val, fromPlace);
+    const toPlace = g.roomOf(toTy);
+    const tagPtr = llvmBuildStructGEP2(g.builder, toTy, toPlace, 0, "tag");
+    llvmBuildStore(g.builder, heldTag(g, prog, val, from), tagPtr);
+    const fromInside = llvmBuildStructGEP2(g.builder, fromTy, fromPlace, 1, "from_inside");
+    const toInside = llvmBuildStructGEP2(g.builder, toTy, toPlace, 1, "to_inside");
+    copyUnionBytes(g, fromInside, toInside, fromBytes < toBytes ? fromBytes : toBytes);
+    return llvmBuildLoad2(g.builder, toTy, toPlace, "resized");
+  }
+
+  if (fromDisc === null && toDisc !== null) {
+    const fromRoom = llvmStructGetTypeAtIndex(fromTy, 1);
+    const fromBytes = llvmAbiSizeOfType(g.target, fromRoom);
+    const toBytes = llvmAbiSizeOfType(g.target, toTy);
+    const fromPlace = g.roomOf(fromTy);
+    llvmBuildStore(g.builder, val, fromPlace);
+    const fromInside = llvmBuildStructGEP2(g.builder, fromTy, fromPlace, 1, "from_inside");
+    const toPlace = g.roomOf(toTy);
+    copyUnionBytes(g, fromInside, toPlace, fromBytes < toBytes ? fromBytes : toBytes);
+    return llvmBuildLoad2(g.builder, toTy, toPlace, "resized");
+  }
+
+  // Widening an inline-discriminant union into a tagged union translates its discriminant to a tagged member label.
   const fromPlace = g.roomOf(fromTy);
   llvmBuildStore(g.builder, val, fromPlace);
   const toPlace = g.roomOf(toTy);
-  const tagPtr = llvmBuildStructGEP2(g.builder, toTy, toPlace, 0, "tag");
-  llvmBuildStore(g.builder, heldTag(g, prog, val), tagPtr);
-  const fromInside = llvmBuildStructGEP2(g.builder, fromTy, fromPlace, 1, "from_inside");
-  const toInside = llvmBuildStructGEP2(g.builder, toTy, toPlace, 1, "to_inside");
-  const i64Ty = llvmInt64Type(g.context);
-  const words = (fromBytes < toBytes ? fromBytes : toBytes).div(8);
-  for (let index: u64 = 0; index < words; index += 1) {
-    const idxVal = llvmConstInt(i64Ty, index, false);
-    const src = llvmBuildGEP2(g.builder, i64Ty, fromInside, [idxVal], "src");
-    const dst = llvmBuildGEP2(g.builder, i64Ty, toInside, [idxVal], "dst");
-    const w = llvmBuildLoad2(g.builder, i64Ty, src, "word");
-    llvmBuildStore(g.builder, w, dst);
+  const fn = g.currentFunction();
+  const after = llvmAppendBasicBlock(g.context, fn, "resize_after");
+  const tag = objectHeld(g, prog, fromPlace, from.clone());
+  const start = llvmGetInsertBlock(g.builder);
+  const members = prog.types.unions.members(from.id);
+  const cases: SwitchCase[] = [];
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const member = members[i].clone();
+    const block = llvmAppendBasicBlock(g.context, fn, "resize_m");
+    cases.push({ value: tagValue(g, prog, from.clone(), member.clone()), block });
+    llvmPositionAtEnd(g.builder, block);
+    const tagPtr = llvmBuildStructGEP2(g.builder, toTy, toPlace, 0, "tag");
+    llvmBuildStore(g.builder, tagValue(g, prog, to.clone(), member.clone()), tagPtr);
+    const toInside = llvmBuildStructGEP2(g.builder, toTy, toPlace, 1, "to_inside");
+    const mBytes = llvmAbiSizeOfType(g.target, g.llvmType(prog.types, member));
+    copyUnionBytes(g, fromPlace, toInside, mBytes);
+    llvmBuildBr(g.builder, after);
   }
+  llvmPositionAtEnd(g.builder, start);
+  const lastCase = cases.pop();
+  const defaultBlock = lastCase !== null ? lastCase.block : after;
+  const sw = llvmBuildSwitch(g.builder, tag, defaultBlock, cases.length as u32);
+  for (let i: usize = 0; i < (cases.length as usize); i += 1) {
+    llvmAddCase(sw, cases[i].value, cases[i].block);
+  }
+  llvmPositionAtEnd(g.builder, after);
   return llvmBuildLoad2(g.builder, toTy, toPlace, "resized");
 }
 
@@ -1347,7 +1477,7 @@ export function countInUnion(
 ): void {
   const fn = g.currentFunction();
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const tag = heldTag(g, prog, val);
+  const tag = heldTag(g, prog, val, unionTy.clone());
   const start = llvmGetInsertBlock(g.builder);
   const members = prog.types.unions.members(unionTy.id);
   const cases: SwitchCase[] = [];
@@ -1359,7 +1489,7 @@ export function countInUnion(
     const block = llvmAppendBasicBlock(g.context, fn, "holds");
     cases.push({ value: tagValue(g, prog, unionTy.clone(), member.clone()), block });
     llvmPositionAtEnd(g.builder, block);
-    const inside = outOfUnion(g, prog, val, member.clone());
+    const inside = outOfUnion(g, prog, val, unionTy.clone(), member.clone());
     if (retain) {
       eng.retain(g, prog, inside, member);
     } else {
@@ -1387,8 +1517,8 @@ export function unionsEqual(
   const fn = g.currentFunction();
   const compare = llvmAppendBasicBlock(g.context, fn, "compare");
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const leftTag = heldTag(g, prog, left);
-  const rightTag = heldTag(g, prog, right);
+  const leftTag = heldTag(g, prog, left, unionTy.clone());
+  const rightTag = heldTag(g, prog, right, unionTy.clone());
   const sameType = llvmBuildICmp(g.builder, IntPredicate.Eq, leftTag, rightTag, "same_type");
   const start = llvmGetInsertBlock(g.builder);
   llvmBuildCondBr(g.builder, sameType, compare, after);
@@ -1397,7 +1527,7 @@ export function unionsEqual(
   const boolTy = llvmInt1Type(g.context);
   const differ = llvmConstNull(boolTy);
   const memberAfter = llvmAppendBasicBlock(g.context, fn, "after");
-  const tag = heldTag(g, prog, left);
+  const tag = heldTag(g, prog, left, unionTy.clone());
   const memberStart = llvmGetInsertBlock(g.builder);
   const members = prog.types.unions.members(unionTy.id);
   const cases: SwitchCase[] = [];
@@ -1408,8 +1538,8 @@ export function unionsEqual(
     const block = llvmAppendBasicBlock(g.context, fn, "holds");
     cases.push({ value: tagValue(g, prog, unionTy.clone(), member.clone()), block });
     llvmPositionAtEnd(g.builder, block);
-    const inside = outOfUnion(g, prog, left, member.clone());
-    const other = outOfUnion(g, prog, right, member.clone());
+    const inside = outOfUnion(g, prog, left, unionTy.clone(), member.clone());
+    const other = outOfUnion(g, prog, right, unionTy.clone(), member.clone());
     const eqVal = eng.equal(g, prog, inside, other, member);
     const end = llvmGetInsertBlock(g.builder);
     incomingVals.push(eqVal);
@@ -1442,11 +1572,11 @@ export function unionHash(
   unionTy: Ty,
 ): LlvmValue {
   const word = llvmInt64Type(g.context);
-  const tagVal = heldTag(g, prog, val);
+  const tagVal = heldTag(g, prog, val, unionTy.clone());
   const tagWide = llvmBuildZExtOrBitCast(g.builder, tagVal, word, "tag");
   const fn = g.currentFunction();
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const switchTag = heldTag(g, prog, val);
+  const switchTag = heldTag(g, prog, val, unionTy.clone());
   const start = llvmGetInsertBlock(g.builder);
   const members = prog.types.unions.members(unionTy.id);
   const cases: SwitchCase[] = [];
@@ -1457,7 +1587,7 @@ export function unionHash(
     const block = llvmAppendBasicBlock(g.context, fn, "holds");
     cases.push({ value: tagValue(g, prog, unionTy.clone(), member.clone()), block });
     llvmPositionAtEnd(g.builder, block);
-    const inside = outOfUnion(g, prog, val, member.clone());
+    const inside = outOfUnion(g, prog, val, unionTy.clone(), member.clone());
     const hash = eng.hashOf(g, prog, inside, member);
     const end = llvmGetInsertBlock(g.builder);
     incomingVals.push(hash);
@@ -1486,7 +1616,7 @@ export function writeUnion(
 ): void {
   const fn = g.currentFunction();
   const after = llvmAppendBasicBlock(g.context, fn, "after");
-  const tag = heldTag(g, prog, val);
+  const tag = heldTag(g, prog, val, unionTy.clone());
   const start = llvmGetInsertBlock(g.builder);
   const members = prog.types.unions.members(unionTy.id);
   const cases: SwitchCase[] = [];
@@ -1495,7 +1625,7 @@ export function writeUnion(
     const block = llvmAppendBasicBlock(g.context, fn, "holds");
     cases.push({ value: tagValue(g, prog, unionTy.clone(), member.clone()), block });
     llvmPositionAtEnd(g.builder, block);
-    const inside = outOfUnion(g, prog, val, member.clone());
+    const inside = outOfUnion(g, prog, val, unionTy.clone(), member.clone());
     eng.writeValue(g, prog, writers.clone(), before.clone(), inside, member);
     llvmBuildBr(g.builder, after);
   }
@@ -1552,7 +1682,7 @@ function nameOfType(
   if (ty.kind === TypeKind.Union) {
     const members = prog.types.unions.members(ty.id);
     let result = typeKindStringInSet(g, prog, members[0].clone());
-    const tag = heldTag(g, prog, val);
+    const tag = heldTag(g, prog, val, ty.clone());
     for (let i: usize = 1; i < (members.length as usize); i += 1) {
       const member = members[i].clone();
       const holds = llvmBuildICmp(

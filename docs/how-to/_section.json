@@ -1,0 +1,14 @@
+{
+  "title": "How-to Guides",
+  "order": 2,
+  "nav": "docs",
+  "pages": [
+    { "file": "http-and-networking.md", "title": "HTTP & Networking" },
+    { "file": "files-json-and-cli.md", "title": "Files, JSON & CLI Tools" },
+    { "file": "testing-and-debugging.md", "title": "Testing & Debugging" },
+    { "file": "packages-and-workspaces.md", "title": "Packages & Workspaces" },
+    { "file": "cross-compile-and-c-ffi.md", "title": "Cross-Compilation & C FFI" },
+    { "file": "optimize-memory-and-speed.md", "title": "Optimize Memory & Speed" },
+    { "file": "freestanding-and-unsafe.md", "title": "Freestanding & Unsafe Code" }
+  ]
+}

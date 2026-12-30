@@ -14,6 +14,7 @@ import {
   PropertyKind,
   PropertyNameKind,
   StmtId,
+  SymbolId,
   Tree,
   TypeId,
 } from "../../syntax/tree.jt";
@@ -38,6 +39,8 @@ import {
   tyVoid,
 } from "./ty.jt";
 import {
+  AlwaysKind,
+  Field,
   JsonCallKind,
   Layout,
   MemCallKind,
@@ -934,6 +937,145 @@ function alignUp(offset: u64, align: u64): u64 {
   return offset + (align - rem);
 }
 
+function isDiscriminantField(types: Types, field: Field): boolean {
+  if (field.always.kind === AlwaysKind.Boolean) {
+    return true;
+  }
+  return field.ty.kind === TypeKind.StringSet && types.stringSets.onlyString(field.ty.id) !== null;
+}
+
+export function objectFieldOrder(types: Types, obj: u32): u32[] {
+  const fields = types.objects.fields(obj);
+  const n = fields.length as usize;
+  const order: u32[] = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    order.push(i as u32);
+  }
+  if (n <= 1) {
+    return order;
+  }
+  const layout = types.objects.layout(obj);
+  if (
+    layout.cLayout ||
+    layout.packed ||
+    types.objects.isTuple(obj) ||
+    types.collections.get(obj) !== null
+  ) {
+    return order;
+  }
+  // Keep a leading literal discriminant at slot 0 so discriminated unions can drop their outer tag.
+  const start: usize = isDiscriminantField(types, fields[0]) ? 1 : 0;
+  if (n - start <= 1) {
+    return order;
+  }
+  const aligns: u64[] = [];
+  for (let i: usize = 0; i < n; i += 1) {
+    aligns.push(typeLayout(types, fields[i].ty).align);
+  }
+  for (let i: usize = start + 1; i < n; i += 1) {
+    const idx = order[i];
+    const al = aligns[idx as usize];
+    let j = i;
+    while (j > start && aligns[order[j - 1] as usize] < al) {
+      order[j] = order[j - 1];
+      j -= 1;
+    }
+    order[j] = idx;
+  }
+  return order;
+}
+
+export function objectFieldSlot(types: Types, obj: u32, logical: u32): u32 {
+  const order = objectFieldOrder(types, obj);
+  for (let i: usize = 0; i < (order.length as usize); i += 1) {
+    if (order[i] === logical) {
+      return i as u32;
+    }
+  }
+  return logical;
+}
+
+export enum InlineDiscKind {
+  Boolean = 0,
+  StringSet = 1,
+}
+
+export type InlineDiscriminant = {
+  kind: InlineDiscKind;
+  field: SymbolId;
+};
+
+export function unionPayloadAlign(rawAlign: u64): u64 {
+  if (rawAlign >= 16) { return 16; }
+  if (rawAlign >= 8) { return 8; }
+  if (rawAlign >= 4) { return 4; }
+  if (rawAlign >= 2) { return 2; }
+  return 1;
+}
+
+export function unionInlineDiscriminant(types: Types, unionId: u32): InlineDiscriminant? {
+  const discField = types.unions.toldBy(unionId);
+  if (discField === null) {
+    return null;
+  }
+  const members = types.unions.members(unionId);
+  if (members.length < 2) {
+    return null;
+  }
+  let kind = InlineDiscKind.Boolean;
+  let hasKind = false;
+  for (let i: usize = 0; i < (members.length as usize); i += 1) {
+    const m = members[i];
+    if (m.kind !== TypeKind.Object || types.interfaces.hasMethods(m.id)) {
+      return null;
+    }
+    if (types.objects.layout(m.id).packed) {
+      return null;
+    }
+    const fields = types.objects.fields(m.id);
+    if (fields.length === 0) {
+      return null;
+    }
+    const order = objectFieldOrder(types, m.id);
+    const slot0 = fields[order[0] as usize];
+    if (slot0.name !== discField) {
+      return null;
+    }
+    let memberKind = InlineDiscKind.Boolean;
+    if (slot0.always.kind === AlwaysKind.Boolean && slot0.ty.kind === TypeKind.Boolean) {
+      memberKind = InlineDiscKind.Boolean;
+    } else if (
+      slot0.ty.kind === TypeKind.StringSet &&
+      types.stringSets.onlyString(slot0.ty.id) !== null
+    ) {
+      memberKind = InlineDiscKind.StringSet;
+    } else {
+      return null;
+    }
+    if (!hasKind) {
+      kind = memberKind;
+      hasKind = true;
+    } else if (kind !== memberKind) {
+      return null;
+    }
+  }
+  return { kind, field: discField };
+}
+
+export function inlineDiscTagValue(types: Types, unionId: u32, member: Ty): u32? {
+  const disc = unionInlineDiscriminant(types, unionId);
+  if (disc === null || member.kind !== TypeKind.Object) {
+    return null;
+  }
+  const fields = types.objects.fields(member.id);
+  const order = objectFieldOrder(types, member.id);
+  const slot0 = fields[order[0] as usize];
+  if (disc.kind === InlineDiscKind.Boolean) {
+    return slot0.always.boolVal ? 1 : 0;
+  }
+  return types.stringSets.onlyString(slot0.ty.id);
+}
+
 // low-level #controlling-layout
 function optionalNichePathSeen(
   types: Types,
@@ -969,10 +1111,11 @@ function optionalNichePathSeen(
       }
       seen.add(ty.id);
       const fields = types.objects.fields(ty.id);
-      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const sub = optionalNichePathSeen(types, fields[i].ty, false, seen);
+      const order = objectFieldOrder(types, ty.id);
+      for (let slot: usize = 0; slot < (order.length as usize); slot += 1) {
+        const sub = optionalNichePathSeen(types, fields[order[slot] as usize].ty, false, seen);
         if (sub !== null) {
-          const out: u32[] = [i as u32];
+          const out: u32[] = [slot as u32];
           for (let j: usize = 0; j < (sub.length as usize); j += 1) {
             out.push(sub[j]);
           }
@@ -1043,15 +1186,28 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
     }
     case TypeKind.Union: {
       const members = types.unions.members(ty.id);
-      let maxSize: u64 = 0;
+      let maxSize: u64 = 1;
+      let maxAlign: u64 = 1;
       for (let i: usize = 0; i < (members.length as usize); i += 1) {
         const ml = typeLayout(types, members[i]);
         if (ml.size > maxSize) {
           maxSize = ml.size;
         }
+        if (ml.align > maxAlign) {
+          maxAlign = ml.align;
+        }
       }
-      const words: u64 = maxSize === 0 ? 1 : (maxSize - 1).div(8) + 1;
-      return { size: 8 + words * 8, align: 8 };
+      if (unionInlineDiscriminant(types, ty.id) !== null) {
+        const elemAlign = unionPayloadAlign(maxAlign);
+        const payloadSize = alignUp(maxSize, elemAlign);
+        return { size: payloadSize, align: elemAlign };
+      }
+      if (maxAlign > 8) {
+        const quads: u64 = (maxSize + 15).div(16);
+        return { size: 16 + (quads > 0 ? quads : 1) * 16, align: 16 };
+      }
+      const words: u64 = (maxSize + 7).div(8);
+      return { size: 8 + (words > 0 ? words : 1) * 8, align: 8 };
     }
     case TypeKind.Object: {
       if (types.interfaces.hasMethods(ty.id)) {
@@ -1059,10 +1215,11 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       }
       const layout = types.objects.layout(ty.id);
       const fields = types.objects.fields(ty.id);
+      const order = objectFieldOrder(types, ty.id);
       let offset: u64 = 0;
       let naturalAlign: u64 = 1;
-      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const fl = typeLayout(types, fields[i].ty);
+      for (let i: usize = 0; i < (order.length as usize); i += 1) {
+        const fl = typeLayout(types, fields[order[i] as usize].ty);
         if (layout.packed) {
           offset += fl.size;
         } else {

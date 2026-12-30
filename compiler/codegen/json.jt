@@ -12,6 +12,7 @@ import {
   tyString,
 } from "../sema/types/ty.jt";
 import { Field, JsonCall, JsonCallKind } from "../sema/types/tables.jt";
+import { objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -520,7 +521,8 @@ function writeJsonBody(
         const keyName = prog.tree.text(fields[i].name);
         const prefix = i === 0 ? `{"${keyName}":` : `,"${keyName}":`;
         jsonWriteRawLiteral(g, prog, eng, writer, prefix);
-        const fval = llvmBuildExtractValue(g.builder, val, i as u32, "field");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        const fval = llvmBuildExtractValue(g.builder, val, slot, "field");
         emitJsonWrite(g, prog, eng, writer, fval, fields[i].ty.clone());
       }
       jsonWriteRawLiteral(g, prog, eng, writer, "}");
@@ -629,7 +631,8 @@ export function jsonParse(
   for (let idx: usize = 0; idx < (errFields.length as usize); idx += 1) {
     const fname = prog.tree.text(errFields[idx].name);
     const fval = fname === "message" ? message : offset;
-    errStruct = llvmBuildInsertValue(g.builder, errStruct, fval, idx as u32, "err");
+    const slot = objectFieldSlot(prog.types, errObjId, idx as u32);
+    errStruct = llvmBuildInsertValue(g.builder, errStruct, fval, slot, "err");
   }
   const errObj = outcomeObject(g, prog, outcome.err.clone(), false, true, errStruct);
   const errRes = eng.widen(g, prog, errObj, outcome.err.clone(), resultTy.clone());
@@ -1309,7 +1312,7 @@ function readJsonBody(
         llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
 
         llvmPositionAtEnd(g.builder, cleanupBb);
-        cleanupSeenFields(g, prog, eng, structTy, tuplePlace, fields, seenPlaces);
+        cleanupSeenFields(g, prog, eng, structTy, ty.id, tuplePlace, fields, seenPlaces);
         llvmBuildBr(g.builder, failBb);
 
         llvmPositionAtEnd(g.builder, failBb);
@@ -1381,7 +1384,8 @@ function readJsonBody(
           llvmBuildCondBr(g.builder, isMatch, fastReadBb, loopBb);
 
           llvmPositionAtEnd(g.builder, fastReadBb);
-          const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+          const phys = objectFieldSlot(prog.types, ty.id, index as u32);
+          const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, phys, "fptr");
           const fOk = emitJsonRead(g, prog, eng, reader, fields[index].ty.clone(), fptr);
           llvmBuildCondBr(g.builder, fOk, fastNextBb, cleanupBb);
 
@@ -1455,12 +1459,13 @@ function readJsonBody(
         const markFBb = llvmAppendBasicBlock(g.context, current, "obj.mark_f");
         llvmBuildCondBr(g.builder, already, dropOldBb, readFBb);
 
+        const phys = objectFieldSlot(prog.types, ty.id, index as u32);
         llvmPositionAtEnd(g.builder, dropOldBb);
         const fptrOld = llvmBuildStructGEP2(
           g.builder,
           structTy,
           objPlace,
-          index as u32,
+          phys,
           "fptr_old",
         );
         const fieldLlvm = g.llvmType(prog.types, fields[index].ty.clone());
@@ -1470,7 +1475,7 @@ function readJsonBody(
         llvmBuildBr(g.builder, readFBb);
 
         llvmPositionAtEnd(g.builder, readFBb);
-        const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+        const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, phys, "fptr");
         llvmBuildStore(g.builder, llvmConstNull(fieldLlvm), fptr);
         const fOk = emitJsonRead(g, prog, eng, reader, fields[index].ty.clone(), fptr);
         llvmBuildCondBr(g.builder, fOk, markFBb, cleanupBb);
@@ -1503,11 +1508,12 @@ function readJsonBody(
 
         llvmPositionAtEnd(g.builder, missBb);
         if (fields[index].ty.kind === TypeKind.Optional) {
+          const phys = objectFieldSlot(prog.types, ty.id, index as u32);
           const fptr = llvmBuildStructGEP2(
             g.builder,
             structTy,
             objPlace,
-            index as u32,
+            phys,
             "fptr_null",
           );
           llvmBuildStore(g.builder, eng.nullValue(g, prog, fields[index].ty.clone()), fptr);
@@ -1524,7 +1530,7 @@ function readJsonBody(
       llvmBuildRet(g.builder, llvmConstAllOnes(boolTy));
 
       llvmPositionAtEnd(g.builder, cleanupBb);
-      cleanupSeenFields(g, prog, eng, structTy, objPlace, fields, seenPlaces);
+      cleanupSeenFields(g, prog, eng, structTy, ty.id, objPlace, fields, seenPlaces);
       llvmBuildBr(g.builder, failBb);
 
       llvmPositionAtEnd(g.builder, failBb);
@@ -1543,6 +1549,7 @@ function cleanupSeenFields(
   prog: Program,
   eng: CodegenEngine,
   structTy: LlvmType,
+  objId: u32,
   objPlace: LlvmValue,
   fields: Field[],
   seenPlaces: LlvmValue[],
@@ -1559,7 +1566,8 @@ function cleanupSeenFields(
     llvmBuildCondBr(g.builder, seen, dropBb, nextBb);
 
     llvmPositionAtEnd(g.builder, dropBb);
-    const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, index as u32, "fptr");
+    const phys = objectFieldSlot(prog.types, objId, index as u32);
+    const fptr = llvmBuildStructGEP2(g.builder, structTy, objPlace, phys, "fptr");
     const val = llvmBuildLoad2(
       g.builder,
       g.llvmType(prog.types, fields[index].ty.clone()),

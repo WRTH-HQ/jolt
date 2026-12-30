@@ -1,0 +1,50 @@
+// low-level #controlling-layout: automatic struct field reordering preserves semantics
+import { sizeOf } from "std/mem";
+import { Json } from "std/json";
+
+type Compact = { a: u8; b: u64; c: u8; d: u64 };
+
+@layout("C")
+type COrdered = { a: u8; b: u64; c: u8; d: u64 };
+
+type WithString = { flag: u8; text: string; tag: u8 };
+
+const CONST_ITEM: Compact = { a: 1, b: 100, c: 2, d: 200 };
+
+function main() {
+  // prints: 24 32
+  console.log(`${sizeOf<Compact>()} ${sizeOf<COrdered>()}`);
+  // prints: 32 32
+  console.log(`${sizeOf<WithString>()} ${sizeOf<WithString?>()}`);
+
+  const x: Compact = { a: 1, b: 100, c: 2, d: 200 };
+  // prints: true
+  console.log(x === CONST_ITEM);
+  // prints: { a: 1, b: 100, c: 2, d: 200 }
+  console.log(x);
+
+  const { a, ...rest } = x;
+  // prints: 1 100 2 200
+  console.log(`${a} ${rest.b} ${rest.c} ${rest.d}`);
+
+  const updated: Compact = { ...x, c: 9 };
+  // prints: 1 100 9 200
+  console.log(`${updated.a} ${updated.b} ${updated.c} ${updated.d}`);
+
+  const s: WithString = { flag: 3, text: "hello", tag: 7 };
+  const raw = Json.stringify(s);
+  // prints: {"flag":3,"text":"hello","tag":7}
+  console.log(raw);
+
+  const parsed = Json.parse<WithString>(raw);
+  if (parsed.ok) {
+    // prints: 3 hello 7
+    console.log(`${parsed.value.flag} ${parsed.value.text} ${parsed.value.tag}`);
+  }
+
+  const maybe: WithString? = s;
+  if (maybe !== null) {
+    // prints: hello 7
+    console.log(`${maybe.text} ${maybe.tag}`);
+  }
+}

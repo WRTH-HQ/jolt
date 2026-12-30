@@ -27,7 +27,14 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import { Types } from "../sema/types/tables.jt";
-import { alignOf, optionalNichePath, sizeOf } from "../sema/types/lowlevel.jt";
+import {
+  alignOf,
+  objectFieldOrder,
+  optionalNichePath,
+  sizeOf,
+  unionInlineDiscriminant,
+  unionPayloadAlign,
+} from "../sema/types/lowlevel.jt";
 import {
   Linkage,
   LlvmAttribute,
@@ -257,6 +264,7 @@ export type Runtime = {
   stringCompare: LlvmValue;
   stringRetain: LlvmValue;
   stringRelease: LlvmValue;
+  stringMarkShared: LlvmValue;
   stringMethods: StringMethods;
   arrayWithCapacity: LlvmValue;
   arrayLength: LlvmValue;
@@ -274,15 +282,21 @@ export type Runtime = {
   arrayReorder: LlvmValue;
   arrayRetain: LlvmValue;
   arrayRelease: LlvmValue;
+  arrayMarkShared: LlvmValue;
   shownOpenArray: LlvmValue;
   closureNew: LlvmValue;
+  closureNewMark: LlvmValue;
   closureRetain: LlvmValue;
   closureRelease: LlvmValue;
+  closureMarkShared: LlvmValue;
   boxNew: LlvmValue;
+  boxNewMark: LlvmValue;
   boxRetain: LlvmValue;
   boxRelease: LlvmValue;
+  boxMarkShared: LlvmValue;
   tboxNew: LlvmValue;
   tboxRetain: LlvmValue;
+  tboxMarkShared: LlvmValue;
   tboxFree: LlvmValue;
   tboxReleaseSlow: LlvmValue;
   memAlloc: LlvmValue;
@@ -309,6 +323,7 @@ export type Breakable = {
   depth: usize;
 };
 
+@linear
 export class SavedBuilder {
   hasBlock: boolean;
   block: LlvmBlock;
@@ -336,6 +351,7 @@ export class SavedBuilder {
   consume(own this): void {}
 }
 
+@linear
 export class ScopeToken {
   depth: usize;
 
@@ -674,6 +690,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     stringCompare: declareFn(mod, "jolt_string_compare", i32Ty, [ptr, sizeTy, ptr, sizeTy]),
     stringRetain: declareFn(mod, "jolt_string_retain", nothing, [ptr]),
     stringRelease: declareFn(mod, "jolt_string_release", nothing, [ptr]),
+    stringMarkShared: declareFn(mod, "jolt_string_mark_shared", nothing, [ptr]),
     stringMethods,
     arrayWithCapacity: declareFn(mod, "jolt_array_with_capacity", ptr, [sizeTy, sizeTy, ptr]),
     arrayLength: declareFn(mod, "jolt_array_length", sizeTy, [ptr]),
@@ -691,15 +708,21 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     arrayReorder: declareFn(mod, "jolt_array_reorder", nothing, [ptr, sizeTy, sizeTy, ptr]),
     arrayRetain: declareFn(mod, "jolt_array_retain", nothing, [ptr]),
     arrayRelease: declareFn(mod, "jolt_array_release", nothing, [ptr]),
+    arrayMarkShared: declareFn(mod, "jolt_array_mark_shared", byte, [ptr]),
     shownOpenArray: declareFn(mod, "jolt_shown_open_array", nothing, [ptr]),
     closureNew: declareFn(mod, "jolt_closure_new", ptr, [sizeTy, ptr]),
+    closureNewMark: declareFn(mod, "jolt_closure_new_mark", ptr, [sizeTy, ptr, ptr]),
     closureRetain: declareFn(mod, "jolt_closure_retain", nothing, [ptr]),
     closureRelease: declareFn(mod, "jolt_closure_release", nothing, [ptr]),
+    closureMarkShared: declareFn(mod, "jolt_closure_mark_shared", nothing, [ptr]),
     boxNew: declareFn(mod, "jolt_box_new", ptr, [sizeTy, ptr]),
+    boxNewMark: declareFn(mod, "jolt_box_new_mark", ptr, [sizeTy, ptr, ptr]),
     boxRetain: declareFn(mod, "jolt_box_retain", nothing, [ptr]),
     boxRelease: declareFn(mod, "jolt_box_release", nothing, [ptr]),
+    boxMarkShared: declareFn(mod, "jolt_box_mark_shared", nothing, [ptr]),
     tboxNew: declareFn(mod, "jolt_tbox_new", ptr, [sizeTy, sizeTy]),
     tboxRetain: declareFn(mod, "jolt_tbox_retain", nothing, [ptr, sizeTy]),
+    tboxMarkShared: declareFn(mod, "jolt_tbox_mark_shared", byte, [ptr, sizeTy]),
     tboxFree: declareFn(mod, "jolt_tbox_free", nothing, [ptr, sizeTy, sizeTy]),
     tboxReleaseSlow: declareFn(mod, "jolt_tbox_release_slow", nothing, [ptr, sizeTy, sizeTy, ptr]),
     memAlloc: declareFn(mod, "jolt_mem_alloc", ptr, [sizeTy, sizeTy]),
@@ -777,6 +800,7 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.stringCompare,
     rt.stringRetain,
     rt.stringRelease,
+    rt.stringMarkShared,
     rt.stringMethods.includes,
     rt.stringMethods.startsWith,
     rt.stringMethods.endsWith,
@@ -814,14 +838,20 @@ function declareRuntime(ctx: LlvmContext, mod: LlvmModule, sizeTy: LlvmType): Ru
     rt.arrayReorder,
     rt.arrayRetain,
     rt.arrayRelease,
+    rt.arrayMarkShared,
     rt.closureNew,
+    rt.closureNewMark,
     rt.closureRetain,
     rt.closureRelease,
+    rt.closureMarkShared,
     rt.boxNew,
+    rt.boxNewMark,
     rt.boxRetain,
     rt.boxRelease,
+    rt.boxMarkShared,
     rt.tboxNew,
     rt.tboxRetain,
+    rt.tboxMarkShared,
     rt.tboxFree,
     rt.tboxReleaseSlow,
     rt.memAlloc,
@@ -1013,6 +1043,8 @@ export class CodegenState {
   passed: Map<string, LlvmValue>;
   dropped: Map<FunctionId, LlvmValue>;
   hasDroppedEntry: Set<FunctionId>;
+  closureMarks: Map<FunctionId, LlvmValue>;
+  hasClosureMarksEntry: Set<FunctionId>;
   variables: Map<VariableId, LlvmValue>;
   hasBorrowedResult: boolean;
   borrowedResult: Ty;
@@ -1041,6 +1073,7 @@ export class CodegenState {
   arrayCloneCode: Map<u32, LlvmValue>;
   objectCloneCode: Map<u32, LlvmValue>;
   boxDrops: Map<u32, LlvmValue>;
+  boxMarks: Map<u32, LlvmValue>;
   boxClones: Map<u32, LlvmValue>;
   tboxReleases: Map<u32, LlvmValue>;
   tboxClones: Map<u32, LlvmValue>;
@@ -1168,6 +1201,8 @@ export class CodegenState {
     this.passed = new Map<string, LlvmValue>();
     this.dropped = new Map<FunctionId, LlvmValue>();
     this.hasDroppedEntry = new Set<FunctionId>();
+    this.closureMarks = new Map<FunctionId, LlvmValue>();
+    this.hasClosureMarksEntry = new Set<FunctionId>();
     this.variables = new Map<VariableId, LlvmValue>();
     this.hasBorrowedResult = false;
     this.borrowedResult = tyVoid();
@@ -1204,6 +1239,7 @@ export class CodegenState {
     this.arrayCloneCode = new Map<u32, LlvmValue>();
     this.objectCloneCode = new Map<u32, LlvmValue>();
     this.boxDrops = new Map<u32, LlvmValue>();
+    this.boxMarks = new Map<u32, LlvmValue>();
     this.boxClones = new Map<u32, LlvmValue>();
     this.tboxReleases = new Map<u32, LlvmValue>();
     this.tboxClones = new Map<u32, LlvmValue>();
@@ -1325,9 +1361,10 @@ export class CodegenState {
     }
     const layout = types.objects.layout(obj);
     const objFields = types.objects.fields(obj);
+    const order = objectFieldOrder(types, obj);
     const fields: LlvmType[] = [];
-    for (let i: usize = 0; i < (objFields.length as usize); i += 1) {
-      fields.push(this.llvmType(types, objFields[i].ty));
+    for (let i: usize = 0; i < (order.length as usize); i += 1) {
+      fields.push(this.llvmType(types, objFields[order[i] as usize].ty));
     }
     const raw = llvmStructType(this.context, fields, layout.packed);
     if (layout.hasAlign) {
@@ -1361,14 +1398,28 @@ export class CodegenState {
 
   unionType(types: Types, unionId: u32): LlvmType {
     const members = types.unions.members(unionId);
-    let maxBytes: u64 = 8;
-    let maxAlign: u32 = 8;
+    let maxBytes: u64 = 1;
+    let maxAlign: u64 = 1;
     for (let i: usize = 0; i < (members.length as usize); i += 1) {
       const mTy = this.llvmType(types, members[i]);
       const bytes = llvmAbiSizeOfType(this.target, mTy);
       if (bytes > maxBytes) { maxBytes = bytes; }
-      const align = llvmAbiAlignmentOfType(this.target, mTy);
+      const align = llvmAbiAlignmentOfType(this.target, mTy) as u64;
       if (align > maxAlign) { maxAlign = align; }
+    }
+    if (unionInlineDiscriminant(types, unionId) !== null) {
+      const elemAlign = unionPayloadAlign(maxAlign);
+      const elemTy = elemAlign === 16
+        ? llvmIntType(this.context, 128)
+        : elemAlign === 8
+        ? llvmInt64Type(this.context)
+        : elemAlign === 4
+        ? llvmInt32Type(this.context)
+        : elemAlign === 2
+        ? llvmInt16Type(this.context)
+        : llvmInt8Type(this.context);
+      const count = ((maxBytes + elemAlign - 1).div(elemAlign)) as u32;
+      return llvmArrayType(elemTy, count > 0 ? count : 1);
     }
     if (maxAlign > 8) {
       const quads = ((maxBytes + 15).div(16)) as u32;
@@ -1712,6 +1763,7 @@ export interface CodegenEngine {
   nothingHeld(mut g: CodegenState, prog: Program, ty: Ty): LlvmValue?;
   retain(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
   release(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
+  markShared(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void;
   enterScope(mut g: CodegenState): ScopeToken;
   leaveScope(mut g: CodegenState, prog: Program, own token: ScopeToken): void;
   ownPlace(mut g: CodegenState, place: LlvmValue, ty: Ty): void;
@@ -1768,10 +1820,10 @@ export interface CodegenEngine {
   tagValue(g: CodegenState, prog: Program, unionTy: Ty, member: Ty): LlvmValue;
   placeInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, member: Ty): LlvmValue;
   fieldPlaceInUnion(mut g: CodegenState, prog: Program, place: LlvmValue, unionTy: Ty, name: Name): PlaceTy;
-  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue;
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue;
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue;
   unionToInterface(mut g: CodegenState, prog: Program, val: LlvmValue, from: Ty, to: Ty): LlvmValue;
-  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue;
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, member: Ty): LlvmValue;
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, retain: boolean): void;
   unionsEqual(mut g: CodegenState, prog: Program, left: LlvmValue, right: LlvmValue, unionTy: Ty): LlvmValue;
   unionHash(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue;

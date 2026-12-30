@@ -23,6 +23,7 @@ import {
 import { DefKind, VariableId } from "../sema/names.jt";
 import { Ty, TypeKind, tyArray, tyBoolean, tyEquals, tyNull, tyObject, tyString, tyVoid } from "../sema/types/ty.jt";
 import { AlwaysKind, BoxedPair, Field, Outcome } from "../sema/types/tables.jt";
+import { objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -369,7 +370,7 @@ export function fieldSlot(g: CodegenState, prog: Program, ty: Ty, name: Name): F
     if (fields[i].name === name.symbol) {
       return {
         structTy: g.objectType(prog.types, ty.id),
-        index: i as u32,
+        index: objectFieldSlot(prog.types, ty.id, i as u32),
         fieldTy: fields[i].ty.clone(),
       };
     }
@@ -402,7 +403,8 @@ export function objectLiteral(
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
     if (fields[i].ty.kind === TypeKind.Optional) {
       const nullVal = eng.nullValue(g, prog, fields[i].ty.clone());
-      made = llvmBuildInsertValue(g.builder, made, nullVal, i as u32, "made");
+      const slot = objectFieldSlot(prog.types, obj, i as u32);
+      made = llvmBuildInsertValue(g.builder, made, nullVal, slot, "made");
     }
   }
   for (let i: usize = 0; i < (properties.length as usize); i += 1) {
@@ -435,7 +437,8 @@ function objectLiteralWithSpread(
   const soFar = eng.heldSoFar(g);
   for (let i: usize = 0; i < (targetFields.length as usize); i += 1) {
     if (targetFields[i].ty.kind === TypeKind.Optional) {
-      const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, i as u32, "field");
+      const phys = objectFieldSlot(prog.types, obj, i as u32);
+      const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, phys, "field");
       llvmBuildStore(g.builder, eng.nullValue(g, prog, targetFields[i].ty.clone()), slot);
     }
   }
@@ -456,14 +459,15 @@ function objectLiteralWithSpread(
       }
       const dstTy = targetFields[dstIdx].ty.clone();
       const wide = eng.widen(g, prog, evaluated, valTy, dstTy.clone());
-      storeLiteralField(g, prog, eng, objPlace, structType, dstIdx, dstTy, wide, set);
+      storeLiteralField(g, prog, eng, objPlace, structType, obj, dstIdx, dstTy, wide, set);
     } else if (prop.kind === PropertyKind.Spread) {
       const sourceTy = prog.types.of(prop.value);
       const sourceVal = eng.value(g, prog, prop.value);
       const sourceFields = prog.types.objects.fields(sourceTy.id);
       for (let srcIdx: usize = 0; srcIdx < (sourceFields.length as usize); srcIdx += 1) {
         const srcField = sourceFields[srcIdx];
-        const extracted = llvmBuildExtractValue(g.builder, sourceVal, srcIdx as u32, "spread");
+        const srcSlot = objectFieldSlot(prog.types, sourceTy.id, srcIdx as u32);
+        const extracted = llvmBuildExtractValue(g.builder, sourceVal, srcSlot, "spread");
         if (fieldOverwrittenAfter(prog, properties, propIndex, srcField.name)) {
           eng.release(g, prog, extracted, srcField.ty.clone());
           continue;
@@ -476,7 +480,7 @@ function objectLiteralWithSpread(
         const dstTy = targetFields[dstIdx].ty.clone();
         if (srcField.ty.kind === TypeKind.Null) {
           if (!set[dstIdx] && dstTy.kind === TypeKind.Null) {
-            storeLiteralField(g, prog, eng, objPlace, structType, dstIdx, dstTy, extracted, set);
+            storeLiteralField(g, prog, eng, objPlace, structType, obj, dstIdx, dstTy, extracted, set);
           }
           continue;
         }
@@ -490,7 +494,8 @@ function objectLiteralWithSpread(
           const inner = prog.types.optionals.inner(srcField.ty.id);
           const innerVal = eng.unwrapped(g, prog, extracted, srcField.ty.clone());
           const wide = eng.widen(g, prog, innerVal, inner, dstTy.clone());
-          const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, dstIdx as u32, "field");
+          const dstSlot = objectFieldSlot(prog.types, obj, dstIdx as u32);
+          const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, dstSlot, "field");
           if (eng.isHeld(g, prog, dstTy.clone())) {
             const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, dstTy.clone()), slot, "old");
             llvmBuildStore(g.builder, wide, slot);
@@ -503,7 +508,7 @@ function objectLiteralWithSpread(
           continue;
         }
         const wide = eng.widen(g, prog, extracted, srcField.ty.clone(), dstTy.clone());
-        storeLiteralField(g, prog, eng, objPlace, structType, dstIdx, dstTy, wide, set);
+        storeLiteralField(g, prog, eng, objPlace, structType, obj, dstIdx, dstTy, wide, set);
       }
     }
   }
@@ -526,12 +531,14 @@ function storeLiteralField(
   eng: CodegenEngine,
   objPlace: LlvmValue,
   structType: LlvmType,
+  objId: u32,
   index: usize,
   fieldTy: Ty,
   val: LlvmValue,
   mut set: boolean[],
 ): void {
-  const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, index as u32, "field");
+  const phys = objectFieldSlot(prog.types, objId, index as u32);
+  const slot = llvmBuildStructGEP2(g.builder, structType, objPlace, phys, "field");
   if (set[index]) {
     if (eng.isHeld(g, prog, fieldTy.clone())) {
       const old = llvmBuildLoad2(g.builder, g.llvmType(prog.types, fieldTy.clone()), slot, "old");
@@ -1324,7 +1331,7 @@ export function logValue(
     }
     const fn = g.currentFunction();
     const after = llvmAppendBasicBlock(g.context, fn, "after");
-    const tag = eng.heldTag(g, prog, val);
+    const tag = eng.heldTag(g, prog, val, ty.clone());
     const start = llvmGetInsertBlock(g.builder);
     const members = prog.types.unions.members(ty.id);
     const cases: SwitchCase[] = [];
@@ -1333,7 +1340,7 @@ export function logValue(
       const block = llvmAppendBasicBlock(g.context, fn, "holds");
       cases.push({ value: eng.tagValue(g, prog, ty.clone(), m.clone()), block });
       llvmPositionAtEnd(g.builder, block);
-      const inside = eng.outOfUnion(g, prog, val, m.clone());
+      const inside = eng.outOfUnion(g, prog, val, ty.clone(), m.clone());
       logValue(g, prog, eng, stream, inside, m);
       llvmBuildBr(g.builder, after);
     }
@@ -1458,7 +1465,7 @@ export function showValue(
       const outcome = prog.types.outcomes.of(ty.clone());
       const fn = g.currentFunction();
       const after = llvmAppendBasicBlock(g.context, fn, "after");
-      const tag = eng.heldTag(g, prog, val);
+      const tag = eng.heldTag(g, prog, val, ty.clone());
       const start = llvmGetInsertBlock(g.builder);
       const members = prog.types.unions.members(ty.id);
       const cases: SwitchCase[] = [];
@@ -1467,7 +1474,7 @@ export function showValue(
         const block = llvmAppendBasicBlock(g.context, fn, "holds");
         cases.push({ value: eng.tagValue(g, prog, ty.clone(), m.clone()), block });
         llvmPositionAtEnd(g.builder, block);
-        const inside = eng.outOfUnion(g, prog, val, m.clone());
+        const inside = eng.outOfUnion(g, prog, val, ty.clone(), m.clone());
         if (outcome !== null) {
           showOutcome(g, prog, eng, shown, inside, m, outcome.clone());
         } else {
@@ -1519,7 +1526,8 @@ function showOutcome(
   const fields = prog.types.objects.fields(side.id);
   const idx = findFieldIndex(fields, sym);
   if (idx < (fields.length as usize)) {
-    const held = llvmBuildExtractValue(g.builder, inside, idx as u32, "held");
+    const slot = objectFieldSlot(prog.types, side.id, idx as u32);
+    const held = llvmBuildExtractValue(g.builder, inside, slot, "held");
     showValue(g, prog, eng, shown, held, fields[idx].ty.clone());
   }
   g.call(g.runtime.shownClose, [shown], "");
@@ -1639,7 +1647,8 @@ export function showObjectFields(
       namedShown(g, prog, eng, shown, prog.tree.text(fields[i].name)),
       "",
     );
-    const inside = llvmBuildExtractValue(g.builder, val, i as u32, "inside");
+    const slot = objectFieldSlot(prog.types, obj, i as u32);
+    const inside = llvmBuildExtractValue(g.builder, val, slot, "inside");
     showValue(g, prog, eng, shown, inside, fields[i].ty.clone());
   }
   g.call(g.runtime.shownClose, [shown], "");
@@ -1679,8 +1688,9 @@ export function objectsEqualFields(
   let all = llvmConstAllOnes(llvmInt1Type(g.context));
   const fields = prog.types.objects.fields(obj);
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-    const l = llvmBuildExtractValue(g.builder, left, i as u32, "left");
-    const r = llvmBuildExtractValue(g.builder, right, i as u32, "right");
+    const slot = objectFieldSlot(prog.types, obj, i as u32);
+    const l = llvmBuildExtractValue(g.builder, left, slot, "left");
+    const r = llvmBuildExtractValue(g.builder, right, slot, "right");
     const same = eng.equal(g, prog, l, r, fields[i].ty.clone());
     all = llvmBuildAnd(g.builder, all, same, "all");
   }
@@ -1738,9 +1748,10 @@ export function copiedObjectFields(
     if (!needsDeepCopySeen(g, prog, fieldTy.clone(), new Set<u32>())) {
       continue;
     }
-    const inside = llvmBuildExtractValue(g.builder, made, i as u32, "inside");
+    const slot = objectFieldSlot(prog.types, obj, i as u32);
+    const inside = llvmBuildExtractValue(g.builder, made, slot, "inside");
     const own = eng.copied(g, prog, inside, fieldTy);
-    made = llvmBuildInsertValue(g.builder, made, own, i as u32, "copied");
+    made = llvmBuildInsertValue(g.builder, made, own, slot, "copied");
   }
   return made;
 }
@@ -1794,6 +1805,10 @@ export function defineBoxedHelpers(
     llvmSetLinkage(dropFn, Linkage.Private);
     g.boxDrops.set(obj, dropFn);
 
+    const markFn = llvmAddFunction(g.module, `jolt.box.mark.${obj}`, dropTy);
+    llvmSetLinkage(markFn, Linkage.Private);
+    g.boxMarks.set(obj, markFn);
+
     const cloneTy = llvmFunctionType(ptrTy, [ptrTy], false);
     const cloneFn = llvmAddFunction(g.module, `jolt.box.clone.${obj}`, cloneTy);
     llvmSetLinkage(cloneFn, Linkage.Private);
@@ -1831,6 +1846,7 @@ export function defineBoxedHelpers(
 
   for (let i: usize = 0; i < (allBoxed.length as usize); i += 1) {
     defineBoxDrop(g, prog, eng, allBoxed[i]);
+    defineBoxMark(g, prog, eng, allBoxed[i]);
     defineBoxClone(g, prog, eng, allBoxed[i]);
   }
 
@@ -1864,6 +1880,24 @@ function defineBoxDrop(
   const payload = llvmGetParam(fn, 0);
   const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
   eng.endValue(g, prog, val, tyObject(obj));
+  llvmBuildRetVoid(g.builder);
+}
+
+function defineBoxMark(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: u32,
+): void {
+  const fn = g.boxMarks.get(obj);
+  if (fn === null) {
+    return;
+  }
+  const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const payload = llvmGetParam(fn, 0);
+  const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
+  eng.markShared(g, prog, val, tyObject(obj));
   llvmBuildRetVoid(g.builder);
 }
 
@@ -2094,6 +2128,7 @@ function defineVtable(
   const classStruct = g.objectType(prog.types, concrete);
   for (let fIdx: usize = 0; fIdx < (ifaceFields.length as usize); fIdx += 1) {
     const classIdx = findFieldIndex(classFields, ifaceFields[fIdx].name) as u32;
+    const classSlot = objectFieldSlot(prog.types, concrete, classIdx);
     const fieldTy = llvmFunctionType(ptrTy, [ptrTy], false);
     const fieldFn = llvmAddFunction(
       g.module,
@@ -2104,7 +2139,7 @@ function defineVtable(
     const bb = llvmAppendBasicBlock(g.context, fieldFn, "entry");
     llvmPositionAtEnd(g.builder, bb);
     const fieldData = llvmGetParam(fieldFn, 0);
-    const gep = llvmBuildStructGEP2(g.builder, classStruct, fieldData, classIdx, "field");
+    const gep = llvmBuildStructGEP2(g.builder, classStruct, fieldData, classSlot, "field");
     llvmBuildRet(g.builder, gep);
     slots.push(fieldFn);
   }
@@ -2131,7 +2166,9 @@ function boxInterfaceValue(
   const sizeVal = llvmConstInt(g.sizeType, size, false);
   const dropFn = g.boxDrops.get(obj);
   const dropPtr = dropFn !== null ? dropFn : llvmConstPointerNull(g.ptrType());
-  const payload = g.call(g.runtime.boxNew, [sizeVal, dropPtr], "box");
+  const markFn = g.boxMarks.get(obj);
+  const markPtr = markFn !== null ? markFn : llvmConstPointerNull(g.ptrType());
+  const payload = g.call(g.runtime.boxNewMark, [sizeVal, dropPtr, markPtr], "box");
   llvmBuildStore(g.builder, val, payload);
   return payload;
 }
@@ -2724,7 +2761,8 @@ export function outcomeObject(
   const fields = prog.types.objects.fields(obj);
   for (let i: usize = 0; i < (fields.length as usize); i += 1) {
     const val = fields[i].always.kind !== AlwaysKind.None ? told : held;
-    made = llvmBuildInsertValue(g.builder, made, val, i as u32, "made");
+    const slot = objectFieldSlot(prog.types, obj, i as u32);
+    made = llvmBuildInsertValue(g.builder, made, val, slot, "made");
   }
   return made;
 }
@@ -2737,7 +2775,7 @@ export function worked(
   ty: Ty,
 ): LlvmValue {
   const outcome = prog.types.outcomes.of(ty.clone());
-  const held = eng.heldTag(g, prog, val);
+  const held = eng.heldTag(g, prog, val, ty.clone());
   const okTy = outcome !== null ? outcome.ok : tyBoolean();
   const okTag = eng.tagValue(g, prog, ty, okTy);
   return llvmBuildICmp(g.builder, IntPredicate.Eq, held, okTag, "worked");
@@ -2751,7 +2789,7 @@ export function heldIn(
   ty: Ty,
   isOk: boolean,
 ): LlvmValue {
-  const outcome = prog.types.outcomes.of(ty);
+  const outcome = prog.types.outcomes.of(ty.clone());
   if (outcome === null) {
     return val;
   }
@@ -2759,8 +2797,9 @@ export function heldIn(
   const sym = prog.tree.resultField(isOk ? "value" : "error");
   const fields = prog.types.objects.fields(side.id);
   const idx = findFieldIndex(fields, sym) as u32;
-  const obj = eng.outOfUnion(g, prog, val, side);
-  return llvmBuildExtractValue(g.builder, obj, idx, "held");
+  const slot = objectFieldSlot(prog.types, side.id, idx);
+  const obj = eng.outOfUnion(g, prog, val, ty, side);
+  return llvmBuildExtractValue(g.builder, obj, slot, "held");
 }
 
 function branchOptionalTry(
@@ -3224,7 +3263,8 @@ export function bindPatternFromValue(
         const f = prog.tree.extraObjPatFields[(p.a + i) as usize].clone();
         const srcIdx = findFieldIndex(allFields, f.key.symbol);
         const srcTy = allFields[srcIdx].ty.clone();
-        const extracted = llvmBuildExtractValue(g.builder, val, srcIdx as u32, "field");
+        const srcSlot = objectFieldSlot(prog.types, sourceTy.id, srcIdx as u32);
+        const extracted = llvmBuildExtractValue(g.builder, val, srcSlot, "field");
         const bound = f.defaultExpr !== NO_ID
           ? applyOptionalDefault(g, prog, eng, extracted, srcTy, f.defaultExpr)
           : { val: extracted, ty: srcTy };
@@ -3249,8 +3289,10 @@ export function bindPatternFromValue(
               continue;
             }
             const dstIdx = findFieldIndex(restFields, allFields[srcIdx].name);
-            const extracted = llvmBuildExtractValue(g.builder, val, srcIdx as u32, "rest");
-            restVal = llvmBuildInsertValue(g.builder, restVal, extracted, dstIdx as u32, "rest");
+            const srcSlot = objectFieldSlot(prog.types, sourceTy.id, srcIdx as u32);
+            const dstSlot = objectFieldSlot(prog.types, restTy.id, dstIdx as u32);
+            const extracted = llvmBuildExtractValue(g.builder, val, srcSlot, "rest");
+            restVal = llvmBuildInsertValue(g.builder, restVal, extracted, dstSlot, "rest");
           }
           bindVariableOwned(g, prog, eng, restVar, restVal, restTy);
         }
@@ -3261,7 +3303,8 @@ export function bindPatternFromValue(
           }
           const srcTy = allFields[srcIdx].ty.clone();
           if (eng.isHeld(g, prog, srcTy.clone())) {
-            const unused = llvmBuildExtractValue(g.builder, val, srcIdx as u32, "unused");
+            const srcSlot = objectFieldSlot(prog.types, sourceTy.id, srcIdx as u32);
+            const unused = llvmBuildExtractValue(g.builder, val, srcSlot, "unused");
             eng.release(g, prog, unused, srcTy);
           }
         }
@@ -3417,7 +3460,8 @@ export function bindPatternFromPlace(
         const f = prog.tree.extraObjPatFields[(p.a + i) as usize].clone();
         const srcIdx = findFieldIndex(allFields, f.key.symbol);
         const fieldTy = allFields[srcIdx].ty.clone();
-        const slot = llvmBuildStructGEP2(g.builder, structType, srcPlace, srcIdx as u32, "field");
+        const srcSlot = objectFieldSlot(prog.types, sourceTy.id, srcIdx as u32);
+        const slot = llvmBuildStructGEP2(g.builder, structType, srcPlace, srcSlot, "field");
         if (f.defaultExpr !== NO_ID) {
           const held = llvmBuildLoad2(g.builder, g.llvmType(prog.types, fieldTy.clone()), slot, "held");
           eng.retain(g, prog, held, fieldTy.clone());

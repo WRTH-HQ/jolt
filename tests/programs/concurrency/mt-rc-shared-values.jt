@@ -1,0 +1,68 @@
+// prints: 960 800 800
+
+interface Named {
+  label(): string;
+}
+
+class Tag implements Named {
+  constructor(public text: string) {}
+  label(): string {
+    return this.text;
+  }
+}
+
+async function workerSum(
+  base: string,
+  items: string[],
+  named: Named,
+  makeLabel: () => string,
+  ch: Channel<string[]>,
+  shared: Shared<{ log: string[]; sum: number }>,
+): Promise<void> {
+  let acc = 0;
+  for (let i = 0; i < 40; i += 1) {
+    const local = `${base}-${i}-${named.label()}-${makeLabel()}`;
+    const copy = local;
+    acc += copy.byteLength > 0 ? 1 : 0;
+    acc += items.length;
+  }
+  await ch.send([`${base}-sent-012345678901234567890123456789`, items[0]]);
+  shared.update((mut s) => {
+    s.log.push(`${base}-updated-012345678901234567890123456789`);
+    s.sum += acc;
+  });
+}
+
+async function main(): Promise<void> {
+  const base = "long-heap-string-shared-across-workers-0123456789";
+  const items = [
+    "element-zero-long-heap-string-01234567890123456789",
+    "element-one-long-heap-string-01234567890123456789",
+  ];
+  const tag: Named = new Tag("interface-payload-long-heap-string-0123456789");
+  const captured = "closure-captured-long-heap-string-0123456789012345";
+  const makeLabel = () => captured;
+  const ch = new Channel<string[]>(16);
+  const shared = new Shared<{ log: string[]; sum: number }>({ log: [], sum: 0 });
+
+  const group = new TaskGroup();
+  for (let w = 0; w < 8; w += 1) {
+    const workerItems = items.clone();
+    const workerTag: Named = new Tag(tag.label());
+    group.add(spawn(() => workerSum(base, workerItems, workerTag, makeLabel, ch, shared)));
+  }
+
+  let received = 0;
+  for (let w = 0; w < 8; w += 1) {
+    const msg = await ch.receive();
+    if (msg !== null) {
+      received += msg.length * 50;
+    }
+  }
+  ch.close();
+
+  await group.join();
+  const total = shared.read((s) => s.sum);
+  const logCount = shared.read((s) => s.log.length * 100);
+  console.log(`${total} ${received} ${logCount}`);
+}

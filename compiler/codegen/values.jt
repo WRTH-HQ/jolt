@@ -30,6 +30,7 @@ import {
   tyNumber,
   tyString,
 } from "../sema/types/ty.jt";
+import { objectFieldSlot } from "../sema/types/lowlevel.jt";
 import {
   IntPredicate,
   Linkage,
@@ -178,6 +179,7 @@ enum CountMode {
   OneMore,
   OneFewer,
   Ended,
+  MarkShared,
 }
 
 export function libraryNumber(
@@ -2688,7 +2690,8 @@ export function hashOf(
       let hash = llvmConstNull(word);
       const fields = prog.types.objects.fields(ty.id);
       for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        const part = llvmBuildExtractValue(g.builder, val, i as u32, "part");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        const part = llvmBuildExtractValue(g.builder, val, slot, "part");
         const partHash = hashOf(g, prog, eng, part, fields[i].ty.clone());
         hash = hashed(g, g.runtime.hashBoth, [hash, partHash]);
       }
@@ -2990,7 +2993,8 @@ export function nothingHeld(
         if (part === null) {
           return null;
         }
-        nothing = llvmBuildInsertValue(g.builder, nothing, part, i as u32, "nothing");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        nothing = llvmBuildInsertValue(g.builder, nothing, part, slot, "nothing");
       }
       return nothing;
     }
@@ -3025,6 +3029,69 @@ export function release(
   countValue(g, prog, eng, CountMode.OneFewer, val, ty);
 }
 
+export function markShared(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  val: LlvmValue,
+  ty: Ty,
+): void {
+  if (g.noRuntime || !countsMode(g, prog, eng, CountMode.MarkShared, ty.clone())) {
+    return;
+  }
+  countValue(g, prog, eng, CountMode.MarkShared, val, ty);
+}
+
+function holdsMarkableSeen(
+  g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  ty: Ty,
+  mut seen: Set<u32>,
+): boolean {
+  if (eng.isBoxedOptional(g, prog, ty.clone())) {
+    return true;
+  }
+  switch (ty.kind) {
+    case TypeKind.String:
+    case TypeKind.Array:
+    case TypeKind.MultiArray:
+    case TypeKind.Function:
+      return true;
+    case TypeKind.Optional:
+      return holdsMarkableSeen(g, prog, eng, prog.types.optionals.inner(ty.id), seen);
+    case TypeKind.FixedArray:
+      return holdsMarkableSeen(g, prog, eng, prog.types.fixedArrays.element(ty.id), seen);
+    case TypeKind.Union: {
+      const members = prog.types.unions.members(ty.id);
+      for (let i: usize = 0; i < (members.length as usize); i += 1) {
+        if (holdsMarkableSeen(g, prog, eng, members[i].clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case TypeKind.Object: {
+      if (prog.types.interfaces.hasMethods(ty.id)) {
+        return true;
+      }
+      if (seen.has(ty.id)) {
+        return false;
+      }
+      seen.add(ty.id);
+      const fields = prog.types.objects.fields(ty.id);
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        if (holdsMarkableSeen(g, prog, eng, fields[i].ty.clone(), seen)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    default:
+      return false;
+  }
+}
+
 function countsMode(
   g: CodegenState,
   prog: Program,
@@ -3032,6 +3099,10 @@ function countsMode(
   mode: CountMode,
   ty: Ty,
 ): boolean {
+  if (mode === CountMode.MarkShared) {
+    const seen = new Set<u32>();
+    return holdsMarkableSeen(g, prog, eng, ty, seen);
+  }
   return (
     holdsCounted(g, prog, eng, ty.clone()) ||
     (mode === CountMode.Ended && prog.types.hasCleanup(ty))
@@ -3049,6 +3120,9 @@ function shouldOutlineObjectCount(
     return false;
   }
   if (mode === CountMode.Ended && prog.types.classes.cleanup(objId) !== null) {
+    return true;
+  }
+  if (mode === CountMode.MarkShared) {
     return true;
   }
   const fields = prog.types.objects.fields(objId);
@@ -3090,6 +3164,8 @@ function objectCountHelper(
     ? "jolt.obj.drop"
     : mode === CountMode.OneMore
     ? "jolt.obj.retain"
+    : mode === CountMode.MarkShared
+    ? "jolt.obj.mark"
     : "jolt.obj.release";
   const code = llvmAddFunction(g.module, `${prefix}.${objId}`, fnTy);
   llvmSetLinkage(code, Linkage.Internal);
@@ -3114,7 +3190,8 @@ function objectCountHelper(
     if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
       continue;
     }
-    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, i as u32, "field");
+    const slot = objectFieldSlot(prog.types, objId, i as u32);
+    const fieldPtr = llvmBuildStructGEP2(g.builder, structTy, place, slot, "field");
     if (
       fieldTy.kind === TypeKind.Object &&
       shouldOutlineObjectCount(g, prog, eng, mode, fieldTy.id)
@@ -3136,6 +3213,55 @@ function objectCountHelper(
   return code;
 }
 
+function markArrayElementsShared(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  block: LlvmValue,
+  elemTy: Ty,
+): void {
+  const newly = g.call(g.runtime.arrayMarkShared, [block], "arr_mark");
+  if (!countsMode(g, prog, eng, CountMode.MarkShared, elemTy.clone())) {
+    return;
+  }
+  const fn = g.currentFunction();
+  const walkBb = llvmAppendBasicBlock(g.context, fn, "arr.mark.walk");
+  const headBb = llvmAppendBasicBlock(g.context, fn, "arr.mark.head");
+  const bodyBb = llvmAppendBasicBlock(g.context, fn, "arr.mark.body");
+  const doneBb = llvmAppendBasicBlock(g.context, fn, "arr.mark.done");
+  const isNew = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Ne,
+    newly,
+    llvmConstNull(llvmInt8Type(g.context)),
+    "is_new",
+  );
+  llvmBuildCondBr(g.builder, isNew, walkBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, walkBb);
+  const len = eng.arrayLengthVal(g, prog, block);
+  const elems = eng.arrayElements(g, prog, block);
+  const counter = g.roomOf(g.sizeType);
+  llvmBuildStore(g.builder, llvmConstNull(g.sizeType), counter);
+  llvmBuildBr(g.builder, headBb);
+
+  llvmPositionAtEnd(g.builder, headBb);
+  const idx = llvmBuildLoad2(g.builder, g.sizeType, counter, "idx");
+  const more = llvmBuildICmp(g.builder, IntPredicate.Ult, idx, len, "more");
+  llvmBuildCondBr(g.builder, more, bodyBb, doneBb);
+
+  llvmPositionAtEnd(g.builder, bodyBb);
+  const elemLlvm = g.llvmType(prog.types, elemTy.clone());
+  const slot = llvmBuildInBoundsGEP2(g.builder, elemLlvm, elems, [idx], "slot");
+  const elem = llvmBuildLoad2(g.builder, elemLlvm, slot, "elem");
+  countValue(g, prog, eng, CountMode.MarkShared, elem, elemTy);
+  const next = llvmBuildAdd(g.builder, idx, llvmConstInt(g.sizeType, 1, false), "next");
+  llvmBuildStore(g.builder, next, counter);
+  llvmBuildBr(g.builder, headBb);
+
+  llvmPositionAtEnd(g.builder, doneBb);
+}
+
 function countValue(
   mut g: CodegenState,
   prog: Program,
@@ -3146,6 +3272,29 @@ function countValue(
 ): void {
   if (eng.isBoxedOptional(g, prog, ty.clone())) {
     const inner = prog.types.optionals.inner(ty.id);
+    if (mode === CountMode.MarkShared) {
+      const hdr = llvmConstInt(g.sizeType, g.tboxHeaderSize(prog.types, inner.id), false);
+      const newly = g.call(g.runtime.tboxMarkShared, [val, hdr], "tbox_mark");
+      if (countsMode(g, prog, eng, CountMode.MarkShared, inner.clone())) {
+        const fn = g.currentFunction();
+        const walkBb = llvmAppendBasicBlock(g.context, fn, "tbox.mark.walk");
+        const doneBb = llvmAppendBasicBlock(g.context, fn, "tbox.mark.done");
+        const isNew = llvmBuildICmp(
+          g.builder,
+          IntPredicate.Ne,
+          newly,
+          llvmConstNull(llvmInt8Type(g.context)),
+          "is_new",
+        );
+        llvmBuildCondBr(g.builder, isNew, walkBb, doneBb);
+        llvmPositionAtEnd(g.builder, walkBb);
+        const helper = objectCountHelper(g, prog, eng, CountMode.MarkShared, inner.id);
+        g.call(helper, [val], "");
+        llvmBuildBr(g.builder, doneBb);
+        llvmPositionAtEnd(g.builder, doneBb);
+      }
+      return;
+    }
     if (mode === CountMode.OneMore) {
       const hdr = llvmConstInt(g.sizeType, g.tboxHeaderSize(prog.types, inner.id), false);
       g.call(g.runtime.tboxRetain, [val, hdr], "");
@@ -3161,7 +3310,11 @@ function countValue(
     case TypeKind.Object: {
       if (prog.types.interfaces.hasMethods(ty.id)) {
         const data = llvmBuildExtractValue(g.builder, val, 0, "data");
-        const change = mode === CountMode.OneMore ? g.runtime.boxRetain : g.runtime.boxRelease;
+        const change = mode === CountMode.MarkShared
+          ? g.runtime.boxMarkShared
+          : mode === CountMode.OneMore
+          ? g.runtime.boxRetain
+          : g.runtime.boxRelease;
         g.call(change, [data], "");
         return;
       }
@@ -3178,7 +3331,8 @@ function countValue(
         if (!countsMode(g, prog, eng, mode, fieldTy.clone())) {
           continue;
         }
-        const inside = llvmBuildExtractValue(g.builder, val, i as u32, "inside");
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        const inside = llvmBuildExtractValue(g.builder, val, slot, "inside");
         countValue(g, prog, eng, mode, inside, fieldTy);
       }
       return;
@@ -3211,7 +3365,7 @@ function countValue(
       }
       const fn = g.currentFunction();
       const after = llvmAppendBasicBlock(g.context, fn, "after");
-      const tag = eng.heldTag(g, prog, val);
+      const tag = eng.heldTag(g, prog, val, ty.clone());
       const start = llvmGetInsertBlock(g.builder);
       const members = prog.types.unions.members(ty.id);
       const cases: SwitchCase[] = [];
@@ -3223,7 +3377,7 @@ function countValue(
         const block = llvmAppendBasicBlock(g.context, fn, "holds");
         cases.push({ value: eng.tagValue(g, prog, ty.clone(), member.clone()), block });
         llvmPositionAtEnd(g.builder, block);
-        const inside = eng.outOfUnion(g, prog, val, member.clone());
+        const inside = eng.outOfUnion(g, prog, val, ty.clone(), member.clone());
         countValue(g, prog, eng, mode, inside, member);
         llvmBuildBr(g.builder, after);
       }
@@ -3253,7 +3407,9 @@ function countValue(
       const doneBb = llvmAppendBasicBlock(g.context, fn, "str.rc.done");
       llvmBuildCondBr(g.builder, isHeap, callBb, doneBb);
       llvmPositionAtEnd(g.builder, callBb);
-      const change = mode === CountMode.OneMore
+      const change = mode === CountMode.MarkShared
+        ? g.runtime.stringMarkShared
+        : mode === CountMode.OneMore
         ? g.runtime.stringRetain
         : g.runtime.stringRelease;
       g.call(change, [buffer], "");
@@ -3262,12 +3418,15 @@ function countValue(
       return;
     }
     case TypeKind.Promise: {
-      if (mode !== CountMode.OneMore) {
+      if (mode !== CountMode.OneMore && mode !== CountMode.MarkShared) {
         g.call(g.runtime.taskRelease, [val], "");
       }
       return;
     }
     case TypeKind.Channel: {
+      if (mode === CountMode.MarkShared) {
+        return;
+      }
       const change = mode === CountMode.OneMore
         ? g.runtime.channelRetain
         : g.runtime.channelRelease;
@@ -3275,18 +3434,21 @@ function countValue(
       return;
     }
     case TypeKind.TaskGroup: {
-      if (mode !== CountMode.OneMore) {
+      if (mode !== CountMode.OneMore && mode !== CountMode.MarkShared) {
         g.call(g.runtime.tasksetRelease, [val], "");
       }
       return;
     }
     case TypeKind.Arena: {
-      if (mode !== CountMode.OneMore) {
+      if (mode !== CountMode.OneMore && mode !== CountMode.MarkShared) {
         eng.arenaRelease(g, prog, val);
       }
       return;
     }
     case TypeKind.Shared: {
+      if (mode === CountMode.MarkShared) {
+        return;
+      }
       const change = mode === CountMode.OneMore
         ? g.runtime.sharedRetain
         : g.runtime.sharedRelease;
@@ -3294,6 +3456,9 @@ function countValue(
       return;
     }
     case TypeKind.Weak: {
+      if (mode === CountMode.MarkShared) {
+        return;
+      }
       const change = mode === CountMode.OneMore
         ? g.runtime.weakRetain
         : g.runtime.weakRelease;
@@ -3301,6 +3466,10 @@ function countValue(
       return;
     }
     case TypeKind.Array: {
+      if (mode === CountMode.MarkShared) {
+        markArrayElementsShared(g, prog, eng, val, prog.types.arrays.element(ty.id));
+        return;
+      }
       const change = mode === CountMode.OneMore
         ? g.runtime.arrayRetain
         : g.runtime.arrayRelease;
@@ -3308,7 +3477,16 @@ function countValue(
       return;
     }
     case TypeKind.MultiArray: {
-      const cols = prog.types.multiArrays[ty.id as usize].columns.length as usize;
+      const info = prog.types.multiArrays[ty.id as usize];
+      const fields = prog.types.objects.fields(info.element.id);
+      const cols = info.columns.length as usize;
+      if (mode === CountMode.MarkShared) {
+        for (let i: usize = 0; i < cols; i += 1) {
+          const col = llvmBuildExtractValue(g.builder, val, i as u32, "ma_col");
+          markArrayElementsShared(g, prog, eng, col, fields[i].ty.clone());
+        }
+        return;
+      }
       const change = mode === CountMode.OneMore
         ? g.runtime.arrayRetain
         : g.runtime.arrayRelease;
@@ -3361,7 +3539,9 @@ function countValue(
         return;
       }
       const kept = llvmBuildExtractValue(g.builder, val, 1, "kept");
-      const change = mode === CountMode.OneMore
+      const change = mode === CountMode.MarkShared
+        ? g.runtime.closureMarkShared
+        : mode === CountMode.OneMore
         ? g.runtime.closureRetain
         : g.runtime.closureRelease;
       g.call(change, [kept], "");

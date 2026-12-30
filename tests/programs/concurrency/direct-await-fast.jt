@@ -1,0 +1,45 @@
+// prints: 4950 sync-ok 3 15
+
+async function addSync(a: number, b: number): Promise<number> {
+  return a + b;
+}
+
+async function labelSync(prefix: string): Promise<string> {
+  return `${prefix}-ok`;
+}
+
+async function listSync(n: number): Promise<number[]> {
+  return [n, n + 1, n + 2];
+}
+
+async function voidSync(mut out: number[]): Promise<void> {
+  out.push(5);
+}
+
+async function mixedSuspend(ch: Channel<number>, x: number): Promise<number> {
+  if (x % 2 === 0) {
+    return x;
+  }
+  await ch.send(x);
+  const got = await ch.receive();
+  return got ?? 0;
+}
+
+async function main(): Promise<void> {
+  let sum = 0;
+  for (let i = 0; i < 100; i += 1) {
+    sum = await addSync(sum, i);
+  }
+  const label = await labelSync("sync");
+  const xs = await listSync(1);
+  await voidSync(xs);
+
+  const ch = new Channel<number>(4);
+  let mixed = 0;
+  for (let i = 1; i <= 5; i += 1) {
+    mixed += await mixedSuspend(ch, i);
+  }
+  ch.close();
+
+  console.log(`${sum} ${label} ${xs.length - 1} ${mixed}`);
+}

@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="docs/overview/getting-started.md">Getting Started</a> ·
+  <a href="docs/tutorials/01-first-program.md">Tutorials</a> ·
   <a href="docs/README.md">Docs</a> ·
-  <a href="docs/std/README.md">Stdlib</a> ·
+  <a href="docs/reference/std/README.md">Stdlib</a> ·
   <a href="examples/">Examples</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -77,10 +77,10 @@ jolt build --release examples/words.jt -o words
 
 ## Documentation
 
-- [Getting Started](docs/overview/getting-started.md): install, create a project, and key differences from TypeScript
-- [Language Guide](docs/README.md): types, ownership, `Result`, multi-core concurrency, and low-level FFI
-- [Standard Library](docs/std/README.md): all 19 built-in `std/*` modules
-- [CLI & Cross-Compilation](docs/tooling/cli.md): package manager, testing, formatting, LSP, and [cross-targets](docs/tooling/cross-compilation.md)
+- [Tutorials](docs/tutorials/01-first-program.md): hands-on lessons from your first binary to a concurrent web service
+- [How-to Guides](docs/how-to/http-and-networking.md): practical recipes for HTTP, files/JSON, testing, packages, cross-compilation, optimization, and freestanding builds
+- [Reference](docs/reference/syntax.md) and [Standard Library](docs/reference/std/README.md): syntax, types, attributes, CLI manual, and all 20 built-in `std/*` modules
+- [Explanation](docs/explanation/memory-and-ownership.md): ownership, errors, multi-core concurrency, coming from TypeScript, and design decisions
 - [Examples](examples/) and [VS Code extension](editors/vscode)
 
 ## Building from source

@@ -1,0 +1,13 @@
+function badStride(arr: number[], count: usize): number {
+  let total = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    // stops: index-out-of-range
+    total += arr[i * 4 + 3];
+  }
+  return total;
+}
+
+function main(): void {
+  const data = [1, 2, 3, 4, 5, 6, 7];
+  console.log(badStride(data, 2));
+}

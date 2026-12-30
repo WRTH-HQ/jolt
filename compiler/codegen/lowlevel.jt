@@ -11,7 +11,7 @@ import {
   integerIsSigned,
 } from "../sema/types/ty.jt";
 import { AsmCall, LayoutQuery, MemCall, MemCallKind } from "../sema/types/tables.jt";
-import { alignOf, sizeOf, typeLayout } from "../sema/types/lowlevel.jt";
+import { alignOf, objectFieldSlot, sizeOf, typeLayout } from "../sema/types/lowlevel.jt";
 import {
   AtomicOrdering,
   AtomicRMWBinOp,
@@ -962,10 +962,11 @@ function walkCStructFields(
       const elemCount = llvmCountStructElementTypes(structTy);
       const fields = prog.types.objects.fields(ty.id);
       for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        if ((i as u32) >= elemCount) {
+        const slot = objectFieldSlot(prog.types, ty.id, i as u32);
+        if (slot >= elemCount) {
           return false;
         }
-        const fieldOff = llvmOffsetOfElement(g.target, structTy, i as u32);
+        const fieldOff = llvmOffsetOfElement(g.target, structTy, slot);
         if (!walkCStructFields(g, prog, fields[i].ty.clone(), baseOffset + fieldOff, classes, f32Only)) {
           return false;
         }

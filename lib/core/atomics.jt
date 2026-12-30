@@ -1,0 +1,109 @@
+import { Atomic, Pointer, asm, volatile } from "std/mem";
+
+@target("x86_64")
+export function spinPause(): void {
+  unsafe asm("pause");
+}
+
+@target("!x86_64")
+export function spinPause(): void {}
+
+@target("x86_64")
+export function storeReleaseU8(p: Pointer<Atomic<u8>>, v: u8): void {
+  unsafe {
+    asm("", { clobbers: ["memory"] });
+    volatile.write(p.cast<u8>(), v);
+  }
+}
+
+@target("!x86_64")
+export function storeReleaseU8(p: Pointer<Atomic<u8>>, v: u8): void {
+  unsafe p[0].store(v);
+}
+
+@target("x86_64")
+export function storeReleaseU32(p: Pointer<Atomic<u32>>, v: u32): void {
+  unsafe {
+    asm("", { clobbers: ["memory"] });
+    volatile.write(p.cast<u32>(), v);
+  }
+}
+
+@target("!x86_64")
+export function storeReleaseU32(p: Pointer<Atomic<u32>>, v: u32): void {
+  unsafe p[0].store(v);
+}
+
+@target("x86_64")
+export function storeReleaseUsize(p: Pointer<Atomic<usize>>, v: usize): void {
+  unsafe {
+    asm("", { clobbers: ["memory"] });
+    volatile.write(p.cast<usize>(), v);
+  }
+}
+
+@target("!x86_64")
+export function storeReleaseUsize(p: Pointer<Atomic<usize>>, v: usize): void {
+  unsafe p[0].store(v);
+}
+
+@target("x86_64")
+export function storeReleaseIsize(p: Pointer<Atomic<isize>>, v: isize): void {
+  unsafe {
+    asm("", { clobbers: ["memory"] });
+    volatile.write(p.cast<isize>(), v);
+  }
+}
+
+@target("!x86_64")
+export function storeReleaseIsize(p: Pointer<Atomic<isize>>, v: isize): void {
+  unsafe p[0].store(v);
+}
+
+@target("x86_64")
+export function loadAcquireU8(p: Pointer<Atomic<u8>>): u8 {
+  const v = unsafe volatile.read(p.cast<u8>());
+  unsafe asm("", { clobbers: ["memory"] });
+  return v;
+}
+
+@target("!x86_64")
+export function loadAcquireU8(p: Pointer<Atomic<u8>>): u8 {
+  return unsafe p[0].load();
+}
+
+@target("x86_64")
+export function loadAcquireU32(p: Pointer<Atomic<u32>>): u32 {
+  const v = unsafe volatile.read(p.cast<u32>());
+  unsafe asm("", { clobbers: ["memory"] });
+  return v;
+}
+
+@target("!x86_64")
+export function loadAcquireU32(p: Pointer<Atomic<u32>>): u32 {
+  return unsafe p[0].load();
+}
+
+@target("x86_64")
+export function loadAcquireUsize(p: Pointer<Atomic<usize>>): usize {
+  const v = unsafe volatile.read(p.cast<usize>());
+  unsafe asm("", { clobbers: ["memory"] });
+  return v;
+}
+
+@target("!x86_64")
+export function loadAcquireUsize(p: Pointer<Atomic<usize>>): usize {
+  return unsafe p[0].load();
+}
+
+@target("x86_64")
+export function loadAcquireIsize(p: Pointer<Atomic<isize>>): isize {
+  const v = unsafe volatile.read(p.cast<isize>());
+  unsafe asm("", { clobbers: ["memory"] });
+  return v;
+}
+
+@target("!x86_64")
+export function loadAcquireIsize(p: Pointer<Atomic<isize>>): isize {
+  return unsafe p[0].load();
+}

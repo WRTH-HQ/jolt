@@ -234,6 +234,7 @@ import {
   isHeld,
   leaveScope,
   letGo,
+  markShared,
   newText,
   nothingHeld,
   ownOnceMade,
@@ -528,6 +529,10 @@ class Engine implements CodegenEngine {
     release(g, prog, this, val, ty.clone());
   }
 
+  markShared(mut g: CodegenState, prog: Program, val: LlvmValue, ty: Ty): void {
+    markShared(g, prog, this, val, ty.clone());
+  }
+
   enterScope(mut g: CodegenState): ScopeToken {
     return enterScope(g);
   }
@@ -744,8 +749,8 @@ class Engine implements CodegenEngine {
     return fieldPlaceInUnion(g, prog, this, placeVal, unionTy.clone(), name.clone());
   }
 
-  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue): LlvmValue {
-    return heldTag(g, prog, val);
+  heldTag(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty): LlvmValue {
+    return heldTag(g, prog, val, unionTy.clone());
   }
 
   inUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty, unionTy: Ty): LlvmValue {
@@ -756,8 +761,8 @@ class Engine implements CodegenEngine {
     return unionToInterface(g, prog, this, val, from.clone(), to.clone());
   }
 
-  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, member: Ty): LlvmValue {
-    return outOfUnion(g, prog, val, member.clone());
+  outOfUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, member: Ty): LlvmValue {
+    return outOfUnion(g, prog, val, unionTy.clone(), member.clone());
   }
 
   countInUnion(mut g: CodegenState, prog: Program, val: LlvmValue, unionTy: Ty, doRetain: boolean): void {
@@ -1168,6 +1173,9 @@ function parameterOrDefault(
   } else {
     const p = g.room(prog.types, kept);
     const inside = narrowed(g, prog, eng, argument, taken.clone(), kept.clone());
+    if (hasOwns) {
+      eng.markShared(g, prog, inside, kept.clone());
+    }
     llvmBuildStore(g.builder, inside, p);
     ownPlace(g, p, kept.clone());
     given = argument;
@@ -1298,6 +1306,9 @@ function defineBody(mut g: CodegenState, prog: Program, eng: CodegenEngine, id: 
       }
     } else {
       const placeVal = g.room(prog.types, ty);
+      if (isAsync) {
+        eng.markShared(g, prog, argVal, ty.clone());
+      }
       llvmBuildStore(g.builder, argVal, placeVal);
       g.declareLocalDebug(prog.source, prog.tree, prog.names, variable, placeVal, ty.clone(), true, (idx as u32) + 1);
       g.variables.set(variable, placeVal);

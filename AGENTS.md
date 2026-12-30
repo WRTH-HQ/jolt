@@ -28,6 +28,12 @@ When a test fails, and before adding, editing or deleting any test, read
 [`.agents/skills/test-guard/SKILL.md`](.agents/skills/test-guard/SKILL.md)
 and follow it. It says when a test may change and when the compiler must.
 
+## Documentation
+
+Before writing or updating documentation, read
+[`.agents/skills/documentation-writer/SKILL.md`](.agents/skills/documentation-writer/SKILL.md)
+and follow its Diátaxis structure and workflow.
+
 ## Commits and releases
 
 Before writing a commit message, a tag message or release notes, read
@@ -46,7 +52,7 @@ and follow its message rules. In this repository:
 - When cutting a release, either merge the automated Release PR opened on
   `main` (by `.github/workflows/release-pr.yml`) or follow four steps:
   1. Raise the version in `VERSION` to the next `0.M.R` (see
-     `docs/spec/roadmap.md`) and run `make sync-version` to update
+     `docs/explanation/architecture-and-roadmap.md`) and run `make sync-version` to update
      `compiler/jolt.json`, `lib/core/jolt.json`, and
      `editors/vscode/package.json`.
   2. Add the release notes at the top of `CHANGELOG.md`, in two parts:

@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { loadAcquireUsize } from "./atomics.jt";
 import {
   abort,
   exit,
@@ -13,16 +14,11 @@ import {
   writeI64Fd,
   writeLit,
 } from "./libc.jt";
-import {
-  sysAllocAligned,
-  sysIsMultiThreaded,
-  sysTlsCreate,
-  sysTlsGet,
-  sysTlsSet,
-} from "./sys/mod.jt";
+import { sysAllocAligned, sysIsMultiThreaded } from "./sys/mod.jt";
 
 const MEMORY_EXIT_CODE: i32 = 71;
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
+export const RC_MT_BIT: usize = 0x4000_0000_0000_0000;
 
 const LIVE_COUNT: Atomic<i64> = new Atomic<i64>(0);
 const CRASHED_FLAG: Atomic<u8> = new Atomic<u8>(0);
@@ -198,55 +194,49 @@ type BoxHeader = {
 };
 
 const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
-const BOX_SLAB_BUCKETS: usize = 8;
+const BOX_SLAB_BUCKETS: usize = 10;
 const BOX_SLAB_STRIDE: usize = 32;
 const BOX_SLAB_CHUNK_CACHE_OFF: usize = BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE;
-const BOX_SLAB_REMOTE_OFF: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_SUPER_OFF: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_REMOTE_OFF: usize = BOX_SLAB_SUPER_OFF + 24;
 const BOX_SLAB_REMOTE_SLOTS: usize = 8;
 const BOX_SLAB_REMOTE_ENTRY_BYTES: usize = 16;
 const BOX_SLAB_REMOTE_FLUSH_AT: usize = 32;
 const BOX_SLAB_BYTES: usize =
   BOX_SLAB_REMOTE_OFF + BOX_SLAB_REMOTE_SLOTS * BOX_SLAB_REMOTE_ENTRY_BYTES;
-const BOX_SLAB_SMALL_CAP: usize = 16384;
-const BOX_SLAB_MED_CAP: usize = 4096;
-const SLAB_CHUNK_CACHE_CAP: usize = 256;
+const BOX_SLAB_SMALL_CAP: usize = 12288;
+const BOX_SLAB_MED_CAP: usize = 512;
+const BOX_SLAB_LARGE_CAP: usize = 128;
+const SLAB_CHUNK_CACHE_CAP: usize = 32;
 const SLAB_CHUNK_SIZE: usize = 16384;
 const SLAB_CHUNK_MASK: usize = 0xffff_ffff_ffff_c000;
 const SLAB_CHUNK_HEADER_SIZE: usize = 32;
+const SLAB_SUPERBLOCK_CHUNKS: usize = 16;
+const SLAB_SUPERBLOCK_SIZE: usize = SLAB_CHUNK_SIZE * SLAB_SUPERBLOCK_CHUNKS;
+
+@layout("C")
+type SlabSuperblock = {
+  rawBase: Pointer<u8>;
+  liveChunks: Atomic<usize>;
+};
 
 @layout("C")
 type SlabChunkHeader = {
   ownerSlab: Pointer<u8>;
-  rawBase: Pointer<u8>;
+  superblock: Pointer<u8>;
   live: Atomic<usize>;
   bucketSize: usize;
 };
 
-const BOX_SLAB_KEY_STATE: Atomic<u32> = new Atomic<u32>(0);
-const BOX_SLAB_KEY_VAL: Atomic<usize> = new Atomic<usize>(0);
-
-function getBoxSlabKey(): usize {
-  if (BOX_SLAB_KEY_STATE.load() === 2) {
-    return BOX_SLAB_KEY_VAL.load();
-  }
-  if (BOX_SLAB_KEY_STATE.compareExchange(0, 1)) {
-    const key = sysTlsCreate();
-    BOX_SLAB_KEY_VAL.store(key);
-    BOX_SLAB_KEY_STATE.store(2);
-    return key;
-  }
-  while (BOX_SLAB_KEY_STATE.load() !== 2) {}
-  return BOX_SLAB_KEY_VAL.load();
-}
+const JOLT_TLS_BOX_SLAB: Atomic<usize> = new Atomic<usize>(0);
 
 function getBoxSlab(): Pointer<u8> {
-  const key = getBoxSlabKey();
-  const existing = sysTlsGet(key);
-  if (existing !== null) {
-    return existing;
+  const existing = unsafe Pointer.of(JOLT_TLS_BOX_SLAB).cast<usize>().read();
+  if (existing !== 0) {
+    return unsafe Pointer.fromAddress<u8>(existing);
   }
   const slab = rawAllocZeroed(BOX_SLAB_BYTES);
-  sysTlsSet(key, slab);
+  unsafe Pointer.of(JOLT_TLS_BOX_SLAB).cast<usize>().write(slab.address());
   return slab;
 }
 
@@ -259,6 +249,8 @@ function boxSlabBucketForTotal(total: usize): isize {
   if (total <= 192) { return 5; }
   if (total <= 256) { return 6; }
   if (total <= 512) { return 7; }
+  if (total <= 1024) { return 8; }
+  if (total <= 2048) { return 9; }
   return -1;
 }
 
@@ -270,11 +262,15 @@ function boxSlabSizeForBucket(bucket: usize): usize {
   if (bucket === 4) { return 128; }
   if (bucket === 5) { return 192; }
   if (bucket === 6) { return 256; }
-  return 512;
+  if (bucket === 7) { return 512; }
+  if (bucket === 8) { return 1024; }
+  return 2048;
 }
 
 function boxSlabCapForBucket(bucket: usize): usize {
-  return bucket <= 4 ? BOX_SLAB_SMALL_CAP : BOX_SLAB_MED_CAP;
+  if (bucket <= 4) { return BOX_SLAB_SMALL_CAP; }
+  if (bucket <= 7) { return BOX_SLAB_MED_CAP; }
+  return BOX_SLAB_LARGE_CAP;
 }
 
 function flushRemoteChunk(mySlab: Pointer<u8>, chunk: Pointer<u8>, count: usize): void {
@@ -312,12 +308,9 @@ function flushRemoteTable(mySlab: Pointer<u8>): void {
 }
 
 export function slabFlushRemoteCurrent(): void {
-  if (BOX_SLAB_KEY_STATE.load() !== 2) {
-    return;
-  }
-  const existing = sysTlsGet(BOX_SLAB_KEY_VAL.load());
-  if (existing !== null) {
-    flushRemoteTable(existing);
+  const existing = unsafe Pointer.of(JOLT_TLS_BOX_SLAB).cast<usize>().read();
+  if (existing !== 0) {
+    flushRemoteTable(unsafe Pointer.fromAddress<u8>(existing));
   }
 }
 
@@ -356,23 +349,59 @@ function batchRemoteFree(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
 }
 
 @target("windows")
-function allocRawSlabChunk(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
-  const rawBase = rawAlloc(SLAB_CHUNK_SIZE + SLAB_CHUNK_SIZE);
+function allocRawSuperblock(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
+  const rawBase = rawAlloc(SLAB_SUPERBLOCK_SIZE + SLAB_CHUNK_SIZE);
   const alignedAddr = (rawBase.address() + (SLAB_CHUNK_SIZE - 1)) & SLAB_CHUNK_MASK;
   unsafe outRawBase.write(rawBase);
   return unsafe Pointer.fromAddress<u8>(alignedAddr);
 }
 
 @target("!windows")
-function allocRawSlabChunk(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
+function allocRawSuperblock(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
   let out: Pointer<u8> = Pointer.null<u8>();
-  const rc = sysAllocAligned(Pointer.of(out), SLAB_CHUNK_SIZE, SLAB_CHUNK_SIZE);
+  const rc = sysAllocAligned(Pointer.of(out), SLAB_CHUNK_SIZE, SLAB_SUPERBLOCK_SIZE);
   if (rc !== 0 || out.isNull()) {
     writeLit(2, "out of memory\n");
     unsafe abort();
   }
   unsafe outRawBase.write(out);
   return out;
+}
+
+function carveSuperblockChunk(
+  ownerSlab: Pointer<u8>,
+  outSuperblock: Pointer<Pointer<u8>>,
+): Pointer<u8> {
+  const sbCurPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF).cast<Pointer<u8>>();
+  const sbEndPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF + 8).cast<Pointer<u8>>();
+  const sbMetaPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF + 16).cast<Pointer<u8>>();
+  const sbCur = unsafe sbCurPtr.read();
+  const sbEnd = unsafe sbEndPtr.read();
+  if (sbCur.address() < sbEnd.address()) {
+    const nextCur = unsafe sbCur.add(SLAB_CHUNK_SIZE);
+    const sbMeta = unsafe sbMetaPtr.read();
+    unsafe sbCurPtr.write(nextCur);
+    if (nextCur.address() < sbEnd.address()) {
+      const _prev = unsafe sbMeta.add(8).cast<Atomic<usize>>()[0].add(1);
+    } else {
+      // The final chunk inherits the superblock's active bump-cursor reference.
+      unsafe sbMetaPtr.write(Pointer.null<u8>());
+    }
+    unsafe outSuperblock.write(sbMeta);
+    return sbCur;
+  }
+  let rawBase = Pointer.null<u8>();
+  const aligned = allocRawSuperblock(Pointer.of(rawBase));
+  const sbMeta = rawAlloc(sizeOf<SlabSuperblock>());
+  unsafe {
+    sbMeta.cast<Pointer<u8>>().write(rawBase);
+    sbMeta.add(8).cast<usize>().write(2);
+    sbCurPtr.write(aligned.add(SLAB_CHUNK_SIZE));
+    sbEndPtr.write(aligned.add(SLAB_SUPERBLOCK_SIZE));
+    sbMetaPtr.write(sbMeta);
+    outSuperblock.write(sbMeta);
+  }
+  return aligned;
 }
 
 function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usize): Pointer<u8> {
@@ -389,18 +418,17 @@ function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usi
       const cntPtr = ownerSlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
       cntPtr.write(cntPtr.read() - 1);
       cached.cast<Pointer<u8>>().write(ownerSlab);
-      cached.add(8).cast<Pointer<u8>>().write(cached);
       cached.add(16).cast<usize>().write(slots);
       cached.add(24).cast<usize>().write(bucketSize);
     }
     return cached;
   }
-  let rawBase = Pointer.null<u8>();
-  const chunk = allocRawSlabChunk(Pointer.of(rawBase));
+  let sbMeta = Pointer.null<u8>();
+  const chunk = carveSuperblockChunk(ownerSlab, Pointer.of(sbMeta));
   unsafe {
     const hdr = chunk.cast<SlabChunkHeader>();
     hdr.cast<Pointer<u8>>().write(ownerSlab);
-    chunk.add(8).cast<Pointer<u8>>().write(rawBase);
+    chunk.add(8).cast<Pointer<u8>>().write(sbMeta);
     chunk.add(16).cast<usize>().write(slots);
     chunk.add(24).cast<usize>().write(bucketSize);
   }
@@ -408,21 +436,26 @@ function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usi
 }
 
 function releaseAlignedChunk(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
-  const rawBase = unsafe chunk.add(8).cast<Pointer<u8>>().read();
-  if (rawBase.address() === chunk.address()) {
-    const cntPtr = unsafe mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
-    const cnt = unsafe cntPtr.read();
-    if (cnt < SLAB_CHUNK_CACHE_CAP) {
-      unsafe {
-        const headPtr = mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
-        chunk.cast<Pointer<u8>>().write(headPtr.read());
-        headPtr.write(chunk);
-        cntPtr.write(cnt + 1);
-      }
-      return;
+  const cntPtr = unsafe mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
+  const cnt = unsafe cntPtr.read();
+  if (cnt < SLAB_CHUNK_CACHE_CAP) {
+    unsafe {
+      const headPtr = mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
+      chunk.cast<Pointer<u8>>().write(headPtr.read());
+      headPtr.write(chunk);
+      cntPtr.write(cnt + 1);
+    }
+    return;
+  }
+  const sbMeta = unsafe chunk.add(8).cast<Pointer<u8>>().read();
+  const prev = unsafe sbMeta.add(8).cast<Atomic<usize>>()[0].sub(1);
+  if (prev === 1) {
+    const rawBase = unsafe sbMeta.cast<Pointer<u8>>().read();
+    unsafe {
+      free(rawBase);
+      free(sbMeta);
     }
   }
-  unsafe free(rawBase);
 }
 
 export function slabAllocBlock(total: usize, outStored: Pointer<usize>): Pointer<u8> {
@@ -500,48 +533,59 @@ export function slabFreeBlock(block: Pointer<u8>, allocSize: usize): void {
   unsafe free(block);
 }
 
+export function slabFreeBlockAuto(block: Pointer<u8>): void {
+  const chunkAddr = block.address() & SLAB_CHUNK_MASK;
+  const chunk = unsafe Pointer.fromAddress<u8>(chunkAddr);
+  const bucketSize = unsafe chunk.add(24).cast<usize>().read();
+  slabFreeBlock(block, bucketSize);
+}
+
+export function rcMarkShared(block: Pointer<u8>): boolean {
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
+  if (cur === 0 || cur === FREED_MARK || (cur & RC_MT_BIT) !== 0) {
+    return false;
+  }
+  unsafe countPtr.write(cur | RC_MT_BIT);
+  return true;
+}
+
 function rcRetain(block: Pointer<u8>, what: string): void {
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === FREED_MARK) {
-      memoryUsedAfterFree(what);
-    }
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
+  if (cur === FREED_MARK) {
+    memoryUsedAfterFree(what);
+  }
+  if ((cur & RC_MT_BIT) === 0) {
     unsafe countPtr.write(cur + 1);
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const prev = unsafe countPtr[0].add(1);
+  const atom = unsafe block.cast<Atomic<usize>>();
+  const prev = unsafe atom[0].add(1);
   if (prev === FREED_MARK) {
     memoryUsedAfterFree(what);
   }
 }
 
 function rcRelease(block: Pointer<u8>, what: string): boolean {
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === FREED_MARK) {
-      memoryUsedAfterFree(what);
-    }
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
+  if (cur === FREED_MARK) {
+    memoryUsedAfterFree(what);
+  }
+  if ((cur & RC_MT_BIT) === 0) {
     if (cur !== 1) {
       unsafe countPtr.write(cur - 1);
       return false;
     }
     return true;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  const cur = unsafe countPtr[0].load();
-  if (cur === FREED_MARK) {
-    memoryUsedAfterFree(what);
+  const atom = unsafe block.cast<Atomic<usize>>();
+  if (cur === (RC_MT_BIT | 1) && loadAcquireUsize(atom) === (RC_MT_BIT | 1)) {
+    return true;
   }
-  if (cur !== 1) {
-    const prev = unsafe countPtr[0].sub(1);
-    if (prev !== 1) {
-      return false;
-    }
-  }
-  return true;
+  const prev = unsafe atom[0].sub(1);
+  return prev === (RC_MT_BIT | 1);
 }
 
 @extern("C")
@@ -561,6 +605,14 @@ export function jolt_tbox_retain(payload: Pointer<u8>, hdrSize: usize): void {
     return;
   }
   rcRetain(unsafe payload.sub(hdrSize), "boxed value");
+}
+
+@extern("C")
+export function jolt_tbox_mark_shared(payload: Pointer<u8>, hdrSize: usize): u8 {
+  if (payload.isNull()) {
+    return 0;
+  }
+  return rcMarkShared(unsafe payload.sub(hdrSize)) ? 1 : 0;
 }
 
 @extern("C")
@@ -594,6 +646,15 @@ export function jolt_tbox_release_slow(
 
 @extern("C")
 export function jolt_box_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
+  return jolt_box_new_mark(size, dropFn, Pointer.null<u8>());
+}
+
+@extern("C")
+export function jolt_box_new_mark(
+  size: usize,
+  dropFn: Pointer<u8>,
+  markFn: Pointer<u8>,
+): Pointer<u8> {
   const total = BOX_HEADER_SIZE + size;
   let storedSize: usize = total;
   const block = slabAllocBlock(total, Pointer.of(storedSize));
@@ -601,10 +662,25 @@ export function jolt_box_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
     block.cast<usize>().write(1);
     block.add(8).cast<usize>().write(storedSize);
     block.add(16).cast<Pointer<u8>>().write(dropFn);
-    block.add(24).cast<usize>().write(0);
+    block.add(24).cast<Pointer<u8>>().write(markFn);
   }
   memoryMade();
   return unsafe block.add(BOX_HEADER_SIZE);
+}
+
+@extern("C")
+export function jolt_box_mark_shared(payload: Pointer<u8>): void {
+  if (payload.isNull()) {
+    return;
+  }
+  const block = unsafe payload.sub(BOX_HEADER_SIZE);
+  if (!rcMarkShared(block)) {
+    return;
+  }
+  const markFn = unsafe block.add(24).cast<Pointer<u8>>().read();
+  if (!markFn.isNull()) {
+    unsafe markFn.call<void>(payload);
+  }
 }
 
 @extern("C")
@@ -646,6 +722,7 @@ type ClosureHeader = {
 };
 
 const CLOSURE_HEADER_SIZE: usize = sizeOf<ClosureHeader>();
+const CLOSURE_MARK_HEADER_SIZE: usize = 32;
 
 @extern("C")
 export function jolt_closure_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> {
@@ -659,6 +736,39 @@ export function jolt_closure_new(size: usize, dropFn: Pointer<u8>): Pointer<u8> 
   }
   memoryMade();
   return block;
+}
+
+@extern("C")
+export function jolt_closure_new_mark(
+  size: usize,
+  dropFn: Pointer<u8>,
+  markFn: Pointer<u8>,
+): Pointer<u8> {
+  const total = size < CLOSURE_MARK_HEADER_SIZE ? CLOSURE_MARK_HEADER_SIZE : size;
+  let storedSize: usize = total;
+  const block = slabAllocBlock(total, Pointer.of(storedSize));
+  unsafe {
+    block.cast<usize>().write(1);
+    block.add(8).cast<usize>().write(storedSize);
+    block.add(16).cast<Pointer<u8>>().write(dropFn);
+    block.add(24).cast<Pointer<u8>>().write(markFn);
+  }
+  memoryMade();
+  return block;
+}
+
+@extern("C")
+export function jolt_closure_mark_shared(block: Pointer<u8>): void {
+  if (block.isNull()) {
+    return;
+  }
+  if (!rcMarkShared(block)) {
+    return;
+  }
+  const markFn = unsafe block.add(24).cast<Pointer<u8>>().read();
+  if (!markFn.isNull()) {
+    unsafe markFn.call<void>(block);
+  }
 }
 
 @extern("C")
