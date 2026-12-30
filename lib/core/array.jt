@@ -1,4 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
+import { loadAcquireUsize } from "./atomics.jt";
 import {
   floor,
   free,
@@ -11,14 +12,15 @@ import {
   rawRealloc,
 } from "./libc.jt";
 import {
+  RC_MT_BIT,
   isMemoryChecked,
   memoryFreed,
   memoryMade,
   memoryUsedAfterFree,
+  rcMarkShared,
   slabAllocBlock,
   slabFreeBlock,
 } from "./memory.jt";
-import { sysIsMultiThreaded } from "./sys/mod.jt";
 import { JoltString, isSsoBuffer, joltStringCheckLive, joltStringNew, jolt_string_compare } from "./string.jt";
 
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
@@ -67,6 +69,17 @@ function checkLiveArray(block: Pointer<u8>): boolean {
     }
   }
   return true;
+}
+
+function arrayIsUnique(block: Pointer<u8>): boolean {
+  const cur = unsafe block.cast<usize>().read();
+  if (cur === 1) {
+    return true;
+  }
+  if (cur === (RC_MT_BIT | 1)) {
+    return loadAcquireUsize(unsafe block.cast<Atomic<usize>>()) === (RC_MT_BIT | 1);
+  }
+  return false;
 }
 
 function freeArrayBlock(block: Pointer<u8>): void {
@@ -180,12 +193,10 @@ export function jolt_bytes_append_ptr(
   let shared = false;
   if (checkLiveArray(block)) {
     unsafe {
-      const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      const cnt = countPtr[0].load();
-      shared = cnt === 0 || cnt > 1;
     }
+    shared = !arrayIsUnique(block);
   }
   const need = length + srcLen;
   let grown = block;
@@ -246,12 +257,10 @@ export function jolt_bytes_reserve_tail(
   let shared = false;
   if (checkLiveArray(block)) {
     unsafe {
-      const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      const cnt = countPtr[0].load();
-      shared = cnt === 0 || cnt > 1;
     }
+    shared = !arrayIsUnique(block);
   }
   const need = length + extra;
   let grown = block;
@@ -332,10 +341,9 @@ export function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): v
   if (!checkLiveArray(block)) {
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
   const length = unsafe block.add(8).cast<usize>().read();
   if (count >= length) {
-    if ((unsafe countPtr[0].load()) === 1) {
+    if (arrayIsUnique(block)) {
       unsafe block.add(8).cast<usize>().write(0);
     } else {
       jolt_array_release(block);
@@ -344,7 +352,7 @@ export function jolt_bytes_consume(place: Pointer<Pointer<u8>>, count: usize): v
     return;
   }
   const rem = length - count;
-  if ((unsafe countPtr[0].load()) === 1) {
+  if (arrayIsUnique(block)) {
     unsafe {
       memmove(block.add(ELEMENTS_OFFSET), block.add(ELEMENTS_OFFSET + count), rem);
       block.add(8).cast<usize>().write(rem);
@@ -418,12 +426,10 @@ export function jolt_array_grow(
   let shared = false;
   if (checkLiveArray(block)) {
     unsafe {
-      const countPtr = block.cast<Atomic<usize>>();
       length = block.add(8).cast<usize>().read();
       capacity = block.add(16).cast<usize>().read();
-      const cnt = countPtr[0].load();
-      shared = cnt === 0 || cnt > 1;
     }
+    shared = !arrayIsUnique(block);
   }
   let grown = block;
   if (shared || length === capacity) {
@@ -760,24 +766,29 @@ export function jolt_array_sort_strings(first: Pointer<u8>, count: usize): void 
 }
 
 @extern("C")
+export function jolt_array_mark_shared(block: Pointer<u8>): u8 {
+  if (!checkLiveArray(block)) {
+    return 0;
+  }
+  return rcMarkShared(block) ? 1 : 0;
+}
+
+@extern("C")
 export function jolt_array_retain(block: Pointer<u8>): void {
   if (!checkLiveArray(block)) {
     return;
   }
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === 0) {
-      return;
-    }
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
+  if (cur === 0) {
+    return;
+  }
+  if ((cur & RC_MT_BIT) === 0) {
     unsafe countPtr.write(cur + 1);
     return;
   }
-  const countPtr = unsafe block.cast<Atomic<usize>>();
-  if (unsafe countPtr[0].load() === 0) {
-    return;
-  }
-  unsafe countPtr[0].add(1);
+  const atom = unsafe block.cast<Atomic<usize>>();
+  unsafe atom[0].add(1);
 }
 
 @extern("C")
@@ -785,25 +796,21 @@ export function jolt_array_release(block: Pointer<u8>): void {
   if (!checkLiveArray(block)) {
     return;
   }
-  if (!sysIsMultiThreaded()) {
-    const countPtr = unsafe block.cast<usize>();
-    const cur = unsafe countPtr.read();
-    if (cur === 0) {
-      return;
-    }
+  const countPtr = unsafe block.cast<usize>();
+  const cur = unsafe countPtr.read();
+  if (cur === 0) {
+    return;
+  }
+  if ((cur & RC_MT_BIT) === 0) {
     if (cur !== 1) {
       unsafe countPtr.write(cur - 1);
       return;
     }
   } else {
-    const countPtr = unsafe block.cast<Atomic<usize>>();
-    const cur = unsafe countPtr[0].load();
-    if (cur === 0) {
-      return;
-    }
-    if (cur !== 1) {
-      const prev = unsafe countPtr[0].sub(1);
-      if (prev !== 1) {
+    const atom = unsafe block.cast<Atomic<usize>>();
+    if (cur !== (RC_MT_BIT | 1) || loadAcquireUsize(atom) !== (RC_MT_BIT | 1)) {
+      const prev = unsafe atom[0].sub(1);
+      if (prev !== (RC_MT_BIT | 1)) {
         return;
       }
     }

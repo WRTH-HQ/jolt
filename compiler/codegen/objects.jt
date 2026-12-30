@@ -1805,6 +1805,10 @@ export function defineBoxedHelpers(
     llvmSetLinkage(dropFn, Linkage.Private);
     g.boxDrops.set(obj, dropFn);
 
+    const markFn = llvmAddFunction(g.module, `jolt.box.mark.${obj}`, dropTy);
+    llvmSetLinkage(markFn, Linkage.Private);
+    g.boxMarks.set(obj, markFn);
+
     const cloneTy = llvmFunctionType(ptrTy, [ptrTy], false);
     const cloneFn = llvmAddFunction(g.module, `jolt.box.clone.${obj}`, cloneTy);
     llvmSetLinkage(cloneFn, Linkage.Private);
@@ -1842,6 +1846,7 @@ export function defineBoxedHelpers(
 
   for (let i: usize = 0; i < (allBoxed.length as usize); i += 1) {
     defineBoxDrop(g, prog, eng, allBoxed[i]);
+    defineBoxMark(g, prog, eng, allBoxed[i]);
     defineBoxClone(g, prog, eng, allBoxed[i]);
   }
 
@@ -1875,6 +1880,24 @@ function defineBoxDrop(
   const payload = llvmGetParam(fn, 0);
   const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
   eng.endValue(g, prog, val, tyObject(obj));
+  llvmBuildRetVoid(g.builder);
+}
+
+function defineBoxMark(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  obj: u32,
+): void {
+  const fn = g.boxMarks.get(obj);
+  if (fn === null) {
+    return;
+  }
+  const entry = llvmAppendBasicBlock(g.context, fn, "entry");
+  llvmPositionAtEnd(g.builder, entry);
+  const payload = llvmGetParam(fn, 0);
+  const val = llvmBuildLoad2(g.builder, g.objectType(prog.types, obj), payload, "val");
+  eng.markShared(g, prog, val, tyObject(obj));
   llvmBuildRetVoid(g.builder);
 }
 
@@ -2143,7 +2166,9 @@ function boxInterfaceValue(
   const sizeVal = llvmConstInt(g.sizeType, size, false);
   const dropFn = g.boxDrops.get(obj);
   const dropPtr = dropFn !== null ? dropFn : llvmConstPointerNull(g.ptrType());
-  const payload = g.call(g.runtime.boxNew, [sizeVal, dropPtr], "box");
+  const markFn = g.boxMarks.get(obj);
+  const markPtr = markFn !== null ? markFn : llvmConstPointerNull(g.ptrType());
+  const payload = g.call(g.runtime.boxNewMark, [sizeVal, dropPtr, markPtr], "box");
   llvmBuildStore(g.builder, val, payload);
   return payload;
 }
