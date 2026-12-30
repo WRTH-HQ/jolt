@@ -197,24 +197,33 @@ const BOX_HEADER_SIZE: usize = sizeOf<BoxHeader>();
 const BOX_SLAB_BUCKETS: usize = 10;
 const BOX_SLAB_STRIDE: usize = 32;
 const BOX_SLAB_CHUNK_CACHE_OFF: usize = BOX_SLAB_BUCKETS * BOX_SLAB_STRIDE;
-const BOX_SLAB_REMOTE_OFF: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_SUPER_OFF: usize = BOX_SLAB_CHUNK_CACHE_OFF + 16;
+const BOX_SLAB_REMOTE_OFF: usize = BOX_SLAB_SUPER_OFF + 24;
 const BOX_SLAB_REMOTE_SLOTS: usize = 8;
 const BOX_SLAB_REMOTE_ENTRY_BYTES: usize = 16;
 const BOX_SLAB_REMOTE_FLUSH_AT: usize = 32;
 const BOX_SLAB_BYTES: usize =
   BOX_SLAB_REMOTE_OFF + BOX_SLAB_REMOTE_SLOTS * BOX_SLAB_REMOTE_ENTRY_BYTES;
-const BOX_SLAB_SMALL_CAP: usize = 16384;
-const BOX_SLAB_MED_CAP: usize = 4096;
-const BOX_SLAB_LARGE_CAP: usize = 512;
-const SLAB_CHUNK_CACHE_CAP: usize = 256;
+const BOX_SLAB_SMALL_CAP: usize = 12288;
+const BOX_SLAB_MED_CAP: usize = 512;
+const BOX_SLAB_LARGE_CAP: usize = 128;
+const SLAB_CHUNK_CACHE_CAP: usize = 32;
 const SLAB_CHUNK_SIZE: usize = 16384;
 const SLAB_CHUNK_MASK: usize = 0xffff_ffff_ffff_c000;
 const SLAB_CHUNK_HEADER_SIZE: usize = 32;
+const SLAB_SUPERBLOCK_CHUNKS: usize = 16;
+const SLAB_SUPERBLOCK_SIZE: usize = SLAB_CHUNK_SIZE * SLAB_SUPERBLOCK_CHUNKS;
+
+@layout("C")
+type SlabSuperblock = {
+  rawBase: Pointer<u8>;
+  liveChunks: Atomic<usize>;
+};
 
 @layout("C")
 type SlabChunkHeader = {
   ownerSlab: Pointer<u8>;
-  rawBase: Pointer<u8>;
+  superblock: Pointer<u8>;
   live: Atomic<usize>;
   bucketSize: usize;
 };
@@ -340,23 +349,59 @@ function batchRemoteFree(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
 }
 
 @target("windows")
-function allocRawSlabChunk(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
-  const rawBase = rawAlloc(SLAB_CHUNK_SIZE + SLAB_CHUNK_SIZE);
+function allocRawSuperblock(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
+  const rawBase = rawAlloc(SLAB_SUPERBLOCK_SIZE + SLAB_CHUNK_SIZE);
   const alignedAddr = (rawBase.address() + (SLAB_CHUNK_SIZE - 1)) & SLAB_CHUNK_MASK;
   unsafe outRawBase.write(rawBase);
   return unsafe Pointer.fromAddress<u8>(alignedAddr);
 }
 
 @target("!windows")
-function allocRawSlabChunk(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
+function allocRawSuperblock(outRawBase: Pointer<Pointer<u8>>): Pointer<u8> {
   let out: Pointer<u8> = Pointer.null<u8>();
-  const rc = sysAllocAligned(Pointer.of(out), SLAB_CHUNK_SIZE, SLAB_CHUNK_SIZE);
+  const rc = sysAllocAligned(Pointer.of(out), SLAB_CHUNK_SIZE, SLAB_SUPERBLOCK_SIZE);
   if (rc !== 0 || out.isNull()) {
     writeLit(2, "out of memory\n");
     unsafe abort();
   }
   unsafe outRawBase.write(out);
   return out;
+}
+
+function carveSuperblockChunk(
+  ownerSlab: Pointer<u8>,
+  outSuperblock: Pointer<Pointer<u8>>,
+): Pointer<u8> {
+  const sbCurPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF).cast<Pointer<u8>>();
+  const sbEndPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF + 8).cast<Pointer<u8>>();
+  const sbMetaPtr = unsafe ownerSlab.add(BOX_SLAB_SUPER_OFF + 16).cast<Pointer<u8>>();
+  const sbCur = unsafe sbCurPtr.read();
+  const sbEnd = unsafe sbEndPtr.read();
+  if (sbCur.address() < sbEnd.address()) {
+    const nextCur = unsafe sbCur.add(SLAB_CHUNK_SIZE);
+    const sbMeta = unsafe sbMetaPtr.read();
+    unsafe sbCurPtr.write(nextCur);
+    if (nextCur.address() < sbEnd.address()) {
+      const _prev = unsafe sbMeta.add(8).cast<Atomic<usize>>()[0].add(1);
+    } else {
+      // The final chunk inherits the superblock's active bump-cursor reference.
+      unsafe sbMetaPtr.write(Pointer.null<u8>());
+    }
+    unsafe outSuperblock.write(sbMeta);
+    return sbCur;
+  }
+  let rawBase = Pointer.null<u8>();
+  const aligned = allocRawSuperblock(Pointer.of(rawBase));
+  const sbMeta = rawAlloc(sizeOf<SlabSuperblock>());
+  unsafe {
+    sbMeta.cast<Pointer<u8>>().write(rawBase);
+    sbMeta.add(8).cast<usize>().write(2);
+    sbCurPtr.write(aligned.add(SLAB_CHUNK_SIZE));
+    sbEndPtr.write(aligned.add(SLAB_SUPERBLOCK_SIZE));
+    sbMetaPtr.write(sbMeta);
+    outSuperblock.write(sbMeta);
+  }
+  return aligned;
 }
 
 function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usize): Pointer<u8> {
@@ -373,18 +418,17 @@ function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usi
       const cntPtr = ownerSlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
       cntPtr.write(cntPtr.read() - 1);
       cached.cast<Pointer<u8>>().write(ownerSlab);
-      cached.add(8).cast<Pointer<u8>>().write(cached);
       cached.add(16).cast<usize>().write(slots);
       cached.add(24).cast<usize>().write(bucketSize);
     }
     return cached;
   }
-  let rawBase = Pointer.null<u8>();
-  const chunk = allocRawSlabChunk(Pointer.of(rawBase));
+  let sbMeta = Pointer.null<u8>();
+  const chunk = carveSuperblockChunk(ownerSlab, Pointer.of(sbMeta));
   unsafe {
     const hdr = chunk.cast<SlabChunkHeader>();
     hdr.cast<Pointer<u8>>().write(ownerSlab);
-    chunk.add(8).cast<Pointer<u8>>().write(rawBase);
+    chunk.add(8).cast<Pointer<u8>>().write(sbMeta);
     chunk.add(16).cast<usize>().write(slots);
     chunk.add(24).cast<usize>().write(bucketSize);
   }
@@ -392,21 +436,26 @@ function allocAlignedChunk(ownerSlab: Pointer<u8>, bucketSize: usize, slots: usi
 }
 
 function releaseAlignedChunk(mySlab: Pointer<u8>, chunk: Pointer<u8>): void {
-  const rawBase = unsafe chunk.add(8).cast<Pointer<u8>>().read();
-  if (rawBase.address() === chunk.address()) {
-    const cntPtr = unsafe mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
-    const cnt = unsafe cntPtr.read();
-    if (cnt < SLAB_CHUNK_CACHE_CAP) {
-      unsafe {
-        const headPtr = mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
-        chunk.cast<Pointer<u8>>().write(headPtr.read());
-        headPtr.write(chunk);
-        cntPtr.write(cnt + 1);
-      }
-      return;
+  const cntPtr = unsafe mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF + 8).cast<usize>();
+  const cnt = unsafe cntPtr.read();
+  if (cnt < SLAB_CHUNK_CACHE_CAP) {
+    unsafe {
+      const headPtr = mySlab.add(BOX_SLAB_CHUNK_CACHE_OFF).cast<Pointer<u8>>();
+      chunk.cast<Pointer<u8>>().write(headPtr.read());
+      headPtr.write(chunk);
+      cntPtr.write(cnt + 1);
+    }
+    return;
+  }
+  const sbMeta = unsafe chunk.add(8).cast<Pointer<u8>>().read();
+  const prev = unsafe sbMeta.add(8).cast<Atomic<usize>>()[0].sub(1);
+  if (prev === 1) {
+    const rawBase = unsafe sbMeta.cast<Pointer<u8>>().read();
+    unsafe {
+      free(rawBase);
+      free(sbMeta);
     }
   }
-  unsafe free(rawBase);
 }
 
 export function slabAllocBlock(total: usize, outStored: Pointer<usize>): Pointer<u8> {

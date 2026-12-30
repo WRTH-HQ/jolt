@@ -25,7 +25,7 @@ import { JoltString, isSsoBuffer, joltStringCheckLive, joltStringNew, jolt_strin
 
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 export const ELEMENTS_OFFSET: usize = 48;
-const ARRAY_SLAB_MAX_BYTES: usize = 2048;
+const ARRAY_SLAB_MAX_BYTES: usize = 512;
 
 @layout("C")
 type ArrayHeader = {

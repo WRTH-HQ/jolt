@@ -54,7 +54,7 @@ const HEADER_SIZE: usize = sizeOf<StringHeader>();
 const FREED_MARK: usize = 0xffff_ffff_ffff_ffff;
 const FREED_BYTE: u8 = 0xff;
 const STRING_SLAB_BIT: usize = 0x8000_0000_0000_0000;
-const STRING_SLAB_MAX_BYTES: usize = 2048;
+const STRING_SLAB_MAX_BYTES: usize = 256;
 
 const EMPTY_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const EMPTY_SIZE: Atomic<usize> = new Atomic<usize>(0);
