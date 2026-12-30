@@ -19,6 +19,7 @@ import {
   tyVoid,
 } from "../sema/types/ty.jt";
 import {
+  AtomicOrdering,
   IntPredicate,
   Linkage,
   LlvmType,
@@ -79,6 +80,7 @@ import {
   llvmPositionAtEnd,
   llvmSetAlignment,
   llvmSetLinkage,
+  llvmSetOrdering,
   llvmStructType,
   llvmTokenType,
   llvmVoidType,
@@ -183,6 +185,11 @@ function coroutineEnd(g: CodegenState, handle: LlvmValue): void {
   const unwinds = llvmConstNull(llvmInt1Type(g.context));
   const endFn = coroutineInstruction(g, "llvm.coro.end", []);
   g.call(endFn, [handle, unwinds, noToken(g)], "");
+}
+
+function coroutineDestroy(g: CodegenState, handle: LlvmValue): void {
+  const destroyFn = coroutineInstruction(g, "llvm.coro.destroy", []);
+  g.call(destroyFn, [handle], "");
 }
 
 function markCoroutine(g: CodegenState, fn: LlvmValue): void {
@@ -487,6 +494,23 @@ function awaitedChannelReceiveFast(
   return someResult(val);
 }
 
+function isDirectAsyncCall(prog: Program, operand: ExprId): boolean {
+  const opNode = prog.tree.expr(operand);
+  if (opNode.kind !== ExprKind.Call) {
+    return false;
+  }
+  const calleeNode = prog.tree.expr(opNode.a);
+  if (calleeNode.kind === ExprKind.Name) {
+    const def = prog.names.definition(opNode.a);
+    return def !== null && def.kind === DefKind.Function && prog.tree.fnNode(def.id).isAsync;
+  }
+  if (calleeNode.kind === ExprKind.Member && calleeNode.flags === 0) {
+    const method = prog.types.methodsCalled.get(opNode.a);
+    return method !== null && prog.tree.fnNode(method).isAsync;
+  }
+  return false;
+}
+
 export function awaited(
   mut g: CodegenState,
   prog: Program,
@@ -496,6 +520,7 @@ export function awaited(
 ): CallValueResult {
   // concurrency #A
   const opNode = prog.tree.expr(operand);
+  let directCoro = false;
   if (opNode.kind === ExprKind.Call) {
     const calleeNode = prog.tree.expr(opNode.a);
     if (calleeNode.kind === ExprKind.Member && calleeNode.flags === 0) {
@@ -590,6 +615,7 @@ export function awaited(
         }
       }
     }
+    directCoro = isDirectAsyncCall(prog, operand);
     g.hasAwaitedCall = true;
     g.awaitedCall = operand;
   }
@@ -599,7 +625,7 @@ export function awaited(
   const promise = eng.value(g, prog, operand);
   const lent = g.lentToTask.clone();
   g.lentToTask = around;
-  const val = waitedFor(g, prog, eng, promise, prog.types.of(id));
+  const val = waitedForImpl(g, prog, eng, promise, prog.types.of(id), directCoro);
   usedHeld(g, soFar);
   for (let i: usize = 0; i < (lent.length as usize); i += 1) {
     eng.takeBack(g, prog, lent[i].clone());
@@ -614,31 +640,121 @@ export function waitedFor(
   promise: LlvmValue,
   gives: Ty,
 ): CallValueResult {
+  return waitedForImpl(g, prog, eng, promise, gives, false);
+}
+
+function waitedForImpl(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  promise: LlvmValue,
+  gives: Ty,
+  directCoro: boolean,
+): CallValueResult {
   const handle = g.task.handle;
   const freed = g.task.freed;
   const left = g.task.left;
   const fn = g.currentFunction();
   const byteTy = llvmInt8Type(g.context);
-  const wait = llvmAppendBasicBlock(g.context, fn, "wait");
-  const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
-  const got = llvmAppendBasicBlock(g.context, fn, "got");
+  const i64Ty = llvmInt64Type(g.context);
 
-  const isDoneByte = g.call(g.runtime.taskDone, [promise], "is_done");
+  const statePtr = llvmBuildGEP2(
+    g.builder,
+    byteTy,
+    promise,
+    [llvmConstInt(i64Ty, KEPT_AT, false)],
+    "task_state_ptr",
+  );
+  const stateByte = llvmBuildLoad2(g.builder, byteTy, statePtr, "task_state");
+  llvmSetAlignment(stateByte, 1);
+  llvmSetOrdering(stateByte, AtomicOrdering.Acquire);
   const isDone = llvmBuildICmp(
     g.builder,
     IntPredicate.Ne,
-    isDoneByte,
+    stateByte,
     llvmConstNull(byteTy),
     "is_done",
   );
-  llvmBuildCondBr(g.builder, isDone, got, wait);
+
+  if (!directCoro) {
+    const wait = llvmAppendBasicBlock(g.context, fn, "wait");
+    const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
+    const got = llvmAppendBasicBlock(g.context, fn, "got");
+    llvmBuildCondBr(g.builder, isDone, got, wait);
+
+    llvmPositionAtEnd(g.builder, wait);
+    const save = coroutineSave(g, handle);
+    g.call(g.runtime.taskAwait, [handle, promise], "");
+    const how = coroutineSuspend(g, save, false);
+    const sw = llvmBuildSwitch(g.builder, how, left, 2);
+    llvmAddCase(sw, llvmConstNull(byteTy), got);
+    llvmAddCase(sw, llvmConstInt(byteTy, 1, false), letGo);
+
+    llvmPositionAtEnd(g.builder, letGo);
+    g.call(g.runtime.taskRelease, [promise], "");
+    letGoOfHeld(g, prog, eng);
+    eng.releaseScopes(g, prog);
+    llvmBuildBr(g.builder, freed);
+
+    llvmPositionAtEnd(g.builder, got);
+    let res = noValue();
+    if (gives.kind !== TypeKind.Void) {
+      const given = taskValuePlace(g, prog, promise, gives.clone());
+      const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "awaited");
+      res = someResult(val);
+    }
+    g.call(g.runtime.taskTake, [promise], "");
+    g.call(g.runtime.taskRelease, [promise], "");
+    return res;
+  }
+
+  const checkFast = llvmAppendBasicBlock(g.context, fn, "await.check_fast");
+  const gotFast = llvmAppendBasicBlock(g.context, fn, "await.fast");
+  const wait = llvmAppendBasicBlock(g.context, fn, "wait");
+  const letGo = llvmAppendBasicBlock(g.context, fn, "let_go");
+  const gotSlow = llvmAppendBasicBlock(g.context, fn, "got");
+  const done = llvmAppendBasicBlock(g.context, fn, "await.done");
+  llvmBuildCondBr(g.builder, isDone, checkFast, wait);
+
+  llvmPositionAtEnd(g.builder, checkFast);
+  const runPtr = llvmBuildGEP2(
+    g.builder,
+    byteTy,
+    promise,
+    [llvmConstInt(i64Ty, KEPT_AT + 1, false)],
+    "task_run_ptr",
+  );
+  const runByte = llvmBuildLoad2(g.builder, byteTy, runPtr, "task_run");
+  llvmSetAlignment(runByte, 1);
+  llvmSetOrdering(runByte, AtomicOrdering.Acquire);
+  const isSettled = llvmBuildICmp(
+    g.builder,
+    IntPredicate.Eq,
+    runByte,
+    llvmConstInt(byteTy, 1, false),
+    "is_settled",
+  );
+  llvmBuildCondBr(g.builder, isSettled, gotFast, gotSlow);
+
+  llvmPositionAtEnd(g.builder, gotFast);
+  let fastVal = Pointer.null<u8>();
+  if (gives.kind !== TypeKind.Void) {
+    const given = taskValuePlace(g, prog, promise, gives.clone());
+    fastVal = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "awaited_fast");
+  }
+  const takenStore = llvmBuildStore(g.builder, llvmConstInt(byteTy, 2, false), statePtr);
+  llvmSetAlignment(takenStore, 1);
+  llvmSetOrdering(takenStore, AtomicOrdering.Release);
+  coroutineDestroy(g, promise);
+  const fastEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, done);
 
   llvmPositionAtEnd(g.builder, wait);
   const save = coroutineSave(g, handle);
   g.call(g.runtime.taskAwait, [handle, promise], "");
   const how = coroutineSuspend(g, save, false);
   const sw = llvmBuildSwitch(g.builder, how, left, 2);
-  llvmAddCase(sw, llvmConstNull(byteTy), got);
+  llvmAddCase(sw, llvmConstNull(byteTy), gotSlow);
   llvmAddCase(sw, llvmConstInt(byteTy, 1, false), letGo);
 
   llvmPositionAtEnd(g.builder, letGo);
@@ -647,16 +763,24 @@ export function waitedFor(
   eng.releaseScopes(g, prog);
   llvmBuildBr(g.builder, freed);
 
-  llvmPositionAtEnd(g.builder, got);
-  let res = noValue();
+  llvmPositionAtEnd(g.builder, gotSlow);
+  let slowVal = Pointer.null<u8>();
   if (gives.kind !== TypeKind.Void) {
     const given = taskValuePlace(g, prog, promise, gives.clone());
-    const val = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives), given, "awaited");
-    res = someResult(val);
+    slowVal = llvmBuildLoad2(g.builder, g.llvmType(prog.types, gives.clone()), given, "awaited");
   }
   g.call(g.runtime.taskTake, [promise], "");
   g.call(g.runtime.taskRelease, [promise], "");
-  return res;
+  const slowEnd = llvmGetInsertBlock(g.builder);
+  llvmBuildBr(g.builder, done);
+
+  llvmPositionAtEnd(g.builder, done);
+  if (gives.kind === TypeKind.Void) {
+    return noValue();
+  }
+  const merged = llvmBuildPhi(g.builder, g.llvmType(prog.types, gives), "awaited_val");
+  llvmAddIncoming(merged, [fastVal, slowVal], [fastEnd, slowEnd]);
+  return someResult(merged);
 }
 
 export function heldSoFar(g: CodegenState): usize {
