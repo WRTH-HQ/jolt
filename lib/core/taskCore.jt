@@ -133,6 +133,7 @@ type Scheduler = {
 const SCHED_STATE: Atomic<u32> = new Atomic<u32>(0);
 const SCHED_PTR: Atomic<usize> = new Atomic<usize>(0);
 const SCHED_RESUME_PTR: Atomic<usize> = new Atomic<usize>(0);
+const SCHED_DESTROY_PTR: Atomic<usize> = new Atomic<usize>(0);
 const SCHED_BUSY: Atomic<usize> = new Atomic<usize>(0);
 const SCHED_IO_PENDING: Atomic<usize> = new Atomic<usize>(0);
 const SCHED_ISOLATED_LEN: Atomic<usize> = new Atomic<usize>(0);
@@ -145,6 +146,7 @@ const WORKERS_TABLE_PTR: Atomic<usize> = new Atomic<usize>(0);
 const WORKERS_COUNT: Atomic<usize> = new Atomic<usize>(0);
 const JOLT_TLS_WORKER_ID: Atomic<usize> = new Atomic<usize>(0);
 const JOLT_TLS_CUR_TASK: Atomic<usize> = new Atomic<usize>(0);
+const JOLT_TLS_NEXT_TASK: Atomic<usize> = new Atomic<usize>(0);
 
 export function alignUp16(n: usize): usize {
   return ((n + 15) >> 4) << 4;
@@ -1081,6 +1083,35 @@ export function schedResumeFnFast(): Pointer<u8> {
   return unsafe Pointer.fromAddress<u8>(SCHED_RESUME_PTR.load());
 }
 
+export function schedDestroyFnFast(): Pointer<u8> {
+  return unsafe Pointer.fromAddress<u8>(SCHED_DESTROY_PTR.load());
+}
+
+export function trySetDirectNextTask(task: Pointer<u8>): boolean {
+  if (schedIsDeterministic() || hasIsolatedTasks()) {
+    return false;
+  }
+  const kind = unsafe taskHeaderPtr(task).cast<u8>().add(2).read();
+  if (kind !== KIND_COROUTINE) {
+    return false;
+  }
+  const cur = unsafe Pointer.of(JOLT_TLS_NEXT_TASK).cast<usize>().read();
+  if (cur !== 0) {
+    return false;
+  }
+  unsafe Pointer.of(JOLT_TLS_NEXT_TASK).cast<usize>().write(task.address());
+  return true;
+}
+
+export function takeDirectNextTask(): Pointer<u8> {
+  const addr = unsafe Pointer.of(JOLT_TLS_NEXT_TASK).cast<usize>().read();
+  if (addr === 0) {
+    return Pointer.null<u8>();
+  }
+  unsafe Pointer.of(JOLT_TLS_NEXT_TASK).cast<usize>().write(0);
+  return unsafe Pointer.fromAddress<u8>(addr);
+}
+
 export function schedResumeFnLocked(): Pointer<u8> {
   return (unsafe getSched().read()).resumeFn;
 }
@@ -1328,6 +1359,7 @@ export function jolt_tasks_code(resume: Pointer<u8>, destroy: Pointer<u8>): void
     s.write(st);
   }
   SCHED_RESUME_PTR.store(resume.address());
+  SCHED_DESTROY_PTR.store(destroy.address());
   schedulerUnlock();
 }
 
@@ -1372,7 +1404,12 @@ export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
       schedulerUnlock();
     }
     if ((unsafe taskStateAtom(task)[0].load()) !== STATE_GOING) {
-      const _p = workerPushLocalNoWake(wid as usize, waiter);
+      if (unsafe taskRunAtom(waiter)[0].compareExchange(RUN_WAITING, RUN_RUNNING)) {
+        if (trySetDirectNextTask(waiter)) {
+          return;
+        }
+        const _p = workerPushLocalNoWake(wid as usize, waiter);
+      }
       return;
     }
     const waiterAtom = taskWaiterAtom(task);
@@ -1383,7 +1420,12 @@ export function jolt_task_await(waiter: Pointer<u8>, task: Pointer<u8>): void {
         continue;
       }
       if (cur === WAITER_DONE) {
-        const _p = workerPushLocalNoWake(wid as usize, waiter);
+        if (unsafe taskRunAtom(waiter)[0].compareExchange(RUN_WAITING, RUN_RUNNING)) {
+          if (trySetDirectNextTask(waiter)) {
+            return;
+          }
+          const _p = workerPushLocalNoWake(wid as usize, waiter);
+        }
         return;
       }
       if (unsafe waiterAtom[0].compareExchange(WAITER_NONE, waiter.address())) {
@@ -1434,6 +1476,9 @@ export function jolt_task_finished(task: Pointer<u8>): void {
   const wid = currentWorkerId();
   const waiter = finishTaskFast(task, wid);
   if (!waiter.isNull()) {
+    if (wid >= 0 && trySetDirectNextTask(waiter)) {
+      return;
+    }
     const _p = workerPushLocalNoWake(wid as usize, waiter);
   }
 }

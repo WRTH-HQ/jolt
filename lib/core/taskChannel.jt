@@ -14,12 +14,14 @@ import {
   alignUp16,
   currentWorkerId,
   finishTaskFast,
+  hasWorkWaiters,
   jolt_task_free,
   jolt_task_room,
   runtimeTask,
   taskHeaderPtr,
   taskStateAtom,
   taskValuePtr,
+  trySetDirectNextTask,
   workerPushLocal,
 } from "./taskCore.jt";
 
@@ -394,6 +396,9 @@ function finishChannelTask(task: Pointer<u8>, wid: isize): void {
   const wake = finishTaskFast(task, wid);
   storeReleaseU8(waitsCompletedAtom(task), 1);
   if (!wake.isNull()) {
+    if (wid >= 0 && !hasWorkWaiters() && trySetDirectNextTask(wake)) {
+      return;
+    }
     workerPushLocal(wid as usize, wake);
   }
 }
