@@ -107,6 +107,12 @@ Narrowing holds until the variable or its container is potentially mutated. Narr
 ## Enums
 
 ```ts
+enum Priority {
+  Low,
+  Medium,
+  High,
+}
+
 enum Status: u16 {
   Ok = 200,
   NotFound = 404,
@@ -119,8 +125,8 @@ enum Direction {
 ```
 
 - Nominal types: an enum accepts only its own members (`status === 200` is a compile error; write `status === Status.Ok`).
-- Numeric enums start at `0` and increment by `1` unless explicitly assigned. String enums require a string value on every member. Mixing numbers and strings is not allowed.
-- Optional backing integer type (`: i8` through `: i64`, `: u8` through `: u64`, `: isize`, `: usize`) controls exact storage width and arithmetic type.
+- Numeric enums start at `0` and increment by `1` unless explicitly assigned (stored as `number` when no backing type is given). String enums require a string value on every member. Mixing numbers and strings is not allowed.
+- Optional backing integer type (`: i8` through `: i128`, `: u8` through `: u128`, `: isize`, `: usize`) controls exact storage width and arithmetic type.
 - `switch` over an enum is checked for exhaustiveness.
 - Enums widen to their underlying numeric or string value in arithmetic, string concatenation, and `console.log`.
 

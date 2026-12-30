@@ -75,6 +75,34 @@ function main(): void {
 
 Notice there is no `default:` branch in `categoryLabel`, yet the compiler accepts it because every `Category` member is covered.
 
+Jolt supports three ways to write an `enum`:
+
+- **String enum** (shown above): each member holds a string value.
+- **Plain numeric enum**: omit the values and Jolt numbers them `0, 1, 2, ...` automatically (just like TypeScript), stored as `number`.
+- **Sized integer enum**: add a backing integer type like `: u8`, `: i8`, or `: u16` when you want exact byte size in a struct, binary protocol, or C interface:
+
+```ts
+enum Priority {
+  Low,
+  Medium,
+  High,
+}
+
+enum PacketKind: u8 {
+  Ping = 1,
+  Data = 2,
+  Close = 3,
+}
+
+function main(): void {
+  const p = Priority.High;
+  const kind = PacketKind.Data;
+  console.log(`priority=${p}, packet=${kind}`);
+}
+```
+
+See [Types & Collections](../reference/types.md#enums) for the full list of backing integer types.
+
 ## Step 3: Classes and interfaces
 
 When you want to bundle data with private invariants and methods, use a `class`. Like plain objects, class instances are stored inline (`new Ledger()` does not allocate on the heap unless its fields do, such as a growable array).
