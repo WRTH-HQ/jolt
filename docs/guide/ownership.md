@@ -442,7 +442,7 @@ A name declared from a borrowed field or result works with its leave. After
 `home` is allowed while `lead` is in use. A change through `lead` is not
 allowed while `home` is.
 
-Disjoint field paths and constant index slots (`0`–`15`) can be borrowed and
+Disjoint field paths and constant index slots (`0` to `15`) can be borrowed and
 mutated independently: destructuring a tuple (`const [a, b] = pair`), indexing
 distinct constant slots (`pair[0]` vs `pair[1]`, `accts[0]` vs `accts[1]`), or
 calling a method or local closure that only touches another field of the same
@@ -450,10 +450,9 @@ object does not conflict with an active borrow of a sibling field. Dynamic
 indices (`accts[i]`) and resizing operations (`accts.push(...)`) still overlap
 every element slot.
 
-Borrow liveness is also path-sensitive with respect to `null`. When a nullable
-borrow (`const hit = map.get(key)`) is proven `null` on a branch through
-`=== null`, `!== null`, `!`, `&&`, `||`, or `??`, the borrow is inactive on
-that path, so the source can be mutated right away without restructuring:
+If a nullable borrow is proven `null` on a branch (through `=== null`,
+`!== null`, `!`, `&&`, `||`, or `??`), the borrow does not hold on that branch,
+so you can mutate its source right away:
 
 ```ts
 const existing = cache.get(id);

@@ -8,14 +8,14 @@ Jolt is **fully self-hosted** on **LLVM 21** (`0.8.x`) with standalone prebuilt 
 
 - **100% self-hosted in Jolt:** The compiler (`compiler/`), runtime core (`lib/core/`), standard library (`lib/std/`), formatter (`jolt fmt`), language server (`jolt lsp`), doc generator (`jolt doc`), and package manager are written in Jolt (`.jt`) with no Rust or Node.js dependency. The original Rust bootstrap compiler was retired after Stage 2 == Stage 3 fixed-point self-hosting in `v0.7.5`.
 - **Direct LLVM 21 C-API backend:** `compiler/codegen/` builds LLVM IR directly through LLVM's C API and emits native executables, object files, bitcode, shared libraries, static archives, and WebAssembly. Release archives bundle `libLLVM` so users do not need a separate LLVM installation.
-- **Native OS backends:** `lib/core/sys/` uses `epoll`/`getrandom` on Linux and Android, `kqueue`/`arc4random_buf` on macOS and iOS, and native Win32 (`WSAPoll`, `CreateThread`, `BCryptGenRandom`) on Windows with no `winpthreads` or POSIX shim.
+- **Native OS backends:** `lib/core/sys/` uses `io_uring` (with automatic `epoll` fallback) and `getrandom` on Linux, `epoll`/`getrandom` on Android, `kqueue`/`arc4random_buf` on macOS and iOS, and native Win32 (`WSAPoll`, `CreateThread`, `BCryptGenRandom`) on Windows with no `winpthreads` or POSIX shim.
 
 ### Deep modules, connected by queries
 
 The compiler is split into focused layers (`syntax`, `sema`, `codegen`, `fmt`, `doc`, `lsp`, `cli`). Each phase owns its responsibility behind a narrow interface, and each piece of logic has one canonical home so duplicate implementations do not drift apart:
 
 - The lexer and parser transform source files into a compact indexed syntax tree (`Tree`) preserving exact byte spans for every node.
-- Name resolution, flow analysis, type checking, ownership/mode inference, and constant evaluation compute and cache answers on demand—including mutual recursion fixed-points for inferred `mut`/`own` parameter modes.
+- Name resolution, flow analysis, type checking, ownership/mode inference, and constant evaluation compute and cache answers on demand, including mutual recursion fixed-points for inferred `mut`/`own` parameter modes.
 - Diagnostics travel alongside cached query answers so errors and warnings remain deterministic across CLI, `jolt check` caching, and `jolt lsp`.
 
 Architecture conventions for contributors live in [`.agents/skills/design/SKILL.md`](../../.agents/skills/design/SKILL.md).
@@ -27,7 +27,7 @@ Because Jolt infers borrows and parameter modes rather than requiring lifetime a
 - **What:** a fixed error/warning code (e.g. `borrowed-while-changed`, `unused-import`, `redundant-boolean`) and a single-sentence explanation written purely in Jolt's own terms.
 - **Where:** file, line, column, and exact underlined span.
 - **Context:** secondary labels pointing to every other place involved (such as where a borrow began and where it is last used).
-- **Fix:** concrete guidance—and machine-applicable edits consumed by `jolt fix` and `jolt lsp` quick-fixes.
+- **Fix:** concrete guidance, plus machine-applicable edits consumed by `jolt fix` and `jolt lsp` quick-fixes.
 
 ```
 error[borrowed-while-changed]: `users` is changed while `first` still borrows from it
@@ -59,13 +59,13 @@ All diagnostics support TTY-aware ANSI styling (`--color auto|always|never`) and
 | **5. Concurrency** | `0.5.x` | Done | Multi-core work-stealing runtime, `async`/`await`, `spawn`, `Channel<T>`, `Shared<T>`, `Weak<T>`, `TaskGroup`, cancellation, `std/time` |
 | **6. Low-level** | `0.6.x` | Done | `unsafe`, `Pointer<T>`, `Atomic<T>`, `volatile`, `@extern("C")`, `@layout("C")` / `@packed` / `@align`, `Array<T, N>`, freestanding `--runtime none`, `isolate`, `std/net`, `std/json` |
 | **7. Self-hosting** | `0.7.x` | Done | Full compiler, runtime (`lib/core/`), and stdlib (`lib/std/`) rewritten in Jolt; Stage 2 == Stage 3 byte-for-byte fixed point; Rust seed retired |
-| **8. Performance, Tooling & Ecosystem** | `0.8.x` | Active | Whole-program LTO, PGO (`--pgo-gen`/`--pgo-use`), range prover & zero-niche layouts, `Noun.verb` stdlib + prelude `Error` + `std/iter`, HTTP/2 & WebSocket, TLS, IANA timezones, embedded files, `jolt lint` / `fix` / `doc` / `bench` / `audit` / `test --doc` / `--coverage`, `--sanitize=address\|undefined`, compiler fuzzer, hot-memory LSP with live overlays, LLDB/GDB pretty-printers, `wasm32` / `wasm32-wasi` / `linux-*-musl` / `--static` cross-compilation, workspaces & package registry client |
+| **8. Performance, Tooling & Ecosystem** | `0.8.x` | Active | Whole-program LTO, PGO (`--pgo-gen`/`--pgo-use`), range prover & zero-niche layouts, escape analysis stack promotion, Perceus in-place reuse, path-sensitive null-borrow precision, `@mustUse` & `@linear`, built-in `MultiArray<T>`, completion-based Linux `io_uring`, `Noun.verb` stdlib + prelude `Error` + `std/iter`, HTTP/2 & WebSocket, TLS, IANA timezones, embedded files, `jolt lint` / `fix` / `doc` / `bench` / `audit` / `test --doc` / `--coverage`, `--sanitize=address\|undefined`, compiler fuzzer, hot-memory LSP with live overlays, LLDB/GDB pretty-printers, `wasm32` / `wasm32-wasi` / `linux-*-musl` / `--static` cross-compilation, workspaces & package registry client |
 
 ## Road to `v1.0.0`
 
 Finishing self-hosting (`0.7.x`) and core tooling (`0.8.x`) makes Jolt usable for real systems software, while keeping the freedom to refine ergonomics before freezing compatibility:
 
-- **Standard library stabilization (`0.9.x`):** Finalize `Noun.verb` APIs, remove deprecated pre-`Noun.verb` free-function aliases, and expand `std/iter` combinators and streaming I/O ergonomics.
+- **Standard library stabilization (`0.9.x`):** Finalize `Noun.verb` APIs, expand `std/iter` combinators, and polish streaming I/O ergonomics.
 - **Package ecosystem & distribution:** Public package registry hosting, signed release checksums, and Homebrew / Winget / Cargo-style one-line installers.
 - **Incremental compiler & LSP scale:** Persistent query-level caching across sessions, faster cold/warm rebuilds on large workspaces, and deeper IDE refactoring actions.
 - **Specification & ABI freeze (`1.0.0`):** Lock the core language specification, edition 1 semantics, standard library signatures, and C ABI guarantees so code written for `1.0.0` keeps compiling across `1.x` releases.

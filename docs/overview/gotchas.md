@@ -16,12 +16,12 @@ Jolt looks like TypeScript on the surface, but it compiles ahead-of-time to nati
 | `parseInt(s)` / `parseFloat(s)` | Typed `T.parse(s)` returning `T?` | `i32.parse("42") ?? 0` |
 | `process.argv` / `process.env` | Import `Os` / `Env` from `"std/os"` | `Env.get("HOME")` |
 | `new Error("msg")` | Implement built-in `Error` interface (no import needed) | `class AppError implements Error` |
-| Free mutation of parameters | Mark mutated parameters with `mut` and owned transfers with `own` | `function push(mut xs: i32[])` |
+| Free mutation of parameters | Modes (`mut`/`own`) are inferred on regular functions; write them on interfaces, function types, or public contracts | `function push(mut xs: i32[])` |
 | Implicit deep copying | Values move on ownership transfer; call `.clone()` when keeping both | `const copy = text.clone();` |
 
 ## Entry point and types
 
-Every runnable program defines `function main(): void` (or `async function main(): Promise<void>`). Integer division with `/` yields `number` (`f64`); cast or use `Math.floor` when you want an integer quotient.
+Every runnable program defines `function main(): void` (or `async function main(): Promise<void>`). Integer division with `/` yields `number` (`f64`); use `a.div(b)` for integer division (or `Math.floor` for floats).
 
 ```ts
 function main(): void {
@@ -34,7 +34,7 @@ function main(): void {
 
 ## Error handling (`Result`, `try`, `catch`)
 
-Jolt has no `throw`. Fallible functions return `Result<T, E>` (`Ok(value)` or `Err(error)`). You never need to import `Result`, `Ok`, `Err`, or the built-in `Error` interface — they are always in scope, and every standard library error type implements `Error` (`{ message: string }`).
+Jolt has no `throw`. Fallible functions return `Result<T, E>` (`Ok(value)` or `Err(error)`). You never need to import `Result`, `Ok`, `Err`, or the built-in `Error` interface. They are always in scope, and every standard library error type implements `Error` (`{ message: string }`).
 
 - Propagate an error out of a function returning `Result`: `const text = try Fs.readText(path);`
 - Recover with a fallback value: `const text = Fs.readText(path) catch "";`
@@ -62,11 +62,11 @@ function main(): void {
 
 Jolt manages memory deterministically at compile time without a garbage collector or lifetime annotations:
 
-- Parameters are **borrowed read-only** by default.
-- Prefix a parameter with `mut` when the function mutates it in place: `function append(mut items: string[], s: string): void`.
-- Prefix a parameter with `own` when the function takes ownership (e.g., storing it in a collection or returning it).
-- Primitive numbers, booleans, and enums are copied automatically — never call `.clone()` on them (`jolt lint` flags unnecessary `.clone()` calls).
-- Heap values (`string`, arrays, objects, classes) move when stored or passed to `own` parameters. Call `.clone()` only when you need to keep using the original afterwards.
+- Parameters are **borrowed read-only** by default, and the compiler infers `mut` or `own` from the function body.
+- You can write `mut` (mutates in place) or `own` (takes ownership) explicitly on any parameter, and they are required on interfaces, function types, `@extern("C")` declarations, and functions that consume and return an argument.
+- Primitive numbers, booleans, strings, and enums copy automatically. Do not call `.clone()` on primitives (`jolt lint` flags unnecessary `.clone()` calls).
+- Owned values (arrays, objects, classes, maps, sets) move when stored or passed to `own` parameters. Call `.clone()` only when you need to keep using the original afterwards.
+- Use `@mustUse` to warn on ignored return values, and `@linear` on a `class` when every instance must be explicitly consumed instead of dropped at scope exit.
 
 ```ts
 function pushGreeting(mut out: string[], name: string): void {
@@ -83,11 +83,11 @@ function main(): void {
 
 ## Standard library (`Noun.verb`) cheat sheet
 
-All standard library modules follow a `Noun.verb` style. Import only the noun class you need — unused modules and functions are excluded from your binary.
+All standard library modules follow a `Noun.verb` style. Import only the noun class you need; unused modules and functions are excluded from your binary.
 
 | Module | Primary nouns & common calls |
 | --- | --- |
-| `"std/fs"` | `Fs.readText`, `Fs.writeText`, `Fs.readBytes`, `Fs.writeBytes`, `Fs.exists`, `Fs.isFile`, `Fs.isDir`, `Fs.readDir`, `Fs.createDir`, `Fs.removeFile`, `Fs.removeDir`, `Fs.walk`, `Fs.stat`, `Fs.createTempDir`, `File.open`, `Symlink` |
+| `"std/fs"` | `Fs.readText`, `Fs.writeText`, `Fs.readBytes`, `Fs.writeBytes`, `Fs.exists`, `Fs.isFile`, `Fs.isDir`, `Fs.readDir`, `Fs.createDir`, `Fs.remove`, `Fs.removeDir`, `Fs.walk`, `Fs.stat`, `Fs.createTempDir`, `File.open`, `Symlink` |
 | `"std/path"` | `Path.join`, `Path.dirname`, `Path.basename`, `Path.ext`, `Path.normalize`, `Path.isAbsolute` |
 | `"std/os"` | `Os.args`, `Os.program`, `Os.name`, `Os.arch`, `Os.target`, `Os.homeDir`, `Os.tempDir`, `Os.cpuCount`, `Os.exit`, `Env.get`, `Env.set`, `Env.remove`, `Signal.listen`, `Signal.onShutdown` |
 | `"std/process"` | `Process.run`, `Process.cwd`, `Process.setCwd`, `Process.pid`, `new Command(prog)` |
@@ -99,7 +99,7 @@ All standard library modules follow a `Noun.verb` style. Import only the noun cl
 | `"std/crypto"` | `Sha256.hash`, `Sha256.hmac`, `Sha512`, `Pbkdf2`, `Hkdf`, `AesGcm`, `Ed25519`, `X25519`, `Crypto.randomBytes`, `Crypto.uuid`, `Crypto.secureEqual`, `Hex`, `Base64` |
 | `"std/compress"` | `Gzip.compress`, `Gzip.decompress`, `Zlib`, `Deflate`, `Checksum.crc32`, `Checksum.adler32` |
 | `"std/regex"` | `RegExp.compile(pat)`, `re.test(s)`, `re.match(s)`, `re.findAll(s)`, `re.replace(s, rep)` |
-| `"std/collections"` | `Deque<T>`, `Pool<T>`, `PriorityQueue<T>` (plus prelude `Map<K, V>`, `Set<T>`, `T[]`, `View<T>`) |
+| `"std/collections"` | `Deque<T>`, `Pool<T>`, `PriorityQueue<T>` (plus prelude `Map<K, V>`, `Set<T>`, `T[]`, `View<T>`, `MultiArray<T>`) |
 | `"std/cli"` | `Cli`, `ParsedArgs`, `Ansi` (`Ansi.bold`, `Ansi.red`, `Ansi.green`, `Ansi.isTty`, `Ansi.enabled`) |
 | `"std/log"` | `Log`, `Logger`, `LogLevel` |
 | `"std/math"` | `Float` (`Float.PI`, `Float.sin`, `Float.lerp`, ...), `Int`, `BigInt`, `wrap`, `clamp`, `safe` (plus prelude `Math`) |
