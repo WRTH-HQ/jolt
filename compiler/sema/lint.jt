@@ -4,6 +4,7 @@ import { deprecatedMessage, mustUseMessage } from "../syntax/target.jt";
 import {
   BinaryOp,
   CatchKind,
+  ClassMemberKind,
   ExprKind,
   FunctionBodyKind,
   FunctionId,
@@ -13,12 +14,14 @@ import {
   PatternId,
   PatternKind,
   PostfixOp,
+  PropertyNameKind,
   StmtId,
   StmtKind,
   SymbolId,
   Tree,
   TypeId,
   TypeKind as AstTypeKind,
+  TypeMemberKind,
   UnaryOp,
 } from "../syntax/tree.jt";
 import { DefKind, Names, TypeDefKind, VariableId } from "./names.jt";
@@ -878,6 +881,7 @@ function lintMustUse(
 ): void {
   const mustUseFns = new Map<FunctionId, string>();
   const mustUseEnums = new Map<SymbolId, string>();
+  const mustUseIfaceMethods = new Map<u64, string>();
 
   for (let i: usize = 0; i < (tree.stmts.length as usize); i += 1) {
     const st = tree.stmts[i];
@@ -885,23 +889,55 @@ function lintMustUse(
       continue;
     }
     const it = tree.itemNode(st.a);
-    if (it.attributes.len === 0) {
-      continue;
+    if (it.attributes.len > 0) {
+      const msg = mustUseMessage(tree, it.attributes);
+      if (msg !== null) {
+        if (it.kind === ItemKind.Function) {
+          mustUseFns.set(it.a, msg);
+        } else if (it.kind === ItemKind.Enum) {
+          mustUseEnums.set(it.name.symbol, msg);
+        }
+      }
     }
-    const msg = mustUseMessage(tree, it.attributes);
-    if (msg === null) {
-      continue;
+    if (it.kind === ItemKind.Class) {
+      for (let j: u32 = 0; j < it.f; j += 1) {
+        const m = tree.extraClassMembers[(it.e + j) as usize];
+        if (m.kind === ClassMemberKind.Method && m.attributes.len > 0) {
+          const msg = mustUseMessage(tree, m.attributes);
+          if (msg !== null) {
+            mustUseFns.set(m.a, msg);
+          }
+        }
+      }
+    } else if (it.kind === ItemKind.Interface) {
+      for (let j: u32 = 0; j < it.f; j += 1) {
+        const m = tree.extraTypeMembers[(it.e + j) as usize];
+        if (m.kind === TypeMemberKind.Method && m.attributes.len > 0) {
+          const msg = mustUseMessage(tree, m.attributes);
+          if (msg !== null) {
+            mustUseFns.set(m.id, msg.clone());
+            if (m.name.kind === PropertyNameKind.Name) {
+              const mKey = ((it.name.symbol as u64) << 32) | (m.name.id as u64);
+              mustUseIfaceMethods.set(mKey, msg);
+            }
+          }
+        }
+      }
     }
-    if (it.kind === ItemKind.Function) {
-      mustUseFns.set(it.a, msg);
-    } else if (it.kind === ItemKind.Enum) {
-      mustUseEnums.set(it.name.symbol, msg);
+  }
+
+  for (let i: usize = 0; i < (tree.fnInstances.length as usize); i += 1) {
+    const inst = tree.fnInstances[i];
+    const msg = mustUseFns.get(inst.of);
+    if (msg !== null) {
+      mustUseFns.set(inst.functionId, msg.clone());
     }
   }
 
   if (
     mustUseFns.size === 0 &&
     mustUseEnums.size === 0 &&
+    mustUseIfaceMethods.size === 0 &&
     types.objects.mustUseObjects.size === 0
   ) {
     return;
@@ -954,6 +990,7 @@ function lintMustUse(
     if (expr.kind === ExprKind.Call) {
       let calledFn: FunctionId? = null;
       let calledName = "";
+      let fnMsg: string? = null;
       const callee = tree.expr(expr.a);
       if (callee.kind === ExprKind.Name) {
         const def = names.definition(expr.a);
@@ -962,30 +999,40 @@ function lintMustUse(
           calledName = tree.text(callee.a);
         }
       } else if (callee.kind === ExprKind.Member) {
-        const fnId = names.functionCalled(expr.a);
+        const memberSym = tree.extraNames[callee.b as usize].symbol;
+        calledName = tree.text(memberSym);
+        const fnId = types.methodsCalled.get(expr.a) ?? names.functionCalled(expr.a);
         if (fnId !== null) {
           calledFn = fnId;
-          calledName = tree.text(tree.extraNames[callee.b as usize].symbol);
+        } else {
+          const recvTy = types.of(callee.a);
+          if (recvTy.kind === TypeKind.Object) {
+            const ifaceSym = types.objects.name(recvTy.id);
+            if (ifaceSym !== null) {
+              const mKey = ((ifaceSym as u64) << 32) | (memberSym as u64);
+              fnMsg = mustUseIfaceMethods.get(mKey);
+            }
+          }
         }
       }
-      if (calledFn !== null) {
-        const fnMsg = mustUseFns.get(calledFn);
-        if (fnMsg !== null) {
-          emitted.add(key);
-          const headline = fnMsg.byteLength > 0
-            ? `unused return value of \`${calledName}\` that must be used: ${fnMsg}`
-            : `unused return value of \`${calledName}\` that must be used`;
-          const diag = new Diagnostic(
-            ErrorName.MustUse,
-            headline,
-            span.clone(),
-            "this return value is discarded",
-          );
-          diag.setWarning();
-          diag.setHelp("bind the value to a variable, return it, or explicitly ignore it with `const _ = ...`");
-          out.push(diag);
-          warned = true;
-        }
+      if (fnMsg === null && calledFn !== null) {
+        fnMsg = mustUseFns.get(calledFn);
+      }
+      if (fnMsg !== null) {
+        emitted.add(key);
+        const headline = fnMsg.byteLength > 0
+          ? `unused return value of \`${calledName}\` that must be used: ${fnMsg}`
+          : `unused return value of \`${calledName}\` that must be used`;
+        const diag = new Diagnostic(
+          ErrorName.MustUse,
+          headline,
+          span.clone(),
+          "this return value is discarded",
+        );
+        diag.setWarning();
+        diag.setHelp("bind the value to a variable, return it, or explicitly ignore it with `const _ = ...`");
+        out.push(diag);
+        warned = true;
       }
     }
 

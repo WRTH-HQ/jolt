@@ -1,7 +1,7 @@
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { decodeStringLiteral, parseNumberLiteral } from "../../syntax/literal.jt";
 import { Span, makeSpan } from "../../syntax/source.jt";
-import { isMetaAttr, validateMetaAttrs } from "../../syntax/target.jt";
+import { isMetaAttr, validateItemMemberAttrs, validateMetaAttrs } from "../../syntax/target.jt";
 import {
   BinaryOp,
   CaseNode,
@@ -738,6 +738,7 @@ function localItem(
       }
     }
   }
+  validateItemMemberAttrs(tree, item, c.diagnostics);
   if (item.kind === ItemKind.Variable) {
     const vk = item.flags === (VariableKind.Const as u8) ? VariableKind.Const : VariableKind.Let;
     for (let i: usize = 0; i < (item.b as usize); i += 1) {

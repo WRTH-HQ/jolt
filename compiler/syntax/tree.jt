@@ -278,6 +278,7 @@ export type TypeMember = {
   kind: TypeMemberKind;
   readonly: boolean;
   span: Span;
+  attributes: Range;
   name: PropertyName;
   id: u32;
 };
@@ -458,6 +459,7 @@ export enum ClassMemberKind {
 export type ClassMember = {
   kind: ClassMemberKind;
   span: Span;
+  attributes: Range;
   modifiers: Modifiers;
   name: PropertyName;
   a: u32;
@@ -1480,7 +1482,8 @@ export class Tree {
       const id = m.kind === TypeMemberKind.Method
         ? moveId(m.id, start.functions, end.functions, to.functions)
         : moveId(m.id, start.types, end.types, to.types);
-      this.extraTypeMembers.push({ kind: m.kind, readonly: m.readonly, span: m.span.clone(), name, id });
+      const attrs = moveRange(m.attributes, start.extraAttrs, end.extraAttrs, to.extraAttrs);
+      this.extraTypeMembers.push({ kind: m.kind, readonly: m.readonly, span: m.span.clone(), attributes: attrs, name, id });
     }
     for (let i = start.extraParams; i < end.extraParams; i += 1) {
       const p = this.extraParams[i];
@@ -1555,10 +1558,12 @@ export class Tree {
           : m.name.id,
         span: m.name.span.clone(),
       };
+      const attrs = moveRange(m.attributes, start.extraAttrs, end.extraAttrs, to.extraAttrs);
       if (m.kind === ClassMemberKind.Method) {
         this.extraClassMembers.push({
           kind: m.kind,
           span: m.span.clone(),
+          attributes: attrs,
           modifiers: m.modifiers.clone(),
           name,
           a: moveId(m.a, start.functions, end.functions, to.functions),
@@ -1568,6 +1573,7 @@ export class Tree {
         this.extraClassMembers.push({
           kind: m.kind,
           span: m.span.clone(),
+          attributes: attrs,
           modifiers: m.modifiers.clone(),
           name,
           a: moveId(m.a, start.types, end.types, to.types),
@@ -2227,7 +2233,15 @@ export class Tree {
     for (let i: usize = 0; i < (this.extraTypeMembers.length as usize); i += 1) {
       const a = this.extraTypeMembers[i];
       const b = other.extraTypeMembers[i];
-      if (a.kind !== b.kind || a.readonly !== b.readonly || a.name.kind !== b.name.kind || a.name.id !== b.name.id || a.id !== b.id) {
+      if (
+        a.kind !== b.kind ||
+        a.readonly !== b.readonly ||
+        a.attributes.start !== b.attributes.start ||
+        a.attributes.len !== b.attributes.len ||
+        a.name.kind !== b.name.kind ||
+        a.name.id !== b.name.id ||
+        a.id !== b.id
+      ) {
         return false;
       }
     }
@@ -2294,6 +2308,8 @@ export class Tree {
       const b = other.extraClassMembers[i];
       if (
         a.kind !== b.kind ||
+        a.attributes.start !== b.attributes.start ||
+        a.attributes.len !== b.attributes.len ||
         a.modifiers.visibility !== b.modifiers.visibility ||
         a.modifiers.isStatic !== b.modifiers.isStatic ||
         a.modifiers.readonly !== b.modifiers.readonly ||

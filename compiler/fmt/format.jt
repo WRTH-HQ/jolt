@@ -1153,7 +1153,11 @@ class Formatter {
       return this.arena.concat(parts);
     }
     const fn = this.tree.fnNode(m.a);
-    const parts: DocId[] = [this.arena.text(modifiersText(m.modifiers.clone()))];
+    const parts: DocId[] = [];
+    if (m.attributes.len > 0) {
+      this.formatAttributes(m.attributes.clone(), false, 0, m.span.end, 0, parts);
+    }
+    parts.push(this.arena.text(modifiersText(m.modifiers.clone())));
     if (fn.kind === FunctionKind.Getter) {
       parts.push(this.arena.text("get "));
     } else if (fn.kind === FunctionKind.Setter) {
@@ -1608,17 +1612,23 @@ class Formatter {
   }
 
   typeMember(m: TypeMember): DocId {
+    const parts: DocId[] = [];
+    if (m.attributes.len > 0) {
+      this.formatAttributes(m.attributes.clone(), false, 0, m.span.end, 0, parts);
+    }
     if (m.kind === TypeMemberKind.Field) {
       const ro = m.readonly ? "readonly " : "";
-      const n = this.propertyName(m.name);
-      const t = this.ty(m.id);
-      return this.arena.concat([this.arena.text(ro), n, this.arena.text(": "), t]);
+      parts.push(this.arena.text(ro));
+      parts.push(this.propertyName(m.name));
+      parts.push(this.arena.text(": "));
+      parts.push(this.ty(m.id));
+      return this.arena.concat(parts);
     }
     const nameEnd = this.propertyNameEnd(m.name.clone());
     const lower = nameEnd !== null ? nameEnd : m.span.start;
-    const n = this.propertyName(m.name);
-    const rest = this.functionRest(this.tree.fnNode(m.id), lower);
-    return this.arena.concat([n, rest]);
+    parts.push(this.propertyName(m.name));
+    parts.push(this.functionRest(this.tree.fnNode(m.id), lower));
+    return this.arena.concat(parts);
   }
 
   propertyName(n: PropertyName): DocId {

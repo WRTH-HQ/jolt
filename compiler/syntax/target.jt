@@ -1,7 +1,19 @@
 import { Os } from "std/os";
 import { Diagnostic, ErrorName } from "./diagnostic.jt";
 import { decodeStringLiteral } from "./literal.jt";
-import { Attribute, ExprKind, ItemKind, Range, StmtId, StmtKind, Tree, emptyRange } from "./tree.jt";
+import {
+  Attribute,
+  ClassMemberKind,
+  ExprKind,
+  ItemKind,
+  ItemNode,
+  Range,
+  StmtId,
+  StmtKind,
+  Tree,
+  TypeMemberKind,
+  emptyRange,
+} from "./tree.jt";
 
 export type TargetFilter = {
   os: string;
@@ -177,6 +189,81 @@ export function validateMetaAttrs(
             "write `@linear`",
           ),
         );
+      }
+    }
+  }
+}
+
+export function validateMemberAttrs(
+  tree: Tree,
+  isMethod: boolean,
+  attrs: Range,
+  mut diagnostics: Diagnostic[],
+): void {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (isMustUseAttr(tree, attr)) {
+      if (!isMethod) {
+        diagnostics.push(
+          new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "`@mustUse` can only be used on methods, not fields",
+            attr.name.span.clone(),
+            "not allowed on a field",
+          ),
+        );
+      } else if (!hasValidOptionalStringArg(tree, attr)) {
+        diagnostics.push(
+          new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "`@mustUse` takes an optional string message",
+            attr.name.span.clone(),
+            "write `@mustUse` or `@mustUse(\"reason\")`",
+          ),
+        );
+      }
+    } else if (isDeprecatedAttr(tree, attr)) {
+      if (!hasValidOptionalStringArg(tree, attr)) {
+        diagnostics.push(
+          new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "`@deprecated` takes an optional string message",
+            attr.name.span.clone(),
+            "write `@deprecated` or `@deprecated(\"use ... instead\")`",
+          ),
+        );
+      }
+    } else {
+      const name = tree.text(attr.name.symbol);
+      diagnostics.push(
+        new Diagnostic(
+          ErrorName.InvalidAttribute,
+          `\`@${name}\` cannot be used on a class or interface member`,
+          attr.name.span.clone(),
+          "not allowed on this member",
+        ),
+      );
+    }
+  }
+}
+
+export function validateItemMemberAttrs(
+  tree: Tree,
+  item: ItemNode,
+  mut diagnostics: Diagnostic[],
+): void {
+  if (item.kind === ItemKind.Class) {
+    for (let i: u32 = 0; i < item.f; i += 1) {
+      const m = tree.extraClassMembers[(item.e + i) as usize];
+      if (m.attributes.len > 0) {
+        validateMemberAttrs(tree, m.kind === ClassMemberKind.Method, m.attributes, diagnostics);
+      }
+    }
+  } else if (item.kind === ItemKind.Interface) {
+    for (let i: u32 = 0; i < item.f; i += 1) {
+      const m = tree.extraTypeMembers[(item.e + i) as usize];
+      if (m.attributes.len > 0) {
+        validateMemberAttrs(tree, m.kind === TypeMemberKind.Method, m.attributes, diagnostics);
       }
     }
   }

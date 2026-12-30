@@ -848,15 +848,22 @@ class Parser {
     return false;
   }
 
-  parseItem(): StmtId {
-    const start = this.start();
+  parseAttrList(): Range {
+    if (!this.at(Punct.At)) {
+      return emptyRange();
+    }
     const attrs: Attribute[] = [];
     while (this.eat(Punct.At)) {
       const name = this.parseName("an attribute name");
       const args = this.at(Punct.LParen) ? this.parseArguments() : emptyRange();
       attrs.push({ name, args });
     }
-    const attrRange = this.tree.pushAttrs(attrs);
+    return this.tree.pushAttrs(attrs);
+  }
+
+  parseItem(): StmtId {
+    const start = this.start();
+    const attrRange = this.parseAttrList();
     if (this.atKeyword(Keyword.Import)) {
       return this.parseImport(start, attrRange);
     }
@@ -1211,6 +1218,7 @@ class Parser {
     if (this.eat(Punct.Semicolon)) {
       return null;
     }
+    const attributes = this.parseAttrList();
     let modifiers = defaultModifiers();
     while (this.peek().tag === TokenTag.Ident && this.prefixesMember()) {
       const w = this.source.slice(this.peek().span);
@@ -1253,6 +1261,7 @@ class Parser {
       return {
         kind: ClassMemberKind.Method,
         span: this.spanFrom(mStart),
+        attributes,
         modifiers,
         name,
         a: fnId,
@@ -1269,6 +1278,7 @@ class Parser {
     return {
       kind: ClassMemberKind.Field,
       span: this.spanFrom(mStart),
+      attributes,
       modifiers,
       name,
       a: ty,
@@ -1797,6 +1807,7 @@ class Parser {
   }
 
   parseTypeMember(mStart: u32): TypeMember {
+    const attributes = this.parseAttrList();
     if (
       this.at(Punct.LBracket) &&
       this.peekAt(1).tag === TokenTag.Ident &&
@@ -1830,6 +1841,7 @@ class Parser {
         kind: TypeMemberKind.Method,
         readonly: false,
         span: this.spanFrom(mStart),
+        attributes,
         name,
         id: fnId,
       };
@@ -1844,6 +1856,7 @@ class Parser {
       kind: TypeMemberKind.Field,
       readonly,
       span: this.spanFrom(mStart),
+      attributes,
       name,
       id: ty,
     };
