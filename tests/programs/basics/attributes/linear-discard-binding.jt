@@ -1,0 +1,16 @@
+// basics #attributes: repeated `const _` still rejects unconsumed @linear values
+@linear
+class Tx {
+  id: i32;
+  constructor(id: i32) {
+    this.id = id;
+  }
+  commit(own this): void {}
+}
+
+function main(): void {
+  // error: unused-linear
+  const _ = new Tx(1);
+  // error: unused-linear
+  const _ = new Tx(2);
+}

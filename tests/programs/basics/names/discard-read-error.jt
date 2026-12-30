@@ -1,0 +1,6 @@
+// basics #names: bare `_` discard binding cannot be read
+function main(): void {
+  const _ = 42;
+  // error: unknown-name
+  console.log(_);
+}

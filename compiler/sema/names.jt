@@ -1686,6 +1686,13 @@ class Resolver {
     this.names.diagnostics.push(d);
   }
 
+  declareBinding(name: Name, v: VariableId, declared: boolean): void {
+    if (this.tree.text(name.symbol) === "_") {
+      return;
+    }
+    this.declare(name, defVariable(v), declared);
+  }
+
   declareVariable(name: Name, isConst: boolean, declared: boolean): void {
     const v = this.names.addVariable({ name: name.clone(), isConst, isResult: false });
     this.declare(name, defVariable(v), declared);
@@ -1694,7 +1701,7 @@ class Resolver {
   declarePatternName(patId: PatternId, name: Name, isConst: boolean, declared: boolean): void {
     const v = this.names.addVariable({ name: name.clone(), isConst, isResult: false });
     this.names.nameBindings.set(pairKey(patId, name.span.start), v);
-    this.declare(name, defVariable(v), declared);
+    this.declareBinding(name, v, declared);
   }
 
   declarePattern(patId: PatternId, isConst: boolean, declared: boolean): void {
@@ -1703,7 +1710,7 @@ class Resolver {
       const n = this.tree.extraNames[pat.a as usize].clone();
       const v = this.names.addVariable({ name: n.clone(), isConst, isResult: false });
       this.names.bindings.set(patId, v);
-      this.declare(n, defVariable(v), declared);
+      this.declareBinding(n, v, declared);
     } else if (pat.kind === PatternKind.Object) {
       for (let i: u32 = 0; i < pat.b; i += 1) {
         const f = this.tree.extraObjPatFields[(pat.a + i) as usize].clone();
@@ -2428,6 +2435,17 @@ class Resolver {
     if (gt === GlobalType.Number || gt === GlobalType.SizedNumber) {
       return defGlobal(Global.Library);
     }
+    if (text === "_") {
+      const d = new Diagnostic(
+        ErrorName.UnknownName,
+        "`_` is a discard binding and cannot be read",
+        name.span,
+        "cannot read from `_`",
+      );
+      d.setHelp("give the binding a name like `_value` if you want to use it");
+      this.names.diagnostics.push(d);
+      return null;
+    }
     const d = new Diagnostic(
       ErrorName.UnknownName,
       `\`${text}\` is not declared`,
@@ -2681,7 +2699,7 @@ class Resolver {
         const b = this.tree.extraNames[bindIdx as usize].clone();
         const v = this.names.addVariable({ name: b.clone(), isConst: true, isResult: false });
         this.names.caught.set(catchId, v);
-        this.declare(b, defVariable(v), true);
+        this.declareBinding(b, v, true);
       }
       this.openBlock(target);
       this.scopes.pop();
