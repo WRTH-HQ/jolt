@@ -1,0 +1,13 @@
+{
+  "title": "Explanation",
+  "order": 5,
+  "nav": "docs",
+  "pages": [
+    { "file": "memory-and-ownership.md", "title": "Memory & Ownership" },
+    { "file": "errors-and-safety.md", "title": "Errors & Safety" },
+    { "file": "concurrency-model.md", "title": "Concurrency Model" },
+    { "file": "coming-from-typescript.md", "title": "Coming from TypeScript" },
+    { "file": "design-decisions.md", "title": "Design Decisions" },
+    { "file": "architecture-and-roadmap.md", "title": "Architecture & Roadmap" }
+  ]
+}
