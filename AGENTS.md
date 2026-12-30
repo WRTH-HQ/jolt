@@ -28,6 +28,12 @@ When a test fails, and before adding, editing or deleting any test, read
 [`.agents/skills/test-guard/SKILL.md`](.agents/skills/test-guard/SKILL.md)
 and follow it. It says when a test may change and when the compiler must.
 
+## Documentation
+
+Before writing or updating documentation, read
+[`.agents/skills/documentation-writer/SKILL.md`](.agents/skills/documentation-writer/SKILL.md)
+and follow its Diátaxis structure and workflow.
+
 ## Commits and releases
 
 Before writing a commit message, a tag message or release notes, read
