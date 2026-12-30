@@ -1,5 +1,6 @@
 import { Atomic, Pointer } from "std/mem";
 import { Span } from "../syntax/source.jt";
+import { targetFeatureString } from "../syntax/target.jt";
 import {
   Argument,
   ExprId,
@@ -88,6 +89,7 @@ import {
   llvmContextDispose,
   llvmCreateEnumAttribute,
   llvmCreatePassBuilderOptions,
+  llvmCreateStringAttribute,
   llvmCreateTargetDataLayout,
   llvmCreateTargetMachine,
   llvmDisposeBuilder,
@@ -1068,6 +1070,14 @@ function declareFunction(mut g: CodegenState, prog: Program, id: FunctionId): vo
   const name = fnNode.hasName ? `jolt.${prog.tree.text(fnNode.name.symbol)}` : "jolt.closure";
   const fnVal = llvmAddFunction(g.module, name, fnTy);
   llvmSetLinkage(fnVal, Linkage.Internal);
+  const fnFeats = g.fnTargetFeatures.get(id);
+  if (fnFeats !== null) {
+    const combined = g.targetSpec.features.byteLength > 0
+      ? `${g.targetSpec.features},${fnFeats}`
+      : fnFeats.clone();
+    const featAttr = llvmCreateStringAttribute(g.context, "target-features", combined);
+    llvmAddFunctionAttribute(fnVal, featAttr);
+  }
   const canInferAttrs = !fnNode.isAsync && caps.length === 0 && !fnContainsUnsafe(prog, id);
   let hasWriteViewParam = false;
   for (let i: usize = 0; i < (written.length as usize); i += 1) {
@@ -1525,11 +1535,20 @@ function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): vo
       const it = prog.tree.itemNode(st.a);
       if (it.kind === ItemKind.Function) {
         allFns.push(it.a);
+        const tf = targetFeatureString(prog.tree, it.attributes);
+        if (tf !== null) {
+          g.fnTargetFeatures.set(it.a, tf);
+        }
       }
     }
   }
   for (let i: usize = 0; i < (prog.tree.fnInstances.length as usize); i += 1) {
-    allFns.push(prog.tree.fnInstances[i].functionId);
+    const inst = prog.tree.fnInstances[i];
+    allFns.push(inst.functionId);
+    const baseTf = g.fnTargetFeatures.get(inst.of);
+    if (baseTf !== null) {
+      g.fnTargetFeatures.set(inst.functionId, baseTf.clone());
+    }
   }
   for (let i: usize = 0; i < (prog.names.methods.length as usize); i += 1) {
     allFns.push(prog.names.methods[i].method);

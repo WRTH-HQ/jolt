@@ -1,0 +1,398 @@
+// Lowers compiler built-in intrinsics for constant-time barriers, CPU feature
+// detection, and 128-bit hardware SIMD/crypto operations.
+
+import { Argument } from "../syntax/tree.jt";
+import {
+  InlineAsmDialect,
+  LlvmType,
+  LlvmValue,
+  llvmBuildAdd,
+  llvmBuildAnd,
+  llvmBuildBitCast,
+  llvmBuildCall2,
+  llvmBuildExtractElement,
+  llvmBuildExtractValue,
+  llvmBuildInBoundsGEP2,
+  llvmBuildInsertElement,
+  llvmBuildLoad2,
+  llvmBuildOr,
+  llvmBuildShuffleVector,
+  llvmBuildStore,
+  llvmBuildXor,
+  llvmConstInt,
+  llvmConstIntGetZExtValue,
+  llvmConstNull,
+  llvmConstVector,
+  llvmFunctionType,
+  llvmGetInlineAsm,
+  llvmGetIntrinsicDeclaration,
+  llvmGetUndef,
+  llvmInt1Type,
+  llvmInt8Type,
+  llvmInt32Type,
+  llvmInt64Type,
+  llvmIntType,
+  llvmLookupIntrinsicId,
+  llvmSetAlignment,
+  llvmStructType,
+  llvmVectorType,
+} from "./llvm.jt";
+import { CallValueResult, CodegenEngine, CodegenState, Program } from "./state.jt";
+
+function vec16i8(g: CodegenState): LlvmType {
+  return llvmVectorType(llvmInt8Type(g.context), 16);
+}
+
+function vec4i32(g: CodegenState): LlvmType {
+  return llvmVectorType(llvmInt32Type(g.context), 4);
+}
+
+function vec2i64(g: CodegenState): LlvmType {
+  return llvmVectorType(llvmInt64Type(g.context), 2);
+}
+
+function i128Type(g: CodegenState): LlvmType {
+  return llvmIntType(g.context, 128);
+}
+
+function toVec(g: CodegenState, val: LlvmValue, vecTy: LlvmType): LlvmValue {
+  return llvmBuildBitCast(g.builder, val, vecTy, "vcast");
+}
+
+function toI128(g: CodegenState, vec: LlvmValue): LlvmValue {
+  return llvmBuildBitCast(g.builder, vec, i128Type(g), "v128");
+}
+
+function shuffleMask(g: CodegenState, lanes: u32[]): LlvmValue {
+  const i32Ty = llvmInt32Type(g.context);
+  const vals: LlvmValue[] = [];
+  for (let i: usize = 0; i < (lanes.length as usize); i += 1) {
+    vals.push(llvmConstInt(i32Ty, lanes[i] as u64, false));
+  }
+  return llvmConstVector(vals);
+}
+
+function callNamedIntrinsic(
+  mut g: CodegenState,
+  name: string,
+  overloadTys: LlvmType[],
+  callArgs: LlvmValue[],
+  tag: string,
+): LlvmValue {
+  const id = llvmLookupIntrinsicId(name);
+  const fn = llvmGetIntrinsicDeclaration(g.module, id, overloadTys);
+  return g.call(fn, callArgs, tag);
+}
+
+function emitCtBarrier(mut g: CodegenState, val: LlvmValue, intTy: LlvmType): LlvmValue {
+  // Inline asm with side effects prevents LLVM from folding constant-time masks into branches.
+  const fnTy = llvmFunctionType(intTy, [intTy], false);
+  const asmVal = llvmGetInlineAsm(fnTy, "", "=r,0", true, false, InlineAsmDialect.Att, false);
+  return llvmBuildCall2(g.builder, fnTy, asmVal, [val], "ct.barrier");
+}
+
+export function tryLowerBuiltinIntrinsic(
+  mut g: CodegenState,
+  prog: Program,
+  eng: CodegenEngine,
+  intrinsicName: string,
+  args: Argument[],
+): CallValueResult? {
+  if (intrinsicName === "jolt_ct_barrier_u64" && args.length === 1) {
+    const val = eng.value(g, prog, args[0].value);
+    return { hasValue: true, value: emitCtBarrier(g, val, llvmInt64Type(g.context)) };
+  }
+  if (intrinsicName === "jolt_ct_barrier_u8" && args.length === 1) {
+    const val = eng.value(g, prog, args[0].value);
+    return { hasValue: true, value: emitCtBarrier(g, val, llvmInt8Type(g.context)) };
+  }
+  if (intrinsicName === "jolt_volatile_zero" && args.length === 2) {
+    const ptr = eng.value(g, prog, args[0].value);
+    const len = eng.value(g, prog, args[1].value);
+    const i8Ty = llvmInt8Type(g.context);
+    const i1Ty = llvmInt1Type(g.context);
+    callNamedIntrinsic(
+      g,
+      "llvm.memset",
+      [g.ptrType(), g.sizeType],
+      [ptr, llvmConstInt(i8Ty, 0, false), len, llvmConstInt(i1Ty, 1, false)],
+      "",
+    );
+    return { hasValue: false, value: llvmConstNull(g.ptrType()) };
+  }
+  if (intrinsicName === "jolt_x86_cpuid" && args.length === 3) {
+    const leaf = eng.value(g, prog, args[0].value);
+    const subleaf = eng.value(g, prog, args[1].value);
+    const outPtr = eng.value(g, prog, args[2].value);
+    const i32Ty = llvmInt32Type(g.context);
+    const retTy = llvmStructType(g.context, [i32Ty, i32Ty, i32Ty, i32Ty], false);
+    const fnTy = llvmFunctionType(retTy, [i32Ty, i32Ty], false);
+    const asmVal = llvmGetInlineAsm(
+      fnTy,
+      "cpuid",
+      "={ax},={bx},={cx},={dx},{ax},{cx},~{dirflag},~{fpsr},~{flags}",
+      true,
+      false,
+      InlineAsmDialect.Att,
+      false,
+    );
+    const regs = llvmBuildCall2(g.builder, fnTy, asmVal, [leaf, subleaf], "cpuid");
+    for (let i: u32 = 0; i < 4; i += 1) {
+      const regVal = llvmBuildExtractValue(g.builder, regs, i, "cpuid.reg");
+      const slot = llvmBuildInBoundsGEP2(
+        g.builder,
+        i32Ty,
+        outPtr,
+        [llvmConstInt(i32Ty, i as u64, false)],
+        "cpuid.slot",
+      );
+      llvmBuildStore(g.builder, regVal, slot);
+    }
+    return { hasValue: false, value: llvmConstNull(g.ptrType()) };
+  }
+
+  // 128-bit SIMD operations over u128 (LLVM cancels paired bitcasts inside hot loops).
+  if (intrinsicName === "jolt_v128_load" && args.length === 1) {
+    const ptr = eng.value(g, prog, args[0].value);
+    const vTy = vec16i8(g);
+    const loaded = llvmBuildLoad2(g.builder, vTy, ptr, "v128.load");
+    llvmSetAlignment(loaded, 1);
+    return { hasValue: true, value: toI128(g, loaded) };
+  }
+  if (intrinsicName === "jolt_v128_store" && args.length === 2) {
+    const ptr = eng.value(g, prog, args[0].value);
+    const val = eng.value(g, prog, args[1].value);
+    const vec = toVec(g, val, vec16i8(g));
+    const stored = llvmBuildStore(g.builder, vec, ptr);
+    llvmSetAlignment(stored, 1);
+    return { hasValue: false, value: llvmConstNull(g.ptrType()) };
+  }
+  if (intrinsicName === "jolt_v128_xor" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    return { hasValue: true, value: toI128(g, llvmBuildXor(g.builder, a, b, "vxor")) };
+  }
+  if (intrinsicName === "jolt_v128_and" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    return { hasValue: true, value: toI128(g, llvmBuildAnd(g.builder, a, b, "vand")) };
+  }
+  if (intrinsicName === "jolt_v128_or" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    return { hasValue: true, value: toI128(g, llvmBuildOr(g.builder, a, b, "vor")) };
+  }
+  if (intrinsicName === "jolt_v128_add32" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    return { hasValue: true, value: toI128(g, llvmBuildAdd(g.builder, a, b, "vadd32")) };
+  }
+  if (intrinsicName === "jolt_v128_add64" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    return { hasValue: true, value: toI128(g, llvmBuildAdd(g.builder, a, b, "vadd64")) };
+  }
+  if (intrinsicName === "jolt_v128_bswap" && args.length === 1) {
+    const vTy = vec16i8(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const mask = shuffleMask(g, [15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+    const res = llvmBuildShuffleVector(g.builder, a, llvmGetUndef(vTy), mask, "vbswap");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_bswap32" && args.length === 1) {
+    const vTy = vec16i8(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const mask = shuffleMask(g, [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]);
+    const res = llvmBuildShuffleVector(g.builder, a, llvmGetUndef(vTy), mask, "vbswap32");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_swap64" && args.length === 1) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const mask = shuffleMask(g, [1, 0]);
+    const res = llvmBuildShuffleVector(g.builder, a, llvmGetUndef(vTy), mask, "vswap64");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_shl_bytes" && args.length === 2) {
+    const vTy = vec16i8(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const n = llvmConstIntGetZExtValue(eng.value(g, prog, args[1].value)) as u32;
+    const lanes: u32[] = [];
+    for (let i: u32 = 0; i < 16; i += 1) {
+      lanes.push(i < n ? 0 : (16 + i - n));
+    }
+    const res = llvmBuildShuffleVector(g.builder, llvmConstNull(vTy), a, shuffleMask(g, lanes), "vshlb");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_shr_bytes" && args.length === 2) {
+    const vTy = vec16i8(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const n = llvmConstIntGetZExtValue(eng.value(g, prog, args[1].value)) as u32;
+    const lanes: u32[] = [];
+    for (let i: u32 = 0; i < 16; i += 1) {
+      lanes.push(i + n < 16 ? (i + n) : 16);
+    }
+    const res = llvmBuildShuffleVector(g.builder, a, llvmConstNull(vTy), shuffleMask(g, lanes), "vshrb");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_splat32" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const lane = llvmConstIntGetZExtValue(eng.value(g, prog, args[1].value)) as u32;
+    const mask = shuffleMask(g, [lane, lane, lane, lane]);
+    const res = llvmBuildShuffleVector(g.builder, a, llvmGetUndef(vTy), mask, "vsplat32");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_shuf32" && args.length === 6) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const i0 = llvmConstIntGetZExtValue(eng.value(g, prog, args[2].value)) as u32;
+    const i1 = llvmConstIntGetZExtValue(eng.value(g, prog, args[3].value)) as u32;
+    const i2 = llvmConstIntGetZExtValue(eng.value(g, prog, args[4].value)) as u32;
+    const i3 = llvmConstIntGetZExtValue(eng.value(g, prog, args[5].value)) as u32;
+    const res = llvmBuildShuffleVector(g.builder, a, b, shuffleMask(g, [i0, i1, i2, i3]), "vshuf32");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_v128_from_u64" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const i32Ty = llvmInt32Type(g.context);
+    const lo = eng.value(g, prog, args[0].value);
+    const hi = eng.value(g, prog, args[1].value);
+    const v0 = llvmBuildInsertElement(g.builder, llvmGetUndef(vTy), lo, llvmConstInt(i32Ty, 0, false), "v0");
+    const v1 = llvmBuildInsertElement(g.builder, v0, hi, llvmConstInt(i32Ty, 1, false), "v1");
+    return { hasValue: true, value: toI128(g, v1) };
+  }
+  if (intrinsicName === "jolt_v128_from_u32" && args.length === 4) {
+    const vTy = vec4i32(g);
+    const i32Ty = llvmInt32Type(g.context);
+    let vec = llvmGetUndef(vTy);
+    for (let i: u32 = 0; i < 4; i += 1) {
+      const elt = eng.value(g, prog, args[i as usize].value);
+      vec = llvmBuildInsertElement(g.builder, vec, elt, llvmConstInt(i32Ty, i as u64, false), "vi");
+    }
+    return { hasValue: true, value: toI128(g, vec) };
+  }
+  if (intrinsicName === "jolt_v128_lane64" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const lane = eng.value(g, prog, args[1].value);
+    return { hasValue: true, value: llvmBuildExtractElement(g.builder, a, lane, "lane64") };
+  }
+  if (intrinsicName === "jolt_v128_lane32" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const lane = eng.value(g, prog, args[1].value);
+    return { hasValue: true, value: llvmBuildExtractElement(g.builder, a, lane, "lane32") };
+  }
+
+  if (intrinsicName === "jolt_x86_aesenc" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const s = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const rk = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.x86.aesni.aesenc", [], [s, rk], "aesenc");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_aesenclast" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const s = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const rk = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.x86.aesni.aesenclast", [], [s, rk], "aesenclast");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_aeskeygenassist" && args.length === 2) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const imm = eng.value(g, prog, args[1].value);
+    const res = callNamedIntrinsic(g, "llvm.x86.aesni.aeskeygenassist", [], [a, imm], "aeskeygen");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_pclmulqdq" && args.length === 3) {
+    const vTy = vec2i64(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const imm = eng.value(g, prog, args[2].value);
+    const res = callNamedIntrinsic(g, "llvm.x86.pclmulqdq", [], [a, b, imm], "pclmul");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_sha256rnds2" && args.length === 3) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const c = toVec(g, eng.value(g, prog, args[2].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.x86.sha256rnds2", [], [a, b, c], "sha256rnds2");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_sha256msg1" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.x86.sha256msg1", [], [a, b], "sha256msg1");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_x86_sha256msg2" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.x86.sha256msg2", [], [a, b], "sha256msg2");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+
+  if (intrinsicName === "jolt_arm_aese" && args.length === 2) {
+    const vTy = vec16i8(g);
+    const d = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const k = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.aese", [], [d, k], "aese");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_aesmc" && args.length === 1) {
+    const vTy = vec16i8(g);
+    const d = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.aesmc", [], [d], "aesmc");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_pmull64" && args.length === 2) {
+    const a = eng.value(g, prog, args[0].value);
+    const b = eng.value(g, prog, args[1].value);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.neon.pmull64", [], [a, b], "pmull64");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_sha256h" && args.length === 3) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const c = toVec(g, eng.value(g, prog, args[2].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.sha256h", [], [a, b, c], "sha256h");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_sha256h2" && args.length === 3) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const c = toVec(g, eng.value(g, prog, args[2].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.sha256h2", [], [a, b, c], "sha256h2");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_sha256su0" && args.length === 2) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.sha256su0", [], [a, b], "sha256su0");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+  if (intrinsicName === "jolt_arm_sha256su1" && args.length === 3) {
+    const vTy = vec4i32(g);
+    const a = toVec(g, eng.value(g, prog, args[0].value), vTy);
+    const b = toVec(g, eng.value(g, prog, args[1].value), vTy);
+    const c = toVec(g, eng.value(g, prog, args[2].value), vTy);
+    const res = callNamedIntrinsic(g, "llvm.aarch64.crypto.sha256su1", [], [a, b, c], "sha256su1");
+    return { hasValue: true, value: toI128(g, res) };
+  }
+
+  return null;
+}

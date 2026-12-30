@@ -1100,6 +1100,7 @@ export class CodegenState {
   covPoints: CovPoint[];
   sanitizeUndefined: boolean;
   ownReuseParams: ScopeEntry[];
+  fnTargetFeatures: Map<FunctionId, string>;
 
   constructor(
     ctx: LlvmContext,
@@ -1266,6 +1267,7 @@ export class CodegenState {
     this.covPoints = [];
     this.sanitizeUndefined = false;
     this.ownReuseParams = [];
+    this.fnTargetFeatures = new Map<FunctionId, string>();
   }
 
   emitCovHit(prog: Program, offset: u32, kind: string, name: string): void {
