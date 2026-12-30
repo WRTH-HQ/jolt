@@ -1,0 +1,13 @@
+{
+  "title": "Reference",
+  "order": 3,
+  "nav": "docs",
+  "pages": [
+    { "file": "syntax.md", "title": "Syntax & Operators" },
+    { "file": "types.md", "title": "Types & Collections" },
+    { "file": "attributes.md", "title": "Attributes & Modifiers" },
+    { "file": "errors-and-concurrency.md", "title": "Errors & Concurrency" },
+    { "file": "low-level.md", "title": "Low-Level & C ABI" },
+    { "file": "cli-and-manifest.md", "title": "CLI & Manifest" }
+  ]
+}
