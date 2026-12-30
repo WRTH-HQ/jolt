@@ -910,7 +910,7 @@ def brand_svg() -> str:
 
 def render_footer(base: str, version: str, *, docs: bool = False) -> str:
     links = f"""      <div class="footer-links">
-        <a href="{base}docs/tutorials/01-first-program/">Docs</a>
+        <a href="{base}docs/">Docs</a>
         <a href="{base}docs/reference/std/">Stdlib</a>
         <a href="{base}benchmarks/">Benchmarks</a>
         <a href="{base}changelog/">Changelog</a>
@@ -979,7 +979,7 @@ def render_shell(
           <span class="brand-version">v{html.escape(version)}</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="{base}docs/tutorials/01-first-program/"{nav_cls("docs")}>Docs</a>
+          <a href="{base}docs/"{nav_cls("docs")}>Docs</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
         </nav>
