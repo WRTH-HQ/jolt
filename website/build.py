@@ -52,14 +52,13 @@ def _doc_url_for(src_rel: str) -> str:
 
 def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]:
     section_dirs = sorted(
-        (d for d in DOCS_DIR.iterdir() if d.is_dir() and not d.name.startswith(".")),
+        {p.parent for p in DOCS_DIR.rglob("_section.json") if p.parent != DOCS_DIR},
         key=lambda d: (
-            json.loads((d / "_section.json").read_text(encoding="utf-8")).get("order", 999)
-            if (d / "_section.json").exists()
-            else 999,
-            d.name,
+            json.loads((d / "_section.json").read_text(encoding="utf-8")).get("order", 999),
+            d.relative_to(DOCS_DIR).as_posix(),
         ),
     )
+    section_dir_set = set(section_dirs)
 
     sections: list[tuple[str, str, list[tuple[str, str, str]]]] = []
     for sdir in section_dirs:
@@ -98,6 +97,10 @@ def discover_doc_sections() -> list[tuple[str, str, list[tuple[str, str, str]]]]
                     seen.add(rel)
 
         for fpath in sorted(sdir.rglob("*.md")):
+            # Skip markdown files belonging to a nested child section directory.
+            rel_parents = fpath.relative_to(sdir).parents
+            if any(p != Path(".") and (sdir / p) in section_dir_set for p in rel_parents):
+                continue
             rel = fpath.relative_to(DOCS_DIR).as_posix()
             if rel in seen:
                 continue
@@ -907,8 +910,8 @@ def brand_svg() -> str:
 
 def render_footer(base: str, version: str, *, docs: bool = False) -> str:
     links = f"""      <div class="footer-links">
-        <a href="{base}docs/overview/getting-started/">Docs</a>
-        <a href="{base}docs/std/">Stdlib</a>
+        <a href="{base}docs/tutorials/01-first-program/">Docs</a>
+        <a href="{base}docs/reference/std/">Stdlib</a>
         <a href="{base}benchmarks/">Benchmarks</a>
         <a href="{base}changelog/">Changelog</a>
         <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -976,7 +979,7 @@ def render_shell(
           <span class="brand-version">v{html.escape(version)}</span>
         </a>
         <nav class="nav-links" aria-label="Primary">
-          <a href="{base}docs/overview/getting-started/"{nav_cls("docs")}>Docs</a>
+          <a href="{base}docs/tutorials/01-first-program/"{nav_cls("docs")}>Docs</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
         </nav>
@@ -1232,7 +1235,7 @@ def build_homepage(version: str) -> str:
         </div>
 
         <div class="hero-actions">
-          <a class="cta-primary" href="docs/overview/getting-started/">Get Started →</a>
+          <a class="cta-primary" href="docs/tutorials/01-first-program/">Get Started →</a>
           <a class="cta-link" href="benchmarks/">Benchmarks</a>
           <a class="cta-link" href="changelog/">Changelog</a>
           <a class="cta-link" href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -1266,7 +1269,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">02 / SYNTAX</div>
           <h2 class="band-h2">Reads like TypeScript. Ships native.</h2>
           <p class="band-copy">No virtual machine, no bundler, no runtime download. Write familiar code and compile straight to machine code.</p>
-          <a class="band-link" href="docs/guide/basics/">Language guide →</a>
+          <a class="band-link" href="docs/tutorials/02-data-and-control-flow/">Language tutorials →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs-row">
@@ -1300,7 +1303,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">03 / OWNERSHIP</div>
           <h2 class="band-h2">No lifetime annotations.</h2>
           <p class="band-copy">Every value has one owner and frees deterministically when its scope ends. Borrows are inferred automatically—no <code>&lt;'a&gt;</code> wiring and no GC pauses.</p>
-          <a class="band-link" href="docs/guide/ownership/">Ownership rules →</a>
+          <a class="band-link" href="docs/explanation/memory-and-ownership/">Ownership rules →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs" role="tablist" aria-label="Ownership examples">
@@ -1319,7 +1322,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">04 / ERRORS</div>
           <h2 class="band-h2">Errors are values.</h2>
           <p class="band-copy">No hidden exceptions. Compose fallible calls across modules with <code>Result&lt;T, Error&gt;</code>, handle failures inline with <code>catch</code>, and isolate bugs per task.</p>
-          <a class="band-link" href="docs/guide/errors/">Error handling →</a>
+          <a class="band-link" href="docs/explanation/errors-and-safety/">Error handling →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs" role="tablist" aria-label="Error handling examples">
@@ -1338,7 +1341,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">05 / CONCURRENCY</div>
           <h2 class="band-h2">Multi-core async with cleanup.</h2>
           <p class="band-copy">Stackless tasks run across all CPU cores with compile-time data-race checks. Dropping a race or timeout cancels losers and runs cleanup before returning.</p>
-          <a class="band-link" href="docs/guide/concurrency/">Concurrency guide →</a>
+          <a class="band-link" href="docs/explanation/concurrency-model/">Concurrency model →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs" role="tablist" aria-label="Concurrency examples">
@@ -1355,12 +1358,12 @@ def build_homepage(version: str) -> str:
       <div class="container band-grid">
         <div class="band-left">
           <div class="band-kicker">06 / TOOLCHAIN</div>
-          <h2 class="band-h2">One binary. 19 modules.</h2>
+          <h2 class="band-h2">One binary. 20 modules.</h2>
           <p class="band-copy">Compiler, package manager, formatter, test runner, and LSP ship in one self-hosted executable—alongside a consistent <code>Noun.verb</code> standard library.</p>
           <div class="band-links-col">
-            <a class="band-link" href="docs/std/">Standard library →</a>
-            <a class="band-link" href="docs/tooling/cli/">CLI manual →</a>
-            <a class="band-link" href="docs/tooling/cross-compilation/">Cross-compilation →</a>
+            <a class="band-link" href="docs/reference/std/">Standard library →</a>
+            <a class="band-link" href="docs/reference/cli-and-manifest/">CLI reference →</a>
+            <a class="band-link" href="docs/how-to/cross-compile-and-c-ffi/">Cross-compilation →</a>
           </div>
         </div>
         <div class="band-right">

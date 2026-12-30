@@ -2,32 +2,49 @@
 
 Jolt is a compiled systems programming language built on LLVM. It compiles to standalone native binaries with deterministic memory management, compile-time data-race safety, and explicit error values.
 
-This documentation has four parts: an overview for getting started, the language guide, the standard library reference, and the toolchain manual.
+This documentation follows the [Diátaxis](https://diataxis.fr/) structure so you can go straight to what you need.
 
-## Overview
+## Tutorials
 
-Start with [Getting Started](overview/getting-started.md) to install Jolt, build and run your first program, create a project with `jolt init`, and learn the core concepts of the language.
+New to Jolt or new to systems programming? Follow these hands-on lessons in order:
 
-## Language Guide
+1. [Your First Program](tutorials/01-first-program.md): install Jolt, build your first native binary, and start a project with `jolt init`.
+2. [Data & Control Flow](tutorials/02-data-and-control-flow.md): work with variables, sized integers, UTF-8 strings, arrays, functions, loops, and `switch`.
+3. [Types, Objects & Errors](tutorials/03-types-objects-and-errors.md): model data with objects, classes, optionals (`T?`), enums, generics, and `Result<T, E>`.
+4. [Ownership in Practice](tutorials/04-ownership-in-practice.md): learn borrowing, `mut`, `own`, `.clone()`, `@mustUse`, and `@linear` without a garbage collector.
+5. [Build a Concurrent Web Service](tutorials/05-concurrent-web-service.md): build, test, and ship a multi-core async HTTP JSON service.
 
-Read the chapters in order or open a specific topic:
+## How-to Guides
 
-1. [Names, variables, functions and operators](guide/basics.md) covers lexical scope, `const` and `let`, functions, operators, loops, and `switch`.
-2. [Types](guide/types.md) covers primitive types, sized integers (`i8` to `i128`, `u8` to `u128`, `isize`, `usize`), floats (`f32`, `f64`), UTF-8 strings, optionals (`T?`), union narrowing, enums, arrays, views, `Map`, and `Set`.
-3. [Objects, interfaces, classes and generics](guide/objects.md) covers object layouts, interfaces, classes, deterministic cleanup, value equality (`===`), and generics.
-4. [Ownership](guide/ownership.md) explains the eight ownership and borrowing rules that free memory deterministically without a garbage collector or lifetime annotations.
-5. [Errors](guide/errors.md) covers `Result<T, E>`, `Ok`, `Err`, the built-in `Error` interface, propagating errors with `try`, handling errors with `catch`, and task isolation.
-6. [Concurrency](guide/concurrency.md) covers multi-core `async` and `await`, `spawn`, `blocking`, structured cancellation, `Channel<T>`, `Shared<T>`, and `TaskGroup`.
-7. [Low-level programming](guide/low-level.md) covers fixed-size arrays (`Array<T, N>`), layout attributes, `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline assembly, C bindings, and freestanding builds.
-8. [Projects, modules and tools](guide/projects.md) covers project manifests, modules, `main`, built-in tests, embedded files, conditional compilation (`@target`), and package permissions.
+Already know what you want to build? Jump straight to a task recipe:
 
-## Standard Library
+- [HTTP & Networking](how-to/http-and-networking.md): HTTP/1.1, HTTP/2, WebSockets, SSE, HTTPS/TLS, TCP, and UDP.
+- [Files, JSON & CLI Tools](how-to/files-json-and-cli.md): files, paths, CLI flags, JSON, regular expressions, and compression.
+- [Testing & Debugging](how-to/testing-and-debugging.md): unit tests, `--check-memory`, sanitizers, deterministic concurrency testing, coverage, and benchmarks.
+- [Packages & Workspaces](how-to/packages-and-workspaces.md): `jolt.json`, dependencies, workspaces, capability permissions, asset embedding, and `@target`.
+- [Cross-Compilation & C FFI](how-to/cross-compile-and-c-ffi.md): cross-target builds, calling C libraries, and exporting C libraries with `@extern("C")`.
+- [Optimize Memory & Speed](how-to/optimize-memory-and-speed.md): borrows, `Arena`, `MultiArray<T>`, `View<T>`, layout control, and profile-guided optimization.
+- [Freestanding & Unsafe Code](how-to/freestanding-and-unsafe.md): `"runtime": "none"`, `unsafe`, `Pointer<T>`, `Atomic<T>`, `volatile`, and inline assembly.
 
-The [standard library reference](std/README.md) documents the built-in types and all 19 `std/*` modules:
+## Reference
 
-[`std/cli`](std/cli.md), [`std/collections`](std/collections.md), [`std/compress`](std/compress.md), [`std/crypto`](std/crypto.md), [`std/fs`](std/fs.md), [`std/http`](std/http.md), [`std/io`](std/io.md), [`std/json`](std/json.md), [`std/log`](std/log.md), [`std/math`](std/math.md), [`std/mem`](std/mem.md), [`std/net`](std/net.md), [`std/os`](std/os.md), [`std/path`](std/path.md), [`std/process`](std/process.md), [`std/random`](std/random.md), [`std/regex`](std/regex.md), [`std/test`](std/test.md), and [`std/time`](std/time.md).
+Need exact syntax, flags, or API signatures? Look them up directly:
 
-## Tooling and Platforms
+- [Syntax & Operators](reference/syntax.md): lexical rules, declarations, operators, control flow, and modules.
+- [Types & Collections](reference/types.md): primitives, sized integers, strings, optionals, unions, enums, `Array<T, N>`, `View<T>`, `MultiArray<T>`, `Map`, `Set`, objects, interfaces, classes, and generics.
+- [Attributes & Modifiers](reference/attributes.md): `@layout`, `@packed`, `@align`, `@extern`, `@target`, `@mustUse`, `@linear`, `@deprecated`, `own`, and `mut`.
+- [Errors & Concurrency](reference/errors-and-concurrency.md): `Result<T, E>`, `Error`, `try`, `catch`, `Promise<T>`, `Channel<T>`, `Shared<T>`, `TaskGroup`, `spawn`, and `blocking`.
+- [Low-Level & C ABI](reference/low-level.md): `unsafe`, `Pointer<T>`, `Atomic<T>`, `Arena`, `volatile`, inline `asm`, C ABI mapping, and freestanding rules.
+- [CLI & Manifest](reference/cli-and-manifest.md): all `jolt` commands, flags, `jolt.json`, workspaces, permissions, formatter, LSP, and environment variables.
+- [Standard Library](reference/std/README.md): built-in prelude types and all 20 `std/*` modules ([`std/cli`](reference/std/cli.md), [`std/collections`](reference/std/collections.md), [`std/compress`](reference/std/compress.md), [`std/crypto`](reference/std/crypto.md), [`std/fs`](reference/std/fs.md), [`std/http`](reference/std/http.md), [`std/io`](reference/std/io.md), [`std/iter`](reference/std/iter.md), [`std/json`](reference/std/json.md), [`std/log`](reference/std/log.md), [`std/math`](reference/std/math.md), [`std/mem`](reference/std/mem.md), [`std/net`](reference/std/net.md), [`std/os`](reference/std/os.md), [`std/path`](reference/std/path.md), [`std/process`](reference/std/process.md), [`std/random`](reference/std/random.md), [`std/regex`](reference/std/regex.md), [`std/test`](reference/std/test.md), [`std/time`](reference/std/time.md)).
 
-- [CLI and package manager](tooling/cli.md) documents every `jolt` command, `jolt.json`, workspaces, `jolt.lock`, incremental build caching, formatting, and the language server.
-- [Cross-compilation and C FFI](tooling/cross-compilation.md) documents target triples, building for Linux, macOS, Windows, Android, and iOS, exporting C libraries with `@extern("C")`, and freestanding builds (`"runtime": "none"`).
+## Explanation
+
+Want to understand why Jolt works the way it does?
+
+- [Memory & Ownership](explanation/memory-and-ownership.md): stack vs heap, the eight ownership rules, deterministic cleanup, ARC, and the slab allocator.
+- [Errors & Safety](explanation/errors-and-safety.md): why Jolt uses `Result<T, E>` and `null` instead of exceptions and `undefined`, plus task isolation.
+- [Concurrency Model](explanation/concurrency-model.md): multi-core work-stealing tasks, non-blocking OS I/O, structured concurrency, and compile-time data-race safety.
+- [Coming from TypeScript](explanation/coming-from-typescript.md): mental-model shifts and gotchas when moving from JavaScript or TypeScript.
+- [Design Decisions](explanation/design-decisions.md): recorded language and compiler design decisions.
+- [Architecture & Roadmap](explanation/architecture-and-roadmap.md): deep modules connected by queries, LLVM pipeline, and version roadmap.

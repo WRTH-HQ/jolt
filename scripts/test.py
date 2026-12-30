@@ -245,7 +245,7 @@ def test_doc_samples():
             if p.returncode != 0:
                 failures.append(f"{label}: {p.stderr.decode(errors='replace').strip()}")
                 continue
-            if label.startswith("docs/std/"):
+            if label.startswith("docs/reference/std/"):
                 src = open(fname, "r", encoding="utf-8").read()
                 if "function main(" in src:
                     checked_std += 1

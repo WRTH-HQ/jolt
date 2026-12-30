@@ -7,7 +7,7 @@ description: How the compiler's code is divided, into deep modules connected by 
 
 The compiler is deep modules connected by queries. The decision and its
 reasons are in
-[`docs/spec/roadmap.md`](../../../docs/spec/roadmap.md#deep-modules-connected-by-queries).
+[`docs/explanation/architecture-and-roadmap.md`](../../../docs/explanation/architecture-and-roadmap.md#deep-modules-connected-by-queries).
 This skill holds the working rules.
 
 - **Deep module**: one responsibility, a small interface, a lot of work
@@ -43,7 +43,7 @@ This skill holds the working rules.
   it, and every other module gets its answers from the query.
 - **A query is a plain function** with a cache table in its home module.
   The same key always gives the same answer. Keys are indexes into the
-  compiler's arrays ("Compiler structure" in `docs/spec/decisions.md`).
+  compiler's arrays ("Compiler structure" in `docs/explanation/design-decisions.md`).
 - **Errors are part of the answer.** A query returns the errors it found
   with its result, so a cached answer still carries them and each one is
   shown once.
@@ -51,7 +51,7 @@ This skill holds the working rules.
   Queries start after parsing.
 - **A query that can reach itself is solved by its home as a group.** Modes
   of functions that call each other are the known case ("What the checker
-  has to do" in `docs/guide/ownership.md`). Report any other cycle to the owner.
+  has to do" in `docs/explanation/memory-and-ownership.md`). Report any other cycle to the owner.
 
 ## Done when
 
