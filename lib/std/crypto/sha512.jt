@@ -1,10 +1,9 @@
 import { wrap } from "std/math";
-import { Pointer } from "std/mem";
+import { Pointer, asm } from "std/mem";
 import { Hex } from "std/crypto/encoding";
 import {
   CPU_ARM_SHA512,
   CPU_X86_AVX2_BMI2,
-  V256,
   cpuCryptoFeatures,
   jolt_v128_add64,
   jolt_v128_alignr,
@@ -17,16 +16,6 @@ import {
   jolt_v128_store,
   jolt_v128_swap64,
   jolt_v128_xor,
-  jolt_v256_add64,
-  jolt_v256_alignr128,
-  jolt_v256_bswap64,
-  jolt_v256_dup128,
-  jolt_v256_load,
-  jolt_v256_pair,
-  jolt_v256_shl64,
-  jolt_v256_shr64,
-  jolt_v256_store,
-  jolt_v256_xor,
 } from "std/crypto/hw";
 @target("aarch64")
 import {
@@ -216,30 +205,6 @@ function sha512SchedV128(w0: u128, w1: u128, w4: u128, w5: u128, w7: u128): u128
     jolt_v128_xor(jolt_v128_shl64(r1, 42), jolt_v128_shr64(v1, 42)),
   );
   return jolt_v128_add64(sum, s1);
-}
-
-@target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
-function sha512SchedV256(w0: V256, w1: V256, w4: V256, w5: V256, w7: V256): V256 {
-  const t0 = jolt_v256_alignr128(w1, w0, 8);
-  const t1 = jolt_v256_alignr128(w5, w4, 8);
-  let sum = jolt_v256_add64(w0, t1);
-  const u0 = jolt_v256_shr64(t0, 1);
-  const v0 = jolt_v256_shr64(t0, 7);
-  const r0 = jolt_v256_shl64(t0, 56);
-  const s0 = jolt_v256_xor(
-    jolt_v256_xor(jolt_v256_xor(v0, u0), r0),
-    jolt_v256_xor(jolt_v256_shr64(u0, 7), jolt_v256_shl64(r0, 7)),
-  );
-  sum = jolt_v256_add64(sum, s0);
-  const u1 = jolt_v256_shr64(w7, 6);
-  const v1 = jolt_v256_shr64(w7, 19);
-  const r1 = jolt_v256_shl64(w7, 3);
-  const s1 = jolt_v256_xor(
-    jolt_v256_xor(jolt_v256_xor(u1, r1), v1),
-    jolt_v256_xor(jolt_v256_shl64(r1, 42), jolt_v256_shr64(v1, 42)),
-  );
-  return jolt_v256_add64(sum, s1);
 }
 
 @target("x86_64")
@@ -632,462 +597,43 @@ const SHA512_K2: Aligned160U64 = { data: [
 ] };
 
 @target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
-function sha512Rounds80Block1(state: Pointer<u64>, wp: Pointer<u64>): void {
-  let a = unsafe state.add(0).read();
-  let b = unsafe state.add(1).read();
-  let c = unsafe state.add(2).read();
-  let d = unsafe state.add(3).read();
-  let e = unsafe state.add(4).read();
-  let f = unsafe state.add(5).read();
-  let g = unsafe state.add(6).read();
-  let h = unsafe state.add(7).read();
-  let y2 = b ^ c;
+function sha512Compress2xAvx2Asm(ctx: Pointer<u8>): void {
   unsafe {
-    for (let idx: usize = 0; idx < 160; idx += 32) {
-      h = wrap.add(h, wp.add(idx + 2).read());
-      h = wrap.add(h, e & f);
-      h = wrap.add(h, (~e) & g);
-      h = wrap.add(h, rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41));
-      d = wrap.add(d, h);
-      let y1 = a ^ b;
-      h = wrap.add(h, (y1 & y2) ^ b);
-      y2 = y1;
-      h = wrap.add(h, rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39));
-      g = wrap.add(g, wp.add(idx + 3).read());
-      g = wrap.add(g, d & e);
-      g = wrap.add(g, (~d) & f);
-      g = wrap.add(g, rotr64(d, 14) ^ rotr64(d, 18) ^ rotr64(d, 41));
-      c = wrap.add(c, g);
-      y1 = h ^ a;
-      g = wrap.add(g, (y1 & y2) ^ a);
-      y2 = y1;
-      g = wrap.add(g, rotr64(h, 28) ^ rotr64(h, 34) ^ rotr64(h, 39));
-      f = wrap.add(f, wp.add(idx + 6).read());
-      f = wrap.add(f, c & d);
-      f = wrap.add(f, (~c) & e);
-      f = wrap.add(f, rotr64(c, 14) ^ rotr64(c, 18) ^ rotr64(c, 41));
-      b = wrap.add(b, f);
-      y1 = g ^ h;
-      f = wrap.add(f, (y1 & y2) ^ h);
-      y2 = y1;
-      f = wrap.add(f, rotr64(g, 28) ^ rotr64(g, 34) ^ rotr64(g, 39));
-      e = wrap.add(e, wp.add(idx + 7).read());
-      e = wrap.add(e, b & c);
-      e = wrap.add(e, (~b) & d);
-      e = wrap.add(e, rotr64(b, 14) ^ rotr64(b, 18) ^ rotr64(b, 41));
-      a = wrap.add(a, e);
-      y1 = f ^ g;
-      e = wrap.add(e, (y1 & y2) ^ g);
-      y2 = y1;
-      e = wrap.add(e, rotr64(f, 28) ^ rotr64(f, 34) ^ rotr64(f, 39));
-      d = wrap.add(d, wp.add(idx + 10).read());
-      d = wrap.add(d, a & b);
-      d = wrap.add(d, (~a) & c);
-      d = wrap.add(d, rotr64(a, 14) ^ rotr64(a, 18) ^ rotr64(a, 41));
-      h = wrap.add(h, d);
-      y1 = e ^ f;
-      d = wrap.add(d, (y1 & y2) ^ f);
-      y2 = y1;
-      d = wrap.add(d, rotr64(e, 28) ^ rotr64(e, 34) ^ rotr64(e, 39));
-      c = wrap.add(c, wp.add(idx + 11).read());
-      c = wrap.add(c, h & a);
-      c = wrap.add(c, (~h) & b);
-      c = wrap.add(c, rotr64(h, 14) ^ rotr64(h, 18) ^ rotr64(h, 41));
-      g = wrap.add(g, c);
-      y1 = d ^ e;
-      c = wrap.add(c, (y1 & y2) ^ e);
-      y2 = y1;
-      c = wrap.add(c, rotr64(d, 28) ^ rotr64(d, 34) ^ rotr64(d, 39));
-      b = wrap.add(b, wp.add(idx + 14).read());
-      b = wrap.add(b, g & h);
-      b = wrap.add(b, (~g) & a);
-      b = wrap.add(b, rotr64(g, 14) ^ rotr64(g, 18) ^ rotr64(g, 41));
-      f = wrap.add(f, b);
-      y1 = c ^ d;
-      b = wrap.add(b, (y1 & y2) ^ d);
-      y2 = y1;
-      b = wrap.add(b, rotr64(c, 28) ^ rotr64(c, 34) ^ rotr64(c, 39));
-      a = wrap.add(a, wp.add(idx + 15).read());
-      a = wrap.add(a, f & g);
-      a = wrap.add(a, (~f) & h);
-      a = wrap.add(a, rotr64(f, 14) ^ rotr64(f, 18) ^ rotr64(f, 41));
-      e = wrap.add(e, a);
-      y1 = b ^ c;
-      a = wrap.add(a, (y1 & y2) ^ c);
-      y2 = y1;
-      a = wrap.add(a, rotr64(b, 28) ^ rotr64(b, 34) ^ rotr64(b, 39));
-      h = wrap.add(h, wp.add(idx + 18).read());
-      h = wrap.add(h, e & f);
-      h = wrap.add(h, (~e) & g);
-      h = wrap.add(h, rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41));
-      d = wrap.add(d, h);
-      y1 = a ^ b;
-      h = wrap.add(h, (y1 & y2) ^ b);
-      y2 = y1;
-      h = wrap.add(h, rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39));
-      g = wrap.add(g, wp.add(idx + 19).read());
-      g = wrap.add(g, d & e);
-      g = wrap.add(g, (~d) & f);
-      g = wrap.add(g, rotr64(d, 14) ^ rotr64(d, 18) ^ rotr64(d, 41));
-      c = wrap.add(c, g);
-      y1 = h ^ a;
-      g = wrap.add(g, (y1 & y2) ^ a);
-      y2 = y1;
-      g = wrap.add(g, rotr64(h, 28) ^ rotr64(h, 34) ^ rotr64(h, 39));
-      f = wrap.add(f, wp.add(idx + 22).read());
-      f = wrap.add(f, c & d);
-      f = wrap.add(f, (~c) & e);
-      f = wrap.add(f, rotr64(c, 14) ^ rotr64(c, 18) ^ rotr64(c, 41));
-      b = wrap.add(b, f);
-      y1 = g ^ h;
-      f = wrap.add(f, (y1 & y2) ^ h);
-      y2 = y1;
-      f = wrap.add(f, rotr64(g, 28) ^ rotr64(g, 34) ^ rotr64(g, 39));
-      e = wrap.add(e, wp.add(idx + 23).read());
-      e = wrap.add(e, b & c);
-      e = wrap.add(e, (~b) & d);
-      e = wrap.add(e, rotr64(b, 14) ^ rotr64(b, 18) ^ rotr64(b, 41));
-      a = wrap.add(a, e);
-      y1 = f ^ g;
-      e = wrap.add(e, (y1 & y2) ^ g);
-      y2 = y1;
-      e = wrap.add(e, rotr64(f, 28) ^ rotr64(f, 34) ^ rotr64(f, 39));
-      d = wrap.add(d, wp.add(idx + 26).read());
-      d = wrap.add(d, a & b);
-      d = wrap.add(d, (~a) & c);
-      d = wrap.add(d, rotr64(a, 14) ^ rotr64(a, 18) ^ rotr64(a, 41));
-      h = wrap.add(h, d);
-      y1 = e ^ f;
-      d = wrap.add(d, (y1 & y2) ^ f);
-      y2 = y1;
-      d = wrap.add(d, rotr64(e, 28) ^ rotr64(e, 34) ^ rotr64(e, 39));
-      c = wrap.add(c, wp.add(idx + 27).read());
-      c = wrap.add(c, h & a);
-      c = wrap.add(c, (~h) & b);
-      c = wrap.add(c, rotr64(h, 14) ^ rotr64(h, 18) ^ rotr64(h, 41));
-      g = wrap.add(g, c);
-      y1 = d ^ e;
-      c = wrap.add(c, (y1 & y2) ^ e);
-      y2 = y1;
-      c = wrap.add(c, rotr64(d, 28) ^ rotr64(d, 34) ^ rotr64(d, 39));
-      b = wrap.add(b, wp.add(idx + 30).read());
-      b = wrap.add(b, g & h);
-      b = wrap.add(b, (~g) & a);
-      b = wrap.add(b, rotr64(g, 14) ^ rotr64(g, 18) ^ rotr64(g, 41));
-      f = wrap.add(f, b);
-      y1 = c ^ d;
-      b = wrap.add(b, (y1 & y2) ^ d);
-      y2 = y1;
-      b = wrap.add(b, rotr64(c, 28) ^ rotr64(c, 34) ^ rotr64(c, 39));
-      a = wrap.add(a, wp.add(idx + 31).read());
-      a = wrap.add(a, f & g);
-      a = wrap.add(a, (~f) & h);
-      a = wrap.add(a, rotr64(f, 14) ^ rotr64(f, 18) ^ rotr64(f, 41));
-      e = wrap.add(e, a);
-      y1 = b ^ c;
-      a = wrap.add(a, (y1 & y2) ^ c);
-      y2 = y1;
-      a = wrap.add(a, rotr64(b, 28) ^ rotr64(b, 34) ^ rotr64(b, 39));
-    }
-    state.add(0).write(wrap.add(state.add(0).read(), a));
-    state.add(1).write(wrap.add(state.add(1).read(), b));
-    state.add(2).write(wrap.add(state.add(2).read(), c));
-    state.add(3).write(wrap.add(state.add(3).read(), d));
-    state.add(4).write(wrap.add(state.add(4).read(), e));
-    state.add(5).write(wrap.add(state.add(5).read(), f));
-    state.add(6).write(wrap.add(state.add(6).read(), g));
-    state.add(7).write(wrap.add(state.add(7).read(), h));
+    asm(
+      "vmovdqa 2592({ctx}), %ymm8; movq {ctx}, 2624({ctx}); leaq 1280({ctx}), %rax; movq %rax, 2632({ctx}); movq 2568({ctx}), %rax; movq 2584({ctx}), %rcx; vmovdqu 0(%rax), %xmm0; vinserti128 $1, 128(%rax), %ymm0, %ymm0; vpshufb %ymm8, %ymm0, %ymm0; vpaddq 0(%rcx), %ymm0, %ymm9; vmovdqa %ymm9, 0({ctx}); vmovdqu 16(%rax), %xmm1; vinserti128 $1, 144(%rax), %ymm1, %ymm1; vpshufb %ymm8, %ymm1, %ymm1; vpaddq 32(%rcx), %ymm1, %ymm9; vmovdqa %ymm9, 32({ctx}); vmovdqu 32(%rax), %xmm2; vinserti128 $1, 160(%rax), %ymm2, %ymm2; vpshufb %ymm8, %ymm2, %ymm2; vpaddq 64(%rcx), %ymm2, %ymm9; vmovdqa %ymm9, 64({ctx}); vmovdqu 48(%rax), %xmm3; vinserti128 $1, 176(%rax), %ymm3, %ymm3; vpshufb %ymm8, %ymm3, %ymm3; vpaddq 96(%rcx), %ymm3, %ymm9; vmovdqa %ymm9, 96({ctx}); vmovdqu 64(%rax), %xmm4; vinserti128 $1, 192(%rax), %ymm4, %ymm4; vpshufb %ymm8, %ymm4, %ymm4; vpaddq 128(%rcx), %ymm4, %ymm9; vmovdqa %ymm9, 128({ctx}); vmovdqu 80(%rax), %xmm5; vinserti128 $1, 208(%rax), %ymm5, %ymm5; vpshufb %ymm8, %ymm5, %ymm5; vpaddq 160(%rcx), %ymm5, %ymm9; vmovdqa %ymm9, 160({ctx}); vmovdqu 96(%rax), %xmm6; vinserti128 $1, 224(%rax), %ymm6, %ymm6; vpshufb %ymm8, %ymm6, %ymm6; vpaddq 192(%rcx), %ymm6, %ymm9; vmovdqa %ymm9, 192({ctx}); vmovdqu 112(%rax), %xmm7; vinserti128 $1, 240(%rax), %ymm7, %ymm7; vpshufb %ymm8, %ymm7, %ymm7; vpaddq 224(%rcx), %ymm7, %ymm9; vmovdqa %ymm9, 224({ctx}); addq $256, 2568({ctx}); leaq 256({ctx}), %rbx; addq $256, %rcx; movq $4, %rdx; 0:; vpalignr $8, %ymm0, %ymm1, %ymm9; vpalignr $8, %ymm4, %ymm5, %ymm10; vpaddq %ymm10, %ymm0, %ymm0; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpsrlq $6, %ymm7, %ymm10; vpsrlq $19, %ymm7, %ymm11; vpsllq $3, %ymm7, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm0, %ymm0; vpaddq 0(%rcx), %ymm0, %ymm9; vmovdqa %ymm9, 0(%rbx); vpalignr $8, %ymm1, %ymm2, %ymm9; vpalignr $8, %ymm5, %ymm6, %ymm10; vpaddq %ymm10, %ymm1, %ymm1; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpsrlq $6, %ymm0, %ymm10; vpsrlq $19, %ymm0, %ymm11; vpsllq $3, %ymm0, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm1, %ymm1; vpaddq 32(%rcx), %ymm1, %ymm9; vmovdqa %ymm9, 32(%rbx); vpalignr $8, %ymm2, %ymm3, %ymm9; vpalignr $8, %ymm6, %ymm7, %ymm10; vpaddq %ymm10, %ymm2, %ymm2; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpsrlq $6, %ymm1, %ymm10; vpsrlq $19, %ymm1, %ymm11; vpsllq $3, %ymm1, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm2, %ymm2; vpaddq 64(%rcx), %ymm2, %ymm9; vmovdqa %ymm9, 64(%rbx); vpalignr $8, %ymm3, %ymm4, %ymm9; vpalignr $8, %ymm7, %ymm0, %ymm10; vpaddq %ymm10, %ymm3, %ymm3; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpsrlq $6, %ymm2, %ymm10; vpsrlq $19, %ymm2, %ymm11; vpsllq $3, %ymm2, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm3, %ymm3; vpaddq 96(%rcx), %ymm3, %ymm9; vmovdqa %ymm9, 96(%rbx); vpalignr $8, %ymm4, %ymm5, %ymm9; vpalignr $8, %ymm0, %ymm1, %ymm10; vpaddq %ymm10, %ymm4, %ymm4; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpsrlq $6, %ymm3, %ymm10; vpsrlq $19, %ymm3, %ymm11; vpsllq $3, %ymm3, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm4, %ymm4; vpaddq 128(%rcx), %ymm4, %ymm9; vmovdqa %ymm9, 128(%rbx); vpalignr $8, %ymm5, %ymm6, %ymm9; vpalignr $8, %ymm1, %ymm2, %ymm10; vpaddq %ymm10, %ymm5, %ymm5; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpsrlq $6, %ymm4, %ymm10; vpsrlq $19, %ymm4, %ymm11; vpsllq $3, %ymm4, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm5, %ymm5; vpaddq 160(%rcx), %ymm5, %ymm9; vmovdqa %ymm9, 160(%rbx); vpalignr $8, %ymm6, %ymm7, %ymm9; vpalignr $8, %ymm2, %ymm3, %ymm10; vpaddq %ymm10, %ymm6, %ymm6; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpsrlq $6, %ymm5, %ymm10; vpsrlq $19, %ymm5, %ymm11; vpsllq $3, %ymm5, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm6, %ymm6; vpaddq 192(%rcx), %ymm6, %ymm9; vmovdqa %ymm9, 192(%rbx); vpalignr $8, %ymm7, %ymm0, %ymm9; vpalignr $8, %ymm3, %ymm4, %ymm10; vpaddq %ymm10, %ymm7, %ymm7; vpsrlq $1, %ymm9, %ymm10; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpsrlq $6, %ymm6, %ymm10; vpsrlq $19, %ymm6, %ymm11; vpsllq $3, %ymm6, %ymm12; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; vpxor %ymm11, %ymm10, %ymm10; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm7, %ymm7; vpaddq 224(%rcx), %ymm7, %ymm9; vmovdqa %ymm9, 224(%rbx); addq $256, %rbx; addq $256, %rcx; decq %rdx; jnz 0b; movq 2560({ctx}), %rax; movq 0(%rax), %r8; movq 8(%rax), %r9; movq 16(%rax), %r10; movq 24(%rax), %r11; movq 32(%rax), %r12; movq 40(%rax), %r13; movq 48(%rax), %r14; movq 56(%rax), %r15; 1:; movq %r9, %rsi; xorq %r10, %rsi; movq 2624({ctx}), %rbx; cmpq $1, 2576({ctx}); je 5f; movq 2632({ctx}), %rax; addq $256, %rax; movq %rax, 2640({ctx}); movq 2584({ctx}), %rax; addq $256, %rax; movq %rax, 2648({ctx}); addq 0(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; movq 2568({ctx}), %rax; vmovdqu 0(%rax), %xmm0; vinserti128 $1, 128(%rax), %ymm0, %ymm0; vpshufb %ymm8, %ymm0, %ymm0; movq 2584({ctx}), %rax; vpaddq 0(%rax), %ymm0, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 0(%rax); addq 8(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; movq 2568({ctx}), %rax; vmovdqu 16(%rax), %xmm1; vinserti128 $1, 144(%rax), %ymm1, %ymm1; vpshufb %ymm8, %ymm1, %ymm1; movq 2584({ctx}), %rax; vpaddq 32(%rax), %ymm1, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 32(%rax); addq 32(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; movq 2568({ctx}), %rax; vmovdqu 32(%rax), %xmm2; vinserti128 $1, 160(%rax), %ymm2, %ymm2; vpshufb %ymm8, %ymm2, %ymm2; movq 2584({ctx}), %rax; vpaddq 64(%rax), %ymm2, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 64(%rax); addq 40(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; movq 2568({ctx}), %rax; vmovdqu 48(%rax), %xmm3; vinserti128 $1, 176(%rax), %ymm3, %ymm3; vpshufb %ymm8, %ymm3, %ymm3; movq 2584({ctx}), %rax; vpaddq 96(%rax), %ymm3, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 96(%rax); addq 64(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; movq 2568({ctx}), %rax; vmovdqu 64(%rax), %xmm4; vinserti128 $1, 192(%rax), %ymm4, %ymm4; vpshufb %ymm8, %ymm4, %ymm4; movq 2584({ctx}), %rax; vpaddq 128(%rax), %ymm4, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 128(%rax); addq 72(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; movq 2568({ctx}), %rax; vmovdqu 80(%rax), %xmm5; vinserti128 $1, 208(%rax), %ymm5, %ymm5; vpshufb %ymm8, %ymm5, %ymm5; movq 2584({ctx}), %rax; vpaddq 160(%rax), %ymm5, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 160(%rax); addq 96(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; movq 2568({ctx}), %rax; vmovdqu 96(%rax), %xmm6; vinserti128 $1, 224(%rax), %ymm6, %ymm6; vpshufb %ymm8, %ymm6, %ymm6; movq 2584({ctx}), %rax; vpaddq 192(%rax), %ymm6, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 192(%rax); addq 104(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; movq 2568({ctx}), %rax; vmovdqu 112(%rax), %xmm7; vinserti128 $1, 240(%rax), %ymm7, %ymm7; vpshufb %ymm8, %ymm7, %ymm7; movq 2584({ctx}), %rax; vpaddq 224(%rax), %ymm7, %ymm9; movq 2632({ctx}), %rax; vmovdqa %ymm9, 224(%rax); addq $256, 2568({ctx}); addq $128, %rbx; movq $0, 2656({ctx}); leaq 1024(%rbx), %rax; movq %rax, 2664({ctx}); 2:; addq 0(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; vpalignr $8, %ymm0, %ymm1, %ymm9; vpalignr $8, %ymm4, %ymm5, %ymm10; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; vpaddq %ymm10, %ymm0, %ymm0; vpsrlq $1, %ymm9, %ymm10; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; addq 8(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; addq 32(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; vpaddq %ymm11, %ymm0, %ymm0; vpsrlq $6, %ymm7, %ymm10; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; vpsrlq $19, %ymm7, %ymm11; vpsllq $3, %ymm7, %ymm12; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; addq 40(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm0, %ymm0; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; movq 2648({ctx}), %rax; vpaddq 0(%rax), %ymm0, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 0(%rax); addq 64(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; vpalignr $8, %ymm1, %ymm2, %ymm9; vpalignr $8, %ymm5, %ymm6, %ymm10; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; vpaddq %ymm10, %ymm1, %ymm1; vpsrlq $1, %ymm9, %ymm10; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; addq 72(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; addq 96(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; vpaddq %ymm11, %ymm1, %ymm1; vpsrlq $6, %ymm0, %ymm10; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; vpsrlq $19, %ymm0, %ymm11; vpsllq $3, %ymm0, %ymm12; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; addq 104(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm1, %ymm1; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; movq 2648({ctx}), %rax; vpaddq 32(%rax), %ymm1, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 32(%rax); addq 128(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; vpalignr $8, %ymm2, %ymm3, %ymm9; vpalignr $8, %ymm6, %ymm7, %ymm10; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; vpaddq %ymm10, %ymm2, %ymm2; vpsrlq $1, %ymm9, %ymm10; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; addq 136(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; addq 160(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; vpaddq %ymm11, %ymm2, %ymm2; vpsrlq $6, %ymm1, %ymm10; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; vpsrlq $19, %ymm1, %ymm11; vpsllq $3, %ymm1, %ymm12; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; addq 168(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm2, %ymm2; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; movq 2648({ctx}), %rax; vpaddq 64(%rax), %ymm2, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 64(%rax); addq 192(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; vpalignr $8, %ymm3, %ymm4, %ymm9; vpalignr $8, %ymm7, %ymm0, %ymm10; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; vpaddq %ymm10, %ymm3, %ymm3; vpsrlq $1, %ymm9, %ymm10; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; addq 200(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; addq 224(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; vpaddq %ymm11, %ymm3, %ymm3; vpsrlq $6, %ymm2, %ymm10; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; vpsrlq $19, %ymm2, %ymm11; vpsllq $3, %ymm2, %ymm12; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; addq 232(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm3, %ymm3; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; movq 2648({ctx}), %rax; vpaddq 96(%rax), %ymm3, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 96(%rax); addq 256(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; vpalignr $8, %ymm4, %ymm5, %ymm9; vpalignr $8, %ymm0, %ymm1, %ymm10; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; vpaddq %ymm10, %ymm4, %ymm4; vpsrlq $1, %ymm9, %ymm10; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; addq 264(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; addq 288(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; vpaddq %ymm11, %ymm4, %ymm4; vpsrlq $6, %ymm3, %ymm10; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; vpsrlq $19, %ymm3, %ymm11; vpsllq $3, %ymm3, %ymm12; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; addq 296(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm4, %ymm4; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; movq 2648({ctx}), %rax; vpaddq 128(%rax), %ymm4, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 128(%rax); addq 320(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; vpalignr $8, %ymm5, %ymm6, %ymm9; vpalignr $8, %ymm1, %ymm2, %ymm10; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; vpaddq %ymm10, %ymm5, %ymm5; vpsrlq $1, %ymm9, %ymm10; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; addq 328(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; addq 352(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; vpaddq %ymm11, %ymm5, %ymm5; vpsrlq $6, %ymm4, %ymm10; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; vpsrlq $19, %ymm4, %ymm11; vpsllq $3, %ymm4, %ymm12; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; addq 360(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm5, %ymm5; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; movq 2648({ctx}), %rax; vpaddq 160(%rax), %ymm5, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 160(%rax); addq 384(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; vpalignr $8, %ymm6, %ymm7, %ymm9; vpalignr $8, %ymm2, %ymm3, %ymm10; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; vpaddq %ymm10, %ymm6, %ymm6; vpsrlq $1, %ymm9, %ymm10; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; addq 392(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; addq 416(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; vpaddq %ymm11, %ymm6, %ymm6; vpsrlq $6, %ymm5, %ymm10; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; vpsrlq $19, %ymm5, %ymm11; vpsllq $3, %ymm5, %ymm12; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; addq 424(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm6, %ymm6; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; movq 2648({ctx}), %rax; vpaddq 192(%rax), %ymm6, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 192(%rax); addq 448(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; vpalignr $8, %ymm7, %ymm0, %ymm9; vpalignr $8, %ymm3, %ymm4, %ymm10; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; vpaddq %ymm10, %ymm7, %ymm7; vpsrlq $1, %ymm9, %ymm10; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; vpsrlq $7, %ymm9, %ymm11; vpsllq $56, %ymm9, %ymm12; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; addq 456(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; vpxor %ymm10, %ymm11, %ymm11; vpsrlq $7, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; vpxor %ymm12, %ymm11, %ymm11; vpsllq $7, %ymm12, %ymm12; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; vpxor %ymm10, %ymm11, %ymm11; vpxor %ymm12, %ymm11, %ymm11; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; addq 480(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; vpaddq %ymm11, %ymm7, %ymm7; vpsrlq $6, %ymm6, %ymm10; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; vpsrlq $19, %ymm6, %ymm11; vpsllq $3, %ymm6, %ymm12; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; vpxor %ymm12, %ymm10, %ymm10; vpsllq $42, %ymm12, %ymm12; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; addq 488(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; vpxor %ymm11, %ymm10, %ymm10; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; vpsrlq $42, %ymm11, %ymm11; vpxor %ymm12, %ymm10, %ymm10; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; vpxor %ymm11, %ymm10, %ymm10; vpaddq %ymm10, %ymm7, %ymm7; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; movq 2648({ctx}), %rax; vpaddq 224(%rax), %ymm7, %ymm9; movq 2640({ctx}), %rax; vmovdqa %ymm9, 224(%rax); addq $512, %rbx; addq $256, 2640({ctx}); addq $256, 2648({ctx}); cmpq 2664({ctx}), %rbx; jne 2b; cmpq $0, 2656({ctx}); jne 6f; leaq 128(%rbx), %rax; movq %rax, 2664({ctx}); jmp 3f; 6:; leaq 256(%rbx), %rax; movq %rax, 2664({ctx}); 3:; addq 0(%rbx), %r15; movq %r13, %rcx; xorq %r14, %rcx; rorx $14, %r12, %rax; rorx $18, %r12, %rdx; andq %r12, %rcx; xorq %rdx, %rax; rorx $41, %r12, %rdx; xorq %r14, %rcx; xorq %rdx, %rax; addq %rcx, %r15; addq %rax, %r15; addq %r15, %r11; movq %r8, %rcx; xorq %r9, %rcx; andq %rcx, %rsi; xorq %r9, %rsi; rorx $28, %r8, %rax; rorx $34, %r8, %rdx; xorq %rdx, %rax; rorx $39, %r8, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r15; addq 8(%rbx), %r14; movq %r12, %rsi; xorq %r13, %rsi; rorx $14, %r11, %rax; rorx $18, %r11, %rdx; andq %r11, %rsi; xorq %rdx, %rax; rorx $41, %r11, %rdx; xorq %r13, %rsi; xorq %rdx, %rax; addq %rsi, %r14; addq %rax, %r14; addq %r14, %r10; movq %r15, %rsi; xorq %r8, %rsi; andq %rsi, %rcx; xorq %r8, %rcx; rorx $28, %r15, %rax; rorx $34, %r15, %rdx; xorq %rdx, %rax; rorx $39, %r15, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r14; addq 32(%rbx), %r13; movq %r11, %rcx; xorq %r12, %rcx; rorx $14, %r10, %rax; rorx $18, %r10, %rdx; andq %r10, %rcx; xorq %rdx, %rax; rorx $41, %r10, %rdx; xorq %r12, %rcx; xorq %rdx, %rax; addq %rcx, %r13; addq %rax, %r13; addq %r13, %r9; movq %r14, %rcx; xorq %r15, %rcx; andq %rcx, %rsi; xorq %r15, %rsi; rorx $28, %r14, %rax; rorx $34, %r14, %rdx; xorq %rdx, %rax; rorx $39, %r14, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r13; addq 40(%rbx), %r12; movq %r10, %rsi; xorq %r11, %rsi; rorx $14, %r9, %rax; rorx $18, %r9, %rdx; andq %r9, %rsi; xorq %rdx, %rax; rorx $41, %r9, %rdx; xorq %r11, %rsi; xorq %rdx, %rax; addq %rsi, %r12; addq %rax, %r12; addq %r12, %r8; movq %r13, %rsi; xorq %r14, %rsi; andq %rsi, %rcx; xorq %r14, %rcx; rorx $28, %r13, %rax; rorx $34, %r13, %rdx; xorq %rdx, %rax; rorx $39, %r13, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r12; addq 64(%rbx), %r11; movq %r9, %rcx; xorq %r10, %rcx; rorx $14, %r8, %rax; rorx $18, %r8, %rdx; andq %r8, %rcx; xorq %rdx, %rax; rorx $41, %r8, %rdx; xorq %r10, %rcx; xorq %rdx, %rax; addq %rcx, %r11; addq %rax, %r11; addq %r11, %r15; movq %r12, %rcx; xorq %r13, %rcx; andq %rcx, %rsi; xorq %r13, %rsi; rorx $28, %r12, %rax; rorx $34, %r12, %rdx; xorq %rdx, %rax; rorx $39, %r12, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r11; addq 72(%rbx), %r10; movq %r8, %rsi; xorq %r9, %rsi; rorx $14, %r15, %rax; rorx $18, %r15, %rdx; andq %r15, %rsi; xorq %rdx, %rax; rorx $41, %r15, %rdx; xorq %r9, %rsi; xorq %rdx, %rax; addq %rsi, %r10; addq %rax, %r10; addq %r10, %r14; movq %r11, %rsi; xorq %r12, %rsi; andq %rsi, %rcx; xorq %r12, %rcx; rorx $28, %r11, %rax; rorx $34, %r11, %rdx; xorq %rdx, %rax; rorx $39, %r11, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r10; addq 96(%rbx), %r9; movq %r15, %rcx; xorq %r8, %rcx; rorx $14, %r14, %rax; rorx $18, %r14, %rdx; andq %r14, %rcx; xorq %rdx, %rax; rorx $41, %r14, %rdx; xorq %r8, %rcx; xorq %rdx, %rax; addq %rcx, %r9; addq %rax, %r9; addq %r9, %r13; movq %r10, %rcx; xorq %r11, %rcx; andq %rcx, %rsi; xorq %r11, %rsi; rorx $28, %r10, %rax; rorx $34, %r10, %rdx; xorq %rdx, %rax; rorx $39, %r10, %rdx; xorq %rdx, %rax; addq %rsi, %rax; addq %rax, %r9; addq 104(%rbx), %r8; movq %r14, %rsi; xorq %r15, %rsi; rorx $14, %r13, %rax; rorx $18, %r13, %rdx; andq %r13, %rsi; xorq %rdx, %rax; rorx $41, %r13, %rdx; xorq %r15, %rsi; xorq %rdx, %rax; addq %rsi, %r8; addq %rax, %r8; addq %r8, %r12; movq %r9, %rsi; xorq %r10, %rsi; andq %rsi, %rcx; xorq %r10, %rcx; rorx $28, %r9, %rax; rorx $34, %r9, %rdx; xorq %rdx, %rax; rorx $39, %r9, %rdx; xorq %rdx, %rax; addq %rcx, %rax; addq %rax, %r8; addq $128, %rbx; cmpq 2664({ctx}), %rbx; jne 3b; movq 2560({ctx}), %rax; addq 0(%rax), %r8; movq %r8, 0(%rax); addq 8(%rax), %r9; movq %r9, 8(%rax); addq 16(%rax), %r10; movq %r10, 16(%rax); addq 24(%rax), %r11; movq %r11, 24(%rax); addq 32(%rax), %r12; movq %r12, 32(%rax); addq 40(%rax), %r13; movq %r13, 40(%rax); addq 48(%rax), %r14; movq %r14, 48(%rax); addq 56(%rax), %r15; movq %r15, 56(%rax); cmpq $1, 2576({ctx}); je 7f; cmpq $0, 2656({ctx}); jne 4f; movq $1, 2656({ctx}); movq %r9, %rsi; xorq %r10, %rsi; movq 2624({ctx}), %rbx; addq $16, %rbx; leaq 1024(%rbx), %rax; movq %rax, 2664({ctx}); jmp 2b; 4:; movq 2624({ctx}), %rax; movq 2632({ctx}), %rcx; movq %rcx, 2624({ctx}); movq %rax, 2632({ctx}); decq 2576({ctx}); jmp 1b; 5:; movq $0, 2656({ctx}); leaq 1280(%rbx), %rax; movq %rax, 2664({ctx}); jmp 3b; 7:; cmpq $0, 2656({ctx}); jne 8f; movq $1, 2656({ctx}); movq %r9, %rsi; xorq %r10, %rsi; movq 2624({ctx}), %rbx; addq $16, %rbx; leaq 1280(%rbx), %rax; movq %rax, 2664({ctx}); jmp 3b; 8:; vzeroupper",
+      {
+        in: { ctx },
+        clobbers: [
+          "rax", "rbx", "rcx", "rdx", "rsi",
+          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12",
+          "cc", "memory",
+        ],
+      },
+    );
   }
 }
+
 @target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
 function sha512Compress2xAvx2(state: Pointer<u64>, src: Pointer<u8>, pairs: usize): void {
-  let wk: Array<u64, 160> = Array.fill(0);
-  const wp = Pointer.of(wk[0]);
-  const kp2 = Pointer.of(SHA512_K2.data[0]);
-
-  for (let pIdx: usize = 0; pIdx < pairs; pIdx += 1) {
-    const b0 = unsafe src.add(pIdx * 256);
-    const b1 = unsafe b0.add(128);
-    let x0 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0), jolt_v128_load(b1)));
-    let x1 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(16)), jolt_v128_load(b1.add(16))));
-    let x2 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(32)), jolt_v128_load(b1.add(32))));
-    let x3 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(48)), jolt_v128_load(b1.add(48))));
-    let x4 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(64)), jolt_v128_load(b1.add(64))));
-    let x5 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(80)), jolt_v128_load(b1.add(80))));
-    let x6 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(96)), jolt_v128_load(b1.add(96))));
-    let x7 = unsafe jolt_v256_bswap64(jolt_v256_pair(jolt_v128_load(b0.add(112)), jolt_v128_load(b1.add(112))));
-    unsafe {
-      jolt_v256_store(wp.cast<u8>(), jolt_v256_add64(x0, jolt_v256_load(kp2.cast<u8>())));
-      jolt_v256_store(wp.add(4).cast<u8>(), jolt_v256_add64(x1, jolt_v256_load(kp2.add(4).cast<u8>())));
-      jolt_v256_store(wp.add(8).cast<u8>(), jolt_v256_add64(x2, jolt_v256_load(kp2.add(8).cast<u8>())));
-      jolt_v256_store(wp.add(12).cast<u8>(), jolt_v256_add64(x3, jolt_v256_load(kp2.add(12).cast<u8>())));
-      jolt_v256_store(wp.add(16).cast<u8>(), jolt_v256_add64(x4, jolt_v256_load(kp2.add(16).cast<u8>())));
-      jolt_v256_store(wp.add(20).cast<u8>(), jolt_v256_add64(x5, jolt_v256_load(kp2.add(20).cast<u8>())));
-      jolt_v256_store(wp.add(24).cast<u8>(), jolt_v256_add64(x6, jolt_v256_load(kp2.add(24).cast<u8>())));
-      jolt_v256_store(wp.add(28).cast<u8>(), jolt_v256_add64(x7, jolt_v256_load(kp2.add(28).cast<u8>())));
-    }
-
-    let a = unsafe state.add(0).read();
-    let b = unsafe state.add(1).read();
-    let c = unsafe state.add(2).read();
-    let d = unsafe state.add(3).read();
-    let e = unsafe state.add(4).read();
-    let f = unsafe state.add(5).read();
-    let g = unsafe state.add(6).read();
-    let h = unsafe state.add(7).read();
-    let y2 = b ^ c;
-
-    unsafe {
-      for (let idx: usize = 0; idx < 128; idx += 32) {
-        x0 = sha512SchedV256(x0, x1, x4, x5, x7);
-        jolt_v256_store(wp.add(idx + 32).cast<u8>(), jolt_v256_add64(x0, jolt_v256_load(kp2.add(idx + 32).cast<u8>())));
-        h = wrap.add(h, wp.add(idx).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41));
-        d = wrap.add(d, h);
-        let y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39));
-        g = wrap.add(g, wp.add(idx + 1).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr64(d, 14) ^ rotr64(d, 18) ^ rotr64(d, 41));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr64(h, 28) ^ rotr64(h, 34) ^ rotr64(h, 39));
-        x1 = sha512SchedV256(x1, x2, x5, x6, x0);
-        jolt_v256_store(wp.add(idx + 36).cast<u8>(), jolt_v256_add64(x1, jolt_v256_load(kp2.add(idx + 36).cast<u8>())));
-        f = wrap.add(f, wp.add(idx + 4).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr64(c, 14) ^ rotr64(c, 18) ^ rotr64(c, 41));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr64(g, 28) ^ rotr64(g, 34) ^ rotr64(g, 39));
-        e = wrap.add(e, wp.add(idx + 5).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr64(b, 14) ^ rotr64(b, 18) ^ rotr64(b, 41));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr64(f, 28) ^ rotr64(f, 34) ^ rotr64(f, 39));
-        x2 = sha512SchedV256(x2, x3, x6, x7, x1);
-        jolt_v256_store(wp.add(idx + 40).cast<u8>(), jolt_v256_add64(x2, jolt_v256_load(kp2.add(idx + 40).cast<u8>())));
-        d = wrap.add(d, wp.add(idx + 8).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr64(a, 14) ^ rotr64(a, 18) ^ rotr64(a, 41));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr64(e, 28) ^ rotr64(e, 34) ^ rotr64(e, 39));
-        c = wrap.add(c, wp.add(idx + 9).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr64(h, 14) ^ rotr64(h, 18) ^ rotr64(h, 41));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr64(d, 28) ^ rotr64(d, 34) ^ rotr64(d, 39));
-        x3 = sha512SchedV256(x3, x4, x7, x0, x2);
-        jolt_v256_store(wp.add(idx + 44).cast<u8>(), jolt_v256_add64(x3, jolt_v256_load(kp2.add(idx + 44).cast<u8>())));
-        b = wrap.add(b, wp.add(idx + 12).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr64(g, 14) ^ rotr64(g, 18) ^ rotr64(g, 41));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr64(c, 28) ^ rotr64(c, 34) ^ rotr64(c, 39));
-        a = wrap.add(a, wp.add(idx + 13).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr64(f, 14) ^ rotr64(f, 18) ^ rotr64(f, 41));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr64(b, 28) ^ rotr64(b, 34) ^ rotr64(b, 39));
-        x4 = sha512SchedV256(x4, x5, x0, x1, x3);
-        jolt_v256_store(wp.add(idx + 48).cast<u8>(), jolt_v256_add64(x4, jolt_v256_load(kp2.add(idx + 48).cast<u8>())));
-        h = wrap.add(h, wp.add(idx + 16).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41));
-        d = wrap.add(d, h);
-        y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39));
-        g = wrap.add(g, wp.add(idx + 17).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr64(d, 14) ^ rotr64(d, 18) ^ rotr64(d, 41));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr64(h, 28) ^ rotr64(h, 34) ^ rotr64(h, 39));
-        x5 = sha512SchedV256(x5, x6, x1, x2, x4);
-        jolt_v256_store(wp.add(idx + 52).cast<u8>(), jolt_v256_add64(x5, jolt_v256_load(kp2.add(idx + 52).cast<u8>())));
-        f = wrap.add(f, wp.add(idx + 20).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr64(c, 14) ^ rotr64(c, 18) ^ rotr64(c, 41));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr64(g, 28) ^ rotr64(g, 34) ^ rotr64(g, 39));
-        e = wrap.add(e, wp.add(idx + 21).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr64(b, 14) ^ rotr64(b, 18) ^ rotr64(b, 41));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr64(f, 28) ^ rotr64(f, 34) ^ rotr64(f, 39));
-        x6 = sha512SchedV256(x6, x7, x2, x3, x5);
-        jolt_v256_store(wp.add(idx + 56).cast<u8>(), jolt_v256_add64(x6, jolt_v256_load(kp2.add(idx + 56).cast<u8>())));
-        d = wrap.add(d, wp.add(idx + 24).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr64(a, 14) ^ rotr64(a, 18) ^ rotr64(a, 41));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr64(e, 28) ^ rotr64(e, 34) ^ rotr64(e, 39));
-        c = wrap.add(c, wp.add(idx + 25).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr64(h, 14) ^ rotr64(h, 18) ^ rotr64(h, 41));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr64(d, 28) ^ rotr64(d, 34) ^ rotr64(d, 39));
-        x7 = sha512SchedV256(x7, x0, x3, x4, x6);
-        jolt_v256_store(wp.add(idx + 60).cast<u8>(), jolt_v256_add64(x7, jolt_v256_load(kp2.add(idx + 60).cast<u8>())));
-        b = wrap.add(b, wp.add(idx + 28).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr64(g, 14) ^ rotr64(g, 18) ^ rotr64(g, 41));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr64(c, 28) ^ rotr64(c, 34) ^ rotr64(c, 39));
-        a = wrap.add(a, wp.add(idx + 29).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr64(f, 14) ^ rotr64(f, 18) ^ rotr64(f, 41));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr64(b, 28) ^ rotr64(b, 34) ^ rotr64(b, 39));
-      }
-      for (let tailIdx: usize = 128; tailIdx < 160; tailIdx += 16) {
-        h = wrap.add(h, wp.add(tailIdx).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41));
-        d = wrap.add(d, h);
-        let y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39));
-        g = wrap.add(g, wp.add(tailIdx + 1).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr64(d, 14) ^ rotr64(d, 18) ^ rotr64(d, 41));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr64(h, 28) ^ rotr64(h, 34) ^ rotr64(h, 39));
-        f = wrap.add(f, wp.add(tailIdx + 4).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr64(c, 14) ^ rotr64(c, 18) ^ rotr64(c, 41));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr64(g, 28) ^ rotr64(g, 34) ^ rotr64(g, 39));
-        e = wrap.add(e, wp.add(tailIdx + 5).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr64(b, 14) ^ rotr64(b, 18) ^ rotr64(b, 41));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr64(f, 28) ^ rotr64(f, 34) ^ rotr64(f, 39));
-        d = wrap.add(d, wp.add(tailIdx + 8).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr64(a, 14) ^ rotr64(a, 18) ^ rotr64(a, 41));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr64(e, 28) ^ rotr64(e, 34) ^ rotr64(e, 39));
-        c = wrap.add(c, wp.add(tailIdx + 9).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr64(h, 14) ^ rotr64(h, 18) ^ rotr64(h, 41));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr64(d, 28) ^ rotr64(d, 34) ^ rotr64(d, 39));
-        b = wrap.add(b, wp.add(tailIdx + 12).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr64(g, 14) ^ rotr64(g, 18) ^ rotr64(g, 41));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr64(c, 28) ^ rotr64(c, 34) ^ rotr64(c, 39));
-        a = wrap.add(a, wp.add(tailIdx + 13).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr64(f, 14) ^ rotr64(f, 18) ^ rotr64(f, 41));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr64(b, 28) ^ rotr64(b, 34) ^ rotr64(b, 39));
-      }
-      state.add(0).write(wrap.add(state.add(0).read(), a));
-      state.add(1).write(wrap.add(state.add(1).read(), b));
-      state.add(2).write(wrap.add(state.add(2).read(), c));
-      state.add(3).write(wrap.add(state.add(3).read(), d));
-      state.add(4).write(wrap.add(state.add(4).read(), e));
-      state.add(5).write(wrap.add(state.add(5).read(), f));
-      state.add(6).write(wrap.add(state.add(6).read(), g));
-      state.add(7).write(wrap.add(state.add(7).read(), h));
-    }
-    sha512Rounds80Block1(state, wp);
+  let ctxBuf: Array<u64, 344> = Array.fill(0);
+  const ctxAddr = (Pointer.of(ctxBuf[0]).address() + 31) & ~(31 as usize);
+  const ctxU64 = unsafe Pointer.fromAddress<u64>(ctxAddr);
+  const ctxBytes = unsafe ctxU64.cast<u8>();
+  unsafe {
+    ctxU64.add(320).write(state.address() as u64);
+    ctxU64.add(321).write(src.address() as u64);
+    ctxU64.add(322).write(pairs as u64);
+    ctxU64.add(323).write(Pointer.of(SHA512_K2.data[0]).address() as u64);
+    ctxU64.add(324).write(0x00010203_04050607);
+    ctxU64.add(325).write(0x08090a0b_0c0d0e0f);
+    ctxU64.add(326).write(0x00010203_04050607);
+    ctxU64.add(327).write(0x08090a0b_0c0d0e0f);
   }
+  sha512Compress2xAvx2Asm(ctxBytes);
 }
+
 @target("aarch64")
 @targetFeature("+sha3")
 function sha512CompressBlocksArm64(state: Pointer<u64>, src: Pointer<u8>, blocks: usize): void {
