@@ -54,6 +54,7 @@ import {
   llvmAddParamAttribute,
   llvmAddReturnAttribute,
   llvmArrayType,
+  llvmVectorType,
   llvmBuildAdd,
   llvmBuildAlloca,
   llvmBuildCall2,
@@ -1363,6 +1364,9 @@ export class CodegenState {
     }
     const layout = types.objects.layout(obj);
     const objFields = types.objects.fields(obj);
+    if (layout.simd && objFields.length > 0) {
+      return llvmVectorType(this.llvmType(types, objFields[0].ty), objFields.length as u32);
+    }
     const order = objectFieldOrder(types, obj);
     const fields: LlvmType[] = [];
     for (let i: usize = 0; i < (order.length as usize); i += 1) {

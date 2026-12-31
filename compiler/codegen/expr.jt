@@ -97,6 +97,7 @@ import {
   llvmConstPointerNull,
   llvmConstReal,
   llvmConstStruct,
+  llvmConstVector,
   llvmCountStructElementTypes,
   llvmDoubleType,
   llvmFloatType,
@@ -1107,6 +1108,9 @@ export function constValueToLlvm(
       } else {
         return null;
       }
+    }
+    if (layout.simd) {
+      return llvmConstVector(llvmFields);
     }
     const structTy = g.objectType(prog.types, ty.id);
     const count = llvmCountStructElementTypes(structTy) as usize;

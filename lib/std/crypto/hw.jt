@@ -32,6 +32,29 @@ export declare function jolt_v128_from_u64(lo: u64, hi: u64): u128;
 export declare function jolt_v128_from_u32(a: u32, b: u32, c: u32, d: u32): u128;
 export declare function jolt_v128_lane64(a: u128, lane: u32): u64;
 export declare function jolt_v128_lane32(a: u128, lane: u32): u32;
+export declare function jolt_v128_shl32(a: u128, n: u32): u128;
+export declare function jolt_v128_shr32(a: u128, n: u32): u128;
+export declare function jolt_v128_shl64(a: u128, n: u32): u128;
+export declare function jolt_v128_shr64(a: u128, n: u32): u128;
+export declare function jolt_v128_alignr(hi: u128, lo: u128, n: u32): u128;
+
+@simd
+export type V256 = { a: u64; b: u64; c: u64; d: u64 };
+export declare function jolt_v256_pair(lo: u128, hi: u128): V256;
+export declare function jolt_v256_dup128(a: u128): V256;
+export declare function jolt_v256_load(p: Pointer<u8>): V256;
+export declare function jolt_v256_store(p: Pointer<u8>, v: V256): void;
+export declare function jolt_v256_xor(a: V256, b: V256): V256;
+export declare function jolt_v256_add32(a: V256, b: V256): V256;
+export declare function jolt_v256_add64(a: V256, b: V256): V256;
+export declare function jolt_v256_shl32(a: V256, n: u32): V256;
+export declare function jolt_v256_shr32(a: V256, n: u32): V256;
+export declare function jolt_v256_shl64(a: V256, n: u32): V256;
+export declare function jolt_v256_shr64(a: V256, n: u32): V256;
+export declare function jolt_v256_bswap32(a: V256): V256;
+export declare function jolt_v256_bswap64(a: V256): V256;
+export declare function jolt_v256_alignr128(hi: V256, lo: V256, n: u32): V256;
+export declare function jolt_v256_shuf32_128(a: V256, i0: u32, i1: u32, i2: u32, i3: u32): V256;
 
 @target("x86_64")
 export declare function jolt_x86_aesenc(state: u128, rk: u128): u128;
@@ -62,6 +85,14 @@ export declare function jolt_arm_sha256h2(efgh: u128, abcd: u128, wk: u128): u12
 export declare function jolt_arm_sha256su0(w0: u128, w1: u128): u128;
 @target("aarch64")
 export declare function jolt_arm_sha256su1(w0: u128, w2: u128, w3: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha512h(w: u128, x: u128, y: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha512h2(w: u128, x: u128, y: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha512su0(w: u128, x: u128): u128;
+@target("aarch64")
+export declare function jolt_arm_sha512su1(w: u128, x: u128, y: u128): u128;
 
 export const CPU_X86_AES_PCLMUL: u32 = 1;
 export const CPU_X86_SHA: u32 = 2;
@@ -69,6 +100,7 @@ export const CPU_ARM_AES_PMULL: u32 = 4;
 export const CPU_ARM_SHA2: u32 = 8;
 export const CPU_X86_AVX_AES_PCLMUL: u32 = 16;
 export const CPU_X86_AVX2_BMI2: u32 = 32;
+export const CPU_ARM_SHA512: u32 = 64;
 
 const CPU_INIT_FLAG: u32 = 0x8000_0000;
 const CPU_FEATURES_CACHE: Atomic<u32> = new Atomic<u32>(0);
@@ -146,6 +178,9 @@ function detectCpuFeaturesRaw(): u32 {
   if ((hwcap & (1 << 6)) !== 0) {
     flags |= CPU_ARM_SHA2;
   }
+  if ((hwcap & (1 << 21)) !== 0) {
+    flags |= CPU_ARM_SHA512;
+  }
   return flags;
 }
 
@@ -159,17 +194,20 @@ function detectCpuFeaturesRaw(): u32 {
   if ((hwcap & (1 << 6)) !== 0) {
     flags |= CPU_ARM_SHA2;
   }
+  if ((hwcap & (1 << 21)) !== 0) {
+    flags |= CPU_ARM_SHA512;
+  }
   return flags;
 }
 
 @target("macos", "aarch64")
 function detectCpuFeaturesRaw(): u32 {
-  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2;
+  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2 | CPU_ARM_SHA512;
 }
 
 @target("ios", "aarch64")
 function detectCpuFeaturesRaw(): u32 {
-  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2;
+  return CPU_ARM_AES_PMULL | CPU_ARM_SHA2 | CPU_ARM_SHA512;
 }
 
 @target("windows", "aarch64")
