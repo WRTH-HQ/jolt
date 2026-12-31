@@ -32,7 +32,15 @@ export { Sha256, Sha256Hasher } from "std/crypto/sha256";
 export { KeccakHasher, Sha3_256, Sha3_512, Shake128, Shake256 } from "std/crypto/sha3";
 export { Sha384, Sha512, Sha512Hasher } from "std/crypto/sha512";
 export { Pem, PemBlock } from "std/crypto/x509/pem";
-export { Cert, KeyKind, PrivateKey, SignatureAlgorithm, X509 } from "std/crypto/x509/x509";
+export {
+  Cert,
+  CertOptions,
+  GeneratedCert,
+  KeyKind,
+  PrivateKey,
+  SignatureAlgorithm,
+  X509,
+} from "std/crypto/x509/x509";
 
 export class Crypto {
   static randomBytes(count: number): Bytes {
