@@ -114,6 +114,63 @@ function rsaModExpRaw(
     return Err(new CryptoError("RSA modulus exceeds maximum limb capacity"));
   }
 
+  const inOff = stripLeadingZeros(input);
+  const inLen = (input.length as usize) - inOff;
+  if (inLen > modLen) {
+    return Err(new CryptoError("RSA input exceeds modulus size"));
+  }
+  const expOff = stripLeadingZeros(exp);
+  const expLen = (exp.length as usize) - expOff;
+  if (expLen === 0 || expLen > modLen) {
+    return Err(new CryptoError("invalid RSA exponent"));
+  }
+
+  if (k <= 32) {
+    let m: Array<u64, 32> = Array.fill(0);
+    let x: Array<u64, 32> = Array.fill(0);
+    let e: Array<u64, 32> = Array.fill(0);
+    const mP = Pointer.of(m[0]);
+    const xP = Pointer.of(x[0]);
+    const eP = Pointer.of(e[0]);
+    bnFromBeBytes(mP, k, unsafe modBytes.pointer().add(modOff), modLen);
+    if ((m[0] & 1) === 0) {
+      return Err(new CryptoError("RSA modulus must be odd"));
+    }
+    if (inLen > 0) {
+      bnFromBeBytes(xP, k, unsafe input.pointer().add(inOff), inLen);
+    }
+    if (bnCmp(xP, mP, k) >= 0) {
+      return Err(new CryptoError("RSA input out of range"));
+    }
+    bnFromBeBytes(eP, k, unsafe exp.pointer().add(expOff), expLen);
+    const expBits = bnBitLen(eP, k);
+    if (expBits === 0) {
+      return Err(new CryptoError("RSA exponent must be positive"));
+    }
+    const n0Inv = bnMontN0Inv(m[0]);
+    let rOne: Array<u64, 32> = Array.fill(0);
+    let r2: Array<u64, 32> = Array.fill(0);
+    let xMont: Array<u64, 32> = Array.fill(0);
+    let outMont: Array<u64, 32> = Array.fill(0);
+    let outRaw: Array<u64, 32> = Array.fill(0);
+    const rOneP = Pointer.of(rOne[0]);
+    const r2P = Pointer.of(r2[0]);
+    const xMontP = Pointer.of(xMont[0]);
+    const outMontP = Pointer.of(outMont[0]);
+    const outRawP = Pointer.of(outRaw[0]);
+    bnMontSetup(rOneP, r2P, mP, n0Inv, k);
+    bnMontMul(xMontP, xP, r2P, mP, n0Inv, k);
+    bnMontExp(outMontP, xMontP, eP, expBits, mP, rOneP, n0Inv, k, constantTime);
+    bnMontReduce(outRawP, outMontP, mP, n0Inv, k);
+    const out = bytesAlloc(modLen);
+    bnToBeBytes(outRawP, k, out.pointer(), modLen);
+    if (constantTime) {
+      wipePtr(unsafe eP.cast<u8>(), k * 8);
+      wipePtr(unsafe outRawP.cast<u8>(), k * 8);
+    }
+    return Ok(out);
+  }
+
   let m: Array<u64, 130> = Array.fill(0);
   let x: Array<u64, 130> = Array.fill(0);
   let e: Array<u64, 130> = Array.fill(0);
@@ -125,23 +182,11 @@ function rsaModExpRaw(
   if ((m[0] & 1) === 0) {
     return Err(new CryptoError("RSA modulus must be odd"));
   }
-
-  const inOff = stripLeadingZeros(input);
-  const inLen = (input.length as usize) - inOff;
-  if (inLen > modLen) {
-    return Err(new CryptoError("RSA input exceeds modulus size"));
-  }
   if (inLen > 0) {
     bnFromBeBytes(xP, k, unsafe input.pointer().add(inOff), inLen);
   }
   if (bnCmp(xP, mP, k) >= 0) {
     return Err(new CryptoError("RSA input out of range"));
-  }
-
-  const expOff = stripLeadingZeros(exp);
-  const expLen = (exp.length as usize) - expOff;
-  if (expLen === 0 || expLen > modLen) {
-    return Err(new CryptoError("invalid RSA exponent"));
   }
   bnFromBeBytes(eP, k, unsafe exp.pointer().add(expOff), expLen);
   const expBits = bnBitLen(eP, k);
@@ -367,6 +412,46 @@ function rsaSignRawCrt(
     }
   }
 
+  if (ok) {
+    // Verify s^e == x mod n directly in limbs to guard against Bellcore CRT faults.
+    const expOff = stripLeadingZeros(priv.e);
+    const expLen = (priv.e.length as usize) - expOff;
+    if (expLen === 0 || expLen > modLen) {
+      ok = false;
+    } else {
+      let eArr: Array<u64, 130> = Array.fill(0);
+      const eP = Pointer.of(eArr[0]);
+      bnFromBeBytes(eP, k, unsafe priv.e.pointer().add(expOff), expLen);
+      const eBits = bnBitLen(eP, k);
+      if (eBits === 0) {
+        ok = false;
+      } else {
+        const n0N = bnMontN0Inv(nArr[0]);
+        let rOneN: Array<u64, 130> = Array.fill(0);
+        let r2N: Array<u64, 130> = Array.fill(0);
+        let sMontN: Array<u64, 130> = Array.fill(0);
+        let chkMont: Array<u64, 130> = Array.fill(0);
+        let chkRaw: Array<u64, 130> = Array.fill(0);
+        const rOneNP = Pointer.of(rOneN[0]);
+        const r2NP = Pointer.of(r2N[0]);
+        const sMontNP = Pointer.of(sMontN[0]);
+        const chkMontP = Pointer.of(chkMont[0]);
+        const chkRawP = Pointer.of(chkRaw[0]);
+        bnMontSetup(rOneNP, r2NP, nP, n0N, k);
+        bnMontMul(sMontNP, Pointer.of(sArr[0]), r2NP, nP, n0N, k);
+        bnMontExp(chkMontP, sMontNP, eP, eBits, nP, rOneNP, n0N, k, false);
+        bnMontReduce(chkRawP, chkMontP, nP, n0N, k);
+        let limbDiff: u64 = 0;
+        for (let i: usize = 0; i < k; i += 1) {
+          limbDiff |= chkRaw[i] ^ xArr[i];
+        }
+        if (limbDiff !== 0) {
+          ok = false;
+        }
+      }
+    }
+  }
+
   const out = bytesAlloc(modLen);
   if (ok) {
     bnToBeBytes(Pointer.of(sArr[0]), k, out.pointer(), modLen);
@@ -383,25 +468,6 @@ function rsaSignRawCrt(
   wipePtr(unsafe Pointer.of(sArr[0]).cast<u8>(), k * 8);
 
   if (!ok) {
-    return null;
-  }
-
-  // Verify s^e == x mod n to guard against Bellcore CRT faults or corrupt CRT parameters.
-  const checkRes = rsaModExpRaw(out, priv.e, priv.n, false);
-  if (!checkRes.ok || (checkRes.value.length as usize) !== modLen) {
-    return null;
-  }
-  let xBytes = bytesAlloc(modLen);
-  bnToBeBytes(xP, k, xBytes.pointer(), modLen);
-  let diff: u8 = 0;
-  unsafe {
-    const cp = checkRes.value.pointer();
-    const xp = xBytes.pointer();
-    for (let i: usize = 0; i < modLen; i += 1) {
-      diff |= cp.add(i).read() ^ xp.add(i).read();
-    }
-  }
-  if (ctBarrierU8(diff) !== 0) {
     return null;
   }
   return out;
