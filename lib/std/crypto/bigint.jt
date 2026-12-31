@@ -1,0 +1,292 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { ctBarrierU64 } from "std/crypto/hw";
+
+export const BN_MAX_LIMBS: usize = 130;
+const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
+
+export function bnZero(out: Pointer<u64>, k: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      out.add(i).write(0);
+    }
+  }
+}
+
+export function bnCopy(dst: Pointer<u64>, src: Pointer<u64>, k: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      dst.add(i).write(src.add(i).read());
+    }
+  }
+}
+
+export function bnIsZero(a: Pointer<u64>, k: usize): boolean {
+  let acc: u64 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      acc |= a.add(i).read();
+    }
+  }
+  return ctBarrierU64(acc) === 0;
+}
+
+export function bnCmp(a: Pointer<u64>, b: Pointer<u64>, k: usize): i32 {
+  let i = k;
+  unsafe {
+    while (i > 0) {
+      i -= 1;
+      const av = a.add(i).read();
+      const bv = b.add(i).read();
+      if (av > bv) {
+        return 1;
+      }
+      if (av < bv) {
+        return -1;
+      }
+    }
+  }
+  return 0;
+}
+
+export function bnCmov(dst: Pointer<u64>, src: Pointer<u64>, k: usize, cond: u64): void {
+  const mask = ctBarrierU64(wrap.sub(0 as u64, cond));
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const d = dst.add(i).read();
+      const s = src.add(i).read();
+      dst.add(i).write(d ^ (mask & (d ^ s)));
+    }
+  }
+}
+
+export function bnAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: usize): u64 {
+  let carry: u128 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const sum = (a.add(i).read() as u128) + (b.add(i).read() as u128) + carry;
+      out.add(i).write((sum & U64_MASK) as u64);
+      carry = sum >> 64;
+    }
+  }
+  return carry as u64;
+}
+
+export function bnSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: usize): u64 {
+  let borrow: u64 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const av = a.add(i).read();
+      const bv = b.add(i).read();
+      const d1 = wrap.sub(av, bv);
+      const b1: u64 = av < bv ? 1 : 0;
+      const d2 = wrap.sub(d1, borrow);
+      const b2: u64 = d1 < borrow ? 1 : 0;
+      out.add(i).write(d2);
+      borrow = b1 | b2;
+    }
+  }
+  return borrow;
+}
+
+export function bnModAdd(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  k: usize,
+): void {
+  let sum: Array<u64, 130> = Array.fill(0);
+  let diff: Array<u64, 130> = Array.fill(0);
+  const sumPtr = Pointer.of(sum[0]);
+  const diffPtr = Pointer.of(diff[0]);
+  const carry = bnAdd(sumPtr, a, b, k);
+  const borrow = bnSub(diffPtr, sumPtr, m, k);
+  const useDiff: u64 = (carry | (borrow ^ 1)) & 1;
+  bnCopy(out, sumPtr, k);
+  bnCmov(out, diffPtr, k, useDiff);
+}
+
+export function bnModSub(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  k: usize,
+): void {
+  let diff: Array<u64, 130> = Array.fill(0);
+  let added: Array<u64, 130> = Array.fill(0);
+  const diffPtr = Pointer.of(diff[0]);
+  const addedPtr = Pointer.of(added[0]);
+  const borrow = bnSub(diffPtr, a, b, k);
+  const _c = bnAdd(addedPtr, diffPtr, m, k);
+  bnCopy(out, diffPtr, k);
+  bnCmov(out, addedPtr, k, borrow);
+}
+
+export function bnMontN0Inv(m0: u64): u64 {
+  let x: u64 = 1;
+  for (let i: i32 = 0; i < 6; i += 1) {
+    x = wrap.mul(x, wrap.sub(2 as u64, wrap.mul(m0, x)));
+  }
+  return wrap.sub(0 as u64, x);
+}
+
+export function bnMontR(outR: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+  // R mod m = 2^(64*k) mod m: start at 1 and double 64*k times mod m.
+  bnZero(outR, k);
+  unsafe outR.add(0).write(1);
+  const bits = k * 64;
+  for (let i: usize = 0; i < bits; i += 1) {
+    bnModAdd(outR, outR, outR, m, k);
+  }
+}
+
+export function bnMontR2(outR2: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+  bnMontR(outR2, m, k);
+  const bits = k * 64;
+  for (let i: usize = 0; i < bits; i += 1) {
+    bnModAdd(outR2, outR2, outR2, m, k);
+  }
+}
+
+export function bnMontMul(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  let t: Array<u64, 132> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < k; j += 1) {
+        const prod = (t[j] as u128) + ai * (b.add(j).read() as u128) + carry;
+        t[j] = (prod & U64_MASK) as u64;
+        carry = prod >> 64;
+      }
+      const s1 = (t[k] as u128) + carry;
+      t[k] = (s1 & U64_MASK) as u64;
+      t[k + 1] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (m.add(0).read() as u128)) >> 64;
+      for (let j: usize = 1; j < k; j += 1) {
+        const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + rCarry;
+        t[j - 1] = (prod & U64_MASK) as u64;
+        rCarry = prod >> 64;
+      }
+      const s2 = (t[k] as u128) + rCarry;
+      t[k - 1] = (s2 & U64_MASK) as u64;
+      t[k] = wrap.add(t[k + 1], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 130> = Array.fill(0);
+  const tPtr = Pointer.of(t[0]);
+  const subPtr = Pointer.of(sub[0]);
+  const borrow = bnSub(subPtr, tPtr, m, k);
+  const useSub: u64 = (t[k] | (borrow ^ 1)) & 1;
+  bnCopy(out, tPtr, k);
+  bnCmov(out, subPtr, k, useSub);
+}
+
+export function bnMontReduce(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  let one: Array<u64, 130> = Array.fill(0);
+  one[0] = 1;
+  bnMontMul(out, a, Pointer.of(one[0]), m, n0Inv, k);
+}
+
+export function bnGetBit(a: Pointer<u64>, bitIdx: usize): u64 {
+  const limb = bitIdx >> 6;
+  const shift = (bitIdx & 63) as u64;
+  return ((unsafe a.add(limb).read()) >> shift) & 1;
+}
+
+export function bnMontExp(
+  out: Pointer<u64>,
+  baseMont: Pointer<u64>,
+  exp: Pointer<u64>,
+  expBits: usize,
+  m: Pointer<u64>,
+  rOne: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+  constantTime: boolean,
+): void {
+  let acc: Array<u64, 130> = Array.fill(0);
+  let prod: Array<u64, 130> = Array.fill(0);
+  const accPtr = Pointer.of(acc[0]);
+  const prodPtr = Pointer.of(prod[0]);
+  bnCopy(accPtr, rOne, k);
+
+  let bit = expBits;
+  while (bit > 0) {
+    bit -= 1;
+    bnMontMul(accPtr, accPtr, accPtr, m, n0Inv, k);
+    const b = bnGetBit(exp, bit);
+    if (constantTime) {
+      bnMontMul(prodPtr, accPtr, baseMont, m, n0Inv, k);
+      bnCmov(accPtr, prodPtr, k, b);
+    } else if (b !== 0) {
+      bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
+    }
+  }
+  bnCopy(out, accPtr, k);
+}
+
+export function bnFromBeBytes(out: Pointer<u64>, k: usize, src: Pointer<u8>, len: usize): void {
+  bnZero(out, k);
+  unsafe {
+    for (let i: usize = 0; i < len; i += 1) {
+      const bytePos = len - 1 - i;
+      const limbIdx = i >> 3;
+      if (limbIdx < k) {
+        const shift = ((i & 7) << 3) as u64;
+        const cur = out.add(limbIdx).read();
+        out.add(limbIdx).write(cur | ((src.add(bytePos).read() as u64) << shift));
+      }
+    }
+  }
+}
+
+export function bnToBeBytes(a: Pointer<u64>, k: usize, out: Pointer<u8>, outLen: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < outLen; i += 1) {
+      const idx = outLen - 1 - i;
+      const limbIdx = idx >> 3;
+      const shift = ((idx & 7) << 3) as u64;
+      const b: u8 = limbIdx < k ? (((a.add(limbIdx).read() >> shift) & 0xff) as u8) : 0;
+      out.add(i).write(b);
+    }
+  }
+}
+
+export function bnBitLen(a: Pointer<u64>, k: usize): usize {
+  let i = k;
+  unsafe {
+    while (i > 0) {
+      i -= 1;
+      const v = a.add(i).read();
+      if (v !== 0) {
+        let bits: usize = i * 64;
+        let tmp = v;
+        while (tmp !== 0) {
+          tmp >>= 1;
+          bits += 1;
+        }
+        return bits;
+      }
+    }
+  }
+  return 0;
+}

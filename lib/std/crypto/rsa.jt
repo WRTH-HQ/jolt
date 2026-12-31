@@ -1,0 +1,468 @@
+import { Pointer } from "std/mem";
+import {
+  BN_MAX_LIMBS,
+  bnBitLen,
+  bnCmp,
+  bnFromBeBytes,
+  bnMontExp,
+  bnMontMul,
+  bnMontN0Inv,
+  bnMontR,
+  bnMontR2,
+  bnMontReduce,
+  bnToBeBytes,
+} from "std/crypto/bigint";
+import { CryptoError } from "std/crypto/encoding";
+import { ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { randomBytes } from "std/crypto/random";
+import { Sha256 } from "std/crypto/sha256";
+import { Sha384, Sha512 } from "std/crypto/sha512";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+export enum RsaHash {
+  Sha256,
+  Sha384,
+  Sha512,
+}
+
+export type RsaPublicKey = {
+  n: Bytes;
+  e: Bytes;
+};
+
+export type RsaPrivateKey = {
+  n: Bytes;
+  e: Bytes;
+  d: Bytes;
+};
+
+const DIGEST_INFO_SHA256: Array<u8, 19> = [
+  0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05,
+  0x00, 0x04, 0x20,
+];
+
+const DIGEST_INFO_SHA384: Array<u8, 19> = [
+  0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02, 0x05,
+  0x00, 0x04, 0x30,
+];
+
+const DIGEST_INFO_SHA512: Array<u8, 19> = [
+  0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05,
+  0x00, 0x04, 0x40,
+];
+
+function hashBytes(hash: RsaHash, data: Bytes): Bytes {
+  if (hash === RsaHash.Sha256) {
+    return Sha256.bytes(data);
+  }
+  if (hash === RsaHash.Sha384) {
+    return Sha384.bytes(data);
+  }
+  return Sha512.bytes(data);
+}
+
+function hashLen(hash: RsaHash): usize {
+  if (hash === RsaHash.Sha256) {
+    return 32;
+  }
+  if (hash === RsaHash.Sha384) {
+    return 48;
+  }
+  return 64;
+}
+
+function stripLeadingZeros(b: Bytes): usize {
+  const len = b.length as usize;
+  let i: usize = 0;
+  unsafe {
+    const p = b.pointer();
+    while (i < len && p.add(i).read() === 0) {
+      i += 1;
+    }
+  }
+  return i;
+}
+
+function rsaModExpRaw(
+  input: Bytes,
+  exp: Bytes,
+  modBytes: Bytes,
+  constantTime: boolean,
+): Result<Bytes, CryptoError> {
+  const modOff = stripLeadingZeros(modBytes);
+  const modLen = (modBytes.length as usize) - modOff;
+  if (modLen < 64 || modLen > 1024) {
+    return Err(new CryptoError("unsupported RSA modulus size"));
+  }
+  const k: usize = (modLen + 7) >> 3;
+  if (k > BN_MAX_LIMBS) {
+    return Err(new CryptoError("RSA modulus exceeds maximum limb capacity"));
+  }
+
+  let m: Array<u64, 130> = Array.fill(0);
+  let x: Array<u64, 130> = Array.fill(0);
+  let e: Array<u64, 130> = Array.fill(0);
+  const mP = Pointer.of(m[0]);
+  const xP = Pointer.of(x[0]);
+  const eP = Pointer.of(e[0]);
+
+  bnFromBeBytes(mP, k, unsafe modBytes.pointer().add(modOff), modLen);
+  if ((m[0] & 1) === 0) {
+    return Err(new CryptoError("RSA modulus must be odd"));
+  }
+
+  const inOff = stripLeadingZeros(input);
+  const inLen = (input.length as usize) - inOff;
+  if (inLen > modLen) {
+    return Err(new CryptoError("RSA input exceeds modulus size"));
+  }
+  if (inLen > 0) {
+    bnFromBeBytes(xP, k, unsafe input.pointer().add(inOff), inLen);
+  }
+  if (bnCmp(xP, mP, k) >= 0) {
+    return Err(new CryptoError("RSA input out of range"));
+  }
+
+  const expOff = stripLeadingZeros(exp);
+  const expLen = (exp.length as usize) - expOff;
+  if (expLen === 0 || expLen > modLen) {
+    return Err(new CryptoError("invalid RSA exponent"));
+  }
+  bnFromBeBytes(eP, k, unsafe exp.pointer().add(expOff), expLen);
+  const expBits = bnBitLen(eP, k);
+  if (expBits === 0) {
+    return Err(new CryptoError("RSA exponent must be positive"));
+  }
+
+  const n0Inv = bnMontN0Inv(m[0]);
+  let rOne: Array<u64, 130> = Array.fill(0);
+  let r2: Array<u64, 130> = Array.fill(0);
+  let xMont: Array<u64, 130> = Array.fill(0);
+  let outMont: Array<u64, 130> = Array.fill(0);
+  let outRaw: Array<u64, 130> = Array.fill(0);
+
+  const rOneP = Pointer.of(rOne[0]);
+  const r2P = Pointer.of(r2[0]);
+  const xMontP = Pointer.of(xMont[0]);
+  const outMontP = Pointer.of(outMont[0]);
+  const outRawP = Pointer.of(outRaw[0]);
+
+  bnMontR(rOneP, mP, k);
+  bnMontR2(r2P, mP, k);
+  bnMontMul(xMontP, xP, r2P, mP, n0Inv, k);
+  bnMontExp(outMontP, xMontP, eP, expBits, mP, rOneP, n0Inv, k, constantTime);
+  bnMontReduce(outRawP, outMontP, mP, n0Inv, k);
+
+  const out = bytesAlloc(modLen);
+  bnToBeBytes(outRawP, k, out.pointer(), modLen);
+  if (constantTime) {
+    wipePtr(unsafe eP.cast<u8>(), k * 8);
+    wipePtr(unsafe outRawP.cast<u8>(), k * 8);
+  }
+  return Ok(out);
+}
+
+function mgf1(hash: RsaHash, seed: Pointer<u8>, seedLen: usize, out: Pointer<u8>, outLen: usize): void {
+  const hLen = hashLen(hash);
+  const input = bytesAlloc(seedLen + 4);
+  const inPtr = input.pointer();
+  const _c = unsafe memcpy(inPtr, seed, seedLen);
+  let counter: u32 = 0;
+  let pos: usize = 0;
+  while (pos < outLen) {
+    unsafe {
+      inPtr.add(seedLen).write(((counter >> 24) & 0xff) as u8);
+      inPtr.add(seedLen + 1).write(((counter >> 16) & 0xff) as u8);
+      inPtr.add(seedLen + 2).write(((counter >> 8) & 0xff) as u8);
+      inPtr.add(seedLen + 3).write((counter & 0xff) as u8);
+    }
+    const block = hashBytes(hash, input);
+    const rem = outLen - pos;
+    const take = rem < hLen ? rem : hLen;
+    const _cb = unsafe memcpy(out.add(pos), block.pointer(), take);
+    pos += take;
+    counter += 1;
+  }
+}
+
+function modulusBitLen(modBytes: Bytes): usize {
+  const off = stripLeadingZeros(modBytes);
+  const len = (modBytes.length as usize) - off;
+  if (len === 0) {
+    return 0;
+  }
+  let top = unsafe modBytes.pointer().add(off).read();
+  let bits: usize = (len - 1) * 8;
+  while (top !== 0) {
+    top >>= 1;
+    bits += 1;
+  }
+  return bits;
+}
+
+function buildPkcs1v15Em(hash: RsaHash, digest: Bytes, emLen: usize): Result<Bytes, CryptoError> {
+  const hLen = hashLen(hash);
+  if ((digest.length as usize) !== hLen) {
+    return Err(new CryptoError("digest length does not match RSA hash"));
+  }
+  const tLen: usize = 19 + hLen;
+  if (emLen < tLen + 11) {
+    return Err(new CryptoError("RSA modulus too short for PKCS#1 v1.5"));
+  }
+  const em = bytesAlloc(emLen);
+  const p = em.pointer();
+  const psLen = emLen - tLen - 3;
+  unsafe {
+    p.write(0x00);
+    p.add(1).write(0x01);
+    for (let i: usize = 0; i < psLen; i += 1) {
+      p.add(2 + i).write(0xff);
+    }
+    p.add(2 + psLen).write(0x00);
+    const diOff = 3 + psLen;
+    for (let i: usize = 0; i < 19; i += 1) {
+      const b: u8 =
+        hash === RsaHash.Sha256
+          ? DIGEST_INFO_SHA256[i]
+          : hash === RsaHash.Sha384
+            ? DIGEST_INFO_SHA384[i]
+            : DIGEST_INFO_SHA512[i];
+      p.add(diOff + i).write(b);
+    }
+    const _cd = memcpy(p.add(diOff + 19), digest.pointer(), hLen);
+  }
+  return Ok(em);
+}
+
+export class Rsa {
+  @mustUse
+  static verifyPkcs1v15Digest(
+    pub: RsaPublicKey,
+    hash: RsaHash,
+    digest: Bytes,
+    signature: Bytes,
+  ): boolean {
+    const modOff = stripLeadingZeros(pub.n);
+    const kLen = (pub.n.length as usize) - modOff;
+    if ((signature.length as usize) !== kLen) {
+      return false;
+    }
+    const emRes = rsaModExpRaw(signature, pub.e, pub.n, false);
+    if (!emRes.ok) {
+      return false;
+    }
+    const expRes = buildPkcs1v15Em(hash, digest, kLen);
+    if (!expRes.ok) {
+      return false;
+    }
+    const got = emRes.value;
+    const expected = expRes.value;
+    let diff: u8 = 0;
+    unsafe {
+      const gp = got.pointer();
+      const ep = expected.pointer();
+      for (let i: usize = 0; i < kLen; i += 1) {
+        diff |= gp.add(i).read() ^ ep.add(i).read();
+      }
+    }
+    return ctBarrierU8(diff) === 0;
+  }
+
+  @mustUse
+  static verifyPkcs1v15(
+    pub: RsaPublicKey,
+    hash: RsaHash,
+    message: Bytes,
+    signature: Bytes,
+  ): boolean {
+    return Rsa.verifyPkcs1v15Digest(pub, hash, hashBytes(hash, message), signature);
+  }
+
+  @mustUse
+  static signPkcs1v15Digest(
+    priv: RsaPrivateKey,
+    hash: RsaHash,
+    digest: Bytes,
+  ): Result<Bytes, CryptoError> {
+    const modOff = stripLeadingZeros(priv.n);
+    const kLen = (priv.n.length as usize) - modOff;
+    const em = try buildPkcs1v15Em(hash, digest, kLen);
+    return rsaModExpRaw(em, priv.d, priv.n, true);
+  }
+
+  @mustUse
+  static signPkcs1v15(
+    priv: RsaPrivateKey,
+    hash: RsaHash,
+    message: Bytes,
+  ): Result<Bytes, CryptoError> {
+    return Rsa.signPkcs1v15Digest(priv, hash, hashBytes(hash, message));
+  }
+
+  @mustUse
+  static verifyPssDigest(
+    pub: RsaPublicKey,
+    hash: RsaHash,
+    digest: Bytes,
+    signature: Bytes,
+  ): boolean {
+    const hLen = hashLen(hash);
+    if ((digest.length as usize) !== hLen) {
+      return false;
+    }
+    const modOff = stripLeadingZeros(pub.n);
+    const kLen = (pub.n.length as usize) - modOff;
+    if ((signature.length as usize) !== kLen) {
+      return false;
+    }
+    const modBits = modulusBitLen(pub.n);
+    if (modBits < 512) {
+      return false;
+    }
+    const emBits = modBits - 1;
+    const emLen = (emBits + 7) >> 3;
+    if (emLen < hLen + 2) {
+      return false;
+    }
+
+    const rawRes = rsaModExpRaw(signature, pub.e, pub.n, false);
+    if (!rawRes.ok) {
+      return false;
+    }
+    const raw = rawRes.value;
+    const offset = kLen - emLen;
+    unsafe {
+      for (let i: usize = 0; i < offset; i += 1) {
+        if (raw.pointer().add(i).read() !== 0) {
+          return false;
+        }
+      }
+    }
+    const em = unsafe raw.pointer().add(offset);
+    if ((unsafe em.add(emLen - 1).read()) !== 0xbc) {
+      return false;
+    }
+
+    const unusedBits = (8 * emLen - emBits) as u8;
+    const topMask: u8 = ((0xff as u8) >> unusedBits);
+    if (((unsafe em.read()) & (~topMask)) !== 0) {
+      return false;
+    }
+
+    const dbLen = emLen - hLen - 1;
+    const hPtr = unsafe em.add(dbLen);
+    const db = bytesAlloc(dbLen);
+    mgf1(hash, hPtr, hLen, db.pointer(), dbLen);
+    unsafe {
+      const dbP = db.pointer();
+      for (let i: usize = 0; i < dbLen; i += 1) {
+        dbP.add(i).write(dbP.add(i).read() ^ em.add(i).read());
+      }
+      dbP.write(dbP.read() & topMask);
+    }
+
+    let psEnd: usize = 0;
+    unsafe {
+      const dbP = db.pointer();
+      while (psEnd < dbLen && dbP.add(psEnd).read() === 0) {
+        psEnd += 1;
+      }
+      if (psEnd >= dbLen || dbP.add(psEnd).read() !== 0x01) {
+        return false;
+      }
+    }
+    const saltStart = psEnd + 1;
+    const saltLen = dbLen - saltStart;
+
+    const mPrime = bytesAlloc(8 + hLen + saltLen);
+    unsafe {
+      const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
+      if (saltLen > 0) {
+        const _c2 = memcpy(mPrime.pointer().add(8 + hLen), db.pointer().add(saltStart), saltLen);
+      }
+    }
+    const hPrime = hashBytes(hash, mPrime);
+    let diff: u8 = 0;
+    unsafe {
+      const hp = hPrime.pointer();
+      for (let i: usize = 0; i < hLen; i += 1) {
+        diff |= hp.add(i).read() ^ hPtr.add(i).read();
+      }
+    }
+    return ctBarrierU8(diff) === 0;
+  }
+
+  @mustUse
+  static verifyPss(
+    pub: RsaPublicKey,
+    hash: RsaHash,
+    message: Bytes,
+    signature: Bytes,
+  ): boolean {
+    return Rsa.verifyPssDigest(pub, hash, hashBytes(hash, message), signature);
+  }
+
+  @mustUse
+  static signPssDigest(
+    priv: RsaPrivateKey,
+    hash: RsaHash,
+    digest: Bytes,
+  ): Result<Bytes, CryptoError> {
+    const hLen = hashLen(hash);
+    if ((digest.length as usize) !== hLen) {
+      return Err(new CryptoError("digest length does not match RSA hash"));
+    }
+    const modBits = modulusBitLen(priv.n);
+    const emBits = modBits - 1;
+    const emLen = (emBits + 7) >> 3;
+    const sLen = hLen;
+    if (emLen < hLen + sLen + 2) {
+      return Err(new CryptoError("RSA modulus too short for PSS"));
+    }
+
+    const salt = randomBytes(sLen as number);
+    const mPrime = bytesAlloc(8 + hLen + sLen);
+    unsafe {
+      const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
+      const _c2 = memcpy(mPrime.pointer().add(8 + hLen), salt.pointer(), sLen);
+    }
+    const h = hashBytes(hash, mPrime);
+
+    const dbLen = emLen - hLen - 1;
+    const db = bytesAlloc(dbLen);
+    const psLen = dbLen - sLen - 1;
+    unsafe {
+      db.pointer().add(psLen).write(0x01);
+      const _cs = memcpy(db.pointer().add(psLen + 1), salt.pointer(), sLen);
+    }
+
+    const mask = bytesAlloc(dbLen);
+    mgf1(hash, h.pointer(), hLen, mask.pointer(), dbLen);
+
+    const em = bytesAlloc(emLen);
+    const unusedBits = (8 * emLen - emBits) as u8;
+    const topMask: u8 = ((0xff as u8) >> unusedBits);
+    unsafe {
+      const emP = em.pointer();
+      const dbP = db.pointer();
+      const mP = mask.pointer();
+      for (let i: usize = 0; i < dbLen; i += 1) {
+        emP.add(i).write(dbP.add(i).read() ^ mP.add(i).read());
+      }
+      emP.write(emP.read() & topMask);
+      const _ch = memcpy(emP.add(dbLen), h.pointer(), hLen);
+      emP.add(emLen - 1).write(0xbc);
+    }
+    wipePtr(salt.pointer(), sLen);
+    return rsaModExpRaw(em, priv.d, priv.n, true);
+  }
+
+  @mustUse
+  static signPss(
+    priv: RsaPrivateKey,
+    hash: RsaHash,
+    message: Bytes,
+  ): Result<Bytes, CryptoError> {
+    return Rsa.signPssDigest(priv, hash, hashBytes(hash, message));
+  }
+}
