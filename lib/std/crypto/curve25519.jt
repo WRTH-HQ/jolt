@@ -1,6 +1,6 @@
 import { wrap } from "std/math";
-import { Atomic, Pointer, sizeOf } from "std/mem";
-import { ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { asm, Atomic, Pointer, sizeOf } from "std/mem";
+import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
 import { sha512MultiPtr } from "std/crypto/sha512";
 import { bytesAlloc, calloc } from "std/sys/libc";
 
@@ -38,7 +38,7 @@ type GeCached = {
 
 @layout("C")
 type EdBaseTables = {
-  comb: Array<u64, 3840>;
+  comb: Array<u64, 4096>;
   wnaf: Array<u64, 240>;
 };
 
@@ -161,7 +161,62 @@ function feNeg(a: Fe): Fe {
   return feSub(feZero(), a);
 }
 
-function feMul(a: Fe, b: Fe): Fe {
+@target("x86_64")
+function feMul51Bmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; imulq $19, 32({b}), %rdx; mulxq 8({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 24({b}), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 16({b}), %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 8({b}), %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movabsq $0x7ffffffffffff, %rax; movq %r8, %r10; andq %rax, %r10; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; mulxq 8({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 32({b}), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 24({b}), %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 16({b}), %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movabsq $0x7ffffffffffff, %rax; movq %r8, %r11; andq %rax, %r11; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; mulxq 16({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; mulxq 8({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 16({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 32({b}), %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 24({b}), %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movabsq $0x7ffffffffffff, %rax; movq %r8, %r12; andq %rax, %r12; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; mulxq 24({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; mulxq 16({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 16({a}), %rdx; mulxq 8({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 24({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; imulq $19, 32({b}), %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movabsq $0x7ffffffffffff, %rax; movq %r8, %r13; andq %rax, %r13; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; mulxq 32({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; mulxq 24({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 16({a}), %rdx; mulxq 16({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 24({a}), %rdx; mulxq 8({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 32({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movabsq $0x7ffffffffffff, %rax; movq %r8, %r14; andq %rax, %r14; shrdq $51, %r9, %r8; imulq $19, %r8, %r8; addq %r8, %r10; movq %r10, %rcx; shrq $51, %rcx; andq %rax, %r10; addq %rcx, %r11; movq %r10, 0({out}); movq %r11, 8({out}); movq %r12, 16({out}); movq %r13, 24({out}); movq %r14, 32({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function feMul51Bmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    const r = feMulSoft(
+      { d0: a.read(), d1: a.add(1).read(), d2: a.add(2).read(), d3: a.add(3).read(), d4: a.add(4).read() },
+      { d0: b.read(), d1: b.add(1).read(), d2: b.add(2).read(), d3: b.add(3).read(), d4: b.add(4).read() },
+    );
+    out.write(r.d0);
+    out.add(1).write(r.d1);
+    out.add(2).write(r.d2);
+    out.add(3).write(r.d3);
+    out.add(4).write(r.d4);
+  }
+}
+
+@target("x86_64")
+function feSq51Bmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movabsq $0x7ffffffffffff, %r15; imulq $19, 24({a}), %r13; imulq $19, 32({a}), %r14; movq 0({a}), %rdx; mulxq %rdx, %r8, %r9; leaq (%r14, %r14), %rdx; mulxq 8({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; leaq (%r13, %r13), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r8, %r10; andq %r15, %r10; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; addq %rdx, %rdx; mulxq 8({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; leaq (%r14, %r14), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r13, %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r8, %r11; andq %r15, %r11; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; addq %rdx, %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; mulxq %rdx, %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; leaq (%r14, %r14), %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r8, %r12; andq %r15, %r12; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; addq %rdx, %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; addq %rdx, %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r14, %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r8, %r13; andq %r15, %r13; shrdq $51, %r9, %r8; xorq %r9, %r9; movq 0({a}), %rdx; addq %rdx, %rdx; mulxq 32({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 8({a}), %rdx; addq %rdx, %rdx; mulxq 24({a}), %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq 16({a}), %rdx; mulxq %rdx, %rax, %rcx; addq %rax, %r8; adcq %rcx, %r9; movq %r8, %r14; andq %r15, %r14; shrdq $51, %r9, %r8; imulq $19, %r8, %r8; addq %r8, %r10; movq %r10, %rax; shrq $51, %rax; andq %r15, %r10; addq %rax, %r11; movq %r10, 0({out}); movq %r11, 8({out}); movq %r12, 16({out}); movq %r13, 24({out}); movq %r14, 32({out})",
+      {
+        in: { out, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function feSq51Bmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    const r = feSqSoft(
+      { d0: a.read(), d1: a.add(1).read(), d2: a.add(2).read(), d3: a.add(3).read(), d4: a.add(4).read() },
+    );
+    out.write(r.d0);
+    out.add(1).write(r.d1);
+    out.add(2).write(r.d2);
+    out.add(3).write(r.d3);
+    out.add(4).write(r.d4);
+  }
+}
+
+function feMulSoft(a: Fe, b: Fe): Fe {
   const a0 = a.d0 as u128;
   const a1 = a.d1 as u128;
   const a2 = a.d2 as u128;
@@ -202,7 +257,18 @@ function feMul(a: Fe, b: Fe): Fe {
   return { d0: r0, d1: r1, d2: r2, d3: r3, d4: r4 };
 }
 
-function feSq(a: Fe): Fe {
+function feMul(a: Fe, b: Fe): Fe {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    let aa: Array<u64, 5> = [a.d0, a.d1, a.d2, a.d3, a.d4];
+    let bb: Array<u64, 5> = [b.d0, b.d1, b.d2, b.d3, b.d4];
+    let rr: Array<u64, 5> = [0, 0, 0, 0, 0];
+    feMul51Bmi2(Pointer.of(rr[0]), Pointer.of(aa[0]), Pointer.of(bb[0]));
+    return { d0: rr[0], d1: rr[1], d2: rr[2], d3: rr[3], d4: rr[4] };
+  }
+  return feMulSoft(a, b);
+}
+
+function feSqSoft(a: Fe): Fe {
   const a0 = a.d0 as u128;
   const a1 = a.d1 as u128;
   const a2 = a.d2 as u128;
@@ -240,14 +306,32 @@ function feSq(a: Fe): Fe {
   return { d0: r0, d1: r1, d2: r2, d3: r3, d4: r4 };
 }
 
+function feSq(a: Fe): Fe {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    let aa: Array<u64, 5> = [a.d0, a.d1, a.d2, a.d3, a.d4];
+    let rr: Array<u64, 5> = [0, 0, 0, 0, 0];
+    feSq51Bmi2(Pointer.of(rr[0]), Pointer.of(aa[0]));
+    return { d0: rr[0], d1: rr[1], d2: rr[2], d3: rr[3], d4: rr[4] };
+  }
+  return feSqSoft(a);
+}
+
 function feCopy(a: Fe): Fe {
   return { d0: a.d0, d1: a.d1, d2: a.d2, d3: a.d3, d4: a.d4 };
 }
 
 function feSqN(a: Fe, n: i32): Fe {
-  let r = feSq(a);
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    let rr: Array<u64, 5> = [a.d0, a.d1, a.d2, a.d3, a.d4];
+    const rp = Pointer.of(rr[0]);
+    for (let i: i32 = 0; i < n; i += 1) {
+      feSq51Bmi2(rp, rp);
+    }
+    return { d0: rr[0], d1: rr[1], d2: rr[2], d3: rr[3], d4: rr[4] };
+  }
+  let r = feSqSoft(a);
   for (let i: i32 = 1; i < n; i += 1) {
-    r = feSq(r);
+    r = feSqSoft(r);
   }
   return r;
 }
@@ -618,14 +702,14 @@ function getBaseTables(): Pointer<EdBaseTables> {
     const raw = unsafe calloc(1, sizeOf<EdBaseTables>());
     const tbl = unsafe (raw ?? Pointer.null<u8>()).cast<EdBaseTables>();
     const combBase = unsafe tbl.cast<u64>();
-    const wnafBase = unsafe combBase.add(3840);
+    const wnafBase = unsafe combBase.add(4096);
 
     let base = geBasepoint();
     for (let pos: usize = 0; pos < 32; pos += 1) {
       const baseCached = geToCached(base);
       let cur = geCopy(base);
       for (let j: usize = 0; j < 8; j += 1) {
-        storeNiels(unsafe combBase.add((pos * 8 + j) * 15), geToNiels(cur));
+        storeNiels(unsafe combBase.add((pos * 8 + j) * 16), geToNiels(cur));
         if (j < 7) {
           cur = geAddCached(cur, baseCached);
         }
@@ -655,22 +739,65 @@ function getBaseTables(): Pointer<EdBaseTables> {
   return unsafe Pointer.fromAddress<EdBaseTables>(ED_TABLE_PTR.load());
 }
 
-function nielsSelectCt(row: Pointer<u64>, digit: i32): GeNiels {
+@target("x86_64")
+function nielsGather8Avx2(dst: Pointer<u64>, row: Pointer<u64>, absDigit: u64): void {
+  unsafe {
+    asm(
+      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vmovq {absDigit}, %xmm4; vpbroadcastq %xmm4, %ymm4; movq $1, %rax; movq {row}, %rcx; 1: vmovq %rax, %xmm5; vpbroadcastq %xmm5, %ymm5; vpcmpeqq %ymm4, %ymm5, %ymm5; vpand 0(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm0, %ymm0; vpand 32(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm1, %ymm1; vpand 64(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm2, %ymm2; vpand 96(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm3, %ymm3; addq $128, %rcx; incq %rax; cmpq $8, %rax; jbe 1b; vmovdqu %ymm0, 0({dst}); vmovdqu %ymm1, 32({dst}); vmovdqu %ymm2, 64({dst}); vmovdqu %ymm3, 96({dst}); vzeroupper",
+      {
+        in: { dst, row, absDigit },
+        clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function nielsGather8Avx2(dst: Pointer<u64>, row: Pointer<u64>, absDigit: u64): void {
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      dst.add(i).write(0);
+    }
+    for (let j: u64 = 1; j <= 8; j += 1) {
+      const diff = absDigit ^ j;
+      const isEq = ((wrap.sub(diff, 1) & ~diff) >> 63) & 1;
+      const mask = ctBarrierU64(wrap.sub(0 as u64, isEq));
+      const src = row.add(((j - 1) as usize) * 16);
+      for (let i: usize = 0; i < 15; i += 1) {
+        dst.add(i).write(dst.add(i).read() | (src.add(i).read() & mask));
+      }
+    }
+  }
+}
+
+function nielsSelectCt(row: Pointer<u64>, digit: i32, useAvx2: boolean): GeNiels {
   const negBit: u64 = ((digit >> 31) & 1) as u64;
   const negMask: i32 = digit >> 31;
   const absDigit: u64 = ((digit ^ negMask) - negMask) as u64;
 
-  let ypx = feOne();
-  let ymx = feOne();
-  let xy2d = feZero();
+  let ypx: Fe = feOne();
+  let ymx: Fe = feOne();
+  let xy2d: Fe = feZero();
 
-  for (let j: u64 = 1; j <= 8; j += 1) {
-    const diff = absDigit ^ j;
-    const isEq = ((wrap.sub(diff, 1) & ~diff) >> 63) & 1;
-    const cand = loadNiels(unsafe row.add(((j - 1) as usize) * 15));
-    ypx = feCmov(ypx, cand.yPlusX, isEq);
-    ymx = feCmov(ymx, cand.yMinusX, isEq);
-    xy2d = feCmov(xy2d, cand.xy2d, isEq);
+  if (useAvx2) {
+    let buf: Array<u64, 16> = Array.fill(0);
+    const bp = Pointer.of(buf[0]);
+    nielsGather8Avx2(bp, row, absDigit);
+    const isZero = ((wrap.sub(absDigit, 1) & ~absDigit) >> 63) & 1;
+    buf[0] |= isZero;
+    buf[5] |= isZero;
+    ypx = { d0: buf[0], d1: buf[1], d2: buf[2], d3: buf[3], d4: buf[4] };
+    ymx = { d0: buf[5], d1: buf[6], d2: buf[7], d3: buf[8], d4: buf[9] };
+    xy2d = { d0: buf[10], d1: buf[11], d2: buf[12], d3: buf[13], d4: buf[14] };
+  } else {
+    for (let j: u64 = 1; j <= 8; j += 1) {
+      const diff = absDigit ^ j;
+      const isEq = ((wrap.sub(diff, 1) & ~diff) >> 63) & 1;
+      const cand = loadNiels(unsafe row.add(((j - 1) as usize) * 16));
+      ypx = feCmov(ypx, cand.yPlusX, isEq);
+      ymx = feCmov(ymx, cand.yMinusX, isEq);
+      xy2d = feCmov(xy2d, cand.xy2d, isEq);
+    }
   }
 
   const finalYpx = feCmov(ypx, ymx, negBit);
@@ -697,30 +824,34 @@ function edScalarbase(scalar: Pointer<u8>): GeP3 {
   e[63] += carry;
 
   const combBase = unsafe getBaseTables().cast<u64>();
+  const useAvx2 = (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0;
   let acc = geIdentity();
 
   for (let i: usize = 1; i < 64; i += 2) {
-    const row = unsafe combBase.add((i >> 1) * 8 * 15);
-    const pt = nielsSelectCt(row, e[i]);
+    const row = unsafe combBase.add((i >> 1) * 8 * 16);
+    const pt = nielsSelectCt(row, e[i], useAvx2);
     acc = geAddNiels(acc, pt);
   }
   acc = geDouble(geDouble(geDouble(geDouble(acc))));
   for (let i: usize = 0; i < 64; i += 2) {
-    const row = unsafe combBase.add((i >> 1) * 8 * 15);
-    const pt = nielsSelectCt(row, e[i]);
+    const row = unsafe combBase.add((i >> 1) * 8 * 16);
+    const pt = nielsSelectCt(row, e[i], useAvx2);
     acc = geAddNiels(acc, pt);
   }
   wipePtr(unsafe Pointer.of(e[0]).cast<u8>(), 256);
   return acc;
 }
 
-function edPack(out: Pointer<u8>, p: GeP3): void {
-  const zi = feInvert(p.z);
+function edPackWithZInv(out: Pointer<u8>, p: GeP3, zi: Fe): void {
   const x = feMul(p.x, zi);
   const y = feMul(p.y, zi);
   feToBytes(y, out);
   const sign = feIsNegative(x);
   unsafe out.add(31).write(out.add(31).read() | (sign << 7));
+}
+
+function edPack(out: Pointer<u8>, p: GeP3): void {
+  edPackWithZInv(out, p, feInvert(p.z));
 }
 
 function edUnpackNeg(src: Pointer<u8>): GeP3? {
@@ -810,7 +941,7 @@ function edDoubleScalarBaseVartime(kScalar: Pointer<u8>, negA: GeP3, sScalar: Po
     aTable[idx] = geToCached(curA);
   }
 
-  const wnafBase = unsafe getBaseTables().cast<u64>().add(3840);
+  const wnafBase = unsafe getBaseTables().cast<u64>().add(4096);
   let top: i32 = 255;
   while (top >= 0 && aNaf[top as usize] === 0 && bNaf[top as usize] === 0) {
     top -= 1;
@@ -897,7 +1028,267 @@ function isCanonicalScalar(s: Pointer<u8>): boolean {
   return false;
 }
 
-export function x25519Soft(scalar: Bytes, point: Bytes): Bytes {
+@target("x86_64")
+function fe64AddAsm(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; addq 0({b}), %r8; adcq 8({b}), %r9; adcq 16({b}), %r10; adcq 24({b}), %r11; movq $0, %rax; movq $38, %rcx; cmovcq %rcx, %rax; addq %rax, %r8; adcq $0, %r9; adcq $0, %r10; adcq $0, %r11; movq $0, %rax; cmovcq %rcx, %rax; addq %rax, %r8; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "r8", "r9", "r10", "r11", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64SubAsm(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; subq 0({b}), %r8; sbbq 8({b}), %r9; sbbq 16({b}), %r10; sbbq 24({b}), %r11; movq $0, %rax; movq $38, %rcx; cmovcq %rcx, %rax; subq %rax, %r8; sbbq $0, %r9; sbbq $0, %r10; sbbq $0, %r11; movq $0, %rax; cmovcq %rcx, %rax; subq %rax, %r8; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "r8", "r9", "r10", "r11", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64MulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; mulxq 8({b}), %rax, %r10; addq %rax, %r9; mulxq 16({b}), %rax, %r11; adcq %rax, %r10; mulxq 24({b}), %rax, %r12; adcq %rax, %r11; adcq $0, %r12; movq 8({a}), %rdx; mulxq 0({b}), %rax, %r14; addq %rax, %r9; mulxq 8({b}), %rax, %rcx; adcq %rax, %r10; mulxq 16({b}), %rax, %r13; adcq %rax, %r11; mulxq 24({b}), %rax, %rdx; adcq %rax, %r12; movq $0, %rax; adcq $0, %rax; addq %r14, %r10; adcq %rcx, %r11; adcq %r13, %r12; movq %rdx, %r13; adcq %rax, %r13; movq 16({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r10; adcq %rcx, %r11; adcq $0, %r12; adcq $0, %r13; mulxq 8({b}), %rax, %rcx; addq %rax, %r11; adcq %rcx, %r12; adcq $0, %r13; mulxq 16({b}), %rax, %rcx; addq %rax, %r12; adcq %rcx, %r13; movq $0, %r14; adcq $0, %r14; mulxq 24({b}), %rax, %rdx; addq %rax, %r13; adcq %rdx, %r14; movq 24({a}), %rdx; mulxq 0({b}), %rax, %rcx; addq %rax, %r11; adcq %rcx, %r12; adcq $0, %r13; adcq $0, %r14; mulxq 8({b}), %rax, %rcx; addq %rax, %r12; adcq %rcx, %r13; adcq $0, %r14; mulxq 16({b}), %rax, %rcx; addq %rax, %r13; adcq %rcx, %r14; movq $0, %rcx; adcq $0, %rcx; mulxq 24({b}), %rax, %rdx; addq %rax, %r14; adcq %rdx, %rcx; movq $38, %rdx; mulxq %r12, %rax, %r12; addq %rax, %r8; mulxq %r13, %rax, %r13; adcq %rax, %r9; mulxq %r14, %rax, %r14; adcq %rax, %r10; mulxq %rcx, %rax, %rcx; adcq %rax, %r11; adcq $0, %rcx; addq %r12, %r9; adcq %r13, %r10; adcq %r14, %r11; adcq $0, %rcx; imulq $38, %rcx, %rcx; addq %rcx, %r8; adcq $0, %r9; adcq $0, %r10; adcq $0, %r11; movq $0, %rax; cmovcq %rdx, %rax; addq %rax, %r8; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64SqrBmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 8({a}), %r9, %r10; mulxq 16({a}), %rax, %r11; mulxq 24({a}), %rcx, %r12; addq %rax, %r10; adcq %rcx, %r11; adcq $0, %r12; movq 8({a}), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r11; mulxq 24({a}), %rax, %r13; adcq %rax, %r12; adcq $0, %r13; addq %rcx, %r12; adcq $0, %r13; movq 16({a}), %rdx; mulxq 24({a}), %rax, %r14; addq %rax, %r13; adcq $0, %r14; xorq %r15, %r15; addq %r9, %r9; adcq %r10, %r10; adcq %r11, %r11; adcq %r12, %r12; adcq %r13, %r13; adcq %r14, %r14; adcq $0, %r15; movq 0({a}), %rdx; mulxq %rdx, %r8, %rax; addq %rax, %r9; movq 8({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r10; adcq %rcx, %r11; movq 16({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r12; adcq %rcx, %r13; movq 24({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r14; adcq %rcx, %r15; movq $38, %rdx; mulxq %r12, %rax, %r12; addq %rax, %r8; mulxq %r13, %rax, %r13; adcq %rax, %r9; mulxq %r14, %rax, %r14; adcq %rax, %r10; mulxq %r15, %rax, %r15; adcq %rax, %r11; adcq $0, %r15; addq %r12, %r9; adcq %r13, %r10; adcq %r14, %r11; adcq $0, %r15; imulq $38, %r15, %r15; addq %r15, %r8; adcq $0, %r9; adcq $0, %r10; adcq $0, %r11; movq $0, %rax; cmovcq %rdx, %rax; addq %rax, %r8; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64Mul121666Bmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq $121666, %rdx; mulxq 0({a}), %r8, %r9; mulxq 8({a}), %rax, %r10; addq %rax, %r9; mulxq 16({a}), %rax, %r11; adcq %rax, %r10; mulxq 24({a}), %rax, %rcx; adcq %rax, %r11; adcq $0, %rcx; imulq $38, %rcx, %rcx; addq %rcx, %r8; adcq $0, %r9; adcq $0, %r10; adcq $0, %r11; movq $0, %rax; movq $38, %rdx; cmovcq %rdx, %rax; addq %rax, %r8; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64CswapAsm(a: Pointer<u64>, b: Pointer<u64>, swapBit: u64): void {
+  unsafe {
+    asm(
+      "xorq %rax, %rax; subq {swapBit}, %rax; movq 0({a}), %r8; movq 0({b}), %r9; movq %r8, %rcx; xorq %r9, %rcx; andq %rax, %rcx; xorq %rcx, %r8; xorq %rcx, %r9; movq %r8, 0({a}); movq %r9, 0({b}); movq 8({a}), %r8; movq 8({b}), %r9; movq %r8, %rcx; xorq %r9, %rcx; andq %rax, %rcx; xorq %rcx, %r8; xorq %rcx, %r9; movq %r8, 8({a}); movq %r9, 8({b}); movq 16({a}), %r8; movq 16({b}), %r9; movq %r8, %rcx; xorq %r9, %rcx; andq %rax, %rcx; xorq %rcx, %r8; xorq %rcx, %r9; movq %r8, 16({a}); movq %r9, 16({b}); movq 24({a}), %r8; movq 24({b}), %r9; movq %r8, %rcx; xorq %r9, %rcx; andq %rax, %rcx; xorq %rcx, %r8; xorq %rcx, %r9; movq %r8, 24({a}); movq %r9, 24({b})",
+      {
+        in: { a, b, swapBit },
+        clobbers: ["rax", "rcx", "r8", "r9", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function fe64SqrNBmi2(out: Pointer<u64>, a: Pointer<u64>, n: i32): void {
+  fe64SqrBmi2(out, a);
+  for (let i: i32 = 1; i < n; i += 1) {
+    fe64SqrBmi2(out, out);
+  }
+}
+
+@target("x86_64")
+function fe64InvertBmi2(out: Pointer<u64>, z: Pointer<u64>): void {
+  let t0: Array<u64, 4> = [0, 0, 0, 0];
+  let t1: Array<u64, 4> = [0, 0, 0, 0];
+  let t2: Array<u64, 4> = [0, 0, 0, 0];
+  let t3: Array<u64, 4> = [0, 0, 0, 0];
+  let t4: Array<u64, 4> = [0, 0, 0, 0];
+  let t5: Array<u64, 4> = [0, 0, 0, 0];
+  let t6: Array<u64, 4> = [0, 0, 0, 0];
+  let t7: Array<u64, 4> = [0, 0, 0, 0];
+  let t8: Array<u64, 4> = [0, 0, 0, 0];
+  let t9: Array<u64, 4> = [0, 0, 0, 0];
+  const p0 = Pointer.of(t0[0]);
+  const p1 = Pointer.of(t1[0]);
+  const p2 = Pointer.of(t2[0]);
+  const p3 = Pointer.of(t3[0]);
+  const p4 = Pointer.of(t4[0]);
+  const p5 = Pointer.of(t5[0]);
+  const p6 = Pointer.of(t6[0]);
+  const p7 = Pointer.of(t7[0]);
+  const p8 = Pointer.of(t8[0]);
+  const p9 = Pointer.of(t9[0]);
+
+  fe64SqrBmi2(p0, z);
+  fe64SqrNBmi2(p1, p0, 2);
+  fe64MulBmi2(p2, z, p1);
+  fe64MulBmi2(p3, p0, p2);
+  fe64SqrBmi2(p4, p3);
+  fe64MulBmi2(p5, p2, p4);
+  fe64SqrNBmi2(p6, p5, 5);
+  fe64MulBmi2(p7, p6, p5);
+  fe64SqrNBmi2(p8, p7, 10);
+  fe64MulBmi2(p9, p8, p7);
+  fe64SqrNBmi2(p0, p9, 20);
+  fe64MulBmi2(p1, p0, p9);
+  fe64SqrNBmi2(p0, p1, 10);
+  fe64MulBmi2(p2, p0, p7);
+  fe64SqrNBmi2(p0, p2, 50);
+  fe64MulBmi2(p4, p0, p2);
+  fe64SqrNBmi2(p0, p4, 100);
+  fe64MulBmi2(p0, p0, p4);
+  fe64SqrNBmi2(p0, p0, 50);
+  fe64MulBmi2(p0, p0, p2);
+  fe64SqrNBmi2(p0, p0, 5);
+  fe64MulBmi2(out, p0, p3);
+}
+
+@target("x86_64")
+function fe64ToBytes(a: Pointer<u64>, out: Pointer<u8>): void {
+  let a0 = unsafe a.read();
+  let a1 = unsafe a.add(1).read();
+  let a2 = unsafe a.add(2).read();
+  let a3 = unsafe a.add(3).read();
+  const hi = a3 >> 63;
+  a3 &= 0x7fff_ffff_ffff_ffff;
+  let c = (a0 as u128) + ((hi * 19) as u128);
+  a0 = c as u64;
+  c = (a1 as u128) + (c >> 64);
+  a1 = c as u64;
+  c = (a2 as u128) + (c >> 64);
+  a2 = c as u64;
+  a3 = wrap.add(a3, (c >> 64) as u64);
+
+  let s = (a0 as u128) + 19;
+  const t0 = s as u64;
+  s = (a1 as u128) + (s >> 64);
+  const t1 = s as u64;
+  s = (a2 as u128) + (s >> 64);
+  const t2 = s as u64;
+  const t3 = wrap.add(a3, (s >> 64) as u64);
+
+  const mask = ctBarrierU64(wrap.sub(0 as u64, t3 >> 63));
+  writeU64Le(out, 0, a0 ^ (mask & (a0 ^ t0)));
+  writeU64Le(out, 8, a1 ^ (mask & (a1 ^ t1)));
+  writeU64Le(out, 16, a2 ^ (mask & (a2 ^ t2)));
+  writeU64Le(out, 24, a3 ^ (mask & (a3 ^ (t3 & 0x7fff_ffff_ffff_ffff))));
+}
+
+@target("x86_64")
+function x25519Bmi2(scalar: Bytes, point: Bytes): Bytes {
+  let e: Array<u8, 32> = Array.fill(0);
+  unsafe {
+    const sp = scalar.pointer();
+    for (let i: usize = 0; i < 32; i += 1) {
+      e[i] = sp.add(i).read();
+    }
+  }
+  e[0] &= 248;
+  e[31] &= 127;
+  e[31] |= 64;
+
+  const pp = point.pointer();
+  let x1: Array<u64, 4> = [
+    readU64Le(pp, 0),
+    readU64Le(pp, 8),
+    readU64Le(pp, 16),
+    readU64Le(pp, 24) & 0x7fff_ffff_ffff_ffff,
+  ];
+  let x2: Array<u64, 4> = [1, 0, 0, 0];
+  let z2: Array<u64, 4> = [0, 0, 0, 0];
+  let x3: Array<u64, 4> = [x1[0], x1[1], x1[2], x1[3]];
+  let z3: Array<u64, 4> = [1, 0, 0, 0];
+  let a: Array<u64, 4> = [0, 0, 0, 0];
+  let aa: Array<u64, 4> = [0, 0, 0, 0];
+  let b: Array<u64, 4> = [0, 0, 0, 0];
+  let bb: Array<u64, 4> = [0, 0, 0, 0];
+  let ee: Array<u64, 4> = [0, 0, 0, 0];
+  let c: Array<u64, 4> = [0, 0, 0, 0];
+  let d: Array<u64, 4> = [0, 0, 0, 0];
+  let da: Array<u64, 4> = [0, 0, 0, 0];
+  let cb: Array<u64, 4> = [0, 0, 0, 0];
+
+  const x1P = Pointer.of(x1[0]);
+  const x2P = Pointer.of(x2[0]);
+  const z2P = Pointer.of(z2[0]);
+  const x3P = Pointer.of(x3[0]);
+  const z3P = Pointer.of(z3[0]);
+  const aP = Pointer.of(a[0]);
+  const aaP = Pointer.of(aa[0]);
+  const bP = Pointer.of(b[0]);
+  const bbP = Pointer.of(bb[0]);
+  const eeP = Pointer.of(ee[0]);
+  const cP = Pointer.of(c[0]);
+  const dP = Pointer.of(d[0]);
+  const daP = Pointer.of(da[0]);
+  const cbP = Pointer.of(cb[0]);
+
+  let swap: u64 = 0;
+  let pos: i32 = 254;
+  while (pos >= 0) {
+    const bit: u64 = ((e[(pos >> 3) as usize] >> ((pos & 7) as u8)) & 1) as u64;
+    const doSwap = swap ^ bit;
+    swap = bit;
+
+    fe64CswapAsm(x2P, x3P, doSwap);
+    fe64CswapAsm(z2P, z3P, doSwap);
+
+    fe64AddAsm(aP, x2P, z2P);
+    fe64SqrBmi2(aaP, aP);
+    fe64SubAsm(bP, x2P, z2P);
+    fe64SqrBmi2(bbP, bP);
+    fe64SubAsm(eeP, aaP, bbP);
+    fe64AddAsm(cP, x3P, z3P);
+    fe64SubAsm(dP, x3P, z3P);
+    fe64MulBmi2(daP, dP, aP);
+    fe64MulBmi2(cbP, cP, bP);
+    fe64AddAsm(x3P, daP, cbP);
+    fe64SqrBmi2(x3P, x3P);
+    fe64SubAsm(z3P, daP, cbP);
+    fe64SqrBmi2(z3P, z3P);
+    fe64MulBmi2(z3P, x1P, z3P);
+    fe64MulBmi2(x2P, aaP, bbP);
+    fe64Mul121666Bmi2(z2P, eeP);
+    fe64AddAsm(z2P, bbP, z2P);
+    fe64MulBmi2(z2P, eeP, z2P);
+    pos -= 1;
+  }
+
+  fe64CswapAsm(x2P, x3P, swap);
+  fe64CswapAsm(z2P, z3P, swap);
+  fe64InvertBmi2(aP, z2P);
+  fe64MulBmi2(bP, x2P, aP);
+
+  const out = bytesAlloc(32);
+  fe64ToBytes(bP, out.pointer());
+  wipePtr(Pointer.of(e[0]), 32);
+  return out;
+}
+
+@target("!x86_64")
+function x25519Bmi2(scalar: Bytes, point: Bytes): Bytes {
+  return x25519SoftCore(scalar, point);
+}
+
+function x25519SoftCore(scalar: Bytes, point: Bytes): Bytes {
   let e: Array<u8, 32> = Array.fill(0);
   unsafe {
     const sp = scalar.pointer();
@@ -955,6 +1346,13 @@ export function x25519Soft(scalar: Bytes, point: Bytes): Bytes {
   return out;
 }
 
+export function x25519Soft(scalar: Bytes, point: Bytes): Bytes {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    return x25519Bmi2(scalar, point);
+  }
+  return x25519SoftCore(scalar, point);
+}
+
 export function x25519BaseSoft(scalar: Bytes): Bytes {
   let e: Array<u8, 32> = Array.fill(0);
   unsafe {
@@ -998,10 +1396,6 @@ export function ed25519SignSoft(seed: Bytes, message: Bytes): Bytes {
   h[31] = (h[31] & 127) | 64;
 
   const hPtr = Pointer.of(h[0]);
-  const pubPt = edScalarbase(hPtr);
-  let pub: Array<u8, 32> = Array.fill(0);
-  edPack(Pointer.of(pub[0]), pubPt);
-
   const msgLen = message.length as usize;
   let dummy: u8 = 0;
   const msgPtr = msgLen > 0 ? message.pointer() : Pointer.of(dummy);
@@ -1010,9 +1404,16 @@ export function ed25519SignSoft(seed: Bytes, message: Bytes): Bytes {
   sha512MultiPtr(unsafe hPtr.add(32), 32, msgPtr, msgLen, nullPtr, 0, Pointer.of(rHash[0]));
   reduceScalar(Pointer.of(rHash[0]));
 
+  const pubPt = edScalarbase(hPtr);
   const rPt = edScalarbase(Pointer.of(rHash[0]));
+  const invZ = feInvert(feMul(pubPt.z, rPt.z));
+  const pubZi = feMul(invZ, rPt.z);
+  const rZi = feMul(invZ, pubPt.z);
+
+  let pub: Array<u8, 32> = Array.fill(0);
+  edPackWithZInv(Pointer.of(pub[0]), pubPt, pubZi);
   const sig = bytesAlloc(64);
-  edPack(sig.pointer(), rPt);
+  edPackWithZInv(sig.pointer(), rPt, rZi);
 
   let kHash: Array<u8, 64> = Array.fill(0);
   sha512MultiPtr(sig.pointer(), 32, Pointer.of(pub[0]), 32, msgPtr, msgLen, Pointer.of(kHash[0]));
