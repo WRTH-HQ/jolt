@@ -2011,6 +2011,7 @@ export type Ed25519KeyPair = {
 };
 
 export class Ed25519 {
+  @mustUse
   static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
@@ -2018,12 +2019,14 @@ export class Ed25519 {
     return Ok(ed25519PublicKeySoft(privateKey));
   }
 
+  @mustUse
   static generate(): Result<Ed25519KeyPair, CryptoError> {
     const priv = randomBytes(32);
     const pub = try Ed25519.publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
+  @mustUse
   static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
@@ -2031,6 +2034,7 @@ export class Ed25519 {
     return Ok(ed25519SignSoft(privateKey, message));
   }
 
+  @mustUse
   static verify(
     publicKey: Bytes,
     message: Bytes,
@@ -2052,6 +2056,7 @@ export type X25519KeyPair = {
 };
 
 export class X25519 {
+  @mustUse
   static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("X25519 private key must be 32 bytes"));
@@ -2059,12 +2064,14 @@ export class X25519 {
     return Ok(x25519BaseSoft(privateKey));
   }
 
+  @mustUse
   static generate(): Result<X25519KeyPair, CryptoError> {
     const priv = randomBytes(32);
     const pub = try X25519.publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
+  @mustUse
   static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("X25519 private key must be 32 bytes"));

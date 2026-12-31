@@ -51,10 +51,12 @@ export class Crypto {
     return uuid();
   }
 
+  @mustUse
   static secureEqual(a: Bytes, b: Bytes): boolean {
     return secureEqual(a, b);
   }
 
+  @mustUse
   static secureEqualText(a: string, b: string): boolean {
     return secureEqualText(a, b);
   }
