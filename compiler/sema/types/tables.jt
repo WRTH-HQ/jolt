@@ -71,14 +71,15 @@ export type Layout = {
   packed: boolean;
   hasAlign: boolean;
   align: u32;
+  simd: boolean;
 };
 
 export function defaultLayout(): Layout {
-  return { cLayout: false, packed: false, hasAlign: false, align: 0 };
+  return { cLayout: false, packed: false, hasAlign: false, align: 0, simd: false };
 }
 
 export function layoutHasAny(l: Layout): boolean {
-  return l.cLayout || l.packed || l.hasAlign;
+  return l.cLayout || l.packed || l.hasAlign || l.simd;
 }
 
 export enum ListedKind {

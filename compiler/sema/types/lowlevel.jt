@@ -2,6 +2,7 @@ import { Utf8 } from "std/io";
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
 import { decodeStringLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
 import { Span, decodeUtf8Lossy, makeSpan } from "../../syntax/source.jt";
+import { isMetaAttr } from "../../syntax/target.jt";
 import {
   Argument,
   Attribute,
@@ -222,7 +223,7 @@ export function externFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target" || attrName === "deprecated" || attrName === "mustUse" || attrName === "linear") {
+    if (isMetaAttr(tree, attribute)) {
       continue;
     }
     if (attrName !== "extern") {
@@ -316,7 +317,7 @@ export function exportedExternFunction(
   for (let i: u32 = 0; i < item.attributes.len; i += 1) {
     const attribute = tree.extraAttrs[(item.attributes.start + i) as usize].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target" || attrName === "deprecated" || attrName === "mustUse" || attrName === "linear") {
+    if (isMetaAttr(tree, attribute)) {
       continue;
     }
     if (attrName !== "extern") {
@@ -405,8 +406,11 @@ export function isPackedField(c: TypeState, tree: Tree, id: ExprId): boolean {
   const objTy = c.exprs.get(e.a);
   if (objTy !== null) {
     const resolved = c.resolve(objTy.clone());
-    if (resolved.kind === TypeKind.Object && c.objects.layout(resolved.id).packed) {
-      return true;
+    if (resolved.kind === TypeKind.Object) {
+      const layout = c.objects.layout(resolved.id);
+      if (layout.packed || layout.simd) {
+        return true;
+      }
     }
   }
   return isPackedField(c, tree, e.a);
@@ -713,7 +717,7 @@ export function readLayoutAttributes(mut c: TypeState, tree: Tree, attributes: A
   for (let i: usize = 0; i < (attributes.length as usize); i += 1) {
     const attribute = attributes[i].clone();
     const attrName = tree.text(attribute.name.symbol);
-    if (attrName === "target" || attrName === "deprecated" || attrName === "mustUse" || attrName === "linear") {
+    if (isMetaAttr(tree, attribute)) {
       continue;
     }
     if (attrName === "layout") {
@@ -770,16 +774,80 @@ export function readLayoutAttributes(mut c: TypeState, tree: Tree, attributes: A
           "write a power of two, as in `@align(64)`",
         ));
       }
+    } else if (attrName === "simd") {
+      if (attribute.args.len === 0) {
+        layout.simd = true;
+      } else {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidAttribute,
+          "`@simd` takes no arguments",
+          attribute.name.span,
+          "write `@simd`",
+        ));
+      }
     } else {
       c.diagnostics.push(new Diagnostic(
         ErrorName.InvalidAttribute,
         `unknown layout attribute \`@${attrName}\``,
         attribute.name.span,
-        "expected `@layout(\"C\")`, `@packed`, or `@align(N)`",
+        "expected `@layout(\"C\")`, `@packed`, `@align(N)`, or `@simd`",
       ));
     }
   }
   return layout;
+}
+
+export function validateSimdLayout(
+  mut c: TypeState,
+  fields: Field[],
+  span: Span,
+  layout: Layout,
+): boolean {
+  if (!layout.simd) {
+    return true;
+  }
+  if (layout.packed || layout.cLayout) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidAttribute,
+      "`@simd` cannot be combined with `@packed` or `@layout(\"C\")`",
+      span,
+      "remove the conflicting layout attribute",
+    ));
+    return false;
+  }
+  const n = fields.length as usize;
+  if (n < 2 || n > 64 || (n & (n - 1)) !== 0) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidAttribute,
+      "`@simd` types require a power-of-two field count (2 to 64)",
+      span,
+      "declare 2, 4, 8, 16, 32, or 64 identical scalar fields",
+    ));
+    return false;
+  }
+  const first = c.resolve(fields[0].ty.clone());
+  const scalarOk = first.kind === TypeKind.Integer || first.kind === TypeKind.F32 || first.kind === TypeKind.Number;
+  if (!scalarOk) {
+    c.diagnostics.push(new Diagnostic(
+      ErrorName.InvalidAttribute,
+      "`@simd` fields must be integer or floating-point scalars",
+      span,
+      "use scalar fields such as `u64`, `u32`, `u8`, or `f32`",
+    ));
+    return false;
+  }
+  for (let i: usize = 1; i < n; i += 1) {
+    if (!tyEquals(first, c.resolve(fields[i].ty.clone()))) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidAttribute,
+        "all fields of a `@simd` type must have the same type",
+        span,
+        "give every lane the same scalar type",
+      ));
+      return false;
+    }
+  }
+  return true;
 }
 
 export function layoutQueryCall(
@@ -958,6 +1026,7 @@ export function objectFieldOrder(types: Types, obj: u32): u32[] {
   if (
     layout.cLayout ||
     layout.packed ||
+    layout.simd ||
     types.objects.isTuple(obj) ||
     types.collections.get(obj) !== null
   ) {
@@ -1215,6 +1284,15 @@ export function typeLayout(types: Types, ty: Ty): TypeLayout {
       }
       const layout = types.objects.layout(ty.id);
       const fields = types.objects.fields(ty.id);
+      if (layout.simd && fields.length > 0) {
+        const fl = typeLayout(types, fields[0].ty);
+        const size = fl.size * (fields.length as u64);
+        let align = size;
+        if (layout.hasAlign && (layout.align as u64) > align) {
+          align = layout.align as u64;
+        }
+        return { size: alignUp(size, align), align };
+      }
       const order = objectFieldOrder(types, ty.id);
       let offset: u64 = 0;
       let naturalAlign: u64 = 1;

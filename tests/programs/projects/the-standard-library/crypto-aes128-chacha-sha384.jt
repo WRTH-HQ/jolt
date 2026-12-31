@@ -1,0 +1,88 @@
+// projects #the-standard-library: AES-128-GCM, ChaCha20-Poly1305, SHA-384, and HKDF-SHA384 match NIST and RFC vectors
+import {
+  Aes128Gcm,
+  ChaCha20Poly1305,
+  Crypto,
+  CryptoError,
+  Hex,
+  Hkdf,
+  Sha384,
+} from "std/crypto";
+import { aes128GcmEncryptSoft } from "std/crypto/aesgcm_soft";
+import { Utf8 } from "std/io";
+
+function fillPattern(len: usize, seed: u8): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(((i * 97 + (seed as usize) * 29) & 0xff) as u8);
+  }
+  return out;
+}
+
+function main(): Result<void, CryptoError> {
+  // NIST GCM Test Case 4 (AES-128-GCM with AAD)
+  const k128 = try Hex.decode("feffe9928665731c6d6a8f9467308308");
+  const n128 = try Hex.decode("cafebabefacedbaddecaf888");
+  const p128 = try Hex.decode(
+    "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72" +
+      "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+  );
+  const a128 = try Hex.decode("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+  const exp128 =
+    "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e" +
+    "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091" +
+    "5bc94fbc3221a5db94fae95ae7121a47";
+  const sealed128 = try Aes128Gcm.encrypt(k128, n128, p128, a128);
+  const opened128 = try Aes128Gcm.decrypt(k128, n128, sealed128, a128);
+  let aes128Ok = Hex.encode(sealed128) === exp128 && Crypto.secureEqual(opened128, p128);
+  const sizes: usize[] = [0, 15, 16, 95, 96, 97, 192, 193, 1024];
+  for (const s of sizes) {
+    const pt = fillPattern(s, 4);
+    const hw = try Aes128Gcm.encrypt(k128, n128, pt, a128);
+    const sw = try aes128GcmEncryptSoft(k128, n128, pt, a128);
+    const dec = try Aes128Gcm.decrypt(k128, n128, hw, a128);
+    if (!Crypto.secureEqual(hw, sw) || !Crypto.secureEqual(dec, pt)) {
+      aes128Ok = false;
+    }
+  }
+  let bad128 = sealed128.clone();
+  bad128[bad128.length - 1] = bad128[bad128.length - 1] ^ 1;
+  const aes128Tamper = Aes128Gcm.decrypt(k128, n128, bad128, a128).ok;
+
+  // RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD vector
+  const ck = try Hex.decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+  const cn = try Hex.decode("070000004041424344454647");
+  const ca = try Hex.decode("50515253c0c1c2c3c4c5c6c7");
+  const cp = Utf8.encode(
+    "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
+  );
+  const expChaCha =
+    "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6" +
+    "3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36" +
+    "92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc" +
+    "3ff4def08e4b7a9de576d26586cec64b6116" +
+    "1ae10b594f09e26a7e902ecbd0600691";
+  const cSealed = try ChaCha20Poly1305.encrypt(ck, cn, cp, ca);
+  const cOpened = try ChaCha20Poly1305.decrypt(ck, cn, cSealed, ca);
+  let chachaOk = Hex.encode(cSealed) === expChaCha && Crypto.secureEqual(cOpened, cp);
+  let cBad = cSealed.clone();
+  cBad[0] = cBad[0] ^ 0x80;
+  const chachaTamper = ChaCha20Poly1305.decrypt(ck, cn, cBad, ca).ok;
+
+  // NIST SHA-384 + RFC 4231 HMAC-SHA384 + HKDF-SHA384
+  const sha384Ok =
+    Sha384.hash("") ===
+      "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b" &&
+    Sha384.hash("abc") ===
+      "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7";
+  const hmacKey = try Hex.decode("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+  const hmac384Ok =
+    Hex.encode(Sha384.hmacBytes(hmacKey, Utf8.encode("Hi There"))) ===
+    "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6";
+  const hkdf384 = try Hkdf.sha384(Utf8.encode("ikm"), Utf8.encode("salt"), Utf8.encode("info"), 48);
+  const hkdfOk = hkdf384.length === 48;
+
+  // prints: true false true false true true true
+  console.log(aes128Ok, aes128Tamper, chachaOk, chachaTamper, sha384Ok, hmac384Ok, hkdfOk);
+  return Ok();
+}

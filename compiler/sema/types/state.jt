@@ -1928,7 +1928,8 @@ export class TypeState {
     if (objTy === null) { return false; }
     const r = this.withoutNull(objTy);
     if (r.kind !== TypeKind.Object) { return false; }
-    return this.objects.layout(r.id).packed;
+    const layout = this.objects.layout(r.id);
+    return layout.packed || layout.simd;
   }
 
   libraryNumber(tree: Tree, object: string, name: Name): Ty {

@@ -1,0 +1,68 @@
+// projects #the-standard-library: NIST P-256, P-384 (ECDH + ECDSA), and RSA (PKCS#1 v1.5 + PSS)
+import { Crypto, CryptoError, Hex, P256, P384, Rsa, RsaHash } from "std/crypto";
+import { Utf8 } from "std/io";
+
+function compressPub(uncompressed: Bytes, coordLen: usize): Bytes {
+  const out: Bytes = [];
+  const yLast = uncompressed[uncompressed.length - 1];
+  out.push((yLast & 1) === 1 ? 0x03 : 0x02);
+  for (let i: usize = 0; i < coordLen; i += 1) {
+    out.push(uncompressed[1 + i]);
+  }
+  return out;
+}
+
+function main(): Result<void, CryptoError> {
+  const msg = Utf8.encode("jolt-ec-rsa-conformance");
+  const bad = Utf8.encode("jolt-ec-rsa-tampered");
+
+  const a256 = try P256.generate();
+  const b256 = try P256.generate();
+  const ss256a = try P256.sharedSecret(a256.privateKey, b256.publicKey);
+  const ss256b = try P256.sharedSecret(b256.privateKey, compressPub(a256.publicKey, 32));
+  const sig256 = try P256.sign(a256.privateKey, msg);
+  const p256Ok =
+    Crypto.secureEqual(ss256a, ss256b) &&
+    P256.verify(a256.publicKey, msg, sig256) &&
+    P256.verify(compressPub(a256.publicKey, 32), msg, sig256) &&
+    !P256.verify(a256.publicKey, bad, sig256);
+
+  const a384 = try P384.generate();
+  const b384 = try P384.generate();
+  const ss384a = try P384.sharedSecret(a384.privateKey, b384.publicKey);
+  const ss384b = try P384.sharedSecret(b384.privateKey, compressPub(a384.publicKey, 48));
+  const sig384 = try P384.sign(a384.privateKey, msg);
+  const p384Ok =
+    Crypto.secureEqual(ss384a, ss384b) &&
+    P384.verify(a384.publicKey, msg, sig384) &&
+    P384.verify(compressPub(a384.publicKey, 48), msg, sig384) &&
+    !P384.verify(a384.publicKey, bad, sig384);
+
+  const rsaN = try Hex.decode(
+    "00e21d8547dbea3a3d5b056b23d4b8be08438122b63d242a0a249b8a0a5edc41" +
+      "a0deed93d11deabf07ce342140cc8c6a62327f272fa64e85f3b5d322231f0ef4" +
+      "7a6da2f12fae3053cbd76b999b925fef207b5c441925e4c8b35e6f5f414af40a" +
+      "63e04f4a91b710db9852b653cb8948fee1045c63485e4437967f1f018e439ac839",
+  );
+  const rsaD = try Hex.decode(
+    "00827c7eb9a5535a20a6324e4df32859a1f332c6915c5f4e536424ce5885bd9d" +
+      "b1f4742de573da503b74e7e878b8921fa26379b5676e15ca7f85e23dc4fedb66" +
+      "815a913af6a1c3d5a94c9b50de075dfb8462cc3f2789b27f8bfcda8e52faaf79" +
+      "4a1cdab606ebd0c8e36dfc7ad4805fb9129020ad6c0c8b514df995cf6bcd3fb201",
+  );
+  const rsaE = try Hex.decode("010001");
+  const rsaPub = { n: rsaN.clone(), e: rsaE.clone() };
+  const rsaPriv = { n: rsaN, e: rsaE, d: rsaD };
+
+  const sigPk1 = try Rsa.signPkcs1(rsaPriv, RsaHash.Sha256, msg);
+  const sigPss = try Rsa.signPss(rsaPriv, RsaHash.Sha256, msg);
+  const rsaOk =
+    Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, msg, sigPk1) &&
+    !Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, bad, sigPk1) &&
+    Rsa.verifyPss(rsaPub, RsaHash.Sha256, msg, sigPss) &&
+    !Rsa.verifyPss(rsaPub, RsaHash.Sha256, bad, sigPss);
+
+  // prints: true true true
+  console.log(p256Ok, p384Ok, rsaOk);
+  return Ok();
+}

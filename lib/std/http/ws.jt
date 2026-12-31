@@ -3,7 +3,7 @@ import { randomBytes } from "std/crypto/random";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
-import { TlsStream } from "std/net/tls";
+import { Tls, TlsStream } from "std/net/tls";
 import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
 import {
   bytesAlloc,
@@ -318,7 +318,7 @@ export class WebSocket {
     let tcp: TcpConn? = null;
     let tls: TlsStream? = null;
     if (parsed.tls) {
-      const s = await TlsStream.connect(parsed.host, parsed.port, !insecure) catch (err) {
+      const s = await Tls.connect(parsed.host, parsed.port, { verify: !insecure }) catch (err) {
         return Err(new HttpError("network", err.message));
       };
       const w = await s.writeBytes(reqBytes);

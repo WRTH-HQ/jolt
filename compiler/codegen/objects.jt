@@ -59,6 +59,8 @@ import {
   llvmBuildStructGEP2,
   llvmBuildSwitch,
   llvmBuildUnreachable,
+  llvmBuildExtractElement,
+  llvmBuildInsertElement,
   llvmConstAllOnes,
   llvmConstArray,
   llvmConstInBoundsGep2,
@@ -407,13 +409,24 @@ export function objectLiteral(
       made = llvmBuildInsertValue(g.builder, made, nullVal, slot, "made");
     }
   }
+  const isSimd = prog.types.objects.layout(obj).simd;
   for (let i: usize = 0; i < (properties.length as usize); i += 1) {
     const prop = properties[i];
     const name: Name = { symbol: prop.name.id, span: prop.name.span.clone() };
     const slot = fieldSlot(g, prog, ty.clone(), name);
     const val = eng.value(g, prog, prop.value);
     eng.holdValue(g, val, slot.fieldTy);
-    made = llvmBuildInsertValue(g.builder, made, val, slot.index, "made");
+    if (isSimd) {
+      made = llvmBuildInsertElement(
+        g.builder,
+        made,
+        val,
+        llvmConstInt(llvmInt32Type(g.context), slot.index as u64, false),
+        "made",
+      );
+    } else {
+      made = llvmBuildInsertValue(g.builder, made, val, slot.index, "made");
+    }
   }
   eng.usedHeld(g, soFar);
   return made;
@@ -1259,8 +1272,18 @@ export function member(
   name: Name,
 ): LlvmValue {
   const ty = prog.types.of(id);
-  const obj = objectPlace(g, prog, eng, objExpr);
   const objTy = prog.types.of(objExpr);
+  if (objTy.kind === TypeKind.Object && prog.types.objects.layout(objTy.id).simd) {
+    const slot = fieldSlot(g, prog, objTy.clone(), name);
+    const vecVal = eng.value(g, prog, objExpr);
+    return llvmBuildExtractElement(
+      g.builder,
+      vecVal,
+      llvmConstInt(llvmInt32Type(g.context), slot.index as u64, false),
+      "lane",
+    );
+  }
+  const obj = objectPlace(g, prog, eng, objExpr);
   const fp = fieldPlace(g, prog, eng, obj.place, objTy.clone(), name);
   const held = llvmBuildLoad2(
     g.builder,

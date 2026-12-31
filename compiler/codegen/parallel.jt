@@ -275,7 +275,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     fn = llvmGetNextFunction(fn);
   }
 
-  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; foreign LinkOnceOdr core helpers stay reachable for inlining.
+  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; foreign LinkOnceOdr core and stdlib helpers stay reachable for release inlining.
   const stripOpts = llvmCreatePassBuilderOptions();
   const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
   llvmDisposePassBuilderOptions(stripOpts);
@@ -315,7 +315,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     }
   }
 
-  // Foreign core helpers can inline at -O3, then LLVM drops un-inlined bodies instead of emitting duplicates in every CGU.
+  // Foreign core and stdlib helpers inline at -O3, then LLVM drops un-inlined bodies instead of duplicating them in every CGU.
   if (job.optimize !== 0) {
     let cfn = llvmGetFirstFunction(mod);
     while (!cfn.isNull()) {
@@ -331,7 +331,7 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
   }
 
   const passes = job.optimize !== 0
-    ? "default<O3>"
+    ? "default<O3>,elim-avail-extern"
     : job.programHasTasks !== 0
     ? "coro-early,globaldce,cgscc(coro-split),coro-cleanup"
     : "";

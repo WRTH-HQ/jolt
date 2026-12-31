@@ -580,52 +580,6 @@ export function platformGaiStrerror(errcode: i32): string {
 }
 
 @target("windows")
-export function platformTlsLibNames(): string[] {
-  return ["libssl-3-x64.dll", "libssl-1_1-x64.dll", "libssl-3.dll"];
-}
-
-@target("macos", "ios")
-export function platformTlsLibNames(): string[] {
-  // Never probe unversioned libssl.dylib on Darwin: Apple's /usr/lib stub calls abort().
-  return [
-    "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
-    "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
-    "libssl.3.dylib",
-    "/opt/homebrew/opt/openssl@1.1/lib/libssl.1.1.dylib",
-    "/usr/local/opt/openssl@1.1/lib/libssl.1.1.dylib",
-    "libssl.1.1.dylib",
-  ];
-}
-
-@target("!windows", "!macos", "!ios")
-export function platformTlsLibNames(): string[] {
-  return ["libssl.so.3", "libssl.so.1.1", "libssl.so"];
-}
-
-@target("windows")
-export function platformCryptoLibNames(): string[] {
-  return ["libcrypto-3-x64.dll", "libcrypto-1_1-x64.dll", "libcrypto-3.dll"];
-}
-
-@target("macos", "ios")
-export function platformCryptoLibNames(): string[] {
-  // Never probe unversioned libcrypto.dylib on Darwin: Apple's /usr/lib stub calls abort().
-  return [
-    "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
-    "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
-    "libcrypto.3.dylib",
-    "/opt/homebrew/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
-    "/usr/local/opt/openssl@1.1/lib/libcrypto.1.1.dylib",
-    "libcrypto.1.1.dylib",
-  ];
-}
-
-@target("!windows", "!macos", "!ios")
-export function platformCryptoLibNames(): string[] {
-  return ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"];
-}
-
-@target("windows")
 export function platformZlibLibNames(): string[] {
   return ["zlib1.dll", "libz.dll"];
 }

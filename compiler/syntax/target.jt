@@ -40,12 +40,17 @@ export function isLinearAttr(tree: Tree, attr: Attribute): boolean {
   return tree.text(attr.name.symbol) === "linear";
 }
 
+export function isTargetFeatureAttr(tree: Tree, attr: Attribute): boolean {
+  return tree.text(attr.name.symbol) === "targetFeature";
+}
+
 export function isMetaAttr(tree: Tree, attr: Attribute): boolean {
   return (
     isTargetAttr(tree, attr) ||
     isDeprecatedAttr(tree, attr) ||
     isMustUseAttr(tree, attr) ||
-    isLinearAttr(tree, attr)
+    isLinearAttr(tree, attr) ||
+    isTargetFeatureAttr(tree, attr)
   );
 }
 
@@ -101,6 +106,27 @@ export function mustUseMessage(tree: Tree, attrs: Range): string? {
   return optionalStringAttrMessage(tree, attrs, "mustUse");
 }
 
+export function targetFeatureString(tree: Tree, attrs: Range): string? {
+  for (let i: u32 = 0; i < attrs.len; i += 1) {
+    const attr = tree.extraAttrs[(attrs.start + i) as usize];
+    if (!isTargetFeatureAttr(tree, attr)) {
+      continue;
+    }
+    if (attr.args.len === 1) {
+      const arg = tree.extraArgs[attr.args.start as usize];
+      const expr = tree.expr(arg.value);
+      if (expr.kind === ExprKind.String) {
+        const decoded = decodeStringLiteral(tree.text(expr.a));
+        if (decoded.ok && decoded.value.byteLength > 0) {
+          return decoded.value;
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
 export function hasLinearAttr(tree: Tree, attrs: Range): boolean {
   for (let i: u32 = 0; i < attrs.len; i += 1) {
     const attr = tree.extraAttrs[(attrs.start + i) as usize];
@@ -123,6 +149,19 @@ function hasValidOptionalStringArg(tree: Tree, attr: Attribute): boolean {
     }
   }
   return false;
+}
+
+function hasValidRequiredNonEmptyStringArg(tree: Tree, attr: Attribute): boolean {
+  if (attr.args.len !== 1) {
+    return false;
+  }
+  const arg = tree.extraArgs[attr.args.start as usize];
+  const expr = tree.expr(arg.value);
+  if (expr.kind !== ExprKind.String) {
+    return false;
+  }
+  const decoded = decodeStringLiteral(tree.text(expr.a));
+  return decoded.ok && decoded.value.byteLength > 0;
 }
 
 export function validateMetaAttrs(
@@ -187,6 +226,26 @@ export function validateMetaAttrs(
             "`@linear` does not take any arguments",
             attr.name.span.clone(),
             "write `@linear`",
+          ),
+        );
+      }
+    } else if (isTargetFeatureAttr(tree, attr)) {
+      if (itemKind !== ItemKind.Function) {
+        diagnostics.push(
+          new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "`@targetFeature` can only be used on a function",
+            attr.name.span.clone(),
+            "not allowed on this item",
+          ),
+        );
+      } else if (!hasValidRequiredNonEmptyStringArg(tree, attr)) {
+        diagnostics.push(
+          new Diagnostic(
+            ErrorName.InvalidAttribute,
+            "`@targetFeature` requires a non-empty feature string",
+            attr.name.span.clone(),
+            "write `@targetFeature(\"+aes,+pclmul\")`",
           ),
         );
       }

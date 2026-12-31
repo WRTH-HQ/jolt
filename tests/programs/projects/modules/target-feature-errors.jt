@@ -1,0 +1,24 @@
+// projects #modules: invalid @targetFeature attribute diagnostics
+
+// error: invalid-attribute
+@targetFeature("+aes")
+const NOT_A_FN = 1;
+
+// error: invalid-attribute
+@targetFeature()
+function noArgs(): void {}
+
+// error: invalid-attribute
+@targetFeature("")
+function emptyArg(): void {}
+
+// error: invalid-attribute
+@targetFeature(123)
+function nonStringArg(): void {}
+
+function main(): void {
+  noArgs();
+  emptyArg();
+  nonStringArg();
+  console.log(NOT_A_FN);
+}

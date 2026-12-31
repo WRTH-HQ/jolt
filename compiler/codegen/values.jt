@@ -128,6 +128,7 @@ import {
   llvmVoidType,
   llvmIsInstruction,
 } from "./llvm.jt";
+import { tryLowerBuiltinIntrinsic } from "./intrinsics.jt";
 import {
   isArithProvenNoOverflow,
   isDivisorProvenNonZero,
@@ -1242,6 +1243,10 @@ export function runtimeCalled(
     const cttzFn = llvmGetIntrinsicDeclaration(g.module, cttzId, [i64Ty]);
     const res = g.call(cttzFn, [val, llvmConstInt(llvmInt1Type(g.context), 1, false)], "cttz");
     return { hasValue: true, value: res };
+  }
+  const lowered = tryLowerBuiltinIntrinsic(g, prog, eng, intrinsicName, args);
+  if (lowered !== null) {
+    return lowered;
   }
   const ptrTy = g.ptrType();
   const byteTy = llvmInt8Type(g.context);

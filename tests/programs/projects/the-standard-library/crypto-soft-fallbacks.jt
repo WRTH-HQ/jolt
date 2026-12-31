@@ -1,0 +1,82 @@
+// projects #the-standard-library: pure-Jolt AES-256-GCM, X25519, and Ed25519 fallbacks match NIST/RFC vectors and native output
+import { AesGcm, Crypto, CryptoError, Ed25519, Hex, X25519 } from "std/crypto";
+import {
+  aes256GcmDecryptSoft,
+  aes256GcmEncryptSoft,
+} from "std/crypto/aesgcm_soft";
+import {
+  ed25519PublicKeySoft,
+  ed25519SignSoft,
+  ed25519VerifySoft,
+  x25519BaseSoft,
+  x25519Soft,
+} from "std/crypto/curve25519";
+import { Utf8 } from "std/io";
+
+function main(): Result<void, CryptoError> {
+  const k16 = try Hex.decode(
+    "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+  );
+  const n16 = try Hex.decode("cafebabefacedbaddecaf888");
+  const p16 = try Hex.decode(
+    "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72" +
+      "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+  );
+  const a16 = try Hex.decode("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+  const s16 = try aes256GcmEncryptSoft(k16, n16, p16, a16);
+  const d16 = try aes256GcmDecryptSoft(k16, n16, s16, a16);
+  const o16 = try AesGcm.encrypt(k16, n16, p16, a16);
+  const badAad = aes256GcmDecryptSoft(k16, n16, s16, Utf8.encode("wrong"));
+  // prints: true true false
+  console.log(
+    Crypto.secureEqual(s16, o16),
+    Crypto.secureEqual(d16, p16),
+    badAad.ok,
+  );
+
+  const aPriv = try Hex.decode(
+    "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+  );
+  const bPriv = try Hex.decode(
+    "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+  );
+  const aPub = x25519BaseSoft(aPriv);
+  const bPub = x25519BaseSoft(bPriv);
+  const shSoft = x25519Soft(aPriv, bPub);
+  const shNative = try X25519.sharedSecret(aPriv, bPub);
+  // prints: true true true
+  console.log(
+    Hex.encode(aPub) ===
+      "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+    Hex.encode(shSoft) ===
+      "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+    Crypto.secureEqual(shSoft, shNative),
+  );
+
+  const seed = try Hex.decode(
+    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+  );
+  const empty: Bytes = [];
+  const edPub = ed25519PublicKeySoft(seed);
+  const edSig = ed25519SignSoft(seed, empty);
+  const edNative = try Ed25519.sign(seed, empty);
+  const okSoft = ed25519VerifySoft(edPub, empty, edSig);
+  const badSoft = ed25519VerifySoft(edPub, Utf8.encode("x"), edSig);
+  let nonCanon = edSig.clone();
+  const lBytes = try Hex.decode(
+    "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010",
+  );
+  for (let i: usize = 0; i < 32; i += 1) {
+    nonCanon[32 + i] = lBytes[i];
+  }
+  // prints: true true true false false
+  console.log(
+    Hex.encode(edPub) ===
+      "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+    Crypto.secureEqual(edSig, edNative),
+    okSoft,
+    badSoft,
+    ed25519VerifySoft(edPub, empty, nonCanon),
+  );
+  return Ok();
+}

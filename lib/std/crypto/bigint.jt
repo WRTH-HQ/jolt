@@ -1,0 +1,1668 @@
+import { wrap } from "std/math";
+import { Pointer, asm } from "std/mem";
+import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64 } from "std/crypto/hw";
+
+export const BN_MAX_LIMBS: usize = 130;
+const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
+
+export function bnZero(out: Pointer<u64>, k: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      out.add(i).write(0);
+    }
+  }
+}
+
+export function bnCopy(dst: Pointer<u64>, src: Pointer<u64>, k: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      dst.add(i).write(src.add(i).read());
+    }
+  }
+}
+
+export function bnIsZero(a: Pointer<u64>, k: usize): boolean {
+  let acc: u64 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      acc |= a.add(i).read();
+    }
+  }
+  return ctBarrierU64(acc) === 0;
+}
+
+export function bnCmp(a: Pointer<u64>, b: Pointer<u64>, k: usize): i32 {
+  let i = k;
+  unsafe {
+    while (i > 0) {
+      i -= 1;
+      const av = a.add(i).read();
+      const bv = b.add(i).read();
+      if (av > bv) {
+        return 1;
+      }
+      if (av < bv) {
+        return -1;
+      }
+    }
+  }
+  return 0;
+}
+
+export function bnCmov(dst: Pointer<u64>, src: Pointer<u64>, k: usize, cond: u64): void {
+  const mask = ctBarrierU64(wrap.sub(0 as u64, cond));
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const d = dst.add(i).read();
+      const s = src.add(i).read();
+      dst.add(i).write(d ^ (mask & (d ^ s)));
+    }
+  }
+}
+
+export function bnAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: usize): u64 {
+  let carry: u128 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const sum = (a.add(i).read() as u128) + (b.add(i).read() as u128) + carry;
+      out.add(i).write((sum & U64_MASK) as u64);
+      carry = sum >> 64;
+    }
+  }
+  return carry as u64;
+}
+
+export function bnSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: usize): u64 {
+  let borrow: u64 = 0;
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const av = a.add(i).read();
+      const bv = b.add(i).read();
+      const d1 = wrap.sub(av, bv);
+      const b1: u64 = av < bv ? 1 : 0;
+      const d2 = wrap.sub(d1, borrow);
+      const b2: u64 = d1 < borrow ? 1 : 0;
+      out.add(i).write(d2);
+      borrow = b1 | b2;
+    }
+  }
+  return borrow;
+}
+
+function ctEqU64(a: u64, b: u64): u64 {
+  const x = ctBarrierU64(a ^ b);
+  const nz = (x | wrap.sub(0 as u64, x)) >> 63;
+  return nz ^ 1;
+}
+
+export function bnModAdd(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  k: usize,
+): void {
+  if (k <= 32) {
+    let sum: Array<u64, 32> = Array.fill(0);
+    let diff: Array<u64, 32> = Array.fill(0);
+    const sumPtr = Pointer.of(sum[0]);
+    const diffPtr = Pointer.of(diff[0]);
+    const carry = bnAdd(sumPtr, a, b, k);
+    const borrow = bnSub(diffPtr, sumPtr, m, k);
+    const useDiff: u64 = (carry | (borrow ^ 1)) & 1;
+    bnCopy(out, sumPtr, k);
+    bnCmov(out, diffPtr, k, useDiff);
+    return;
+  }
+  let sum: Array<u64, 130> = Array.fill(0);
+  let diff: Array<u64, 130> = Array.fill(0);
+  const sumPtr = Pointer.of(sum[0]);
+  const diffPtr = Pointer.of(diff[0]);
+  const carry = bnAdd(sumPtr, a, b, k);
+  const borrow = bnSub(diffPtr, sumPtr, m, k);
+  const useDiff: u64 = (carry | (borrow ^ 1)) & 1;
+  bnCopy(out, sumPtr, k);
+  bnCmov(out, diffPtr, k, useDiff);
+}
+
+export function bnModSub(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  k: usize,
+): void {
+  if (k <= 32) {
+    let diff: Array<u64, 32> = Array.fill(0);
+    let added: Array<u64, 32> = Array.fill(0);
+    const diffPtr = Pointer.of(diff[0]);
+    const addedPtr = Pointer.of(added[0]);
+    const borrow = bnSub(diffPtr, a, b, k);
+    const _c = bnAdd(addedPtr, diffPtr, m, k);
+    bnCopy(out, diffPtr, k);
+    bnCmov(out, addedPtr, k, borrow);
+    return;
+  }
+  let diff: Array<u64, 130> = Array.fill(0);
+  let added: Array<u64, 130> = Array.fill(0);
+  const diffPtr = Pointer.of(diff[0]);
+  const addedPtr = Pointer.of(added[0]);
+  const borrow = bnSub(diffPtr, a, b, k);
+  const _c = bnAdd(addedPtr, diffPtr, m, k);
+  bnCopy(out, diffPtr, k);
+  bnCmov(out, addedPtr, k, borrow);
+}
+
+export function bnMontN0Inv(m0: u64): u64 {
+  let x: u64 = 1;
+  for (let i: i32 = 0; i < 6; i += 1) {
+    x = wrap.mul(x, wrap.sub(2 as u64, wrap.mul(m0, x)));
+  }
+  return wrap.sub(0 as u64, x);
+}
+
+export function bnMontR(outR: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+  const mBits = bnBitLen(m, k);
+  const totalBits = k * 64;
+  if (mBits === totalBits) {
+    // 2^(64k) mod m = 2^(64k) - m when MSB of m is set (two's complement negation).
+    let borrow: u64 = 0;
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        const mv = m.add(i).read();
+        const d1 = wrap.sub(0 as u64, mv);
+        const b1: u64 = mv !== 0 ? 1 : 0;
+        const d2 = wrap.sub(d1, borrow);
+        const b2: u64 = d1 < borrow ? 1 : 0;
+        outR.add(i).write(d2);
+        borrow = b1 | b2;
+      }
+    }
+    return;
+  }
+  bnZero(outR, k);
+  if (mBits <= 1) {
+    unsafe outR.add(0).write(1);
+    for (let i: usize = 0; i < totalBits; i += 1) {
+      bnModAdd(outR, outR, outR, m, k);
+    }
+    return;
+  }
+  const startBit = mBits - 1;
+  unsafe outR.add(startBit >> 6).write((1 as u64) << ((startBit & 63) as u64));
+  const rem = totalBits - startBit;
+  for (let i: usize = 0; i < rem; i += 1) {
+    bnModAdd(outR, outR, outR, m, k);
+  }
+}
+
+@target("x86_64")
+function mulAdd16Bmi2(t: Pointer<u64>, b: Pointer<u64>, ai: u64): void {
+  unsafe {
+    asm(
+      "movq {ai}, %rdx; mulxq 0({b}), %rax, %r9; mulxq 8({b}), %rcx, %r10; mulxq 16({b}), %r11, %r12; mulxq 24({b}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0({t}), %rax; adcq 8({t}), %rcx; adcq 16({t}), %r11; adcq 24({t}), %r13; movq %rax, 0({t}); movq %rcx, 8({t}); movq %r11, 16({t}); movq %r13, 24({t}); movq $0, %r8; adcq %r14, %r8; mulxq 32({b}), %rax, %r9; mulxq 40({b}), %rcx, %r10; mulxq 48({b}), %r11, %r12; mulxq 56({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32({t}), %rax; adcq 40({t}), %rcx; adcq 48({t}), %r11; adcq 56({t}), %r13; movq %rax, 32({t}); movq %rcx, 40({t}); movq %r11, 48({t}); movq %r13, 56({t}); movq $0, %r8; adcq %r14, %r8; mulxq 64({b}), %rax, %r9; mulxq 72({b}), %rcx, %r10; mulxq 80({b}), %r11, %r12; mulxq 88({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64({t}), %rax; adcq 72({t}), %rcx; adcq 80({t}), %r11; adcq 88({t}), %r13; movq %rax, 64({t}); movq %rcx, 72({t}); movq %r11, 80({t}); movq %r13, 88({t}); movq $0, %r8; adcq %r14, %r8; mulxq 96({b}), %rax, %r9; mulxq 104({b}), %rcx, %r10; mulxq 112({b}), %r11, %r12; mulxq 120({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96({t}), %rax; adcq 104({t}), %rcx; adcq 112({t}), %r11; adcq 120({t}), %r13; movq %rax, 96({t}); movq %rcx, 104({t}); movq %r11, 112({t}); movq %r13, 120({t}); movq $0, %r8; adcq %r14, %r8; addq 128({t}), %r8; movq %r8, 128({t}); movq $0, %rax; adcq $0, %rax; movq %rax, 136({t})",
+      {
+        in: { t, b, ai },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function montRedStep16Bmi2(t: Pointer<u64>, m: Pointer<u64>, n0Inv: u64): void {
+  unsafe {
+    asm(
+      "movq 0({t}), %rdx; imulq {n0Inv}, %rdx; mulxq 0({m}), %rax, %r9; mulxq 8({m}), %rcx, %r10; mulxq 16({m}), %r11, %r12; mulxq 24({m}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0({t}), %rax; adcq 8({t}), %rcx; adcq 16({t}), %r11; adcq 24({t}), %r13; movq %rcx, 0({t}); movq %r11, 8({t}); movq %r13, 16({t}); movq $0, %r8; adcq %r14, %r8; mulxq 32({m}), %rax, %r9; mulxq 40({m}), %rcx, %r10; mulxq 48({m}), %r11, %r12; mulxq 56({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32({t}), %rax; adcq 40({t}), %rcx; adcq 48({t}), %r11; adcq 56({t}), %r13; movq %rax, 24({t}); movq %rcx, 32({t}); movq %r11, 40({t}); movq %r13, 48({t}); movq $0, %r8; adcq %r14, %r8; mulxq 64({m}), %rax, %r9; mulxq 72({m}), %rcx, %r10; mulxq 80({m}), %r11, %r12; mulxq 88({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64({t}), %rax; adcq 72({t}), %rcx; adcq 80({t}), %r11; adcq 88({t}), %r13; movq %rax, 56({t}); movq %rcx, 64({t}); movq %r11, 72({t}); movq %r13, 80({t}); movq $0, %r8; adcq %r14, %r8; mulxq 96({m}), %rax, %r9; mulxq 104({m}), %rcx, %r10; mulxq 112({m}), %r11, %r12; mulxq 120({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96({t}), %rax; adcq 104({t}), %rcx; adcq 112({t}), %r11; adcq 120({t}), %r13; movq %rax, 88({t}); movq %rcx, 96({t}); movq %r11, 104({t}); movq %r13, 112({t}); movq $0, %r8; adcq %r14, %r8; addq 128({t}), %r8; movq %r8, 120({t}); movq 136({t}), %rax; adcq $0, %rax; movq %rax, 128({t})",
+      {
+        in: { t, m, n0Inv },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function mulAdd32Bmi2(t: Pointer<u64>, b: Pointer<u64>, ai: u64): void {
+  unsafe {
+    asm(
+      "movq {ai}, %rdx; mulxq 0({b}), %rax, %r9; mulxq 8({b}), %rcx, %r10; mulxq 16({b}), %r11, %r12; mulxq 24({b}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0({t}), %rax; adcq 8({t}), %rcx; adcq 16({t}), %r11; adcq 24({t}), %r13; movq %rax, 0({t}); movq %rcx, 8({t}); movq %r11, 16({t}); movq %r13, 24({t}); movq $0, %r8; adcq %r14, %r8; mulxq 32({b}), %rax, %r9; mulxq 40({b}), %rcx, %r10; mulxq 48({b}), %r11, %r12; mulxq 56({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32({t}), %rax; adcq 40({t}), %rcx; adcq 48({t}), %r11; adcq 56({t}), %r13; movq %rax, 32({t}); movq %rcx, 40({t}); movq %r11, 48({t}); movq %r13, 56({t}); movq $0, %r8; adcq %r14, %r8; mulxq 64({b}), %rax, %r9; mulxq 72({b}), %rcx, %r10; mulxq 80({b}), %r11, %r12; mulxq 88({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64({t}), %rax; adcq 72({t}), %rcx; adcq 80({t}), %r11; adcq 88({t}), %r13; movq %rax, 64({t}); movq %rcx, 72({t}); movq %r11, 80({t}); movq %r13, 88({t}); movq $0, %r8; adcq %r14, %r8; mulxq 96({b}), %rax, %r9; mulxq 104({b}), %rcx, %r10; mulxq 112({b}), %r11, %r12; mulxq 120({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96({t}), %rax; adcq 104({t}), %rcx; adcq 112({t}), %r11; adcq 120({t}), %r13; movq %rax, 96({t}); movq %rcx, 104({t}); movq %r11, 112({t}); movq %r13, 120({t}); movq $0, %r8; adcq %r14, %r8; mulxq 128({b}), %rax, %r9; mulxq 136({b}), %rcx, %r10; mulxq 144({b}), %r11, %r12; mulxq 152({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 128({t}), %rax; adcq 136({t}), %rcx; adcq 144({t}), %r11; adcq 152({t}), %r13; movq %rax, 128({t}); movq %rcx, 136({t}); movq %r11, 144({t}); movq %r13, 152({t}); movq $0, %r8; adcq %r14, %r8; mulxq 160({b}), %rax, %r9; mulxq 168({b}), %rcx, %r10; mulxq 176({b}), %r11, %r12; mulxq 184({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 160({t}), %rax; adcq 168({t}), %rcx; adcq 176({t}), %r11; adcq 184({t}), %r13; movq %rax, 160({t}); movq %rcx, 168({t}); movq %r11, 176({t}); movq %r13, 184({t}); movq $0, %r8; adcq %r14, %r8; mulxq 192({b}), %rax, %r9; mulxq 200({b}), %rcx, %r10; mulxq 208({b}), %r11, %r12; mulxq 216({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 192({t}), %rax; adcq 200({t}), %rcx; adcq 208({t}), %r11; adcq 216({t}), %r13; movq %rax, 192({t}); movq %rcx, 200({t}); movq %r11, 208({t}); movq %r13, 216({t}); movq $0, %r8; adcq %r14, %r8; mulxq 224({b}), %rax, %r9; mulxq 232({b}), %rcx, %r10; mulxq 240({b}), %r11, %r12; mulxq 248({b}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 224({t}), %rax; adcq 232({t}), %rcx; adcq 240({t}), %r11; adcq 248({t}), %r13; movq %rax, 224({t}); movq %rcx, 232({t}); movq %r11, 240({t}); movq %r13, 248({t}); movq $0, %r8; adcq %r14, %r8; addq 256({t}), %r8; movq %r8, 256({t}); movq $0, %rax; adcq $0, %rax; movq %rax, 264({t})",
+      {
+        in: { t, b, ai },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function montRedStep32Bmi2(t: Pointer<u64>, m: Pointer<u64>, n0Inv: u64): void {
+  unsafe {
+    asm(
+      "movq 0({t}), %rdx; imulq {n0Inv}, %rdx; mulxq 0({m}), %rax, %r9; mulxq 8({m}), %rcx, %r10; mulxq 16({m}), %r11, %r12; mulxq 24({m}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0({t}), %rax; adcq 8({t}), %rcx; adcq 16({t}), %r11; adcq 24({t}), %r13; movq %rcx, 0({t}); movq %r11, 8({t}); movq %r13, 16({t}); movq $0, %r8; adcq %r14, %r8; mulxq 32({m}), %rax, %r9; mulxq 40({m}), %rcx, %r10; mulxq 48({m}), %r11, %r12; mulxq 56({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32({t}), %rax; adcq 40({t}), %rcx; adcq 48({t}), %r11; adcq 56({t}), %r13; movq %rax, 24({t}); movq %rcx, 32({t}); movq %r11, 40({t}); movq %r13, 48({t}); movq $0, %r8; adcq %r14, %r8; mulxq 64({m}), %rax, %r9; mulxq 72({m}), %rcx, %r10; mulxq 80({m}), %r11, %r12; mulxq 88({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64({t}), %rax; adcq 72({t}), %rcx; adcq 80({t}), %r11; adcq 88({t}), %r13; movq %rax, 56({t}); movq %rcx, 64({t}); movq %r11, 72({t}); movq %r13, 80({t}); movq $0, %r8; adcq %r14, %r8; mulxq 96({m}), %rax, %r9; mulxq 104({m}), %rcx, %r10; mulxq 112({m}), %r11, %r12; mulxq 120({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96({t}), %rax; adcq 104({t}), %rcx; adcq 112({t}), %r11; adcq 120({t}), %r13; movq %rax, 88({t}); movq %rcx, 96({t}); movq %r11, 104({t}); movq %r13, 112({t}); movq $0, %r8; adcq %r14, %r8; mulxq 128({m}), %rax, %r9; mulxq 136({m}), %rcx, %r10; mulxq 144({m}), %r11, %r12; mulxq 152({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 128({t}), %rax; adcq 136({t}), %rcx; adcq 144({t}), %r11; adcq 152({t}), %r13; movq %rax, 120({t}); movq %rcx, 128({t}); movq %r11, 136({t}); movq %r13, 144({t}); movq $0, %r8; adcq %r14, %r8; mulxq 160({m}), %rax, %r9; mulxq 168({m}), %rcx, %r10; mulxq 176({m}), %r11, %r12; mulxq 184({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 160({t}), %rax; adcq 168({t}), %rcx; adcq 176({t}), %r11; adcq 184({t}), %r13; movq %rax, 152({t}); movq %rcx, 160({t}); movq %r11, 168({t}); movq %r13, 176({t}); movq $0, %r8; adcq %r14, %r8; mulxq 192({m}), %rax, %r9; mulxq 200({m}), %rcx, %r10; mulxq 208({m}), %r11, %r12; mulxq 216({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 192({t}), %rax; adcq 200({t}), %rcx; adcq 208({t}), %r11; adcq 216({t}), %r13; movq %rax, 184({t}); movq %rcx, 192({t}); movq %r11, 200({t}); movq %r13, 208({t}); movq $0, %r8; adcq %r14, %r8; mulxq 224({m}), %rax, %r9; mulxq 232({m}), %rcx, %r10; mulxq 240({m}), %r11, %r12; mulxq 248({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 224({t}), %rax; adcq 232({t}), %rcx; adcq 240({t}), %r11; adcq 248({t}), %r13; movq %rax, 216({t}); movq %rcx, 224({t}); movq %r11, 232({t}); movq %r13, 240({t}); movq $0, %r8; adcq %r14, %r8; addq 256({t}), %r8; movq %r8, 248({t}); movq 264({t}), %rax; adcq $0, %rax; movq %rax, 256({t})",
+      {
+        in: { t, m, n0Inv },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function ctGather16Avx2(dst: Pointer<u64>, tbl: Pointer<u64>, count: u64, targetIdx: u64): void {
+  unsafe {
+    asm(
+      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vmovq {targetIdx}, %xmm4; vpbroadcastq %xmm4, %ymm4; xorq %rax, %rax; movq {tbl}, %rcx; 1: vmovq %rax, %xmm5; vpbroadcastq %xmm5, %ymm5; vpcmpeqq %ymm4, %ymm5, %ymm5; vpand 0(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm0, %ymm0; vpand 32(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm1, %ymm1; vpand 64(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm2, %ymm2; vpand 96(%rcx), %ymm5, %ymm6; vpor %ymm6, %ymm3, %ymm3; addq $128, %rcx; incq %rax; cmpq {count}, %rax; jb 1b; vmovdqu %ymm0, 0({dst}); vmovdqu %ymm1, 32({dst}); vmovdqu %ymm2, 64({dst}); vmovdqu %ymm3, 96({dst}); vzeroupper",
+      {
+        in: { dst, tbl, count, targetIdx },
+        clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function ctGather16Avx2(dst: Pointer<u64>, tbl: Pointer<u64>, count: u64, targetIdx: u64): void {
+  bnCopy(dst, tbl, 16);
+  for (let w: u64 = 1; w < count; w += 1) {
+    bnCmov(dst, unsafe tbl.add((w as usize) * 16), 16, ctEqU64(targetIdx, w));
+  }
+}
+
+@target("x86_64")
+function sqr16Bmi2(u: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq $0, 264({u}); 1: movq 264({u}), %rax; movq ({a}, %rax, 8), %rdx; movq $15, %r15; subq %rax, %r15; leaq 8({a}, %rax, 8), %r13; shlq $4, %rax; leaq 8({u}, %rax), %r14; xorq %r8, %r8; 2: cmpq $3, %r15; jb 3f; mulxq 0(%r13), %rax, %r9; mulxq 8(%r13), %rcx, %r10; mulxq 16(%r13), %r11, %r12; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq $0, %r12; addq 0(%r14), %rax; adcq 8(%r14), %rcx; adcq 16(%r14), %r11; movq %rax, 0(%r14); movq %rcx, 8(%r14); movq %r11, 16(%r14); movq $0, %r8; adcq %r12, %r8; addq $24, %r13; addq $24, %r14; subq $3, %r15; jmp 2b; 3: testq %r15, %r15; jz 4f; mulxq 0(%r13), %rax, %r9; addq %r8, %rax; adcq $0, %r9; addq 0(%r14), %rax; movq %rax, 0(%r14); movq $0, %r8; adcq %r9, %r8; addq $8, %r13; addq $8, %r14; decq %r15; jnz 3b; 4: movq %r8, 0(%r14); movq 264({u}), %rax; incq %rax; movq %rax, 264({u}); cmpq $15, %rax; jb 1b; clc; movq 8({u}), %rax; movq 16({u}), %rcx; movq 24({u}), %r8; movq 32({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 8({u}); movq %rcx, 16({u}); movq %r8, 24({u}); movq %r9, 32({u}); movq 40({u}), %rax; movq 48({u}), %rcx; movq 56({u}), %r8; movq 64({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 40({u}); movq %rcx, 48({u}); movq %r8, 56({u}); movq %r9, 64({u}); movq 72({u}), %rax; movq 80({u}), %rcx; movq 88({u}), %r8; movq 96({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 72({u}); movq %rcx, 80({u}); movq %r8, 88({u}); movq %r9, 96({u}); movq 104({u}), %rax; movq 112({u}), %rcx; movq 120({u}), %r8; movq 128({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 104({u}); movq %rcx, 112({u}); movq %r8, 120({u}); movq %r9, 128({u}); movq 136({u}), %rax; movq 144({u}), %rcx; movq 152({u}), %r8; movq 160({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 136({u}); movq %rcx, 144({u}); movq %r8, 152({u}); movq %r9, 160({u}); movq 168({u}), %rax; movq 176({u}), %rcx; movq 184({u}), %r8; movq 192({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 168({u}); movq %rcx, 176({u}); movq %r8, 184({u}); movq %r9, 192({u}); movq 200({u}), %rax; movq 208({u}), %rcx; movq 216({u}), %r8; movq 224({u}), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 200({u}); movq %rcx, 208({u}); movq %r8, 216({u}); movq %r9, 224({u}); movq 232({u}), %rax; movq 240({u}), %rcx; movq 248({u}), %r8; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; movq %rax, 232({u}); movq %rcx, 240({u}); movq %r8, 248({u}); movq {a}, %r13; movq {u}, %r14; movq $16, %r15; clc; 5: movq 0(%r13), %rdx; mulxq %rdx, %rax, %rcx; adcq 0(%r14), %rax; adcq 8(%r14), %rcx; movq %rax, 0(%r14); movq %rcx, 8(%r14); leaq 8(%r13), %r13; leaq 16(%r14), %r14; decq %r15; jnz 5b",
+      {
+        in: { u, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function montRed16Bmi2(u: Pointer<u64>, m: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq {u}, %r15; 1: movq 0(%r15), %rdx; imulq 264({u}), %rdx; mulxq 0({m}), %rax, %r9; mulxq 8({m}), %rcx, %r10; mulxq 16({m}), %r11, %r12; mulxq 24({m}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0(%r15), %rax; adcq 8(%r15), %rcx; adcq 16(%r15), %r11; adcq 24(%r15), %r13; movq %rcx, 8(%r15); movq %r11, 16(%r15); movq %r13, 24(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 32({m}), %rax, %r9; mulxq 40({m}), %rcx, %r10; mulxq 48({m}), %r11, %r12; mulxq 56({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32(%r15), %rax; adcq 40(%r15), %rcx; adcq 48(%r15), %r11; adcq 56(%r15), %r13; movq %rax, 32(%r15); movq %rcx, 40(%r15); movq %r11, 48(%r15); movq %r13, 56(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 64({m}), %rax, %r9; mulxq 72({m}), %rcx, %r10; mulxq 80({m}), %r11, %r12; mulxq 88({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64(%r15), %rax; adcq 72(%r15), %rcx; adcq 80(%r15), %r11; adcq 88(%r15), %r13; movq %rax, 64(%r15); movq %rcx, 72(%r15); movq %r11, 80(%r15); movq %r13, 88(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 96({m}), %rax, %r9; mulxq 104({m}), %rcx, %r10; mulxq 112({m}), %r11, %r12; mulxq 120({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96(%r15), %rax; adcq 104(%r15), %rcx; adcq 112(%r15), %r11; adcq 120(%r15), %r13; movq %rax, 96(%r15); movq %rcx, 104(%r15); movq %r11, 112(%r15); movq %r13, 120(%r15); movq $0, %r8; adcq %r14, %r8; movq 280({u}), %rax; xorq %rcx, %rcx; addq 128(%r15), %r8; adcq $0, %rcx; addq %rax, %r8; adcq $0, %rcx; movq %r8, 128(%r15); movq %rcx, 280({u}); addq $8, %r15; decq 272({u}); jnz 1b",
+      {
+        in: { u, m },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function bnMontSqr16Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let u: Array<u64, 36> = Array.fill(0);
+  const uP = Pointer.of(u[0]);
+  sqr16Bmi2(uP, a);
+  u[33] = n0Inv;
+  u[34] = 16;
+  u[35] = 0;
+  montRed16Bmi2(uP, m);
+  let sub: Array<u64, 16> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const resP = unsafe uP.add(16);
+  const borrow = bnSub(subP, resP, m, 16);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (u[35] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      const uv = u[16 + i];
+      out.add(i).write(uv ^ (mask & (uv ^ sub[i])));
+    }
+  }
+}
+
+@target("!x86_64")
+function bnMontSqr16Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  bnMontSqr16(out, a, m, n0Inv);
+}
+
+@target("x86_64")
+function sqr32Bmi2(u: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq $0, 520({u}); 1:; movq 520({u}), %rax; movq ({a}, %rax, 8), %rdx; movq $31, %r15; subq %rax, %r15; leaq 8({a}, %rax, 8), %r13; shlq $4, %rax; leaq 8({u}, %rax), %r14; xorq %r8, %r8; 2:; cmpq $4, %r15; jb 3f; mulxq 0(%r13), %rax, %r9; mulxq 8(%r13), %rcx, %r10; mulxq 16(%r13), %r11, %r12; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq $0, %r12; mulxq 24(%r13), %r9, %r10; addq %r12, %r9; adcq $0, %r10; addq 0(%r14), %rax; adcq 8(%r14), %rcx; adcq 16(%r14), %r11; adcq 24(%r14), %r9; movq %rax, 0(%r14); movq %rcx, 8(%r14); movq %r11, 16(%r14); movq %r9, 24(%r14); movq $0, %r8; adcq %r10, %r8; addq $32, %r13; addq $32, %r14; subq $4, %r15; jmp 2b; 3:; testq %r15, %r15; jz 4f; mulxq 0(%r13), %rax, %r9; addq %r8, %rax; adcq $0, %r9; addq 0(%r14), %rax; movq %rax, 0(%r14); movq $0, %r8; adcq %r9, %r8; addq $8, %r13; addq $8, %r14; decq %r15; jnz 3b; 4:; movq %r8, 0(%r14); movq 520({u}), %rax; incq %rax; movq %rax, 520({u}); cmpq $31, %rax; jb 1b; clc; leaq 8({u}), %r14; movq $15, %r15; 5:; movq 0(%r14), %rax; movq 8(%r14), %rcx; movq 16(%r14), %r8; movq 24(%r14), %r9; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; adcq %r9, %r9; movq %rax, 0(%r14); movq %rcx, 8(%r14); movq %r8, 16(%r14); movq %r9, 24(%r14); leaq 32(%r14), %r14; decq %r15; jnz 5b; movq 0(%r14), %rax; movq 8(%r14), %rcx; movq 16(%r14), %r8; adcq %rax, %rax; adcq %rcx, %rcx; adcq %r8, %r8; movq %rax, 0(%r14); movq %rcx, 8(%r14); movq %r8, 16(%r14); movq {a}, %r13; movq {u}, %r14; movq $32, %r15; clc; 6:; movq 0(%r13), %rdx; mulxq %rdx, %rax, %rcx; adcq 0(%r14), %rax; adcq 8(%r14), %rcx; movq %rax, 0(%r14); movq %rcx, 8(%r14); leaq 8(%r13), %r13; leaq 16(%r14), %r14; decq %r15; jnz 6b",
+      {
+        in: { u, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function montRed32Bmi2(u: Pointer<u64>, m: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq {u}, %r15; 1:; movq 0(%r15), %rdx; imulq 520({u}), %rdx; mulxq 0({m}), %rax, %r9; mulxq 8({m}), %rcx, %r10; mulxq 16({m}), %r11, %r12; mulxq 24({m}), %r13, %r14; addq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 0(%r15), %rax; adcq 8(%r15), %rcx; adcq 16(%r15), %r11; adcq 24(%r15), %r13; movq %rcx, 8(%r15); movq %r11, 16(%r15); movq %r13, 24(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 32({m}), %rax, %r9; mulxq 40({m}), %rcx, %r10; mulxq 48({m}), %r11, %r12; mulxq 56({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 32(%r15), %rax; adcq 40(%r15), %rcx; adcq 48(%r15), %r11; adcq 56(%r15), %r13; movq %rax, 32(%r15); movq %rcx, 40(%r15); movq %r11, 48(%r15); movq %r13, 56(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 64({m}), %rax, %r9; mulxq 72({m}), %rcx, %r10; mulxq 80({m}), %r11, %r12; mulxq 88({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 64(%r15), %rax; adcq 72(%r15), %rcx; adcq 80(%r15), %r11; adcq 88(%r15), %r13; movq %rax, 64(%r15); movq %rcx, 72(%r15); movq %r11, 80(%r15); movq %r13, 88(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 96({m}), %rax, %r9; mulxq 104({m}), %rcx, %r10; mulxq 112({m}), %r11, %r12; mulxq 120({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 96(%r15), %rax; adcq 104(%r15), %rcx; adcq 112(%r15), %r11; adcq 120(%r15), %r13; movq %rax, 96(%r15); movq %rcx, 104(%r15); movq %r11, 112(%r15); movq %r13, 120(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 128({m}), %rax, %r9; mulxq 136({m}), %rcx, %r10; mulxq 144({m}), %r11, %r12; mulxq 152({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 128(%r15), %rax; adcq 136(%r15), %rcx; adcq 144(%r15), %r11; adcq 152(%r15), %r13; movq %rax, 128(%r15); movq %rcx, 136(%r15); movq %r11, 144(%r15); movq %r13, 152(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 160({m}), %rax, %r9; mulxq 168({m}), %rcx, %r10; mulxq 176({m}), %r11, %r12; mulxq 184({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 160(%r15), %rax; adcq 168(%r15), %rcx; adcq 176(%r15), %r11; adcq 184(%r15), %r13; movq %rax, 160(%r15); movq %rcx, 168(%r15); movq %r11, 176(%r15); movq %r13, 184(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 192({m}), %rax, %r9; mulxq 200({m}), %rcx, %r10; mulxq 208({m}), %r11, %r12; mulxq 216({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 192(%r15), %rax; adcq 200(%r15), %rcx; adcq 208(%r15), %r11; adcq 216(%r15), %r13; movq %rax, 192(%r15); movq %rcx, 200(%r15); movq %r11, 208(%r15); movq %r13, 216(%r15); movq $0, %r8; adcq %r14, %r8; mulxq 224({m}), %rax, %r9; mulxq 232({m}), %rcx, %r10; mulxq 240({m}), %r11, %r12; mulxq 248({m}), %r13, %r14; addq %r8, %rax; adcq %r9, %rcx; adcq %r10, %r11; adcq %r12, %r13; adcq $0, %r14; addq 224(%r15), %rax; adcq 232(%r15), %rcx; adcq 240(%r15), %r11; adcq 248(%r15), %r13; movq %rax, 224(%r15); movq %rcx, 232(%r15); movq %r11, 240(%r15); movq %r13, 248(%r15); movq $0, %r8; adcq %r14, %r8; movq 536({u}), %rax; xorq %rcx, %rcx; addq 256(%r15), %r8; adcq $0, %rcx; addq %rax, %r8; adcq $0, %rcx; movq %r8, 256(%r15); movq %rcx, 536({u}); addq $8, %r15; decq 528({u}); jnz 1b",
+      {
+        in: { u, m },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function bnMontSqr32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let u: Array<u64, 68> = Array.fill(0);
+  const uP = Pointer.of(u[0]);
+  sqr32Bmi2(uP, a);
+  u[65] = n0Inv;
+  u[66] = 32;
+  u[67] = 0;
+  montRed32Bmi2(uP, m);
+  let sub: Array<u64, 32> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const resP = unsafe uP.add(32);
+  const borrow = bnSub(subP, resP, m, 32);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (u[67] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      const uv = u[32 + i];
+      out.add(i).write(uv ^ (mask & (uv ^ sub[i])));
+    }
+  }
+}
+
+@target("!x86_64")
+function bnMontSqr32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  bnMontSqr32(out, a, m, n0Inv);
+}
+
+@target("x86_64")
+function bnMontReduce32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let u: Array<u64, 68> = Array.fill(0);
+  const uP = Pointer.of(u[0]);
+  bnCopy(uP, a, 32);
+  u[65] = n0Inv;
+  u[66] = 32;
+  u[67] = 0;
+  montRed32Bmi2(uP, m);
+  let sub: Array<u64, 32> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const resP = unsafe uP.add(32);
+  const borrow = bnSub(subP, resP, m, 32);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (borrow ^ 1) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      const uv = u[32 + i];
+      out.add(i).write(uv ^ (mask & (uv ^ sub[i])));
+    }
+  }
+}
+
+@target("!x86_64")
+function bnMontReduce32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+}
+
+@target("x86_64")
+function bnMontMul16Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 18> = Array.fill(0);
+  const tP = Pointer.of(t[0]);
+  for (let i: usize = 0; i < 16; i += 1) {
+    mulAdd16Bmi2(tP, b, unsafe a.add(i).read());
+    montRedStep16Bmi2(tP, m, n0Inv);
+  }
+  let sub: Array<u64, 16> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const borrow = bnSub(subP, tP, m, 16);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[16] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+@target("x86_64")
+function bnMontMul32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 34> = Array.fill(0);
+  const tP = Pointer.of(t[0]);
+  for (let i: usize = 0; i < 32; i += 1) {
+    mulAdd32Bmi2(tP, b, unsafe a.add(i).read());
+    montRedStep32Bmi2(tP, m, n0Inv);
+  }
+  let sub: Array<u64, 32> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const borrow = bnSub(subP, tP, m, 32);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[32] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+@target("!x86_64")
+function bnMontMul16Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  bnMontMul16(out, a, b, m, n0Inv);
+}
+
+@target("!x86_64")
+function bnMontMul32Bmi2(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  bnMontMul32(out, a, b, m, n0Inv);
+}
+
+function bnMontMul16(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 18> = Array.fill(0);
+  let bv: Array<u64, 16> = Array.fill(0);
+  let mv: Array<u64, 16> = Array.fill(0);
+  unsafe {
+    for (let j: usize = 0; j < 16; j += 1) {
+      bv[j] = b.add(j).read();
+      mv[j] = m.add(j).read();
+    }
+    for (let i: usize = 0; i < 16; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < 16; j += 4) {
+        const p0 = (t[j] as u128) + ai * (bv[j] as u128) + carry;
+        t[j] = (p0 & U64_MASK) as u64;
+        const p1 = (t[j + 1] as u128) + ai * (bv[j + 1] as u128) + (p0 >> 64);
+        t[j + 1] = (p1 & U64_MASK) as u64;
+        const p2 = (t[j + 2] as u128) + ai * (bv[j + 2] as u128) + (p1 >> 64);
+        t[j + 2] = (p2 & U64_MASK) as u64;
+        const p3 = (t[j + 3] as u128) + ai * (bv[j + 3] as u128) + (p2 >> 64);
+        t[j + 3] = (p3 & U64_MASK) as u64;
+        carry = p3 >> 64;
+      }
+      const s1 = (t[16] as u128) + carry;
+      t[16] = (s1 & U64_MASK) as u64;
+      t[17] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (mv[0] as u128)) >> 64;
+      {
+        const r1 = (t[1] as u128) + q * (mv[1] as u128) + rCarry;
+        t[0] = (r1 & U64_MASK) as u64;
+        const r2 = (t[2] as u128) + q * (mv[2] as u128) + (r1 >> 64);
+        t[1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[3] as u128) + q * (mv[3] as u128) + (r2 >> 64);
+        t[2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      for (let j: usize = 4; j < 16; j += 4) {
+        const r0 = (t[j] as u128) + q * (mv[j] as u128) + rCarry;
+        t[j - 1] = (r0 & U64_MASK) as u64;
+        const r1 = (t[j + 1] as u128) + q * (mv[j + 1] as u128) + (r0 >> 64);
+        t[j] = (r1 & U64_MASK) as u64;
+        const r2 = (t[j + 2] as u128) + q * (mv[j + 2] as u128) + (r1 >> 64);
+        t[j + 1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[j + 3] as u128) + q * (mv[j + 3] as u128) + (r2 >> 64);
+        t[j + 2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      const s2 = (t[16] as u128) + rCarry;
+      t[15] = (s2 & U64_MASK) as u64;
+      t[16] = wrap.add(t[17], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 16> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const tv = t[i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(tv, mvi);
+    const b1: u64 = tv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[16] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontMul32(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 34> = Array.fill(0);
+  let bv: Array<u64, 32> = Array.fill(0);
+  let mv: Array<u64, 32> = Array.fill(0);
+  unsafe {
+    for (let j: usize = 0; j < 32; j += 1) {
+      bv[j] = b.add(j).read();
+      mv[j] = m.add(j).read();
+    }
+    for (let i: usize = 0; i < 32; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < 32; j += 4) {
+        const p0 = (t[j] as u128) + ai * (bv[j] as u128) + carry;
+        t[j] = (p0 & U64_MASK) as u64;
+        const p1 = (t[j + 1] as u128) + ai * (bv[j + 1] as u128) + (p0 >> 64);
+        t[j + 1] = (p1 & U64_MASK) as u64;
+        const p2 = (t[j + 2] as u128) + ai * (bv[j + 2] as u128) + (p1 >> 64);
+        t[j + 2] = (p2 & U64_MASK) as u64;
+        const p3 = (t[j + 3] as u128) + ai * (bv[j + 3] as u128) + (p2 >> 64);
+        t[j + 3] = (p3 & U64_MASK) as u64;
+        carry = p3 >> 64;
+      }
+      const s1 = (t[32] as u128) + carry;
+      t[32] = (s1 & U64_MASK) as u64;
+      t[33] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (mv[0] as u128)) >> 64;
+      {
+        const r1 = (t[1] as u128) + q * (mv[1] as u128) + rCarry;
+        t[0] = (r1 & U64_MASK) as u64;
+        const r2 = (t[2] as u128) + q * (mv[2] as u128) + (r1 >> 64);
+        t[1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[3] as u128) + q * (mv[3] as u128) + (r2 >> 64);
+        t[2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      for (let j: usize = 4; j < 32; j += 4) {
+        const r0 = (t[j] as u128) + q * (mv[j] as u128) + rCarry;
+        t[j - 1] = (r0 & U64_MASK) as u64;
+        const r1 = (t[j + 1] as u128) + q * (mv[j + 1] as u128) + (r0 >> 64);
+        t[j] = (r1 & U64_MASK) as u64;
+        const r2 = (t[j + 2] as u128) + q * (mv[j + 2] as u128) + (r1 >> 64);
+        t[j + 1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[j + 3] as u128) + q * (mv[j + 3] as u128) + (r2 >> 64);
+        t[j + 2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      const s2 = (t[32] as u128) + rCarry;
+      t[31] = (s2 & U64_MASK) as u64;
+      t[32] = wrap.add(t[33], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 32> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const tv = t[i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(tv, mvi);
+    const b1: u64 = tv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[32] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontSqr16(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let av: Array<u64, 16> = Array.fill(0);
+  let mv: Array<u64, 16> = Array.fill(0);
+  let u: Array<u64, 32> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      av[i] = a.add(i).read();
+      mv[i] = m.add(i).read();
+    }
+  }
+
+  for (let i: usize = 0; i < 15; i += 1) {
+    const ai = av[i] as u128;
+    let carry: u128 = 0;
+    for (let j: usize = i + 1; j < 16; j += 1) {
+      const prod = (u[i + j] as u128) + ai * (av[j] as u128) + carry;
+      u[i + j] = (prod & U64_MASK) as u64;
+      carry = prod >> 64;
+    }
+    u[i + 16] = carry as u64;
+  }
+
+  let shiftCarry: u64 = 0;
+  for (let i: usize = 1; i < 32; i += 1) {
+    const v = u[i];
+    u[i] = (v << 1) | shiftCarry;
+    shiftCarry = v >> 63;
+  }
+
+  let diagCarry: u128 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const ai = av[i] as u128;
+    const sq = ai * ai;
+    const lo = (u[2 * i] as u128) + (sq & U64_MASK) + diagCarry;
+    u[2 * i] = (lo & U64_MASK) as u64;
+    const hi = (u[2 * i + 1] as u128) + (sq >> 64) + (lo >> 64);
+    u[2 * i + 1] = (hi & U64_MASK) as u64;
+    diagCarry = hi >> 64;
+  }
+
+  let extraCarry: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const q = wrap.mul(u[i], n0Inv) as u128;
+    let rCarry: u128 = ((u[i] as u128) + q * (mv[0] as u128)) >> 64;
+    {
+      const p1 = (u[i + 1] as u128) + q * (mv[1] as u128) + rCarry;
+      u[i + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + 2] as u128) + q * (mv[2] as u128) + (p1 >> 64);
+      u[i + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + 3] as u128) + q * (mv[3] as u128) + (p2 >> 64);
+      u[i + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    for (let j: usize = 4; j < 16; j += 4) {
+      const p0 = (u[i + j] as u128) + q * (mv[j] as u128) + rCarry;
+      u[i + j] = (p0 & U64_MASK) as u64;
+      const p1 = (u[i + j + 1] as u128) + q * (mv[j + 1] as u128) + (p0 >> 64);
+      u[i + j + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + j + 2] as u128) + q * (mv[j + 2] as u128) + (p1 >> 64);
+      u[i + j + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + j + 3] as u128) + q * (mv[j + 3] as u128) + (p2 >> 64);
+      u[i + j + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    const s = (u[i + 16] as u128) + rCarry + (extraCarry as u128);
+    u[i + 16] = (s & U64_MASK) as u64;
+    extraCarry = (s >> 64) as u64;
+  }
+
+  let sub: Array<u64, 16> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const uv = u[16 + i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(uv, mvi);
+    const b1: u64 = uv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (extraCarry | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(u[16 + i] ^ (mask & (u[16 + i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontSqr32(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let av: Array<u64, 32> = Array.fill(0);
+  let mv: Array<u64, 32> = Array.fill(0);
+  let u: Array<u64, 64> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      av[i] = a.add(i).read();
+      mv[i] = m.add(i).read();
+    }
+  }
+
+  for (let i: usize = 0; i < 31; i += 1) {
+    const ai = av[i] as u128;
+    let carry: u128 = 0;
+    for (let j: usize = i + 1; j < 32; j += 1) {
+      const prod = (u[i + j] as u128) + ai * (av[j] as u128) + carry;
+      u[i + j] = (prod & U64_MASK) as u64;
+      carry = prod >> 64;
+    }
+    u[i + 32] = carry as u64;
+  }
+
+  let shiftCarry: u64 = 0;
+  for (let i: usize = 1; i < 64; i += 1) {
+    const v = u[i];
+    u[i] = (v << 1) | shiftCarry;
+    shiftCarry = v >> 63;
+  }
+
+  let diagCarry: u128 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const ai = av[i] as u128;
+    const sq = ai * ai;
+    const lo = (u[2 * i] as u128) + (sq & U64_MASK) + diagCarry;
+    u[2 * i] = (lo & U64_MASK) as u64;
+    const hi = (u[2 * i + 1] as u128) + (sq >> 64) + (lo >> 64);
+    u[2 * i + 1] = (hi & U64_MASK) as u64;
+    diagCarry = hi >> 64;
+  }
+
+  let extraCarry: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const q = wrap.mul(u[i], n0Inv) as u128;
+    let rCarry: u128 = ((u[i] as u128) + q * (mv[0] as u128)) >> 64;
+    {
+      const p1 = (u[i + 1] as u128) + q * (mv[1] as u128) + rCarry;
+      u[i + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + 2] as u128) + q * (mv[2] as u128) + (p1 >> 64);
+      u[i + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + 3] as u128) + q * (mv[3] as u128) + (p2 >> 64);
+      u[i + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    for (let j: usize = 4; j < 32; j += 4) {
+      const p0 = (u[i + j] as u128) + q * (mv[j] as u128) + rCarry;
+      u[i + j] = (p0 & U64_MASK) as u64;
+      const p1 = (u[i + j + 1] as u128) + q * (mv[j + 1] as u128) + (p0 >> 64);
+      u[i + j + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + j + 2] as u128) + q * (mv[j + 2] as u128) + (p1 >> 64);
+      u[i + j + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + j + 3] as u128) + q * (mv[j + 3] as u128) + (p2 >> 64);
+      u[i + j + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    const s = (u[i + 32] as u128) + rCarry + (extraCarry as u128);
+    u[i + 32] = (s & U64_MASK) as u64;
+    extraCarry = (s >> 64) as u64;
+  }
+
+  let sub: Array<u64, 32> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const uv = u[32 + i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(uv, mvi);
+    const b1: u64 = uv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (extraCarry | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      out.add(i).write(u[32 + i] ^ (mask & (u[32 + i] ^ sub[i])));
+    }
+  }
+}
+
+export function bnMontMul(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  if (k === 16) {
+    if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+      bnMontMul16Bmi2(out, a, b, m, n0Inv);
+    } else {
+      bnMontMul16(out, a, b, m, n0Inv);
+    }
+    return;
+  }
+  if (k === 32) {
+    if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+      bnMontMul32Bmi2(out, a, b, m, n0Inv);
+    } else {
+      bnMontMul32(out, a, b, m, n0Inv);
+    }
+    return;
+  }
+  if (k <= 32) {
+    let t: Array<u64, 34> = Array.fill(0);
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        const ai = a.add(i).read() as u128;
+        let carry: u128 = 0;
+        for (let j: usize = 0; j < k; j += 1) {
+          const prod = (t[j] as u128) + ai * (b.add(j).read() as u128) + carry;
+          t[j] = (prod & U64_MASK) as u64;
+          carry = prod >> 64;
+        }
+        const s1 = (t[k] as u128) + carry;
+        t[k] = (s1 & U64_MASK) as u64;
+        t[k + 1] = (s1 >> 64) as u64;
+
+        const q = wrap.mul(t[0], n0Inv) as u128;
+        let rCarry: u128 = ((t[0] as u128) + q * (m.add(0).read() as u128)) >> 64;
+        for (let j: usize = 1; j < k; j += 1) {
+          const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + rCarry;
+          t[j - 1] = (prod & U64_MASK) as u64;
+          rCarry = prod >> 64;
+        }
+        const s2 = (t[k] as u128) + rCarry;
+        t[k - 1] = (s2 & U64_MASK) as u64;
+        t[k] = wrap.add(t[k + 1], (s2 >> 64) as u64);
+      }
+    }
+    let sub: Array<u64, 32> = Array.fill(0);
+    const tPtr = Pointer.of(t[0]);
+    const subPtr = Pointer.of(sub[0]);
+    const borrow = bnSub(subPtr, tPtr, m, k);
+    const useSub: u64 = (t[k] | (borrow ^ 1)) & 1;
+    bnCopy(out, tPtr, k);
+    bnCmov(out, subPtr, k, useSub);
+    return;
+  }
+
+  let t: Array<u64, 132> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < k; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < k; j += 1) {
+        const prod = (t[j] as u128) + ai * (b.add(j).read() as u128) + carry;
+        t[j] = (prod & U64_MASK) as u64;
+        carry = prod >> 64;
+      }
+      const s1 = (t[k] as u128) + carry;
+      t[k] = (s1 & U64_MASK) as u64;
+      t[k + 1] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (m.add(0).read() as u128)) >> 64;
+      for (let j: usize = 1; j < k; j += 1) {
+        const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + rCarry;
+        t[j - 1] = (prod & U64_MASK) as u64;
+        rCarry = prod >> 64;
+      }
+      const s2 = (t[k] as u128) + rCarry;
+      t[k - 1] = (s2 & U64_MASK) as u64;
+      t[k] = wrap.add(t[k + 1], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 130> = Array.fill(0);
+  const tPtr = Pointer.of(t[0]);
+  const subPtr = Pointer.of(sub[0]);
+  const borrow = bnSub(subPtr, tPtr, m, k);
+  const useSub: u64 = (t[k] | (borrow ^ 1)) & 1;
+  bnCopy(out, tPtr, k);
+  bnCmov(out, subPtr, k, useSub);
+}
+
+export function bnMontSqr(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  if (k === 16) {
+    if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+      bnMontSqr16Bmi2(out, a, m, n0Inv);
+    } else {
+      bnMontSqr16(out, a, m, n0Inv);
+    }
+    return;
+  }
+  if (k === 32) {
+    if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+      bnMontSqr32Bmi2(out, a, m, n0Inv);
+    } else {
+      bnMontSqr32(out, a, m, n0Inv);
+    }
+    return;
+  }
+  bnMontMul(out, a, a, m, n0Inv, k);
+}
+
+export function bnMontSetup(
+  outR: Pointer<u64>,
+  outR2: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  bnMontR(outR, m, k);
+  // Compute 2^64 * R mod m in 64 linear doublings, then raise to the k-th power in Montgomery form.
+  bnCopy(outR2, outR, k);
+  if (k <= 32) {
+    let diff: Array<u64, 32> = Array.fill(0);
+    let mv: Array<u64, 32> = Array.fill(0);
+    let cur: Array<u64, 32> = Array.fill(0);
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        mv[i] = m.add(i).read();
+        cur[i] = outR.add(i).read();
+      }
+    }
+    for (let step: usize = 0; step < 64; step += 1) {
+      let carry: u64 = 0;
+      for (let i: usize = 0; i < k; i += 1) {
+        const v = cur[i];
+        cur[i] = (v << 1) | carry;
+        carry = v >> 63;
+      }
+      let borrow: u64 = 0;
+      for (let i: usize = 0; i < k; i += 1) {
+        const av = cur[i];
+        const bv = mv[i];
+        const d1 = wrap.sub(av, bv);
+        const b1: u64 = av < bv ? 1 : 0;
+        const d2 = wrap.sub(d1, borrow);
+        const b2: u64 = d1 < borrow ? 1 : 0;
+        diff[i] = d2;
+        borrow = b1 | b2;
+      }
+      const mask = ctBarrierU64(wrap.sub(0 as u64, (carry | (borrow ^ 1)) & 1));
+      for (let i: usize = 0; i < k; i += 1) {
+        cur[i] = cur[i] ^ (mask & (cur[i] ^ diff[i]));
+      }
+    }
+    bnCopy(outR2, Pointer.of(cur[0]), k);
+    if (k <= 1) {
+      return;
+    }
+    let topBit: usize = 0;
+    let tmp = k;
+    while (tmp > 1) {
+      tmp >>= 1;
+      topBit += 1;
+    }
+    const basePtr = Pointer.of(cur[0]);
+    let b = topBit;
+    while (b > 0) {
+      b -= 1;
+      bnMontSqr(outR2, outR2, m, n0Inv, k);
+      if (((k >> b) & 1) !== 0) {
+        bnMontMul(outR2, outR2, basePtr, m, n0Inv, k);
+      }
+    }
+    return;
+  }
+
+  for (let i: usize = 0; i < 64; i += 1) {
+    bnModAdd(outR2, outR2, outR2, m, k);
+  }
+  if (k <= 1) {
+    return;
+  }
+  let base: Array<u64, 130> = Array.fill(0);
+  const basePtr = Pointer.of(base[0]);
+  bnCopy(basePtr, outR2, k);
+
+  let topBit: usize = 0;
+  let tmp = k;
+  while (tmp > 1) {
+    tmp >>= 1;
+    topBit += 1;
+  }
+  let b = topBit;
+  while (b > 0) {
+    b -= 1;
+    bnMontSqr(outR2, outR2, m, n0Inv, k);
+    if (((k >> b) & 1) !== 0) {
+      bnMontMul(outR2, outR2, basePtr, m, n0Inv, k);
+    }
+  }
+}
+
+export function bnMontR2(outR2: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+  const n0Inv = bnMontN0Inv(unsafe m.add(0).read());
+  let rOne: Array<u64, 130> = Array.fill(0);
+  bnMontSetup(Pointer.of(rOne[0]), outR2, m, n0Inv, k);
+}
+
+export function bnMontReduce(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  if (k === 32 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    bnMontReduce32Bmi2(out, a, m, n0Inv);
+    return;
+  }
+  if (k <= 32) {
+    let t: Array<u64, 32> = Array.fill(0);
+    const tPtr = Pointer.of(t[0]);
+    bnCopy(tPtr, a, k);
+    unsafe {
+      const m0 = m.add(0).read() as u128;
+      for (let i: usize = 0; i < k; i += 1) {
+        const q = wrap.mul(t[0], n0Inv) as u128;
+        let carry: u128 = ((t[0] as u128) + q * m0) >> 64;
+        for (let j: usize = 1; j < k; j += 1) {
+          const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + carry;
+          t[j - 1] = (prod & U64_MASK) as u64;
+          carry = prod >> 64;
+        }
+        t[k - 1] = carry as u64;
+      }
+    }
+    let sub: Array<u64, 32> = Array.fill(0);
+    const subPtr = Pointer.of(sub[0]);
+    const borrow = bnSub(subPtr, tPtr, m, k);
+    const useSub: u64 = (borrow ^ 1) & 1;
+    bnCopy(out, tPtr, k);
+    bnCmov(out, subPtr, k, useSub);
+    return;
+  }
+
+  let t: Array<u64, 130> = Array.fill(0);
+  const tPtr = Pointer.of(t[0]);
+  bnCopy(tPtr, a, k);
+  unsafe {
+    const m0 = m.add(0).read() as u128;
+    for (let i: usize = 0; i < k; i += 1) {
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let carry: u128 = ((t[0] as u128) + q * m0) >> 64;
+      for (let j: usize = 1; j < k; j += 1) {
+        const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + carry;
+        t[j - 1] = (prod & U64_MASK) as u64;
+        carry = prod >> 64;
+      }
+      t[k - 1] = carry as u64;
+    }
+  }
+  let sub: Array<u64, 130> = Array.fill(0);
+  const subPtr = Pointer.of(sub[0]);
+  const borrow = bnSub(subPtr, tPtr, m, k);
+  const useSub: u64 = (borrow ^ 1) & 1;
+  bnCopy(out, tPtr, k);
+  bnCmov(out, subPtr, k, useSub);
+}
+
+export function bnGetBit(a: Pointer<u64>, bitIdx: usize): u64 {
+  const limb = bitIdx >> 6;
+  const shift = (bitIdx & 63) as u64;
+  return ((unsafe a.add(limb).read()) >> shift) & 1;
+}
+
+function bnGetNibble(a: Pointer<u64>, bitPos: usize, expBits: usize): u64 {
+  const limb = bitPos >> 6;
+  const shift = (bitPos & 63) as u64;
+  let nib: u64 = ((unsafe a.add(limb).read()) >> shift) & 0x0f;
+  if (bitPos + 4 > expBits) {
+    const rem = expBits - bitPos;
+    nib &= ((1 as u64) << (rem as u64)) - 1;
+  }
+  return nib;
+}
+
+function bnGetBits5(a: Pointer<u64>, bitPos: usize, expBits: usize, k: usize): u64 {
+  const limb = bitPos >> 6;
+  const shift = (bitPos & 63) as u64;
+  let val: u64 = (unsafe a.add(limb).read()) >> shift;
+  if (shift > 59 && limb + 1 < k) {
+    val |= (unsafe a.add(limb + 1).read()) << ((64 as u64) - shift);
+  }
+  val &= 0x1f;
+  if (bitPos + 5 > expBits) {
+    const rem = expBits - bitPos;
+    val &= ((1 as u64) << (rem as u64)) - 1;
+  }
+  return val;
+}
+
+@target("x86_64")
+function rsaz29MontMulAvx2Asm(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  mS: Pointer<u64>,
+  n0Inv: u64,
+  scr: Pointer<u64>,
+): void {
+  unsafe {
+    asm(
+      "vpxor %ymm12, %ymm12, %ymm12; vmovdqa %ymm12, 672({scr}); vmovdqa %ymm12, 992({scr}); vmovdqa 0({b}), %ymm0; vmovdqa %ymm0, 704({scr}); vmovdqa 32({b}), %ymm0; vmovdqa %ymm0, 736({scr}); vmovdqa 64({b}), %ymm0; vmovdqa %ymm0, 768({scr}); vmovdqa 96({b}), %ymm0; vmovdqa %ymm0, 800({scr}); vmovdqa 128({b}), %ymm0; vmovdqa %ymm0, 832({scr}); vmovdqa 160({b}), %ymm0; vmovdqa %ymm0, 864({scr}); vmovdqa 192({b}), %ymm0; vmovdqa %ymm0, 896({scr}); vmovdqa 224({b}), %ymm0; vmovdqa %ymm0, 928({scr}); vmovdqa 256({b}), %ymm0; vmovdqa %ymm0, 960({scr}); vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vpxor %ymm4, %ymm4, %ymm4; vpxor %ymm5, %ymm5, %ymm5; vpxor %ymm6, %ymm6, %ymm6; vpxor %ymm7, %ymm7, %ymm7; vpxor %ymm8, %ymm8, %ymm8; vpxor %ymm9, %ymm9, %ymm9; movq {a}, %r8; movq {scr}, %rcx; movq $9, %r9; 1:; vpbroadcastq 0(%r8), %ymm10; vpmuludq 704({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 736({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm1, %ymm1; vpmuludq 768({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 800({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 832({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 864({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 896({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm6, %ymm6; vpmuludq 928({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 960({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; vpbroadcastq 8(%r8), %ymm10; vpmuludq 696({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 728({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm1, %ymm1; vpmuludq 760({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 792({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 824({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 856({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 888({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm6, %ymm6; vpmuludq 920({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 952({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; vpmuludq 984({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm9, %ymm9; vpbroadcastq 16(%r8), %ymm10; vpmuludq 688({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 720({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm1, %ymm1; vpmuludq 752({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 784({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 816({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 848({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 880({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm6, %ymm6; vpmuludq 912({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 944({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; vpmuludq 976({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm9, %ymm9; vpbroadcastq 24(%r8), %ymm10; vpmuludq 680({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 712({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm1, %ymm1; vpmuludq 744({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 776({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 808({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 840({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 872({scr}), %ymm10, %ymm12; vpaddq %ymm12, %ymm6, %ymm6; vpmuludq 904({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 936({scr}), %ymm10, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; vpmuludq 968({scr}), %ymm10, %ymm15; vpaddq %ymm15, %ymm9, %ymm9; vmovdqa %ymm0, 0(%rcx); vmovdqa %ymm1, %ymm0; vmovdqa %ymm2, %ymm1; vmovdqa %ymm3, %ymm2; vmovdqa %ymm4, %ymm3; vmovdqa %ymm5, %ymm4; vmovdqa %ymm6, %ymm5; vmovdqa %ymm7, %ymm6; vmovdqa %ymm8, %ymm7; vmovdqa %ymm9, %ymm8; vpxor %ymm9, %ymm9, %ymm9; addq $32, %r8; addq $32, %rcx; decq %r9; jnz 1b; vmovdqa %ymm0, 288({scr}); vmovdqa %ymm1, 320({scr}); vmovdqa %ymm2, 352({scr}); vmovdqa %ymm3, 384({scr}); vmovdqa %ymm4, 416({scr}); vmovdqa %ymm5, 448({scr}); vmovdqa %ymm6, 480({scr}); vmovdqa %ymm7, 512({scr}); vmovdqa %ymm8, 544({scr}); movl $0x1fffffff, %eax; vmovd %eax, %xmm15; vpbroadcastq %xmm15, %ymm15; vpxor %ymm14, %ymm14, %ymm14; movq {scr}, %rcx; movq $9, %rax; 3:; vmovdqa 0(%rcx), %ymm0; vpand %ymm15, %ymm0, %ymm1; vpsrlq $29, %ymm0, %ymm2; vperm2i128 $0x03, %ymm14, %ymm2, %ymm3; vpalignr $8, %ymm3, %ymm2, %ymm3; vpaddq %ymm3, %ymm1, %ymm1; vmovdqa %ymm1, 0(%rcx); vmovdqa 32(%rcx), %ymm4; vpand %ymm15, %ymm4, %ymm5; vpsrlq $29, %ymm4, %ymm14; vperm2i128 $0x03, %ymm2, %ymm14, %ymm6; vpalignr $8, %ymm6, %ymm14, %ymm6; vpaddq %ymm6, %ymm5, %ymm5; vmovdqa %ymm5, 32(%rcx); addq $64, %rcx; decq %rax; jnz 3b; vmovdqa 0({scr}), %ymm0; vmovdqa 32({scr}), %ymm1; vmovdqa 64({scr}), %ymm2; vmovdqa 96({scr}), %ymm3; vmovdqa 128({scr}), %ymm4; vmovdqa 160({scr}), %ymm5; vmovdqa 192({scr}), %ymm6; vmovdqa 224({scr}), %ymm7; vmovdqa 256({scr}), %ymm8; vmovdqa %ymm0, 576({scr}); movq {scr}, %rcx; movq $9, 640({scr}); 4:; movq 576({scr}), %r8; movq 584({scr}), %r9; movq %r9, %rax; shlq $29, %rax; addq %r8, %rax; imulq {n0Inv}, %rax; movl %eax, %edx; andl $0x1fffffff, %edx; shrq $29, %rax; andl $0x1fffffff, %eax; movq %rdx, 608({scr}); movq %rax, 616({scr}); movq %rdx, %r10; imulq 1120({mS}), %r10; addq %r10, %r8; shrq $29, %r8; movq %rdx, %r10; imulq 1128({mS}), %r10; addq %r10, %r9; movq %rax, %r10; imulq 1120({mS}), %r10; addq %r10, %r9; addq %r9, %r8; shrq $29, %r8; movq 592({scr}), %r9; movq %rdx, %r10; imulq 1136({mS}), %r10; addq %r10, %r9; movq %rax, %r10; imulq 1128({mS}), %r10; addq %r10, %r9; addq %r9, %r8; movq 600({scr}), %r9; imulq 1144({mS}), %rdx; addq %rdx, %r9; imulq 1136({mS}), %rax; addq %rax, %r9; movq %r9, %rax; shlq $29, %rax; addq %r8, %rax; imulq {n0Inv}, %rax; movl %eax, %edx; andl $0x1fffffff, %edx; shrq $29, %rax; andl $0x1fffffff, %eax; movq %rdx, 624({scr}); movq %rax, 632({scr}); movq %rdx, %r10; imulq 1120({mS}), %r10; addq %r10, %r8; shrq $29, %r8; imulq 1128({mS}), %rdx; addq %rdx, %r9; imulq 1120({mS}), %rax; addq %rax, %r9; addq %r9, %r8; shrq $29, %r8; vmovq %r8, %xmm14; vpaddq %ymm14, %ymm1, %ymm0; vpbroadcastq 608({scr}), %ymm10; vpbroadcastq 616({scr}), %ymm11; vpbroadcastq 624({scr}), %ymm12; vpbroadcastq 632({scr}), %ymm13; vpmuludq 0({mS}), %ymm10, %ymm14; vpmuludq 256({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm0, %ymm0; vpmuludq 544({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 832({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm0, %ymm0; vpaddq %ymm15, %ymm0, %ymm0; vmovdqa %ymm0, 576({scr}); vmovdqa %ymm2, %ymm1; vmovdqa %ymm3, %ymm2; vmovdqa %ymm4, %ymm3; vmovdqa %ymm5, %ymm4; vmovdqa %ymm6, %ymm5; vmovdqa %ymm7, %ymm6; vmovdqa %ymm8, %ymm7; vmovdqa 288(%rcx), %ymm8; vpmuludq 32({mS}), %ymm10, %ymm14; vpmuludq 288({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm1, %ymm1; vpmuludq 576({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 864({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm1, %ymm1; vpaddq %ymm15, %ymm1, %ymm1; vpmuludq 64({mS}), %ymm10, %ymm14; vpmuludq 320({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm2, %ymm2; vpmuludq 608({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 896({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm2, %ymm2; vpaddq %ymm15, %ymm2, %ymm2; vpmuludq 96({mS}), %ymm10, %ymm14; vpmuludq 352({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 640({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 928({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm3, %ymm3; vpaddq %ymm15, %ymm3, %ymm3; vpmuludq 128({mS}), %ymm10, %ymm14; vpmuludq 384({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm4, %ymm4; vpmuludq 672({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 960({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm4, %ymm4; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 160({mS}), %ymm10, %ymm14; vpmuludq 416({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm5, %ymm5; vpmuludq 704({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 992({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm5, %ymm5; vpaddq %ymm15, %ymm5, %ymm5; vpmuludq 192({mS}), %ymm10, %ymm14; vpmuludq 448({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm6, %ymm6; vpmuludq 736({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 1024({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm6, %ymm6; vpaddq %ymm15, %ymm6, %ymm6; vpmuludq 224({mS}), %ymm10, %ymm14; vpmuludq 480({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm7, %ymm7; vpmuludq 768({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 1056({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm7, %ymm7; vpaddq %ymm15, %ymm7, %ymm7; vpmuludq 512({mS}), %ymm11, %ymm14; vpmuludq 800({mS}), %ymm12, %ymm15; vpaddq %ymm14, %ymm8, %ymm8; vpmuludq 1088({mS}), %ymm13, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; addq $32, %rcx; decq 640({scr}); jnz 4b; movl $0x1fffffff, %eax; vmovd %eax, %xmm15; vpbroadcastq %xmm15, %ymm15; vpxor %ymm14, %ymm14, %ymm14; vpand %ymm15, %ymm0, %ymm10; vpsrlq $29, %ymm0, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm0; vpand %ymm15, %ymm1, %ymm10; vpsrlq $29, %ymm1, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm1; vpand %ymm15, %ymm2, %ymm10; vpsrlq $29, %ymm2, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm2; vpand %ymm15, %ymm3, %ymm10; vpsrlq $29, %ymm3, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm3; vpand %ymm15, %ymm4, %ymm10; vpsrlq $29, %ymm4, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm4; vpand %ymm15, %ymm5, %ymm10; vpsrlq $29, %ymm5, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm5; vpand %ymm15, %ymm6, %ymm10; vpsrlq $29, %ymm6, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm6; vpand %ymm15, %ymm7, %ymm10; vpsrlq $29, %ymm7, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm7; vpand %ymm15, %ymm8, %ymm10; vpsrlq $29, %ymm8, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm8; vpxor %ymm14, %ymm14, %ymm14; vpand %ymm15, %ymm0, %ymm10; vpsrlq $29, %ymm0, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm0; vpand %ymm15, %ymm1, %ymm10; vpsrlq $29, %ymm1, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm1; vpand %ymm15, %ymm2, %ymm10; vpsrlq $29, %ymm2, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm2; vpand %ymm15, %ymm3, %ymm10; vpsrlq $29, %ymm3, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm3; vpand %ymm15, %ymm4, %ymm10; vpsrlq $29, %ymm4, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm4; vpand %ymm15, %ymm5, %ymm10; vpsrlq $29, %ymm5, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm5; vpand %ymm15, %ymm6, %ymm10; vpsrlq $29, %ymm6, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm6; vpand %ymm15, %ymm7, %ymm10; vpsrlq $29, %ymm7, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm7; vpand %ymm15, %ymm8, %ymm10; vpsrlq $29, %ymm8, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm8; vmovdqa %ymm0, 0({out}); vmovdqa %ymm1, 32({out}); vmovdqa %ymm2, 64({out}); vmovdqa %ymm3, 96({out}); vmovdqa %ymm4, 128({out}); vmovdqa %ymm5, 160({out}); vmovdqa %ymm6, 192({out}); vmovdqa %ymm7, 224({out}); vmovdqa %ymm8, 256({out}); vzeroupper",
+      {
+        in: { out, a, b, mS, n0Inv, scr },
+        clobbers: [
+          "rax", "rcx", "rdx", "r8", "r9", "r10",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function rsaz29MontSqrNAvx2Asm(
+  acc: Pointer<u64>,
+  mS: Pointer<u64>,
+  n0Inv: u64,
+  scr: Pointer<u64>,
+  count: u64,
+): void {
+  unsafe {
+    asm(
+      "movq {count}, %rax; movq %rax, 648({scr}); vpxor %ymm12, %ymm12, %ymm12; vmovdqa %ymm12, 672({scr}); vmovdqa %ymm12, 992({scr}); vmovdqa 0({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 704({scr}); vmovdqa 32({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 736({scr}); vmovdqa 64({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 768({scr}); vmovdqa 96({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 800({scr}); vmovdqa 128({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 832({scr}); vmovdqa 160({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 864({scr}); vmovdqa 192({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 896({scr}); vmovdqa 224({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 928({scr}); vmovdqa 256({acc}), %ymm0; vpaddq %ymm0, %ymm0, %ymm0; vmovdqa %ymm0, 960({scr}); 6:; vpxor %ymm12, %ymm12, %ymm12; vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vpxor %ymm4, %ymm4, %ymm4; vpxor %ymm5, %ymm5, %ymm5; vpxor %ymm6, %ymm6, %ymm6; vpxor %ymm7, %ymm7, %ymm7; vpxor %ymm8, %ymm8, %ymm8; vpxor %ymm9, %ymm9, %ymm9; vpbroadcastq 0({acc}), %ymm10; vmovdqa 704({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 736({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 768({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 800({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 832({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 864({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 896({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpmuludq 928({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpmuludq 960({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm8, %ymm8; vpbroadcastq 8({acc}), %ymm10; vmovdqu 696({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 728({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 760({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 792({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 824({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 856({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 888({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpmuludq 920({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpmuludq 952({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm8, %ymm8; vpmuludq 984({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm9, %ymm9; vpbroadcastq 16({acc}), %ymm10; vmovdqu 720({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 752({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 784({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 816({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 848({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 880({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 912({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 944({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm8, %ymm8; vpmuludq 976({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm9, %ymm9; vpbroadcastq 24({acc}), %ymm10; vmovdqu 712({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 744({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 776({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 808({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 840({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 872({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 904({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 936({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm8, %ymm8; vpmuludq 968({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm9, %ymm9; vmovdqa %ymm0, 0({scr}); vmovdqa %ymm1, 32({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vmovdqa %ymm5, %ymm3; vmovdqa %ymm6, %ymm4; vmovdqa %ymm7, %ymm5; vmovdqa %ymm8, %ymm6; vmovdqa %ymm9, %ymm7; vpxor %ymm8, %ymm8, %ymm8; vpxor %ymm9, %ymm9, %ymm9; vpbroadcastq 32({acc}), %ymm10; vmovdqa 736({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 768({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 800({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 832({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 864({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 896({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 928({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpmuludq 960({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpbroadcastq 40({acc}), %ymm10; vmovdqu 728({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 760({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 792({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 824({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 856({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 888({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 920({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpmuludq 952({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpmuludq 984({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm8, %ymm8; vpbroadcastq 48({acc}), %ymm10; vmovdqu 752({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 784({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 816({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 848({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 880({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 912({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 944({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 976({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm8, %ymm8; vpbroadcastq 56({acc}), %ymm10; vmovdqu 744({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 776({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 808({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 840({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 872({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 904({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 936({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpmuludq 968({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm8, %ymm8; vmovdqa %ymm0, 64({scr}); vmovdqa %ymm1, 96({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vmovdqa %ymm5, %ymm3; vmovdqa %ymm6, %ymm4; vmovdqa %ymm7, %ymm5; vmovdqa %ymm8, %ymm6; vpxor %ymm7, %ymm7, %ymm7; vpxor %ymm8, %ymm8, %ymm8; vpbroadcastq 64({acc}), %ymm10; vmovdqa 768({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 800({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 832({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 864({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 896({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 928({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 960({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpbroadcastq 72({acc}), %ymm10; vmovdqu 760({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 792({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 824({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 856({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 888({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 920({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 952({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpmuludq 984({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm7, %ymm7; vpbroadcastq 80({acc}), %ymm10; vmovdqu 784({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 816({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 848({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 880({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 912({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 944({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 976({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vpbroadcastq 88({acc}), %ymm10; vmovdqu 776({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 808({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 840({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 872({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 904({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 936({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpmuludq 968({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm7, %ymm7; vmovdqa %ymm0, 128({scr}); vmovdqa %ymm1, 160({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vmovdqa %ymm5, %ymm3; vmovdqa %ymm6, %ymm4; vmovdqa %ymm7, %ymm5; vpxor %ymm6, %ymm6, %ymm6; vpxor %ymm7, %ymm7, %ymm7; vpbroadcastq 96({acc}), %ymm10; vmovdqa 800({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 832({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 864({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 896({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 928({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 960({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpbroadcastq 104({acc}), %ymm10; vmovdqu 792({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 824({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 856({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 888({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 920({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 952({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpmuludq 984({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm6, %ymm6; vpbroadcastq 112({acc}), %ymm10; vmovdqu 816({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 848({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 880({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 912({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 944({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 976({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vpbroadcastq 120({acc}), %ymm10; vmovdqu 808({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 840({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 872({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 904({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 936({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpmuludq 968({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm6, %ymm6; vmovdqa %ymm0, 192({scr}); vmovdqa %ymm1, 224({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vmovdqa %ymm5, %ymm3; vmovdqa %ymm6, %ymm4; vpxor %ymm5, %ymm5, %ymm5; vpxor %ymm6, %ymm6, %ymm6; vpbroadcastq 128({acc}), %ymm10; vmovdqa 832({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 864({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 896({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 928({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 960({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpbroadcastq 136({acc}), %ymm10; vmovdqu 824({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 856({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 888({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 920({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 952({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpmuludq 984({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm5, %ymm5; vpbroadcastq 144({acc}), %ymm10; vmovdqu 848({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 880({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 912({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 944({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 976({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vpbroadcastq 152({acc}), %ymm10; vmovdqu 840({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 872({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 904({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 936({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpmuludq 968({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm5, %ymm5; vmovdqa %ymm0, 256({scr}); vmovdqa %ymm1, 288({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vmovdqa %ymm5, %ymm3; vpxor %ymm4, %ymm4, %ymm4; vpxor %ymm5, %ymm5, %ymm5; vpbroadcastq 160({acc}), %ymm10; vmovdqa 864({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 896({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 928({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 960({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpbroadcastq 168({acc}), %ymm10; vmovdqu 856({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 888({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 920({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 952({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpmuludq 984({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm4, %ymm4; vpbroadcastq 176({acc}), %ymm10; vmovdqu 880({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 912({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 944({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 976({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vpbroadcastq 184({acc}), %ymm10; vmovdqu 872({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 904({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 936({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpmuludq 968({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm4, %ymm4; vmovdqa %ymm0, 320({scr}); vmovdqa %ymm1, 352({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vmovdqa %ymm4, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vpxor %ymm4, %ymm4, %ymm4; vpbroadcastq 192({acc}), %ymm10; vmovdqa 896({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 928({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 960({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpbroadcastq 200({acc}), %ymm10; vmovdqu 888({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 920({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 952({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpmuludq 984({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm3, %ymm3; vpbroadcastq 208({acc}), %ymm10; vmovdqu 912({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 944({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 976({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vpbroadcastq 216({acc}), %ymm10; vmovdqu 904({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 936({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpmuludq 968({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm3, %ymm3; vmovdqa %ymm0, 384({scr}); vmovdqa %ymm1, 416({scr}); vmovdqa %ymm2, %ymm0; vmovdqa %ymm3, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vpbroadcastq 224({acc}), %ymm10; vmovdqa 928({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 960({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpbroadcastq 232({acc}), %ymm10; vmovdqu 920({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 952({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 984({scr}), %ymm10, %ymm13; vpaddq %ymm13, %ymm2, %ymm2; vpbroadcastq 240({acc}), %ymm10; vmovdqu 944({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 976({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vpbroadcastq 248({acc}), %ymm10; vmovdqu 936({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpmuludq 968({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm2, %ymm2; vmovdqa %ymm0, 448({scr}); vmovdqa %ymm1, 480({scr}); vmovdqa %ymm2, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpbroadcastq 256({acc}), %ymm10; vmovdqa 960({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpbroadcastq 264({acc}), %ymm10; vmovdqu 952({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm0, %ymm0; vpmuludq 984({scr}), %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpbroadcastq 272({acc}), %ymm10; vmovdqu 976({scr}), %ymm11; vpblendd $0x03, %ymm10, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vpbroadcastq 280({acc}), %ymm10; vmovdqu 968({scr}), %ymm11; vpblendd $0x30, %ymm10, %ymm11, %ymm11; vpblendd $0x0f, %ymm12, %ymm11, %ymm11; vpmuludq %ymm11, %ymm10, %ymm11; vpaddq %ymm11, %ymm1, %ymm1; vmovdqa %ymm0, 512({scr}); vmovdqa %ymm1, 544({scr}); movl $0x1fffffff, %eax; vmovd %eax, %xmm15; vpbroadcastq %xmm15, %ymm15; vpxor %ymm14, %ymm14, %ymm14; movq {scr}, %rcx; movq $9, %rax; 3:; vmovdqa 0(%rcx), %ymm0; vpand %ymm15, %ymm0, %ymm1; vpsrlq $29, %ymm0, %ymm2; vperm2i128 $0x03, %ymm14, %ymm2, %ymm3; vpalignr $8, %ymm3, %ymm2, %ymm3; vpaddq %ymm3, %ymm1, %ymm1; vmovdqa %ymm1, 0(%rcx); vmovdqa 32(%rcx), %ymm4; vpand %ymm15, %ymm4, %ymm5; vpsrlq $29, %ymm4, %ymm14; vperm2i128 $0x03, %ymm2, %ymm14, %ymm6; vpalignr $8, %ymm6, %ymm14, %ymm6; vpaddq %ymm6, %ymm5, %ymm5; vmovdqa %ymm5, 32(%rcx); addq $64, %rcx; decq %rax; jnz 3b; vmovdqa 0({scr}), %ymm0; vmovdqa 32({scr}), %ymm1; vmovdqa 64({scr}), %ymm2; vmovdqa 96({scr}), %ymm3; vmovdqa 128({scr}), %ymm4; vmovdqa 160({scr}), %ymm5; vmovdqa 192({scr}), %ymm6; vmovdqa 224({scr}), %ymm7; vmovdqa 256({scr}), %ymm8; vmovdqa %ymm0, 576({scr}); movq {scr}, %rcx; movq $9, %r11; 4:; movq 576({scr}), %r8; movq 584({scr}), %r9; movq %r9, %rax; shlq $29, %rax; addq %r8, %rax; imulq {n0Inv}, %rax; movl %eax, %edx; andl $0x1fffffff, %edx; shrq $29, %rax; andl $0x1fffffff, %eax; movq %rdx, 608({scr}); movq %rax, 616({scr}); movq %rdx, %r10; imulq 1120({mS}), %r10; addq %r10, %r8; shrq $29, %r8; movq %rdx, %r10; imulq 1128({mS}), %r10; addq %r10, %r9; movq %rax, %r10; imulq 1120({mS}), %r10; addq %r10, %r9; addq %r9, %r8; shrq $29, %r8; movq 592({scr}), %r9; movq %rdx, %r10; imulq 1136({mS}), %r10; addq %r10, %r9; movq %rax, %r10; imulq 1128({mS}), %r10; addq %r10, %r9; addq %r9, %r8; movq 600({scr}), %r9; imulq 1144({mS}), %rdx; addq %rdx, %r9; imulq 1136({mS}), %rax; addq %rax, %r9; movq %r9, %rax; shlq $29, %rax; addq %r8, %rax; imulq {n0Inv}, %rax; movl %eax, %edx; andl $0x1fffffff, %edx; shrq $29, %rax; andl $0x1fffffff, %eax; movq %rdx, 624({scr}); movq %rax, 632({scr}); movq %rdx, %r10; imulq 1120({mS}), %r10; addq %r10, %r8; shrq $29, %r8; imulq 1128({mS}), %rdx; addq %rdx, %r9; imulq 1120({mS}), %rax; addq %rax, %r9; addq %r9, %r8; shrq $29, %r8; vmovq %r8, %xmm14; vpaddq %ymm14, %ymm1, %ymm0; vpbroadcastq 608({scr}), %ymm10; vpbroadcastq 616({scr}), %ymm11; vpbroadcastq 624({scr}), %ymm12; vpbroadcastq 632({scr}), %ymm13; vpmuludq 0({mS}), %ymm10, %ymm14; vpmuludq 256({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm0, %ymm0; vpmuludq 544({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 832({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm0, %ymm0; vpaddq %ymm15, %ymm0, %ymm0; vmovdqa %ymm0, 576({scr}); vmovdqa %ymm2, %ymm1; vmovdqa %ymm3, %ymm2; vmovdqa %ymm4, %ymm3; vmovdqa %ymm5, %ymm4; vmovdqa %ymm6, %ymm5; vmovdqa %ymm7, %ymm6; vmovdqa %ymm8, %ymm7; vmovdqa 288(%rcx), %ymm8; vpmuludq 32({mS}), %ymm10, %ymm14; vpmuludq 288({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm1, %ymm1; vpmuludq 576({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 864({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm1, %ymm1; vpaddq %ymm15, %ymm1, %ymm1; vpmuludq 64({mS}), %ymm10, %ymm14; vpmuludq 320({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm2, %ymm2; vpmuludq 608({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 896({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm2, %ymm2; vpaddq %ymm15, %ymm2, %ymm2; vpmuludq 96({mS}), %ymm10, %ymm14; vpmuludq 352({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm3, %ymm3; vpmuludq 640({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 928({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm3, %ymm3; vpaddq %ymm15, %ymm3, %ymm3; vpmuludq 128({mS}), %ymm10, %ymm14; vpmuludq 384({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm4, %ymm4; vpmuludq 672({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 960({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm4, %ymm4; vpaddq %ymm15, %ymm4, %ymm4; vpmuludq 160({mS}), %ymm10, %ymm14; vpmuludq 416({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm5, %ymm5; vpmuludq 704({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 992({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm5, %ymm5; vpaddq %ymm15, %ymm5, %ymm5; vpmuludq 192({mS}), %ymm10, %ymm14; vpmuludq 448({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm6, %ymm6; vpmuludq 736({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 1024({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm6, %ymm6; vpaddq %ymm15, %ymm6, %ymm6; vpmuludq 224({mS}), %ymm10, %ymm14; vpmuludq 480({mS}), %ymm11, %ymm15; vpaddq %ymm14, %ymm7, %ymm7; vpmuludq 768({mS}), %ymm12, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpmuludq 1056({mS}), %ymm13, %ymm15; vpaddq %ymm14, %ymm7, %ymm7; vpaddq %ymm15, %ymm7, %ymm7; vpmuludq 512({mS}), %ymm11, %ymm14; vpmuludq 800({mS}), %ymm12, %ymm15; vpaddq %ymm14, %ymm8, %ymm8; vpmuludq 1088({mS}), %ymm13, %ymm14; vpaddq %ymm15, %ymm14, %ymm14; vpaddq %ymm14, %ymm8, %ymm8; addq $32, %rcx; decq %r11; jnz 4b; movl $0x1fffffff, %eax; vmovd %eax, %xmm15; vpbroadcastq %xmm15, %ymm15; vpxor %ymm14, %ymm14, %ymm14; vpand %ymm15, %ymm0, %ymm10; vpsrlq $29, %ymm0, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm0; vpand %ymm15, %ymm1, %ymm10; vpsrlq $29, %ymm1, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm1; vpand %ymm15, %ymm2, %ymm10; vpsrlq $29, %ymm2, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm2; vpand %ymm15, %ymm3, %ymm10; vpsrlq $29, %ymm3, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm3; vpand %ymm15, %ymm4, %ymm10; vpsrlq $29, %ymm4, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm4; vpand %ymm15, %ymm5, %ymm10; vpsrlq $29, %ymm5, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm5; vpand %ymm15, %ymm6, %ymm10; vpsrlq $29, %ymm6, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm6; vpand %ymm15, %ymm7, %ymm10; vpsrlq $29, %ymm7, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm7; vpand %ymm15, %ymm8, %ymm10; vpsrlq $29, %ymm8, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm8; vpxor %ymm14, %ymm14, %ymm14; vpand %ymm15, %ymm0, %ymm10; vpsrlq $29, %ymm0, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm0; vpand %ymm15, %ymm1, %ymm10; vpsrlq $29, %ymm1, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm1; vpand %ymm15, %ymm2, %ymm10; vpsrlq $29, %ymm2, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm2; vpand %ymm15, %ymm3, %ymm10; vpsrlq $29, %ymm3, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm3; vpand %ymm15, %ymm4, %ymm10; vpsrlq $29, %ymm4, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm4; vpand %ymm15, %ymm5, %ymm10; vpsrlq $29, %ymm5, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm5; vpand %ymm15, %ymm6, %ymm10; vpsrlq $29, %ymm6, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm6; vpand %ymm15, %ymm7, %ymm10; vpsrlq $29, %ymm7, %ymm14; vperm2i128 $0x03, %ymm11, %ymm14, %ymm12; vpalignr $8, %ymm12, %ymm14, %ymm12; vpaddq %ymm12, %ymm10, %ymm7; vpand %ymm15, %ymm8, %ymm10; vpsrlq $29, %ymm8, %ymm11; vperm2i128 $0x03, %ymm14, %ymm11, %ymm12; vpalignr $8, %ymm12, %ymm11, %ymm12; vpaddq %ymm12, %ymm10, %ymm8; vmovdqa %ymm0, 0({acc}); vmovdqa %ymm1, 32({acc}); vmovdqa %ymm2, 64({acc}); vmovdqa %ymm3, 96({acc}); vmovdqa %ymm4, 128({acc}); vmovdqa %ymm5, 160({acc}); vmovdqa %ymm6, 192({acc}); vmovdqa %ymm7, 224({acc}); vmovdqa %ymm8, 256({acc}); decq 648({scr}); jz 7f; vpaddq %ymm0, %ymm0, %ymm10; vmovdqa %ymm10, 704({scr}); vpaddq %ymm1, %ymm1, %ymm10; vmovdqa %ymm10, 736({scr}); vpaddq %ymm2, %ymm2, %ymm10; vmovdqa %ymm10, 768({scr}); vpaddq %ymm3, %ymm3, %ymm10; vmovdqa %ymm10, 800({scr}); vpaddq %ymm4, %ymm4, %ymm10; vmovdqa %ymm10, 832({scr}); vpaddq %ymm5, %ymm5, %ymm10; vmovdqa %ymm10, 864({scr}); vpaddq %ymm6, %ymm6, %ymm10; vmovdqa %ymm10, 896({scr}); vpaddq %ymm7, %ymm7, %ymm10; vmovdqa %ymm10, 928({scr}); vpaddq %ymm8, %ymm8, %ymm10; vmovdqa %ymm10, 960({scr}); jmp 6b; 7: vzeroupper",
+      {
+        in: { acc, mS, n0Inv, scr, count },
+        clobbers: [
+          "rax", "rcx", "rdx", "r8", "r9", "r10", "r11",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function ctGather36Avx2(dst: Pointer<u64>, tbl: Pointer<u64>, targetIdx: u64): void {
+  unsafe {
+    asm(
+      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vpxor %ymm3, %ymm3, %ymm3; vpxor %ymm4, %ymm4, %ymm4; vpxor %ymm5, %ymm5, %ymm5; vpxor %ymm6, %ymm6, %ymm6; vpxor %ymm7, %ymm7, %ymm7; vpxor %ymm8, %ymm8, %ymm8; vmovq {targetIdx}, %xmm10; vpbroadcastq %xmm10, %ymm10; vpxor %ymm11, %ymm11, %ymm11; movl $1, %eax; vmovd %eax, %xmm14; vpbroadcastq %xmm14, %ymm14; movq $16, %rax; movq {tbl}, %rcx; 1:; vpcmpeqq %ymm10, %ymm11, %ymm12; vpaddq %ymm14, %ymm11, %ymm11; vpcmpeqq %ymm10, %ymm11, %ymm15; vpaddq %ymm14, %ymm11, %ymm11; vpand 0(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm0, %ymm0; vpand 288(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm0, %ymm0; vpand 32(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm1, %ymm1; vpand 320(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm1, %ymm1; vpand 64(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm2, %ymm2; vpand 352(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm2, %ymm2; vpand 96(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm3, %ymm3; vpand 384(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm3, %ymm3; vpand 128(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm4, %ymm4; vpand 416(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm4, %ymm4; vpand 160(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm5, %ymm5; vpand 448(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm5, %ymm5; vpand 192(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm6, %ymm6; vpand 480(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm6, %ymm6; vpand 224(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm7, %ymm7; vpand 512(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm7, %ymm7; vpand 256(%rcx), %ymm12, %ymm13; vpor %ymm13, %ymm8, %ymm8; vpand 544(%rcx), %ymm15, %ymm13; vpor %ymm13, %ymm8, %ymm8; addq $576, %rcx; decq %rax; jnz 1b; vmovdqa %ymm0, 0({dst}); vmovdqa %ymm1, 32({dst}); vmovdqa %ymm2, 64({dst}); vmovdqa %ymm3, 96({dst}); vmovdqa %ymm4, 128({dst}); vmovdqa %ymm5, 160({dst}); vmovdqa %ymm6, 192({dst}); vmovdqa %ymm7, 224({dst}); vmovdqa %ymm8, 256({dst}); vzeroupper",
+      {
+        in: { dst, tbl, targetIdx },
+        clobbers: [
+          "rax", "rcx",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
+}
+
+@target("x86_64")
+function u64x16ToRadix29(dst: Pointer<u64>, src: Pointer<u64>): void {
+  unsafe {
+    for (let i: usize = 0; i < 36; i += 1) {
+      const bit = i * 29;
+      const limb = bit >> 6;
+      const shift = (bit & 63) as u64;
+      let v: u64 = 0;
+      if (limb < 16) {
+        v = src.add(limb).read() >> shift;
+        if (shift > 35 && limb + 1 < 16) {
+          v |= src.add(limb + 1).read() << ((64 as u64) - shift);
+        }
+      }
+      dst.add(i).write(v & 0x1fff_ffff);
+    }
+  }
+}
+
+@target("x86_64")
+function alignPtr32U64(p: Pointer<u64>): Pointer<u64> {
+  return unsafe Pointer.fromAddress<u64>((p.address() + 31) & ~(31 as usize));
+}
+
+@target("x86_64")
+function bnMontExp16Avx2(
+  out: Pointer<u64>,
+  baseMont: Pointer<u64>,
+  exp: Pointer<u64>,
+  expBits: usize,
+  m: Pointer<u64>,
+  rOne: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  // Single contiguous 32-byte-aligned arena for all radix-2^29 buffers:
+  //   0..143   (144 u64s): mS (mS0[32], mS1[36], mS2[36], mS3[36], m0..m3[4])
+  //   144..179 (36 u64s):  rOne29
+  //   180..215 (36 u64s):  rOne
+  //   216..251 (36 u64s):  c40
+  //   252..287 (36 u64s):  baseRaw
+  //   288..323 (36 u64s):  base29
+  //   324..359 (36 u64s):  acc
+  //   360..395 (36 u64s):  win
+  //   396..431 (36 u64s):  cur
+  //   432..687 (256 u64s): scr (T[72], tmp[8], cnt[8], S0..S3[160])
+  //   688..1839 (1152 u64s): table[32 * 36]
+  let arenaBuf: Array<u64, 1848> = Array.fill(0);
+  const arena = alignPtr32U64(Pointer.of(arenaBuf[0]));
+  const mSP = arena;
+  const rOne29RP = unsafe arena.add(144);
+  const rOneRP = unsafe arena.add(180);
+  const c40RP = unsafe arena.add(216);
+  const baseRawRP = unsafe arena.add(252);
+  const base29RP = unsafe arena.add(288);
+  const accRP = unsafe arena.add(324);
+  const winRP = unsafe arena.add(360);
+  const curRP = unsafe arena.add(396);
+  const scrP = unsafe arena.add(432);
+  const tblPtr = unsafe arena.add(688);
+
+  let m29: Array<u64, 36> = Array.fill(0);
+  const m29P = Pointer.of(m29[0]);
+  u64x16ToRadix29(m29P, m);
+  unsafe {
+    for (let j: usize = 0; j < 32; j += 1) {
+      mSP.add(j).write(m29[4 + j]);
+    }
+    for (let j: usize = 0; j < 33; j += 1) {
+      mSP.add(32 + j).write(m29[3 + j]);
+    }
+    for (let j: usize = 0; j < 34; j += 1) {
+      mSP.add(68 + j).write(m29[2 + j]);
+    }
+    for (let j: usize = 0; j < 35; j += 1) {
+      mSP.add(104 + j).write(m29[1 + j]);
+    }
+    mSP.add(140).write(m29[0]);
+    mSP.add(141).write(m29[1]);
+    mSP.add(142).write(m29[2]);
+    mSP.add(143).write(m29[3]);
+  }
+
+  let rOne29: Array<u64, 16> = Array.fill(0);
+  let c40: Array<u64, 16> = Array.fill(0);
+  const rOne29P = Pointer.of(rOne29[0]);
+  const c40P = Pointer.of(c40[0]);
+  bnCopy(rOne29P, rOne, 16);
+  for (let i: i32 = 0; i < 20; i += 1) {
+    bnModAdd(rOne29P, rOne29P, rOne29P, m, 16);
+  }
+  bnMontSqr16Bmi2(c40P, rOne29P, m, n0Inv);
+
+  u64x16ToRadix29(rOneRP, rOne);
+  u64x16ToRadix29(rOne29RP, rOne29P);
+  u64x16ToRadix29(c40RP, c40P);
+  u64x16ToRadix29(baseRawRP, baseMont);
+  rsaz29MontMulAvx2Asm(base29RP, baseRawRP, c40RP, mSP, n0Inv, scrP);
+
+  unsafe {
+    for (let j: usize = 0; j < 36; j += 1) {
+      tblPtr.add(j).write(rOne29RP.add(j).read());
+      const bv = base29RP.add(j).read();
+      tblPtr.add(36 + j).write(bv);
+      curRP.add(j).write(bv);
+    }
+    for (let w: usize = 2; w < 32; w += 1) {
+      rsaz29MontMulAvx2Asm(curRP, curRP, base29RP, mSP, n0Inv, scrP);
+      for (let j: usize = 0; j < 36; j += 1) {
+        tblPtr.add(w * 36 + j).write(curRP.add(j).read());
+      }
+    }
+  }
+
+  let topPos: usize = 0;
+  while (topPos + 5 < expBits) {
+    topPos += 5;
+  }
+  let first = true;
+  let bitPos = topPos;
+  while (true) {
+    const wIdx = bnGetBits5(exp, bitPos, expBits, 16);
+    ctGather36Avx2(winRP, tblPtr, wIdx);
+    if (first) {
+      unsafe {
+        for (let j: usize = 0; j < 36; j += 1) {
+          accRP.add(j).write(winRP.add(j).read());
+        }
+      }
+      first = false;
+    } else {
+      rsaz29MontSqrNAvx2Asm(accRP, mSP, n0Inv, scrP, 5);
+      rsaz29MontMulAvx2Asm(accRP, accRP, winRP, mSP, n0Inv, scrP);
+    }
+    if (bitPos === 0) {
+      break;
+    }
+    bitPos -= 5;
+  }
+
+  rsaz29MontMulAvx2Asm(accRP, accRP, rOneRP, mSP, n0Inv, scrP);
+
+  let carry: u64 = 0;
+  unsafe {
+    for (let i: usize = 0; i < 36; i += 1) {
+      const v = wrap.add(accRP.add(i).read(), carry);
+      accRP.add(i).write(v & 0x1fff_ffff);
+      carry = v >> 29;
+    }
+  }
+
+  let tmp: Array<u64, 16> = Array.fill(0);
+  const tmpP = Pointer.of(tmp[0]);
+  let extraTop: u64 = 0;
+  for (let i: usize = 0; i < 36; i += 1) {
+    const v = unsafe accRP.add(i).read();
+    const bit = i * 29;
+    const limb = bit >> 6;
+    const shift = (bit & 63) as u64;
+    if (limb < 16) {
+      tmp[limb] |= v << shift;
+      if (shift > 35) {
+        const hi = v >> ((64 as u64) - shift);
+        if (limb + 1 < 16) {
+          tmp[limb + 1] |= hi;
+        } else {
+          extraTop = hi;
+        }
+      }
+    }
+  }
+  let sub: Array<u64, 16> = Array.fill(0);
+  const subP = Pointer.of(sub[0]);
+  const borrow = bnSub(subP, tmpP, m, 16);
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (extraTop | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(tmp[i] ^ (mask & (tmp[i] ^ sub[i])));
+    }
+  }
+  bnZero(Pointer.of(arenaBuf[0]), 1848);
+}
+
+@target("!x86_64")
+function bnMontExp16Avx2(
+  out: Pointer<u64>,
+  baseMont: Pointer<u64>,
+  exp: Pointer<u64>,
+  expBits: usize,
+  m: Pointer<u64>,
+  rOne: Pointer<u64>,
+  n0Inv: u64,
+): void {
+}
+
+export function bnMontExp(
+  out: Pointer<u64>,
+  baseMont: Pointer<u64>,
+  exp: Pointer<u64>,
+  expBits: usize,
+  m: Pointer<u64>,
+  rOne: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+  constantTime: boolean,
+): void {
+  if (expBits === 0) {
+    bnCopy(out, rOne, k);
+    return;
+  }
+
+  if (constantTime && k === 16 && expBits >= 64 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    bnMontExp16Avx2(out, baseMont, exp, expBits, m, rOne, n0Inv);
+    return;
+  }
+
+  if (constantTime && k <= 16 && expBits >= 64) {
+    // 5-bit fixed window with constant-time 32-entry scan (fits in 512 u64s).
+    let table: Array<u64, 512> = Array.fill(0);
+    const tblPtr = Pointer.of(table[0]);
+    bnCopy(tblPtr, rOne, k);
+    bnCopy(unsafe tblPtr.add(k), baseMont, k);
+    for (let w: usize = 2; w < 32; w += 1) {
+      bnMontMul(
+        unsafe tblPtr.add(w * k),
+        unsafe tblPtr.add((w - 1) * k),
+        baseMont,
+        m,
+        n0Inv,
+        k,
+      );
+    }
+
+    let acc: Array<u64, 16> = Array.fill(0);
+    let win: Array<u64, 16> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    const winPtr = Pointer.of(win[0]);
+
+    let topPos: usize = 0;
+    while (topPos + 5 < expBits) {
+      topPos += 5;
+    }
+    const useAvx2Gather = k === 16 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0;
+    let first = true;
+    let bitPos = topPos;
+    while (true) {
+      const wIdx = bnGetBits5(exp, bitPos, expBits, k);
+      if (useAvx2Gather) {
+        ctGather16Avx2(winPtr, tblPtr, 32, wIdx);
+      } else {
+        bnCopy(winPtr, tblPtr, k);
+        for (let w: usize = 1; w < 32; w += 1) {
+          bnCmov(winPtr, unsafe tblPtr.add(w * k), k, ctEqU64(wIdx, w as u64));
+        }
+      }
+      if (first) {
+        bnCopy(accPtr, winPtr, k);
+        first = false;
+      } else {
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontMul(accPtr, accPtr, winPtr, m, n0Inv, k);
+      }
+      if (bitPos === 0) {
+        break;
+      }
+      bitPos -= 5;
+    }
+    bnCopy(out, accPtr, k);
+    bnZero(tblPtr, 32 * k);
+    bnZero(winPtr, k);
+    bnZero(accPtr, k);
+    return;
+  }
+
+  if (constantTime && k <= 32 && expBits >= 32) {
+    // 4-bit fixed window with constant-time 16-entry scan.
+    let table: Array<u64, 512> = Array.fill(0);
+    const tblPtr = Pointer.of(table[0]);
+    bnCopy(tblPtr, rOne, k);
+    bnCopy(unsafe tblPtr.add(k), baseMont, k);
+    for (let w: usize = 2; w < 16; w += 1) {
+      bnMontMul(
+        unsafe tblPtr.add(w * k),
+        unsafe tblPtr.add((w - 1) * k),
+        baseMont,
+        m,
+        n0Inv,
+        k,
+      );
+    }
+
+    let acc: Array<u64, 32> = Array.fill(0);
+    let win: Array<u64, 32> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    const winPtr = Pointer.of(win[0]);
+
+    const numNibbles = (expBits + 3) >> 2;
+    let n = numNibbles;
+    while (n > 0) {
+      n -= 1;
+      const nib = bnGetNibble(exp, n * 4, expBits);
+      bnCopy(winPtr, tblPtr, k);
+      for (let w: usize = 1; w < 16; w += 1) {
+        bnCmov(winPtr, unsafe tblPtr.add(w * k), k, ctEqU64(nib, w as u64));
+      }
+      if (n === numNibbles - 1) {
+        bnCopy(accPtr, winPtr, k);
+      } else {
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontMul(accPtr, accPtr, winPtr, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    bnZero(tblPtr, 16 * k);
+    bnZero(winPtr, k);
+    bnZero(accPtr, k);
+    return;
+  }
+
+  if (!constantTime && k <= 32) {
+    let acc: Array<u64, 32> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    let bit = expBits;
+    while (bit > 0 && bnGetBit(exp, bit - 1) === 0) {
+      bit -= 1;
+    }
+    if (bit === 0) {
+      bnCopy(out, rOne, k);
+      return;
+    }
+    bit -= 1;
+    bnCopy(accPtr, baseMont, k);
+    while (bit > 0) {
+      bit -= 1;
+      bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+      if (bnGetBit(exp, bit) !== 0) {
+        bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    return;
+  }
+
+  let acc: Array<u64, 130> = Array.fill(0);
+  const accPtr = Pointer.of(acc[0]);
+  if (!constantTime) {
+    let bit = expBits;
+    while (bit > 0 && bnGetBit(exp, bit - 1) === 0) {
+      bit -= 1;
+    }
+    if (bit === 0) {
+      bnCopy(out, rOne, k);
+      return;
+    }
+    bit -= 1;
+    bnCopy(accPtr, baseMont, k);
+    while (bit > 0) {
+      bit -= 1;
+      bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+      if (bnGetBit(exp, bit) !== 0) {
+        bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    return;
+  }
+
+  let prod: Array<u64, 130> = Array.fill(0);
+  const prodPtr = Pointer.of(prod[0]);
+  bnCopy(accPtr, rOne, k);
+  let bit = expBits;
+  while (bit > 0) {
+    bit -= 1;
+    bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+    const b = bnGetBit(exp, bit);
+    bnMontMul(prodPtr, accPtr, baseMont, m, n0Inv, k);
+    bnCmov(accPtr, prodPtr, k, b);
+  }
+  bnCopy(out, accPtr, k);
+}
+
+export function bnFromBeBytes(out: Pointer<u64>, k: usize, src: Pointer<u8>, len: usize): void {
+  bnZero(out, k);
+  unsafe {
+    for (let i: usize = 0; i < len; i += 1) {
+      const bytePos = len - 1 - i;
+      const limbIdx = i >> 3;
+      if (limbIdx < k) {
+        const shift = ((i & 7) << 3) as u64;
+        const cur = out.add(limbIdx).read();
+        out.add(limbIdx).write(cur | ((src.add(bytePos).read() as u64) << shift));
+      }
+    }
+  }
+}
+
+export function bnToBeBytes(a: Pointer<u64>, k: usize, out: Pointer<u8>, outLen: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < outLen; i += 1) {
+      const idx = outLen - 1 - i;
+      const limbIdx = idx >> 3;
+      const shift = ((idx & 7) << 3) as u64;
+      const b: u8 = limbIdx < k ? (((a.add(limbIdx).read() >> shift) & 0xff) as u8) : 0;
+      out.add(i).write(b);
+    }
+  }
+}
+
+export function bnBitLen(a: Pointer<u64>, k: usize): usize {
+  let i = k;
+  unsafe {
+    while (i > 0) {
+      i -= 1;
+      const v = a.add(i).read();
+      if (v !== 0) {
+        let bits: usize = i * 64;
+        let tmp = v;
+        while (tmp !== 0) {
+          tmp >>= 1;
+          bits += 1;
+        }
+        return bits;
+      }
+    }
+  }
+  return 0;
+}

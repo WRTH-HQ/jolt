@@ -1,0 +1,67 @@
+// projects #the-standard-library: hardware pure-Jolt AES-256-GCM, 5x51-bit Curve25519, SHA-256/512, and volatile key wiping
+import { AesGcm, Crypto, CryptoError, Ed25519, Hex, Sha256, Sha512, X25519 } from "std/crypto";
+import { aes256GcmEncryptSoft } from "std/crypto/aesgcm_soft";
+import { wipePtr } from "std/crypto/hw";
+import { Pointer } from "std/mem";
+
+function fillPattern(len: usize, seed: u8): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(((i * 131 + (seed as usize) * 17) & 0xff) as u8);
+  }
+  return out;
+}
+
+function main(): Result<void, CryptoError> {
+  const key = fillPattern(32, 3);
+  const nonce = fillPattern(12, 5);
+  const aad = fillPattern(37, 9);
+  const sizes: usize[] = [0, 15, 16, 95, 96, 97, 192, 193, 1024];
+  let gcmOk = true;
+  for (const s of sizes) {
+    const pt = fillPattern(s, 11);
+    const sealed = try AesGcm.encrypt(key, nonce, pt, aad);
+    const soft = try aes256GcmEncryptSoft(key, nonce, pt, aad);
+    const opened = try AesGcm.decrypt(key, nonce, sealed, aad);
+    if (!Crypto.secureEqual(sealed, soft) || !Crypto.secureEqual(opened, pt)) {
+      gcmOk = false;
+    }
+    let tampered = sealed.clone();
+    tampered[tampered.length - 1] = tampered[tampered.length - 1] ^ 1;
+    if (AesGcm.decrypt(key, nonce, tampered, aad).ok) {
+      gcmOk = false;
+    }
+  }
+
+  const kp = try Ed25519.generate();
+  const bigMsg = fillPattern(513, 21);
+  const sig = try Ed25519.sign(kp.privateKey, bigMsg);
+  const edOk = try Ed25519.verify(kp.publicKey, bigMsg, sig);
+  let badSig = sig.clone();
+  badSig[10] = badSig[10] ^ 0x80;
+  const edBad = try Ed25519.verify(kp.publicKey, bigMsg, badSig);
+
+  const x1 = try X25519.generate();
+  const x2 = try X25519.generate();
+  const ss1 = try X25519.sharedSecret(x1.privateKey, x2.publicKey);
+  const ss2 = try X25519.sharedSecret(x2.privateKey, x1.publicKey);
+  const xOk = Crypto.secureEqual(ss1, ss2);
+
+  const shaOk =
+    Sha256.hash("abc") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+    Sha512.hash("abc") ===
+      "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+
+  let secretBuf: Array<u8, 16> = Array.fill(0xaa);
+  wipePtr(Pointer.of(secretBuf[0]), 16);
+  let wiped = true;
+  for (let i: usize = 0; i < 16; i += 1) {
+    if (secretBuf[i] !== 0) {
+      wiped = false;
+    }
+  }
+
+  // prints: true true false true true true
+  console.log(gcmOk, edOk, edBad, xOk, shaOk, wiped);
+  return Ok();
+}

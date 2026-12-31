@@ -99,7 +99,7 @@ import {
   takerPlace,
 } from "./state.jt";
 import { hasLinearAttr, isMetaAttr, mustUseMessage } from "../../syntax/target.jt";
-import { readLayoutAttributes } from "./lowlevel.jt";
+import { readLayoutAttributes, validateSimdLayout } from "./lowlevel.jt";
 
 type Given = {
   name: SymbolId;
@@ -257,6 +257,7 @@ function readDeclaredType(
     const ty = classType(c, tree, names, flows, eng, stmt, item);
     if (ty.kind === TypeKind.Object) {
       if (layoutHasAny(layout)) {
+        validateSimdLayout(c, c.objects.fields(ty.id), item.name.span.clone(), layout);
         c.objects.setLayout(ty.id, layout);
       }
       if (hasLinearAttr(tree, item.attributes)) {
@@ -308,6 +309,7 @@ function readDeclaredType(
     if (layoutHasAny(layout) || mu !== null) {
       if (resolved.kind === TypeKind.Object) {
         const fields = c.objects.fields(resolved.id);
+        validateSimdLayout(c, fields, item.name.span.clone(), layout);
         const nominal = c.objects.declareWithLayout(fields, item.name.symbol, layout);
         if (mu !== null) {
           c.objects.setMustUse(nominal, mu);

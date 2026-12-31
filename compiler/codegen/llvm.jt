@@ -375,6 +375,12 @@ declare function LLVMArrayType2(
 ): LlvmType;
 
 @extern("C")
+declare function LLVMVectorType(
+  elementType: LlvmType,
+  elementCount: u32,
+): LlvmType;
+
+@extern("C")
 declare function LLVMGetTypeKind(ty: LlvmType): u32;
 
 @extern("C")
@@ -431,6 +437,12 @@ declare function LLVMConstArray2(
   elementTy: LlvmType,
   constantVals: Pointer<LlvmValue>,
   length: u64,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMConstVector(
+  scalarConstantVals: Pointer<LlvmValue>,
+  size: u32,
 ): LlvmValue;
 
 @extern("C")
@@ -633,6 +645,15 @@ declare function LLVMCreateTypeAttribute(
   c: LlvmContext,
   kindId: u32,
   typeRef: LlvmType,
+): LlvmAttribute;
+
+@extern("C")
+declare function LLVMCreateStringAttribute(
+  c: LlvmContext,
+  k: Pointer<u8>,
+  kLength: u32,
+  v: Pointer<u8>,
+  vLength: u32,
 ): LlvmAttribute;
 
 @extern("C")
@@ -1130,6 +1151,40 @@ declare function LLVMBuildTruncOrBitCast(
   b: LlvmBuilder,
   val: LlvmValue,
   destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMBuildBitCast(
+  b: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMBuildExtractElement(
+  b: LlvmBuilder,
+  vecVal: LlvmValue,
+  index: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMBuildInsertElement(
+  b: LlvmBuilder,
+  vecVal: LlvmValue,
+  eltVal: LlvmValue,
+  index: LlvmValue,
+  name: Pointer<u8>,
+): LlvmValue;
+
+@extern("C")
+declare function LLVMBuildShuffleVector(
+  b: LlvmBuilder,
+  v1: LlvmValue,
+  v2: LlvmValue,
+  mask: LlvmValue,
   name: Pointer<u8>,
 ): LlvmValue;
 
@@ -1798,6 +1853,20 @@ export function llvmArrayType(
   return unsafe LLVMArrayType2(elementType, elementCount);
 }
 
+export function llvmVectorType(
+  elementType: LlvmType,
+  elementCount: u32,
+): LlvmType {
+  return unsafe LLVMVectorType(elementType, elementCount);
+}
+
+export function llvmConstVector(vals: LlvmValue[]): LlvmValue {
+  if (vals.length === 0) {
+    return unsafe LLVMConstVector(Pointer.null<LlvmValue>(), 0);
+  }
+  return unsafe LLVMConstVector(vals.pointer(), vals.length as u32);
+}
+
 export function llvmGetTypeKind(ty: LlvmType): u32 {
   return unsafe LLVMGetTypeKind(ty);
 }
@@ -2087,6 +2156,22 @@ export function llvmCreateTypeAttribute(
     return Pointer.null<u8>();
   }
   return unsafe LLVMCreateTypeAttribute(ctx, kindId, ty);
+}
+
+export function llvmCreateStringAttribute(
+  ctx: LlvmContext,
+  kind: string,
+  val: string,
+): LlvmAttribute {
+  const kBytes = cstrBytes(kind);
+  const vBytes = cstrBytes(val);
+  return unsafe LLVMCreateStringAttribute(
+    ctx,
+    kBytes.pointer(),
+    (kBytes.length - 1) as u32,
+    vBytes.pointer(),
+    (vBytes.length - 1) as u32,
+  );
 }
 
 export function llvmAddFunctionAttribute(
@@ -2773,6 +2858,48 @@ export function llvmBuildTruncOrBitCast(
 ): LlvmValue {
   const cName = cstrBytes(name);
   return unsafe LLVMBuildTruncOrBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildBitCast(
+  builder: LlvmBuilder,
+  val: LlvmValue,
+  destTy: LlvmType,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildBitCast(builder, val, destTy, cName.pointer());
+}
+
+export function llvmBuildExtractElement(
+  builder: LlvmBuilder,
+  vecVal: LlvmValue,
+  index: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildExtractElement(builder, vecVal, index, cName.pointer());
+}
+
+export function llvmBuildInsertElement(
+  builder: LlvmBuilder,
+  vecVal: LlvmValue,
+  eltVal: LlvmValue,
+  index: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildInsertElement(builder, vecVal, eltVal, index, cName.pointer());
+}
+
+export function llvmBuildShuffleVector(
+  builder: LlvmBuilder,
+  v1: LlvmValue,
+  v2: LlvmValue,
+  mask: LlvmValue,
+  name: string,
+): LlvmValue {
+  const cName = cstrBytes(name);
+  return unsafe LLVMBuildShuffleVector(builder, v1, v2, mask, cName.pointer());
 }
 
 export function llvmBuildICmp(

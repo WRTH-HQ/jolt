@@ -5,6 +5,7 @@ import { Atomic, Pointer, alloc, free } from "std/mem";
 import { Env, Os } from "std/os";
 import { Path } from "std/path";
 import { Command, Process } from "std/process";
+import { errnoValue } from "std/sys/libc";
 import { jolt_target_os_id } from "std/sys/platform";
 import { Time } from "std/time";
 import {
@@ -69,6 +70,13 @@ import {
 } from "../syntax/term.jt";
 import { ExprKind, FunctionBodyKind, StmtKind, Tree } from "../syntax/tree.jt";
 import {
+  printCommandHelp,
+  printMainHelp,
+  printUnknownCommand,
+  printUsageHint,
+  wantsCommandHelp,
+} from "./help.jt";
+import {
   addCommand,
   auditCommand,
   initCommand,
@@ -81,49 +89,27 @@ import {
 import { cleanupStaleUpgradeBinary, upgradeCommand } from "./upgrade.jt";
 import { compilerVersion } from "../version.jt";
 
-@extern("C") declare function fork(): i32;
-@extern("C") declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
-@extern("C") declare function waitpid(childPid: i32, status: Pointer<i32>, options: i32): i32;
-@extern("C") declare function _exit(code: i32): void;
+@target("!windows")
+@extern("C")
+declare function fork(): i32;
+@target("!windows")
+@extern("C")
+declare function execv(path: Pointer<u8>, argv: Pointer<Pointer<u8>>): i32;
+@target("!windows")
+@extern("C")
+declare function waitpid(childPid: i32, status: Pointer<i32>, options: i32): i32;
+@target("!windows")
+@extern("C")
+declare function _exit(code: i32): void;
+@target("!windows")
+@extern("C")
+declare function signal(signum: i32, handler: Pointer<u8>): Pointer<u8>;
 @extern("C") declare function fflush(stream: Pointer<u8>): i32;
 @extern("C") declare function usleep(usec: u32): i32;
 @extern("C") declare function Sleep(dwMilliseconds: u32): void;
-
-const USAGE =
-  "usage: jolt [--color auto|always|never] <command> [args...]\n" +
-  "       jolt init [<name>]                     create a new `jolt.json` project\n" +
-  "       jolt add [<name>] (<pkg>[@<range>] | <url> | <path> | --path <dir> | --git <url>) [--registry <url>] [--tag <ref>] [--allow <perms>]\n" +
-  "                                              add a dependency to `jolt.json`\n" +
-  "       jolt remove <name>                     remove a dependency from `jolt.json`\n" +
-  "       jolt install [--frozen]                install dependencies and update `jolt.lock`\n" +
-  "       jolt update [<name>]                   update git/registry dependencies and rewrite `jolt.lock`\n" +
-  "       jolt publish [--registry <url>] [--dry-run]\n" +
-  "                                              package and publish to a package registry\n" +
-  "       jolt tree                              display the resolved dependency tree\n" +
-  "       jolt audit [--json] [--deny <perm>]    audit dependency capabilities and lockfile pinning\n" +
-  "       jolt run [--runtime none] [--sanitize address|undefined] [--no-cache] [<file>] [argument]...\n" +
-  "                                              build the program and run it\n" +
-  "       jolt build [--release] [--static] [--pgo-gen | --pgo-use <profdata>] [--sanitize address|undefined] [--runtime none] [--target <triple>] [--cpu <name>] [--emit obj|bc|shared|static] [--jobs <n>] [--no-cache] [--json] [-p <pkg>] [<file>] [-o <output>]\n" +
-  "                                              build the program or library\n" +
-  "       jolt test [-p <pkg>] [-k|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address|undefined] [--no-cache] [--fail-fast] [--check-memory] [--deterministic] [--seed <n>] [--bench] [--release] [--timing] [path]...\n" +
-  "                                              run the tests of each `*.test.jt` file\n" +
-  "       jolt bench [-p <pkg>] [-k|--filter <pat>] [--save <file>] [--compare <file>] [path]...\n" +
-  "                                              run release benchmarks and compare baselines\n" +
-  "       jolt check [--runtime none] [--target <triple>] [--no-cache] [--json] [-p <pkg>] [<file>...]\n" +
-  "                                              report the errors in each file\n" +
-  "       jolt lint [--dead] [--deny-warnings] [--json] [--runtime none] [--target <triple>] [-p <pkg>] [<file>...]\n" +
-  "                                              report compiler warnings and dead code\n" +
-  "       jolt fix [--dry-run] [--runtime none] [--target <triple>] [-p <pkg>] [<file>...]\n" +
-  "                                              apply automatic compiler fix suggestions\n" +
-  "       jolt doc [-o|--out <dir>] [--format html|md] [path]...\n" +
-  "                                              generate API documentation from `///` comments\n" +
-  "       jolt watch <check|test|run> [args...]  re-run on `.jt` file changes\n" +
-  "       jolt fmt <file>...                     rewrite each file in the standard layout\n" +
-  "       jolt fmt --check <file>...             list the files that `jolt fmt` would change\n" +
-  "       jolt lsp                               start the Language Server on stdio\n" +
-  "       jolt upgrade [--version <tag>] [--force] [--dry-run]\n" +
-  "                                              upgrade Jolt to the latest (or specified) release\n" +
-  "       jolt --version                         print the version";
+@target("windows")
+@extern("C")
+declare function SetConsoleCtrlHandler(handlerRoutine: Pointer<u8>, add: i32): i32;
 
 type ProjectEntryResult = {
   ok: boolean;
@@ -142,14 +128,19 @@ type ProjectSettingsResult = {
 
 const runCounter = new Atomic<u32>(0);
 
-function usage(): i32 {
-  console.error(USAGE);
-  return 2;
-}
-
 function printCliError(message: string): void {
   const prefix = styleBoldRed("error:", stderrColor());
   console.error(`${prefix} ${message}`);
+}
+
+function missingFlagValue(cmd: string, flag: string): i32 {
+  printCliError(`\`${flag}\` requires a value`);
+  return printUsageHint(cmd);
+}
+
+function unknownOption(cmd: string, flag: string): i32 {
+  printCliError(`unknown option \`${flag}\``);
+  return printUsageHint(cmd);
 }
 
 function finish(errorCount: usize): i32 {
@@ -345,72 +336,93 @@ function buildTo(path: string, programPath: string, options: BuildOptions, jsonO
   return reportBuildFailure(path, res.error.message, jsonOut);
 }
 
+@target("windows")
+@extern("C")
+function joltRunIgnoreCtrlC(ctrlType: u32): i32 {
+  if (ctrlType === 0 || ctrlType === 1) {
+    return 1;
+  }
+  return 0;
+}
+
+@target("windows")
 function execInherited(programPath: string, arguments: string[]): i32 {
-  if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
-    const cmd = new Command(programPath);
-    cmd.args(arguments);
-    const out = cmd.output();
-    if (!out.ok) {
-      console.error(`error: cannot run \`${programPath}\`: ${out.error.message}`);
-      return 1;
-    }
-    if (out.value.stdout.byteLength > 0) {
-      Stdout.write(out.value.stdout) catch {};
-    }
-    if (out.value.stderr.byteLength > 0) {
-      Stderr.write(out.value.stderr) catch {};
-    }
-    return out.value.status as i32;
-  } else {
-    const argc = (arguments.length as usize) + 1;
-    const argv = unsafe alloc<Pointer<u8>>(argc + 1);
-    const pathC = toCString(programPath);
+  const cmd = new Command(programPath);
+  cmd.args(arguments);
+  unsafe {
+    fflush(Pointer.null<u8>());
+  }
+  // Register a callback rather than NULL so the child does not inherit ignoring Ctrl+C.
+  const _add = unsafe SetConsoleCtrlHandler(Pointer.fnOf(joltRunIgnoreCtrlC), 1);
+  const res = cmd.status();
+  const _rem = unsafe SetConsoleCtrlHandler(Pointer.fnOf(joltRunIgnoreCtrlC), 0);
+  if (!res.ok) {
+    console.error(`error: cannot run \`${programPath}\`: ${res.error.message}`);
+    return 1;
+  }
+  return res.value as i32;
+}
+
+@target("!windows")
+function execInherited(programPath: string, arguments: string[]): i32 {
+  const argc = (arguments.length as usize) + 1;
+  const argv = unsafe alloc<Pointer<u8>>(argc + 1);
+  const pathC = toCString(programPath);
+  unsafe {
+    argv[0] = pathC;
+  }
+  for (let i: usize = 0; i < (arguments.length as usize); i += 1) {
+    const argC = toCString(arguments[i]);
     unsafe {
-      argv[0] = pathC;
+      argv[i + 1] = argC;
     }
-    for (let i: usize = 0; i < (arguments.length as usize); i += 1) {
-      const argC = toCString(arguments[i]);
-      unsafe {
-        argv[i + 1] = argC;
-      }
-    }
-    unsafe {
-      argv[argc] = Pointer.null<u8>();
-      fflush(Pointer.null<u8>());
-    }
-    const child = unsafe fork();
-    if (child < 0) {
-      console.error(`error: cannot run \`${programPath}\``);
-      for (let i: usize = 0; i < argc; i += 1) {
-        unsafe free(argv[i]);
-      }
-      unsafe free(argv);
-      return 1;
-    }
-    if (child === 0) {
-      unsafe {
-        execv(pathC, argv);
-        _exit(127);
-      }
-    }
-    const statusPtr = unsafe alloc<i32>(1);
-    unsafe {
-      statusPtr[0] = 0;
-      waitpid(child, statusPtr, 0);
-    }
-    const status = unsafe statusPtr[0];
-    unsafe free(statusPtr);
+  }
+  unsafe {
+    argv[argc] = Pointer.null<u8>();
+    fflush(Pointer.null<u8>());
+  }
+  const child = unsafe fork();
+  if (child < 0) {
+    console.error(`error: cannot run \`${programPath}\``);
     for (let i: usize = 0; i < argc; i += 1) {
       unsafe free(argv[i]);
     }
     unsafe free(argv);
-    const sig = status & 0x7f;
-    if (sig === 0) {
-      return (status >> 8) & 0xff;
-    }
-    console.error(`error: the system stopped the program with signal ${sig}`);
-    return (128 + sig) & 0xff;
+    return 1;
   }
+  if (child === 0) {
+    unsafe {
+      execv(pathC, argv);
+      _exit(127);
+    }
+  }
+  const prevSigInt = unsafe signal(2, Pointer.fromAddress<u8>(1));
+  const statusPtr = unsafe alloc<i32>(1);
+  unsafe {
+    statusPtr[0] = 0;
+  }
+  while (true) {
+    const w = unsafe waitpid(child, statusPtr, 0);
+    if (w < 0 && errnoValue() === 4) {
+      continue;
+    }
+    break;
+  }
+  const _restored = unsafe signal(2, prevSigInt);
+  const status = unsafe statusPtr[0];
+  unsafe free(statusPtr);
+  for (let i: usize = 0; i < argc; i += 1) {
+    unsafe free(argv[i]);
+  }
+  unsafe free(argv);
+  const sig = status & 0x7f;
+  if (sig === 0) {
+    return (status >> 8) & 0xff;
+  }
+  if (sig !== 2) {
+    console.error(`error: the system stopped the program with signal ${sig}`);
+  }
+  return (128 + sig) & 0xff;
 }
 
 function runProgram(path: string, arguments: string[], options: BuildOptions): i32 {
@@ -452,7 +464,7 @@ function runCommand(rest: string[]): i32 {
   while (idx < len) {
     const first = rest[idx];
     if (first === "--runtime") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("run", first); }
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
@@ -460,7 +472,7 @@ function runCommand(rest: string[]): i32 {
     } else if (first === "--sanitize" || first.startsWith("--sanitize=")) {
       let rawSan = "";
       if (first === "--sanitize") {
-        if (idx + 1 >= len) { return usage(); }
+        if (idx + 1 >= len) { return missingFlagValue("run", first); }
         rawSan = rest[idx + 1].clone();
         idx += 2;
       } else {
@@ -477,15 +489,15 @@ function runCommand(rest: string[]): i32 {
       noCache = true;
       idx += 1;
     } else if (first === "--runtime-lib") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("run", first); }
       runtimeLib = rest[idx + 1].clone();
       idx += 2;
     } else if (first === "-L" || first === "-l") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("run", first); }
       linkArgs.push(`${first}${rest[idx + 1]}`);
       idx += 2;
     } else if (first === "--link-arg") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("run", first); }
       linkArgs.push(rest[idx + 1].clone());
       idx += 2;
     } else if (first.startsWith("-L") || first.startsWith("-l")) {
@@ -695,14 +707,14 @@ function buildCommand(rest: string[]): i32 {
       optimize = true;
       idx += 1;
     } else if (arg === "--pgo-use") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       pgoUse = rest[idx + 1].clone();
       optimize = true;
       idx += 2;
     } else if (arg === "--sanitize" || arg.startsWith("--sanitize=")) {
       let rawSan = "";
       if (arg === "--sanitize") {
-        if (idx + 1 >= len) { return usage(); }
+        if (idx + 1 >= len) { return missingFlagValue("build", arg); }
         rawSan = rest[idx + 1].clone();
         idx += 2;
       } else {
@@ -723,11 +735,11 @@ function buildCommand(rest: string[]): i32 {
       jsonOut = true;
       idx += 1;
     } else if (arg === "-p" || arg === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       pkgOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "--jobs" || arg === "-j") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       const parsed = u32.parse(rest[idx + 1]);
       if (parsed === null || parsed < 1 || parsed > 16) {
         printCliError(`\`${arg}\` must be an integer between 1 and 16`);
@@ -736,7 +748,7 @@ function buildCommand(rest: string[]): i32 {
       jobs = parsed;
       idx += 2;
     } else if (arg === "--emit") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       const kind = rest[idx + 1];
       if (kind === "obj" || kind === "bc" || kind === "shared" || kind === "static") {
         emitKind = kind.clone();
@@ -746,42 +758,45 @@ function buildCommand(rest: string[]): i32 {
       }
       idx += 2;
     } else if (arg === "--runtime") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
     } else if (arg === "--runtime-lib") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       runtimeLib = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "--target") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       target = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "--cpu") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       cpu = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "-L" || arg === "-l") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       linkArgs.push(`${arg}${rest[idx + 1]}`);
       idx += 2;
     } else if (arg === "--link-arg") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       linkArgs.push(rest[idx + 1].clone());
       idx += 2;
     } else if (arg === "-o") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("build", arg); }
       output = rest[idx + 1].clone();
       idx += 2;
     } else if (arg.startsWith("-L") || arg.startsWith("-l")) {
       linkArgs.push(arg.clone());
       idx += 1;
     } else if (arg.startsWith("-")) {
-      return usage();
+      return unknownOption("build", arg);
     } else {
-      if (pathOpt !== null) { return usage(); }
+      if (pathOpt !== null) {
+        printCliError("`jolt build` accepts at most one entry file");
+        return printUsageHint("build");
+      }
       pathOpt = arg.clone();
       idx += 1;
     }
@@ -936,13 +951,13 @@ function checkCommand(rest: string[]): i32 {
   while (idx < len) {
     const first = rest[idx];
     if (first === "--runtime") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("check", first); }
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
     } else if (first === "--target") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("check", first); }
       targetOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first === "--no-cache") {
@@ -952,11 +967,11 @@ function checkCommand(rest: string[]): i32 {
       jsonOut = true;
       idx += 1;
     } else if (first === "-p" || first === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("check", first); }
       pkgOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first.startsWith("-")) {
-      return usage();
+      return unknownOption("check", first);
     } else {
       break;
     }
@@ -1113,21 +1128,21 @@ function lintCommand(rest: string[]): i32 {
       jsonOut = true;
       idx += 1;
     } else if (first === "--runtime") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("lint", first); }
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
     } else if (first === "--target") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("lint", first); }
       targetOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first === "-p" || first === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("lint", first); }
       pkgOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first.startsWith("-")) {
-      return usage();
+      return unknownOption("lint", first);
     } else {
       break;
     }
@@ -1300,21 +1315,21 @@ function fixCommand(rest: string[]): i32 {
       dryRun = true;
       idx += 1;
     } else if (first === "--runtime") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("fix", first); }
       const parsed = parseRuntimeFlag(rest[idx + 1]);
       if (parsed === null) { return 2; }
       runtime = parsed;
       idx += 2;
     } else if (first === "--target") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("fix", first); }
       targetOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first === "-p" || first === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("fix", first); }
       pkgOpt = rest[idx + 1].clone();
       idx += 2;
     } else if (first.startsWith("-")) {
-      return usage();
+      return unknownOption("fix", first);
     } else {
       break;
     }
@@ -1656,11 +1671,11 @@ function testCommand(paths: string[]): i32 {
   while (idx < len) {
     const arg = paths[idx];
     if (arg === "-p" || arg === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("test", arg); }
       pkgOpt = paths[idx + 1].clone();
       idx += 2;
     } else if (arg === "-f" || arg === "-k" || arg === "--filter") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("test", arg); }
       filterOpt = paths[idx + 1].clone();
       idx += 2;
     } else if (arg === "--list") {
@@ -1681,7 +1696,7 @@ function testCommand(paths: string[]): i32 {
     } else if (arg === "--sanitize" || arg.startsWith("--sanitize=")) {
       let rawSan = "";
       if (arg === "--sanitize") {
-        if (idx + 1 >= len) { return usage(); }
+        if (idx + 1 >= len) { return missingFlagValue("test", arg); }
         rawSan = paths[idx + 1].clone();
         idx += 2;
       } else {
@@ -1695,7 +1710,7 @@ function testCommand(paths: string[]): i32 {
       }
       sanitize = sanRes.value;
     } else if (arg === "--slowest") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("test", arg); }
       const parsed = usize.parse(paths[idx + 1]);
       if (parsed === null || parsed === 0) {
         printCliError(`\`--slowest\` requires a positive integer, not \`${paths[idx + 1]}\``);
@@ -1713,7 +1728,7 @@ function testCommand(paths: string[]): i32 {
       deterministic = true;
       idx += 1;
     } else if (arg === "--seed") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("test", arg); }
       const parsed = u64.parse(paths[idx + 1]);
       if (parsed === null || parsed === 0) {
         printCliError(`\`--seed\` requires a positive integer, not \`${paths[idx + 1]}\``);
@@ -2153,23 +2168,23 @@ function benchCommand(paths: string[]): i32 {
   while (idx < len) {
     const arg = paths[idx];
     if (arg === "-p" || arg === "--package") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("bench", arg); }
       pkgOpt = paths[idx + 1].clone();
       idx += 2;
     } else if (arg === "-f" || arg === "-k" || arg === "--filter") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("bench", arg); }
       filterOpt = paths[idx + 1].clone();
       idx += 2;
     } else if (arg === "--save") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("bench", arg); }
       savePath = paths[idx + 1].clone();
       idx += 2;
     } else if (arg === "--compare") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("bench", arg); }
       comparePath = paths[idx + 1].clone();
       idx += 2;
     } else if (arg.startsWith("-")) {
-      return usage();
+      return unknownOption("bench", arg);
     } else {
       positional.push(arg.clone());
       idx += 1;
@@ -2457,11 +2472,11 @@ function docCommand(rest: string[]): i32 {
   while (idx < len) {
     const arg = rest[idx];
     if (arg === "-o" || arg === "--out") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("doc", arg); }
       outDir = rest[idx + 1].clone();
       idx += 2;
     } else if (arg === "--format") {
-      if (idx + 1 >= len) { return usage(); }
+      if (idx + 1 >= len) { return missingFlagValue("doc", arg); }
       format = rest[idx + 1].clone();
       if (format !== "html" && format !== "md") {
         printCliError(`\`--format\` must be \`html\` or \`md\`, not \`${format}\``);
@@ -2469,7 +2484,7 @@ function docCommand(rest: string[]): i32 {
       }
       idx += 2;
     } else if (arg.startsWith("-")) {
-      return usage();
+      return unknownOption("doc", arg);
     } else {
       positional.push(arg.clone());
       idx += 1;
@@ -2496,7 +2511,7 @@ function dispatch(argv: string[]): i32 {
     const tok = argv[startIdx];
     if (tok === "--color") {
       if (startIdx + 1 >= argc) {
-        return usage();
+        return missingFlagValue("", "--color");
       }
       if (!parseColorFlag(argv[startIdx + 1])) {
         return 2;
@@ -2517,81 +2532,136 @@ function dispatch(argv: string[]): i32 {
   }
   const rest = startIdx > 0 ? sliceStrings(argv, startIdx) : argv;
   if (rest.length === 0) {
-    return usage();
+    printMainHelp(compilerVersion(), true);
+    return 2;
   }
   const cmd = rest[0];
-  if (cmd === "--version" && rest.length === 1) {
+  if (cmd === "-h" || cmd === "--help") {
+    printMainHelp(compilerVersion(), false);
+    return 0;
+  }
+  if ((cmd === "-V" || cmd === "--version") && rest.length === 1) {
     console.log(`jolt ${compilerVersion()}`);
     return 0;
   }
-  if (cmd === "init") {
-    return initCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "add") {
-    return addCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "remove") {
-    return removeCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "install") {
-    return installCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "update") {
-    return updateCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "publish") {
-    return publishCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "tree") {
-    return treeCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "audit") {
-    return auditCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "run") {
-    return runCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "build") {
-    return buildCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "test") {
-    return testCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "bench") {
-    return benchCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "check") {
-    return checkCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "lint") {
-    return lintCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "fix") {
-    return fixCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "doc") {
-    return docCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "watch") {
-    return watchCommand(sliceStrings(rest, 1));
-  }
-  if (cmd === "fmt") {
-    if (rest.length >= 3 && rest[1] === "--check") {
-      return formatFiles(sliceStrings(rest, 2), false);
+  const subArgs = sliceStrings(rest, 1);
+  if (cmd === "help") {
+    if (subArgs.length === 0) {
+      printMainHelp(compilerVersion(), false);
+      return 0;
     }
-    if (rest.length >= 2 && rest[1] !== "--check") {
-      return formatFiles(sliceStrings(rest, 1), true);
+    if (subArgs.length === 1) {
+      if (subArgs[0] === "-h" || subArgs[0] === "--help") {
+        const _ok = printCommandHelp("help", false);
+        return 0;
+      }
+      if (printCommandHelp(subArgs[0], false)) {
+        return 0;
+      }
+      return printUnknownCommand(subArgs[0]);
     }
-    return usage();
+    printCliError("`jolt help` takes at most one command name");
+    return printUsageHint("help");
   }
-  if (cmd === "lsp" && rest.length === 1) {
-    runLsp();
+  if (
+    (cmd === "init" ||
+      cmd === "add" ||
+      cmd === "remove" ||
+      cmd === "install" ||
+      cmd === "update" ||
+      cmd === "publish" ||
+      cmd === "tree" ||
+      cmd === "audit" ||
+      cmd === "run" ||
+      cmd === "build" ||
+      cmd === "test" ||
+      cmd === "bench" ||
+      cmd === "check" ||
+      cmd === "lint" ||
+      cmd === "fix" ||
+      cmd === "doc" ||
+      cmd === "watch" ||
+      cmd === "fmt" ||
+      cmd === "lsp" ||
+      cmd === "upgrade") &&
+    wantsCommandHelp(cmd, subArgs)
+  ) {
+    const _ok = printCommandHelp(cmd, false);
     return 0;
   }
-  if (cmd === "upgrade") {
-    return upgradeCommand(sliceStrings(rest, 1), compilerVersion());
+  if (cmd === "init") {
+    return initCommand(subArgs);
   }
-  return usage();
+  if (cmd === "add") {
+    return addCommand(subArgs);
+  }
+  if (cmd === "remove") {
+    return removeCommand(subArgs);
+  }
+  if (cmd === "install") {
+    return installCommand(subArgs);
+  }
+  if (cmd === "update") {
+    return updateCommand(subArgs);
+  }
+  if (cmd === "publish") {
+    return publishCommand(subArgs);
+  }
+  if (cmd === "tree") {
+    return treeCommand(subArgs);
+  }
+  if (cmd === "audit") {
+    return auditCommand(subArgs);
+  }
+  if (cmd === "run") {
+    return runCommand(subArgs);
+  }
+  if (cmd === "build") {
+    return buildCommand(subArgs);
+  }
+  if (cmd === "test") {
+    return testCommand(subArgs);
+  }
+  if (cmd === "bench") {
+    return benchCommand(subArgs);
+  }
+  if (cmd === "check") {
+    return checkCommand(subArgs);
+  }
+  if (cmd === "lint") {
+    return lintCommand(subArgs);
+  }
+  if (cmd === "fix") {
+    return fixCommand(subArgs);
+  }
+  if (cmd === "doc") {
+    return docCommand(subArgs);
+  }
+  if (cmd === "watch") {
+    return watchCommand(subArgs);
+  }
+  if (cmd === "fmt") {
+    if (subArgs.length >= 2 && subArgs[0] === "--check") {
+      return formatFiles(sliceStrings(subArgs, 1), false);
+    }
+    if (subArgs.length >= 1 && subArgs[0] !== "--check") {
+      return formatFiles(subArgs, true);
+    }
+    printCliError("`jolt fmt` requires at least one file");
+    return printUsageHint("fmt");
+  }
+  if (cmd === "lsp") {
+    if (subArgs.length === 0) {
+      runLsp();
+      return 0;
+    }
+    printCliError("`jolt lsp` takes no arguments");
+    return printUsageHint("lsp");
+  }
+  if (cmd === "upgrade") {
+    return upgradeCommand(subArgs, compilerVersion());
+  }
+  return printUnknownCommand(cmd);
 }
 
 function main(): void {

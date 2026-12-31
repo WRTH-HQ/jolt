@@ -1,6 +1,6 @@
 import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { TlsListener, TlsStream } from "std/net/tls";
+import { Tls, TlsListener, TlsStream } from "std/net/tls";
 import { NetError, TcpBind, TcpConn, tcpAcceptConnAbortable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, Time } from "std/time";
@@ -150,15 +150,13 @@ async function fetchSingle(
   verifyCert: boolean,
 ): Promise<Result<Response, HttpError>> {
   if (parsed.tls) {
-    const tls = await TlsStream.connectAlpn(
-      parsed.host,
-      parsed.port,
-      ["h2", "http/1.1"],
-      verifyCert,
-    ) catch (err) {
+    const tls = await Tls.connect(parsed.host, parsed.port, {
+      alpn: ["h2", "http/1.1"],
+      verify: verifyCert,
+    }) catch (err) {
       return Err(new HttpError("network", err.message));
     };
-    if (tls.protocol() === "h2") {
+    if (tls.alpn() === "h2") {
       const h2Res = await h2FetchOverTls(tls, parsed, method, headers, bodyBytes);
       tls.close();
       return h2Res;
@@ -359,7 +357,7 @@ async function handleTlsConnection(
     conn.close();
     return;
   }
-  if (conn.protocol() === "h2" || hasFullH2Preface(first)) {
+  if (conn.alpn() === "h2" || hasFullH2Preface(first)) {
     if (hasFullH2Preface(first)) {
       await handleH2ServerConnection(null, conn, first, signal, 0, handler);
     }
@@ -396,7 +394,7 @@ async function handleTlsConnectionAsync(
     conn.close();
     return;
   }
-  if (conn.protocol() === "h2" || hasFullH2Preface(first)) {
+  if (conn.alpn() === "h2" || hasFullH2Preface(first)) {
     if (hasFullH2Preface(first)) {
       await handleH2ServerConnectionAsync(null, conn, first, signal, handler);
     }
@@ -585,13 +583,11 @@ export class Http {
   ): Promise<Result<HttpServer, HttpError>> {
     const host = options.host ?? "127.0.0.1";
     if (options.tls !== null) {
-      const listener = await TlsListener.bind(
-        host,
-        options.port,
-        options.tls.cert,
-        options.tls.key,
-        ["h2", "http/1.1"],
-      ) catch (err) {
+      const listener = await Tls.listen(host, options.port, {
+        cert: options.tls.cert,
+        key: options.tls.key,
+        alpn: ["h2", "http/1.1"],
+      }) catch (err) {
         return Err(new HttpError("network", err.message));
       };
       const boundPort = listener.localPort();
@@ -615,13 +611,11 @@ export class Http {
   ): Promise<Result<HttpServer, HttpError>> {
     const host = options.host ?? "127.0.0.1";
     if (options.tls !== null) {
-      const listener = await TlsListener.bind(
-        host,
-        options.port,
-        options.tls.cert,
-        options.tls.key,
-        ["h2", "http/1.1"],
-      ) catch (err) {
+      const listener = await Tls.listen(host, options.port, {
+        cert: options.tls.cert,
+        key: options.tls.key,
+        alpn: ["h2", "http/1.1"],
+      }) catch (err) {
         return Err(new HttpError("network", err.message));
       };
       const boundPort = listener.localPort();

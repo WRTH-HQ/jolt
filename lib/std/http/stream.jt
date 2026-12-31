@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { TlsStream } from "std/net/tls";
+import { Tls, TlsStream } from "std/net/tls";
 import {
   NetError,
   TcpBind,
@@ -507,7 +507,7 @@ async function openStreamSingle(
   let tls: TlsStream? = null;
 
   if (parsed.tls) {
-    const s = await TlsStream.connect(parsed.host, parsed.port, verifyCert) catch (err) {
+    const s = await Tls.connect(parsed.host, parsed.port, { verify: verifyCert }) catch (err) {
       return Err(new HttpError("network", err.message));
     };
     const w = await s.writeBytes(reqBytes);
