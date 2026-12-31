@@ -3,7 +3,7 @@ import { CryptoError, Hex, secureEqual } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
 import { Sha256, Sha256Hasher, sha256CompressBlocks, sha256IntoPtr } from "std/crypto/sha256";
 import { Sha384, Sha512, Sha512Hasher, sha512CompressBlocks, sha512IntoPtr } from "std/crypto/sha512";
-import { bytesAlloc, bytesAppend, bytesZero, memcpy, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, bytesAppend, bytesZero, memcpy } from "std/sys/libc";
 
 function validatePositiveInt(value: number, label: string): Result<usize, CryptoError> {
   if (value - value !== 0.0 || value < 1.0 || Math.floor(value) !== value) {

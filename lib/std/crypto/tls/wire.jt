@@ -1,5 +1,5 @@
 import { CryptoError } from "std/crypto/encoding";
-import { bytesAlloc, bytesAppend, bytesAppendPtr, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, bytesAppend, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 
 export const TLS_VERSION_1_0: u16 = 0x0301;
 export const TLS_VERSION_1_2: u16 = 0x0303;
@@ -78,16 +78,6 @@ export const EXT_RENEGOTIATION_INFO: u16 = 0xff01;
 export const ALERT_WARNING: u8 = 1;
 export const ALERT_FATAL: u8 = 2;
 export const ALERT_CLOSE_NOTIFY: u8 = 0;
-export const ALERT_UNEXPECTED_MESSAGE: u8 = 10;
-export const ALERT_BAD_RECORD_MAC: u8 = 20;
-export const ALERT_HANDSHAKE_FAILURE: u8 = 40;
-export const ALERT_BAD_CERTIFICATE: u8 = 42;
-export const ALERT_ILLEGAL_PARAMETER: u8 = 47;
-export const ALERT_DECODE_ERROR: u8 = 50;
-export const ALERT_DECRYPT_ERROR: u8 = 51;
-export const ALERT_PROTOCOL_VERSION: u8 = 70;
-export const ALERT_MISSING_EXTENSION: u8 = 109;
-export const ALERT_NO_APPLICATION_PROTOCOL: u8 = 120;
 
 // RFC 8446 §4.1.3 special ServerHello.random indicating HelloRetryRequest.
 export const HRR_RANDOM: Array<u8, 32> = [
@@ -228,7 +218,7 @@ export function appendU16(out: Bytes, v: u16): void {
   out.push((v & 0xff) as u8);
 }
 
-export function appendU24(out: Bytes, v: u32): void {
+function appendU24(out: Bytes, v: u32): void {
   out.push(((v >> 16) & 0xff) as u8);
   out.push(((v >> 8) & 0xff) as u8);
   out.push((v & 0xff) as u8);
@@ -243,12 +233,6 @@ export function appendU32(out: Bytes, v: u32): void {
 
 export function appendBytes(mut out: Bytes, src: Bytes): void {
   bytesAppend(out, src);
-}
-
-export function appendBytesSlice(mut out: Bytes, src: Bytes, start: usize, end: usize): void {
-  if (end > start) {
-    bytesAppendPtr(out, unsafe src.pointer().add(start), end - start);
-  }
 }
 
 export function appendVec8(mut out: Bytes, payload: Bytes): void {

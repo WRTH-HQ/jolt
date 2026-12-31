@@ -64,7 +64,7 @@ function gfMul(aIn: u8, bIn: u8): u8 {
   return p;
 }
 
-function aesExpandKey(key: Bytes, rk: Pointer<u8>): Result<usize, CryptoError> {
+export function aesExpandKey(key: Bytes, rk: Pointer<u8>): Result<usize, CryptoError> {
   const kLen = key.length as usize;
   if (kLen !== 16 && kLen !== 24 && kLen !== 32) {
     return Err(new CryptoError("AES key must be 16, 24, or 32 bytes"));
@@ -105,7 +105,7 @@ function aesExpandKey(key: Bytes, rk: Pointer<u8>): Result<usize, CryptoError> {
   return Ok(nr);
 }
 
-function aesEncryptBlock(rk: Pointer<u8>, nr: usize, src: Pointer<u8>, dst: Pointer<u8>): void {
+export function aesEncryptBlock(rk: Pointer<u8>, nr: usize, src: Pointer<u8>, dst: Pointer<u8>): void {
   let s: Array<u8, 16> = Array.fill(0);
   unsafe {
     for (let i: usize = 0; i < 16; i += 1) {

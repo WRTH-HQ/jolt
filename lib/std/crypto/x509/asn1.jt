@@ -200,7 +200,7 @@ export function derParseTime(buf: Bytes, tag: u8, start: usize, end: usize): i64
   return days * 86400 + hour * 3600 + min * 60 + sec;
 }
 
-export function derConcat(parts: Bytes[]): Bytes {
+function derConcat(parts: Bytes[]): Bytes {
   let total: usize = 0;
   for (let i: usize = 0; i < (parts.length as usize); i += 1) {
     total += parts[i].length as usize;

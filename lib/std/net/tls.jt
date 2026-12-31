@@ -3,7 +3,6 @@ import { wipePtr } from "std/crypto/hw";
 import {
   Tls as TlsEngine,
   TlsCipher,
-  TlsClientOptions,
   TlsConn,
   TlsGroup,
   TlsServerIdentity,
@@ -39,16 +38,12 @@ import {
   HS_KEY_UPDATE,
   HS_NEW_SESSION_TICKET,
   TLS_VERSION_1_2,
-  TLS_VERSION_1_3,
-  readU16Be,
+  appendU32,
+  readU32Be,
   tlsCipherName,
   tlsGroupName,
   tlsVersionName,
   tlsVersionToWire,
-  readU24Be,
-  readU32Be,
-  suiteHashLen,
-  suiteKeyLen,
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
 import { Cert, PrivateKey, X509 } from "std/crypto/x509/x509";
@@ -67,6 +62,7 @@ import {
   POLLIN,
   POLLOUT,
   bytesAlloc,
+  bytesAppend,
   bytesFromPtr,
   calloc,
   free,
@@ -726,13 +722,6 @@ async function tlsWriteSession(
   return Ok(reqLen as number);
 }
 
-function appendBytesLocal(dst: Bytes, src: Bytes): void {
-  const len = src.length as usize;
-  for (let i: usize = 0; i < len; i += 1) {
-    dst.push(unsafe src.pointer().add(i).read());
-  }
-}
-
 async function tlsConnectImpl(
   host: string,
   port: number,
@@ -968,7 +957,7 @@ export class TlsStream {
       if (!chunkRes.ok || chunkRes.value.length === 0) {
         break;
       }
-      appendBytesLocal(resp, chunkRes.value);
+      bytesAppend(resp, chunkRes.value);
     }
     stream.close();
     return Ok(resp);
@@ -1006,7 +995,7 @@ function encodeAlpnListNullSep(protos: string[]): Bytes {
     const b = stringToBytes(protos[i]);
     if (b.length > 0 && b.length <= 255) {
       out.push(b.length as u8);
-      appendBytesLocal(out, b);
+      bytesAppend(out, b);
     }
   }
   return out;
@@ -1030,23 +1019,16 @@ function decodeAlpnListNullSep(buf: Bytes): string[] {
   return out;
 }
 
-function pushU32Be(dst: Bytes, v: usize): void {
-  dst.push(((v >> 24) & 0xff) as u8);
-  dst.push(((v >> 16) & 0xff) as u8);
-  dst.push(((v >> 8) & 0xff) as u8);
-  dst.push((v & 0xff) as u8);
-}
-
-function appendSniEntry(dst: Bytes, host: string, certPem: string, keyPem: string): void {
+function appendSniEntry(mut dst: Bytes, host: string, certPem: string, keyPem: string): void {
   const hb = stringToBytes(host.toLowerCase());
   const cb = stringToBytes(certPem);
   const kb = stringToBytes(keyPem);
-  pushU32Be(dst, hb.length as usize);
-  appendBytesLocal(dst, hb);
-  pushU32Be(dst, cb.length as usize);
-  appendBytesLocal(dst, cb);
-  pushU32Be(dst, kb.length as usize);
-  appendBytesLocal(dst, kb);
+  appendU32(dst, hb.length as u32);
+  bytesAppend(dst, hb);
+  appendU32(dst, cb.length as u32);
+  bytesAppend(dst, cb);
+  appendU32(dst, kb.length as u32);
+  bytesAppend(dst, kb);
 }
 
 function matchSniHost(pattern: string, host: string): boolean {
