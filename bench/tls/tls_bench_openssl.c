@@ -25,10 +25,26 @@ static uint8_t *make_buf(size_t len, uint8_t seed) {
     fprintf(stderr, "oom\n");
     exit(1);
   }
-  for (size_t i = 0; i < len; i++) {
+  size_t tile = len < 4096 ? len : 4096;
+  for (size_t i = 0; i < tile; i++) {
     b[i] = (uint8_t)((i * 31u + seed) & 0xffu);
   }
+  size_t off = tile;
+  while (off < len) {
+    size_t n = (len - off) < tile ? (len - off) : tile;
+    memcpy(b + off, b, n);
+    off += n;
+  }
   return b;
+}
+
+static void to_hex(const uint8_t *buf, size_t len, char *out) {
+  static const char lut[] = "0123456789abcdef";
+  for (size_t i = 0; i < len; i++) {
+    out[i * 2] = lut[buf[i] >> 4];
+    out[i * 2 + 1] = lut[buf[i] & 0x0f];
+  }
+  out[len * 2] = '\0';
 }
 
 typedef struct {
@@ -95,6 +111,45 @@ static void lat_free(LatRec *r) {
   r->samples = NULL;
 }
 
+static void emit_digest(
+    const char *name,
+    double value,
+    const char *unit,
+    double elapsed_ms,
+    int iters,
+    const LatRec *lat,
+    const char *digest) {
+  double avg_us = iters > 0 ? elapsed_ms * 1000.0 / (double)iters : 0.0;
+  if (digest && digest[0]) {
+    printf(
+        "{\"bench\":\"%s\",\"value\":%.2f,\"unit\":\"%s\",\"elapsed_ms\":%.2f,\"iters\":%d,"
+        "\"avg_us\":%.3f,\"p50_us\":%.3f,\"p95_us\":%.3f,\"p99_us\":%.3f,\"digest\":\"%s\"}\n",
+        name,
+        value,
+        unit,
+        elapsed_ms,
+        iters,
+        avg_us,
+        lat_pct(lat, 0.5),
+        lat_pct(lat, 0.95),
+        lat_pct(lat, 0.99),
+        digest);
+  } else {
+    printf(
+        "{\"bench\":\"%s\",\"value\":%.2f,\"unit\":\"%s\",\"elapsed_ms\":%.2f,\"iters\":%d,"
+        "\"avg_us\":%.3f,\"p50_us\":%.3f,\"p95_us\":%.3f,\"p99_us\":%.3f}\n",
+        name,
+        value,
+        unit,
+        elapsed_ms,
+        iters,
+        avg_us,
+        lat_pct(lat, 0.5),
+        lat_pct(lat, 0.95),
+        lat_pct(lat, 0.99));
+  }
+}
+
 static void emit(
     const char *name,
     double value,
@@ -102,19 +157,7 @@ static void emit(
     double elapsed_ms,
     int iters,
     const LatRec *lat) {
-  double avg_us = iters > 0 ? elapsed_ms * 1000.0 / (double)iters : 0.0;
-  printf(
-      "{\"bench\":\"%s\",\"value\":%.2f,\"unit\":\"%s\",\"elapsed_ms\":%.2f,\"iters\":%d,"
-      "\"avg_us\":%.3f,\"p50_us\":%.3f,\"p95_us\":%.3f,\"p99_us\":%.3f}\n",
-      name,
-      value,
-      unit,
-      elapsed_ms,
-      iters,
-      avg_us,
-      lat_pct(lat, 0.5),
-      lat_pct(lat, 0.95),
-      lat_pct(lat, 0.99));
+  emit_digest(name, value, unit, elapsed_ms, iters, lat, NULL);
 }
 
 static void die_ssl(const char *msg) {
@@ -342,8 +385,8 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
     free(wire_all);
     free(rec_lens);
     free(chunk);
-  } else if (strcmp(mode, "tls_roundtrip_1m") == 0) {
-    const int iters = 128;
+  } else if (strcmp(mode, "tls_roundtrip_1m") == 0 || strcmp(mode, "tls_stream_1g") == 0) {
+    const int iters = strcmp(mode, "tls_stream_1g") == 0 ? 1024 : 128;
     const size_t msg_len = 1048576;
     uint8_t *chunk = make_buf(msg_len, 13);
     uint8_t *dst = (uint8_t *)malloc(msg_len);
@@ -534,8 +577,38 @@ static void bench_hash(const char *name, int is_sha512, size_t size, int iters) 
   double elapsed = now_ms() - t0;
   lat_finish(&lat);
   if (sink == 999999999) printf("never\n");
+  char hex[130] = {0};
+  if (size >= 1073741824ULL) {
+    to_hex(out, out_len, hex);
+  }
   double mib = (double)iters * (double)size / (1024.0 * 1024.0);
-  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+  emit_digest(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat, hex);
+  lat_free(&lat);
+  EVP_MD_CTX_free(ctx);
+  free(data);
+}
+
+static void bench_hash_stream(const char *name, int is_sha512, size_t chunk_size, int chunks) {
+  const EVP_MD *md = is_sha512 ? EVP_sha512() : EVP_sha256();
+  uint8_t *data = make_buf(chunk_size, 29);
+  uint8_t out[64];
+  unsigned int out_len = 0;
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  double t0 = now_ms();
+  LatRec lat;
+  lat_init(&lat, chunks, t0);
+  EVP_DigestInit_ex(ctx, md, NULL);
+  for (int i = 0; i < chunks; i++) {
+    EVP_DigestUpdate(ctx, data, chunk_size);
+    lat_tick(&lat);
+  }
+  EVP_DigestFinal_ex(ctx, out, &out_len);
+  double elapsed = now_ms() - t0;
+  lat_finish(&lat);
+  char hex[130] = {0};
+  to_hex(out, out_len, hex);
+  double mib = (double)chunks * (double)chunk_size / (1024.0 * 1024.0);
+  emit_digest(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, chunks, &lat, hex);
   lat_free(&lat);
   EVP_MD_CTX_free(ctx);
   free(data);
@@ -548,7 +621,7 @@ static void bench_aead(const char *name, int kind, size_t size, int iters) {
   uint8_t *nonce = make_buf(12, 43);
   uint8_t *aad = make_buf(13, 47);
   uint8_t *data = make_buf(size, 53);
-  uint8_t *out = (uint8_t *)malloc(size + 16);
+  uint8_t *out = make_buf(size + 16, 0);
   uint8_t tag[16];
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
   size_t sink = 0;
@@ -569,8 +642,12 @@ static void bench_aead(const char *name, int kind, size_t size, int iters) {
   double elapsed = now_ms() - t0;
   lat_finish(&lat);
   if (sink == 999999999) printf("never\n");
+  char hex[36] = {0};
+  if (size >= 1073741824ULL) {
+    to_hex(tag, 16, hex);
+  }
   double mib = (double)iters * (double)size / (1024.0 * 1024.0);
-  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+  emit_digest(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat, hex);
   lat_free(&lat);
 
   EVP_CIPHER_CTX_free(ctx);
@@ -778,6 +855,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "tls_send_16k") == 0 ||
       strcmp(mode, "tls_recv_16k") == 0 ||
       strcmp(mode, "tls_roundtrip_1m") == 0 ||
+      strcmp(mode, "tls_stream_1g") == 0 ||
       strcmp(mode, "tls_small_64b") == 0) {
     bench_tls_bulk(certs_dir, mode);
     return 0;
@@ -803,26 +881,33 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sha256_16k") == 0) { bench_hash(mode, 0, 16384, 8192); return 0; }
   if (strcmp(mode, "sha256_1m") == 0) { bench_hash(mode, 0, 1048576, 128); return 0; }
   if (strcmp(mode, "sha256_64m") == 0) { bench_hash(mode, 0, 67108864, 4); return 0; }
+  if (strcmp(mode, "sha256_1g") == 0) { bench_hash(mode, 0, 1073741824ULL, 1); return 0; }
+  if (strcmp(mode, "sha256_stream_2g") == 0) { bench_hash_stream(mode, 0, 1048576, 2048); return 0; }
 
   if (strcmp(mode, "sha512_64b") == 0) { bench_hash(mode, 1, 64, 500000); return 0; }
   if (strcmp(mode, "sha512_16k") == 0) { bench_hash(mode, 1, 16384, 8192); return 0; }
   if (strcmp(mode, "sha512_1m") == 0) { bench_hash(mode, 1, 1048576, 128); return 0; }
   if (strcmp(mode, "sha512_64m") == 0) { bench_hash(mode, 1, 67108864, 4); return 0; }
+  if (strcmp(mode, "sha512_1g") == 0) { bench_hash(mode, 1, 1073741824ULL, 1); return 0; }
+  if (strcmp(mode, "sha512_stream_2g") == 0) { bench_hash_stream(mode, 1, 1048576, 2048); return 0; }
 
   if (strcmp(mode, "aes128_gcm_64b") == 0) { bench_aead(mode, 0, 64, 200000); return 0; }
   if (strcmp(mode, "aes128_gcm_16k") == 0) { bench_aead(mode, 0, 16384, 8192); return 0; }
   if (strcmp(mode, "aes128_gcm_1m") == 0) { bench_aead(mode, 0, 1048576, 128); return 0; }
   if (strcmp(mode, "aes128_gcm_64m") == 0) { bench_aead(mode, 0, 67108864, 4); return 0; }
+  if (strcmp(mode, "aes128_gcm_1g") == 0) { bench_aead(mode, 0, 1073741824ULL, 1); return 0; }
 
   if (strcmp(mode, "aes256_gcm_64b") == 0) { bench_aead(mode, 1, 64, 200000); return 0; }
   if (strcmp(mode, "aes256_gcm_16k") == 0) { bench_aead(mode, 1, 16384, 8192); return 0; }
   if (strcmp(mode, "aes256_gcm_1m") == 0) { bench_aead(mode, 1, 1048576, 128); return 0; }
   if (strcmp(mode, "aes256_gcm_64m") == 0) { bench_aead(mode, 1, 67108864, 4); return 0; }
+  if (strcmp(mode, "aes256_gcm_1g") == 0) { bench_aead(mode, 1, 1073741824ULL, 1); return 0; }
 
   if (strcmp(mode, "chacha20_64b") == 0) { bench_aead(mode, 2, 64, 100000); return 0; }
   if (strcmp(mode, "chacha20_16k") == 0) { bench_aead(mode, 2, 16384, 2048); return 0; }
   if (strcmp(mode, "chacha20_1m") == 0) { bench_aead(mode, 2, 1048576, 32); return 0; }
   if (strcmp(mode, "chacha20_64m") == 0) { bench_aead(mode, 2, 67108864, 2); return 0; }
+  if (strcmp(mode, "chacha20_1g") == 0) { bench_aead(mode, 2, 1073741824ULL, 1); return 0; }
 
   bench_asymmetric(certs_dir, mode);
   return 0;

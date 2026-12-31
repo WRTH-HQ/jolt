@@ -5,6 +5,7 @@ import {
   Crypto,
   CryptoError,
   Ed25519,
+  Hex,
   P256,
   Rsa,
   RsaCrtPrivateKey,
@@ -18,18 +19,35 @@ import {
 import { Tls, TlsConn, TlsTicket } from "std/crypto/tls";
 import { Fs } from "std/fs";
 import { Os } from "std/os";
-import { bytesAlloc, bytesConsume } from "std/sys/libc";
+import { bytesAlloc, bytesConsume, memcpy } from "std/sys/libc";
 import { Time } from "std/time";
 
 function makeBuf(len: usize, seed: u8): Bytes {
   const b = bytesAlloc(len);
   unsafe {
     const p = b.pointer();
-    for (let i: usize = 0; i < len; i += 1) {
+    const tileLen: usize = len < 4096 ? len : 4096;
+    for (let i: usize = 0; i < tileLen; i += 1) {
       p.add(i).write(((i * 31 + (seed as usize)) & 0xff) as u8);
+    }
+    let off: usize = tileLen;
+    while (off < len) {
+      const n: usize = (len - off) < tileLen ? (len - off) : tileLen;
+      const _c = memcpy(p.add(off), p, n);
+      off += n;
     }
   }
   return b;
+}
+
+function bytesSliceHex(b: Bytes, start: usize, len: usize): string {
+  const out = bytesAlloc(len);
+  if (len > 0) {
+    unsafe {
+      const _c = memcpy(out.pointer(), b.pointer().add(start), len);
+    }
+  }
+  return Hex.encode(out);
 }
 
 function fmt2(v: number): string {
@@ -92,10 +110,12 @@ function emit(
   elapsedMs: number,
   iters: number,
   lat: LatencyRecorder,
+  digest: string = "",
 ): void {
   const avgUs = iters > 0 ? elapsedMs * 1000.0 / iters : 0;
+  const digField = digest.byteLength > 0 ? `,"digest":"${digest}"` : "";
   console.log(
-    `{"bench":"${name}","value":${fmt2(value)},"unit":"${unit}","elapsed_ms":${fmt2(elapsedMs)},"iters":${iters},"avg_us":${fmt3(avgUs)},"p50_us":${fmt3(lat.pct(0.5))},"p95_us":${fmt3(lat.pct(0.95))},"p99_us":${fmt3(lat.pct(0.99))}}`,
+    `{"bench":"${name}","value":${fmt2(value)},"unit":"${unit}","elapsed_ms":${fmt2(elapsedMs)},"iters":${iters},"avg_us":${fmt3(avgUs)},"p50_us":${fmt3(lat.pct(0.5))},"p95_us":${fmt3(lat.pct(0.95))},"p99_us":${fmt3(lat.pct(0.99))}${digField}}`,
   );
 }
 
@@ -201,11 +221,11 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
     return Ok();
   }
 
-  if (mode === "tls_roundtrip_1m") {
+  if (mode === "tls_roundtrip_1m" || mode === "tls_stream_1g") {
     const chunk = makeBuf(1048576, 13);
     const wire: Bytes = [];
     const dst = makeBuf(1048576, 0);
-    const iters: i32 = 128;
+    const iters: i32 = mode === "tls_stream_1g" ? 1024 : 128;
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
     const lat = new LatencyRecorder(iters, t0);
@@ -443,11 +463,15 @@ function benchTlsMemory(certsDir: string, countPairs: i32): Result<void, CryptoE
 function benchHash(name: string, isSha512: boolean, size: usize, iters: i32): void {
   const data = makeBuf(size, 23);
   let sink: usize = 0;
+  let lastDigest = "";
   const t0 = Time.monotonicMs();
   const lat = new LatencyRecorder(iters, t0);
   for (let i: i32 = 0; i < iters; i += 1) {
     const h = isSha512 ? Sha512.bytes(data) : Sha256.bytes(data);
     sink += (unsafe h.pointer().read()) as usize;
+    if (size >= 1073741824 && i + 1 === iters) {
+      lastDigest = Hex.encode(h);
+    }
     lat.tick();
   }
   const elapsed = Time.monotonicMs() - t0;
@@ -457,7 +481,34 @@ function benchHash(name: string, isSha512: boolean, size: usize, iters: i32): vo
   }
   const mib = (iters as number) * (size as number) / (1024.0 * 1024.0);
   const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat);
+  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat, lastDigest);
+}
+
+function benchHashStream(name: string, isSha512: boolean, chunkSize: usize, chunks: i32): void {
+  const data = makeBuf(chunkSize, 29);
+  const t0 = Time.monotonicMs();
+  const lat = new LatencyRecorder(chunks, t0);
+  let digestHex = "";
+  if (isSha512) {
+    const h = Sha512.hasher();
+    for (let i: i32 = 0; i < chunks; i += 1) {
+      h.update(data);
+      lat.tick();
+    }
+    digestHex = Hex.encode(h.digest());
+  } else {
+    const h = Sha256.hasher();
+    for (let i: i32 = 0; i < chunks; i += 1) {
+      h.update(data);
+      lat.tick();
+    }
+    digestHex = Hex.encode(h.digest());
+  }
+  const elapsed = Time.monotonicMs() - t0;
+  lat.finish();
+  const mib = (chunks as number) * (chunkSize as number) / (1024.0 * 1024.0);
+  const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
+  emit(name, mibSec, "MiB/s", elapsed, chunks as number, lat, digestHex);
 }
 
 function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<void, CryptoError> {
@@ -487,9 +538,10 @@ function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<voi
   if (sink === 999999999) {
     console.log("never");
   }
+  const tagHex = size >= 1073741824 ? bytesSliceHex(out, size, 16) : "";
   const mib = (iters as number) * (size as number) / (1024.0 * 1024.0);
   const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat);
+  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat, tagHex);
   return Ok();
 }
 
@@ -650,6 +702,7 @@ function main(): Result<void, CryptoError> {
     mode === "tls_send_16k" ||
     mode === "tls_recv_16k" ||
     mode === "tls_roundtrip_1m" ||
+    mode === "tls_stream_1g" ||
     mode === "tls_small_64b"
   ) {
     return benchTlsBulk(certsDir, mode);
@@ -674,26 +727,33 @@ function main(): Result<void, CryptoError> {
   if (mode === "sha256_16k") { benchHash(mode, false, 16384, 8192); return Ok(); }
   if (mode === "sha256_1m") { benchHash(mode, false, 1048576, 128); return Ok(); }
   if (mode === "sha256_64m") { benchHash(mode, false, 67108864, 4); return Ok(); }
+  if (mode === "sha256_1g") { benchHash(mode, false, 1073741824, 1); return Ok(); }
+  if (mode === "sha256_stream_2g") { benchHashStream(mode, false, 1048576, 2048); return Ok(); }
 
   if (mode === "sha512_64b") { benchHash(mode, true, 64, 500000); return Ok(); }
   if (mode === "sha512_16k") { benchHash(mode, true, 16384, 8192); return Ok(); }
   if (mode === "sha512_1m") { benchHash(mode, true, 1048576, 128); return Ok(); }
   if (mode === "sha512_64m") { benchHash(mode, true, 67108864, 4); return Ok(); }
+  if (mode === "sha512_1g") { benchHash(mode, true, 1073741824, 1); return Ok(); }
+  if (mode === "sha512_stream_2g") { benchHashStream(mode, true, 1048576, 2048); return Ok(); }
 
   if (mode === "aes128_gcm_64b") { return benchAead(mode, 0, 64, 200000); }
   if (mode === "aes128_gcm_16k") { return benchAead(mode, 0, 16384, 8192); }
   if (mode === "aes128_gcm_1m") { return benchAead(mode, 0, 1048576, 128); }
   if (mode === "aes128_gcm_64m") { return benchAead(mode, 0, 67108864, 4); }
+  if (mode === "aes128_gcm_1g") { return benchAead(mode, 0, 1073741824, 1); }
 
   if (mode === "aes256_gcm_64b") { return benchAead(mode, 1, 64, 200000); }
   if (mode === "aes256_gcm_16k") { return benchAead(mode, 1, 16384, 8192); }
   if (mode === "aes256_gcm_1m") { return benchAead(mode, 1, 1048576, 128); }
   if (mode === "aes256_gcm_64m") { return benchAead(mode, 1, 67108864, 4); }
+  if (mode === "aes256_gcm_1g") { return benchAead(mode, 1, 1073741824, 1); }
 
   if (mode === "chacha20_64b") { return benchAead(mode, 2, 64, 100000); }
   if (mode === "chacha20_16k") { return benchAead(mode, 2, 16384, 2048); }
   if (mode === "chacha20_1m") { return benchAead(mode, 2, 1048576, 32); }
   if (mode === "chacha20_64m") { return benchAead(mode, 2, 67108864, 2); }
+  if (mode === "chacha20_1g") { return benchAead(mode, 2, 1073741824, 1); }
 
   return benchAsymmetric(certsDir, mode);
 }

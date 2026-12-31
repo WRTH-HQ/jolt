@@ -275,6 +275,28 @@ def fmt_lat(us: float) -> str:
     return f"{us / 1000.0:.2f}ms"
 
 
+HUGE_SECTIONS = [
+    (
+        "Huge Streaming — 1 GiB TLS 1.3 & 2 GiB Hashing (flat RAM check)",
+        [
+            "tls_stream_1g",
+            "sha256_stream_2g",
+            "sha512_stream_2g",
+        ],
+    ),
+    (
+        "Huge Single-Buffer — 1 GiB One-Shot (64-bit counter & digest match check)",
+        [
+            "sha256_1g",
+            "sha512_1g",
+            "aes128_gcm_1g",
+            "aes256_gcm_1g",
+            "chacha20_1g",
+        ],
+    ),
+]
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Jolt vs OpenSSL TLS & crypto benchmark (throughput, latency, CPU, RAM, footprint)"
@@ -283,6 +305,8 @@ def main():
     ap.add_argument("--filter", type=str, default="", help="Substring filter for benchmark names")
     ap.add_argument("--no-build", action="store_true", help="Skip rebuilding binaries")
     ap.add_argument("--skip-mem", action="store_true", help="Skip memory-per-connection probe")
+    ap.add_argument("--huge", action="store_true", help="Also run 1 GiB single-buffer & 1-2 GiB streaming workloads")
+    ap.add_argument("--only-huge", action="store_true", help="Run only the 1-2 GiB huge workloads")
     ap.add_argument("--save", type=str, default="", help="Save JSON results to file")
     args = ap.parse_args()
 
@@ -295,18 +319,22 @@ def main():
         f"({args.runs}-run paired randomized median, probed via wait4/rusage)\n"
     )
 
+    active_sections = HUGE_SECTIONS if args.only_huge else (SECTIONS + HUGE_SECTIONS if args.huge else SECTIONS)
+
     results = {}
     all_pcts = []
     j_rss_all, o_rss_all = [], []
     j_cpu_pct_all, o_cpu_pct_all = [], []
     p99_ratios = []
+    digest_checked = 0
+    digest_mismatches = []
 
     hdr = (
         f"{'Benchmark':<21} {'Unit':<6} {'Jolt':>10} {'OpenSSL':>10} {'J/O':>7} "
         f"{'p50 (J/O)':>18} {'p99 (J/O)':>18} {'CPU/op (J/O)':>18} {'RSS MiB (J/O)':>15}"
     )
 
-    for title, names in SECTIONS:
+    for title, names in active_sections:
         selected = [n for n in names if not args.filter or args.filter in n]
         if not selected:
             continue
@@ -331,6 +359,9 @@ def main():
                             o_samples.append(r)
 
             jm = summarize_samples(j_samples)
+            j_dig = j_samples[0].get("digest", "")
+            if j_dig:
+                jm["digest"] = j_dig
             if o_skipped or not o_samples:
                 results[name] = {"jolt": jm, "openssl": None}
                 p50_s = f"{fmt_lat(jm['p50_us'])}/n/a"
@@ -343,6 +374,13 @@ def main():
                 )
             else:
                 om = summarize_samples(o_samples)
+                o_dig = o_samples[0].get("digest", "")
+                if o_dig:
+                    om["digest"] = o_dig
+                if j_dig and o_dig:
+                    digest_checked += 1
+                    if j_dig != o_dig:
+                        digest_mismatches.append((name, j_dig, o_dig))
                 pct = (jm["value"] / om["value"] * 100.0) if om["value"] > 0 else 0.0
                 results[name] = {"jolt": jm, "openssl": om, "pct": round(pct, 1)}
                 all_pcts.append(pct)
@@ -363,7 +401,7 @@ def main():
                 )
         print()
 
-    if not args.skip_mem and (not args.filter or "mem" in args.filter):
+    if not args.only_huge and not args.skip_mem and (not args.filter or "mem" in args.filter):
         print("=== TLS 1.3 Resource Usage: 1,000 Live Connections (lower is better) ===")
         mem = bench_memory(args.runs)
         jm, om = mem["jolt"], mem["openssl"]
@@ -392,7 +430,7 @@ def main():
         )
         print()
 
-    if not args.filter or "size" in args.filter or "footprint" in args.filter:
+    if not args.only_huge and (not args.filter or "size" in args.filter or "footprint" in args.filter):
         print("=== Binary & Shared Library Footprint (lower is better) ===")
         fp = measure_footprint()
         results["footprint"] = fp
@@ -418,11 +456,21 @@ def main():
         print(f"  CPU utilization (single)  : Jolt median {statistics.median(j_cpu_pct_all):.1f}% vs OpenSSL {statistics.median(o_cpu_pct_all):.1f}%")
         if p99_ratios:
             print(f"  Tail latency (p99 O/J)    : median {statistics.median(p99_ratios):.2f}x (>1.0x = Jolt lower p99)")
+        if digest_checked > 0:
+            if not digest_mismatches:
+                print(f"  1-2 GiB digest/tag verify : PASS ({digest_checked}/{digest_checked} byte-for-byte identical to OpenSSL)")
+            else:
+                print(f"  1-2 GiB digest/tag verify : FAIL ({len(digest_mismatches)} mismatches!)")
+                for bname, jd, od in digest_mismatches:
+                    print(f"    MISMATCH {bname}: jolt={jd} openssl={od}")
         print()
 
     if args.save:
         Path(args.save).write_text(json.dumps(results, indent=2) + "\n")
         print(f"Saved results to {args.save}")
+
+    if digest_mismatches:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
