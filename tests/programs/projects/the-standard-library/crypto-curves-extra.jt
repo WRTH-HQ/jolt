@@ -1,0 +1,94 @@
+// projects #the-standard-library: P-521, secp256k1, X448 (RFC 7748), and Ed448 (RFC 8032)
+import {
+  Crypto,
+  CryptoError,
+  Ed448,
+  Hex,
+  P521,
+  Secp256k1,
+  X448,
+} from "std/crypto";
+import { Utf8 } from "std/io";
+
+function main(): Result<void, CryptoError> {
+  const msg = Utf8.encode("Jolt elliptic curves test");
+
+  // 1. P-521 (deterministic pubkey KAT + ECDH + ECDSA-SHA512)
+  const p521Priv = try Hex.decode(
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041",
+  );
+  const p521Pub = try P521.publicKey(p521Priv);
+  const p521Peer = try P521.generate();
+  const p521Ss1 = try P521.sharedSecret(p521Priv, p521Peer.publicKey);
+  const p521Ss2 = try P521.sharedSecret(p521Peer.privateKey, p521Pub);
+  const p521Sig = try P521.sign(p521Priv, msg);
+  const p521Ok =
+    Hex.encode(p521Pub) ===
+      "040126f7e6a6df7087c94b0c1b0b194a85669ee810fda2eae12ca64160ded6b26c46475ebedcceae4011da8edd5c6394e0b0bd4209a15227f2574656256854a7eb6e4601b9a248cd4017ddd4c2f6cc27cf0a307a1838ee9237913d8a501760b7a638c9573b9a0a08ced30befa7a3c0938bbaaa770a7bc37dd175957cb3a45ebde3c9826eeb" &&
+    Crypto.secureEqual(p521Ss1, p521Ss2) &&
+    P521.verify(p521Pub, msg, p521Sig) &&
+    !P521.verify(p521Pub, Utf8.encode("tampered"), p521Sig);
+
+  // 2. secp256k1 (uncompressed + compressed pubkey KAT + ECDH + ECDSA-SHA256)
+  const sPriv = try Hex.decode("11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff");
+  const sPub = try Secp256k1.publicKey(sPriv);
+  const sCmp = try Secp256k1.publicKeyCompressed(sPriv);
+  const sPeer = try Secp256k1.generate();
+  const sSs1 = try Secp256k1.sharedSecret(sPriv, sPeer.publicKey);
+  const sSs2 = try Secp256k1.sharedSecret(sPeer.privateKey, sCmp);
+  const sSig = try Secp256k1.sign(sPriv, msg);
+  const secpOk =
+    Hex.encode(sPub) ===
+      "04f3487993f80fa3e0b31ea74eaa98e2f2333ef868d3f4fa57bb571bb3bd86142ba6f8d3c890b3c6a24f36c6224431877d94f0cef73aafeebcff18a35324d3f076" &&
+    Hex.encode(sCmp) === "02f3487993f80fa3e0b31ea74eaa98e2f2333ef868d3f4fa57bb571bb3bd86142b" &&
+    Crypto.secureEqual(sSs1, sSs2) &&
+    Secp256k1.verify(sPub, msg, sSig) &&
+    Secp256k1.verify(sCmp, msg, sSig) &&
+    !Secp256k1.verify(sCmp, Utf8.encode("tampered"), sSig);
+
+  // 3. X448 (RFC 7748 Section 6.2 KAT)
+  const alicePriv = try Hex.decode(
+    "9a8f4925d1519f5775cf46b04b5800d4ee9ee8bae8bc5565d498c28dd9c9baf574a9419744897391006382a6f127ab1d9ac2d8c0a598726b",
+  );
+  const bobPriv = try Hex.decode(
+    "1c306a7ac2a0e2e0990b294470cba339e6453772b075811d8fad0d1d6927c120bb5ee8972b0d3e21374c9c921b09d1b0366f10b65173992d",
+  );
+  const alicePub = try X448.publicKey(alicePriv);
+  const bobPub = try X448.publicKey(bobPriv);
+  const x448SsA = try X448.sharedSecret(alicePriv, bobPub);
+  const x448SsB = try X448.sharedSecret(bobPriv, alicePub);
+  const x448Ok =
+    Hex.encode(alicePub) ===
+      "9b08f7cc31b7e3e67d22d5aea121074a273bd2b83de09c63faa73d2c22c5d9bbc836647241d953d40c5b12da88120d53177f80e532c41fa0" &&
+    Hex.encode(bobPub) ===
+      "3eb7a829b0cd20f5bcfc0b599b6feccf6da4627107bdb0d4f345b43027d8b972fc3e34fb4232a13ca706dcb57aec3dae07bdc1c67bf33609" &&
+    Hex.encode(x448SsA) ===
+      "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282bb60c0b56fd2464c335543936521c24403085d59a449a5037514a879d" &&
+    Crypto.secureEqual(x448SsA, x448SsB);
+
+  // 4. Ed448 (RFC 8032 Section 7.4 KAT + context separation)
+  const edPriv = try Hex.decode(
+    "6c82a562cb808d10d632be89c8513ebf6c929f34ddfa8c9f63c9960ef6e348a3528c8a3fcc2f044e39a3fc5b94492f8f032e7549a20098f95b",
+  );
+  const edPub = try Ed448.publicKey(edPriv);
+  const edSigEmpty = try Ed448.sign(edPriv, []);
+  const edVerifyEmpty = try Ed448.verify(edPub, [], edSigEmpty);
+  const edVerifyBad = try Ed448.verify(edPub, Utf8.encode("x"), edSigEmpty);
+  const ctx = Utf8.encode("jolt-ed448-ctx");
+  const edSigCtx = try Ed448.sign(edPriv, msg, ctx);
+  const edCtxOk = try Ed448.verify(edPub, msg, edSigCtx, ctx);
+  const edWrongCtx = try Ed448.verify(edPub, msg, edSigCtx, Utf8.encode("other"));
+  const ed448Ok =
+    Hex.encode(edPub) ===
+      "5fd7449b59b461fd2ce787ec616ad46a1da1342485a70e1f8a0ea75d80e96778edf124769b46c7061bd6783df1e50f6cd1fa1abeafe8256180" &&
+    Hex.encode(edSigEmpty) ===
+      "533a37f6bbe457251f023c0d88f976ae2dfb504a843e34d2074fd823d41a591f2b233f034f628281f2fd7a22ddd47d7828c59bd0a21bfd3980ff0d2028d4b18a9df63e006c5d1c2d345b925d8dc00b4104852db99ac5c7cdda8530a113a0f4dbb61149f05a7363268c71d95808ff2e652600" &&
+    edVerifyEmpty &&
+    !edVerifyBad &&
+    edCtxOk &&
+    !edWrongCtx;
+
+  // prints: true true true true
+  console.log(p521Ok, secpOk, x448Ok, ed448Ok);
+  return Ok();
+}

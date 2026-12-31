@@ -19,7 +19,8 @@ import {
 import { CryptoError } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
-import { Sha384 } from "std/crypto/sha512";
+import { Sha256 } from "std/crypto/sha256";
+import { Sha384, Sha512 } from "std/crypto/sha512";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 
 export type P384KeyPair = {
@@ -27,68 +28,197 @@ export type P384KeyPair = {
   privateKey: Bytes;
 };
 
+export type P521KeyPair = {
+  publicKey: Bytes;
+  privateKey: Bytes;
+};
+
+export type Secp256k1KeyPair = {
+  publicKey: Bytes;
+  privateKey: Bytes;
+};
+
 type CurveSpec = {
   k: usize;
   byteLen: usize;
-  p: Array<u64, 6>;
+  bitLen: usize;
+  topMask: u8;
+  aIsZero: boolean;
+  p: Array<u64, 9>;
   pN0: u64;
-  pR: Array<u64, 6>;
-  pR2: Array<u64, 6>;
-  bMont: Array<u64, 6>;
-  gxMont: Array<u64, 6>;
-  gyMont: Array<u64, 6>;
-  n: Array<u64, 6>;
+  pR: Array<u64, 9>;
+  pR2: Array<u64, 9>;
+  bMont: Array<u64, 9>;
+  b3Mont: Array<u64, 9>;
+  gxMont: Array<u64, 9>;
+  gyMont: Array<u64, 9>;
+  n: Array<u64, 9>;
   nN0: u64;
-  nR: Array<u64, 6>;
-  nR2: Array<u64, 6>;
+  nR: Array<u64, 9>;
+  nR2: Array<u64, 9>;
 };
 
 function p384Spec(): CurveSpec {
   return {
     k: 6,
     byteLen: 48,
+    bitLen: 384,
+    topMask: 0xff,
+    aIsZero: false,
     p: [
       0x0000_0000_ffff_ffff, 0xffff_ffff_0000_0000, 0xffff_ffff_ffff_fffe,
       0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+      0, 0, 0,
     ],
     pN0: 0x0000_0001_0000_0001,
     pR: [
       0xffff_ffff_0000_0001, 0x0000_0000_ffff_ffff, 0x0000_0000_0000_0001,
-      0x0000_0000_0000_0000, 0x0000_0000_0000_0000, 0x0000_0000_0000_0000,
+      0, 0, 0, 0, 0, 0,
     ],
     pR2: [
       0xffff_fffe_0000_0001, 0x0000_0002_0000_0000, 0xffff_fffe_0000_0000,
-      0x0000_0002_0000_0000, 0x0000_0000_0000_0001, 0x0000_0000_0000_0000,
+      0x0000_0002_0000_0000, 0x0000_0000_0000_0001, 0, 0, 0, 0,
     ],
     bMont: [
       0x0811_8871_9d41_2dcc, 0xf729_add8_7a4c_32ec, 0x77f2_209b_1920_022e,
       0xe337_4bee_9493_8ae2, 0xb62b_21f4_1f02_2094, 0xcd08_114b_604f_bff9,
+      0, 0, 0,
     ],
+    b3Mont: [0, 0, 0, 0, 0, 0, 0, 0, 0],
     gxMont: [
       0x3dd0_7566_49c0_b528, 0x20e3_78e2_a0d6_ce38, 0x879c_3afc_541b_4d6e,
       0x6454_8684_59a3_0eff, 0x812f_f723_614e_de2b, 0x4d3a_adc2_299e_1513,
+      0, 0, 0,
     ],
     gyMont: [
       0x2304_3dad_4b03_a4fe, 0xa1bf_a8bf_7bb4_a9ac, 0x8bad_e756_2e83_b050,
       0xc6c3_5219_68f4_ffd9, 0xdd80_0226_3969_a840, 0x2b78_abc2_5a15_c5e9,
+      0, 0, 0,
     ],
     n: [
       0xecec_196a_ccc5_2973, 0x581a_0db2_48b0_a77a, 0xc763_4d81_f437_2ddf,
       0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+      0, 0, 0,
     ],
     nN0: 0x6ed4_6089_e88f_dc45,
     nR: [
       0x1313_e695_333a_d68d, 0xa7e5_f24d_b74f_5885, 0x389c_b27e_0bc8_d220,
-      0x0000_0000_0000_0000, 0x0000_0000_0000_0000, 0x0000_0000_0000_0000,
+      0, 0, 0, 0, 0, 0,
     ],
     nR2: [
       0x2d31_9b24_19b4_09a9, 0xff3d_81e5_df1a_a419, 0xbc3e_483a_fcb8_2947,
       0xd40d_4917_4aab_1cc5, 0x3fb0_5b7a_2826_6895, 0x0c84_ee01_2b39_bf21,
+      0, 0, 0,
     ],
   };
 }
 
-// Renes-Costello-Batina (2015) Algorithm 4 complete projective addition for a = -3.
+function p521Spec(): CurveSpec {
+  return {
+    k: 9,
+    byteLen: 66,
+    bitLen: 521,
+    topMask: 0x01,
+    aIsZero: false,
+    p: [
+      0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+      0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+      0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0x0000_0000_0000_01ff,
+    ],
+    pN0: 0x0000_0000_0000_0001,
+    pR: [
+      0x0080_0000_0000_0000, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    pR2: [
+      0, 0x0000_4000_0000_0000, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    bMont: [
+      0x8014_654f_ae58_6387, 0x78f7_a28f_ea35_a81f, 0x839a_b9ef_c41e_961a,
+      0xbd8b_2960_5e9d_d8df, 0xf0ab_0c9c_a8f6_3f49, 0xf9dc_5a44_c8c7_7884,
+      0x7751_6d39_2dcc_d98a, 0x0fc9_4d10_d05b_42a0, 0x0000_0000_0000_004d,
+    ],
+    b3Mont: [
+      0x803d_2fef_0b09_2a95, 0x6ae6_e7af_bea0_f85e, 0x8ad0_2dcf_4c5b_c24f,
+      0x38a1_7c21_1bd9_8a9e, 0xd201_25d5_fae2_bddd, 0xed95_0ece_5a56_698e,
+      0x65f4_47ab_8966_8ca0, 0x2f5b_e732_7111_c7e1, 0x0000_0000_0000_00e7,
+    ],
+    gxMont: [
+      0xb331_a163_81ad_c101, 0x4dfc_bf3f_18e1_72de, 0x6f19_a459_e0c2_b521,
+      0x947f_0ee0_93d1_7fd4, 0xdd50_a5af_3bf7_f3ac, 0x90fc_1457_b035_a69e,
+      0x214e_3240_9c82_9fda, 0xe6cf_1f65_b311_cada, 0x0000_0000_0000_0074,
+    ],
+    gyMont: [
+      0x2846_0e4a_5a9e_268e, 0x2044_5f4a_3b4f_e8b3, 0xb09a_9e38_4351_3961,
+      0x2062_a85c_809f_d683, 0x164b_f739_4caf_7a13, 0x340b_d7de_8b93_9f33,
+      0xeccc_7aa2_24ab_cda2, 0x022e_452f_da16_3e8d, 0x0000_0000_0000_01e0,
+    ],
+    n: [
+      0xbb6f_b71e_9138_6409, 0x3bb5_c9b8_899c_47ae, 0x7fcc_0148_f709_a5d0,
+      0x5186_8783_bf2f_966b, 0xffff_ffff_ffff_fffa, 0xffff_ffff_ffff_ffff,
+      0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0x0000_0000_0000_01ff,
+    ],
+    nN0: 0x1d2f_5ccd_79a9_95c7,
+    nR: [
+      0xfb80_0000_0000_0000, 0x28a2_4824_70b7_63cd, 0x17e2_251b_23bb_31dc,
+      0xca40_19ff_5b84_7b2d, 0x02d7_3cbc_3e20_6834, 0, 0, 0, 0,
+    ],
+    nR2: [
+      0x137c_d04d_cf15_dd04, 0xf707_badc_e554_7ea3, 0x12a7_8d38_7945_73ff,
+      0xd372_1ef5_57f7_5e06, 0xdd6e_23d8_2e49_c7db, 0xcff3_d142_b775_6e3e,
+      0x5bcc_6d61_a8e5_67bc, 0x2d8e_03d1_492d_0d45, 0x0000_0000_0000_003d,
+    ],
+  };
+}
+
+function secp256k1Spec(): CurveSpec {
+  return {
+    k: 4,
+    byteLen: 32,
+    bitLen: 256,
+    topMask: 0xff,
+    aIsZero: true,
+    p: [
+      0xffff_fffe_ffff_fc2f, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+      0xffff_ffff_ffff_ffff, 0, 0, 0, 0, 0,
+    ],
+    pN0: 0xd838_091d_d225_3531,
+    pR: [
+      0x0000_0001_0000_03d1, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    pR2: [
+      0x0000_07a2_000e_90a1, 0x0000_0000_0000_0001, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    bMont: [
+      0x0000_0007_0000_1ab7, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    b3Mont: [
+      0x0000_0015_0000_5025, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    gxMont: [
+      0xd736_2e5a_487e_2097, 0x231e_2953_29bc_66db, 0x979f_48c0_33fd_129c,
+      0x9981_e643_e908_9f48, 0, 0, 0, 0, 0,
+    ],
+    gyMont: [
+      0xb15e_a6d2_d3db_abe2, 0x8dfc_5d5d_1f1d_c64d, 0x70b6_b59a_ac19_c136,
+      0xcf3f_851f_d4a5_82d6, 0, 0, 0, 0, 0,
+    ],
+    n: [
+      0xbfd2_5e8c_d036_4141, 0xbaae_dce6_af48_a03b, 0xffff_ffff_ffff_fffe,
+      0xffff_ffff_ffff_ffff, 0, 0, 0, 0, 0,
+    ],
+    nN0: 0x4b0d_ff66_5588_b13f,
+    nR: [
+      0x402d_a173_2fc9_bebf, 0x4551_2319_50b7_5fc4, 0x0000_0000_0000_0001,
+      0, 0, 0, 0, 0, 0,
+    ],
+    nR2: [
+      0x896c_f214_67d7_d140, 0x7414_96c2_0e7c_f878, 0xe697_f5e4_5bcd_07c6,
+      0x9d67_1cd5_81c6_9bc5, 0, 0, 0, 0, 0,
+    ],
+  };
+}
+
+// Renes-Costello-Batina (2015) Algorithm 4 (a = -3) and Algorithm 7 (a = 0) complete projective addition.
 function ptAdd(
   outX: Pointer<u64>,
   outY: Pointer<u64>,
@@ -99,19 +229,20 @@ function ptAdd(
   x2: Pointer<u64>,
   y2: Pointer<u64>,
   z2: Pointer<u64>,
-  p: Pointer<u64>,
-  pN0: u64,
-  bMont: Pointer<u64>,
-  k: usize,
+  spec: CurveSpec,
 ): void {
-  let t0: Array<u64, 6> = Array.fill(0);
-  let t1: Array<u64, 6> = Array.fill(0);
-  let t2: Array<u64, 6> = Array.fill(0);
-  let t3: Array<u64, 6> = Array.fill(0);
-  let t4: Array<u64, 6> = Array.fill(0);
-  let x3: Array<u64, 6> = Array.fill(0);
-  let y3: Array<u64, 6> = Array.fill(0);
-  let z3: Array<u64, 6> = Array.fill(0);
+  const k = spec.k;
+  const p = Pointer.of(spec.p[0]);
+  const pN0 = spec.pN0;
+
+  let t0: Array<u64, 9> = Array.fill(0);
+  let t1: Array<u64, 9> = Array.fill(0);
+  let t2: Array<u64, 9> = Array.fill(0);
+  let t3: Array<u64, 9> = Array.fill(0);
+  let t4: Array<u64, 9> = Array.fill(0);
+  let x3: Array<u64, 9> = Array.fill(0);
+  let y3: Array<u64, 9> = Array.fill(0);
+  let z3: Array<u64, 9> = Array.fill(0);
 
   const p0 = Pointer.of(t0[0]);
   const p1 = Pointer.of(t1[0]);
@@ -122,6 +253,49 @@ function ptAdd(
   const py = Pointer.of(y3[0]);
   const pz = Pointer.of(z3[0]);
 
+  if (spec.aIsZero) {
+    const b3Mont = Pointer.of(spec.b3Mont[0]);
+    bnMontMul(p0, x1, x2, p, pN0, k);
+    bnMontMul(p1, y1, y2, p, pN0, k);
+    bnMontMul(p2, z1, z2, p, pN0, k);
+    bnModAdd(p3, x1, y1, p, k);
+    bnModAdd(p4, x2, y2, p, k);
+    bnMontMul(p3, p3, p4, p, pN0, k);
+    bnModAdd(p4, p0, p1, p, k);
+    bnModSub(p3, p3, p4, p, k);
+    bnModAdd(p4, y1, z1, p, k);
+    bnModAdd(px, y2, z2, p, k);
+    bnMontMul(p4, p4, px, p, pN0, k);
+    bnModAdd(px, p1, p2, p, k);
+    bnModSub(p4, p4, px, p, k);
+    bnModAdd(px, x1, z1, p, k);
+    bnModAdd(py, x2, z2, p, k);
+    bnMontMul(px, px, py, p, pN0, k);
+    bnModAdd(py, p0, p2, p, k);
+    bnModSub(py, px, py, p, k);
+    bnModAdd(px, p0, p0, p, k);
+    bnModAdd(p0, px, p0, p, k);
+    bnMontMul(p2, b3Mont, p2, p, pN0, k);
+    bnModAdd(pz, p1, p2, p, k);
+    bnModSub(p1, p1, p2, p, k);
+    bnMontMul(py, b3Mont, py, p, pN0, k);
+    bnMontMul(px, p4, py, p, pN0, k);
+    bnMontMul(p2, p3, p1, p, pN0, k);
+    bnModSub(px, p2, px, p, k);
+    bnMontMul(py, py, p0, p, pN0, k);
+    bnMontMul(p1, p1, pz, p, pN0, k);
+    bnModAdd(py, p1, py, p, k);
+    bnMontMul(p0, p0, p3, p, pN0, k);
+    bnMontMul(pz, pz, p4, p, pN0, k);
+    bnModAdd(pz, pz, p0, p, k);
+
+    bnCopy(outX, px, k);
+    bnCopy(outY, py, k);
+    bnCopy(outZ, pz, k);
+    return;
+  }
+
+  const bMont = Pointer.of(spec.bMont[0]);
   bnMontMul(p0, x1, x2, p, pN0, k);
   bnMontMul(p1, y1, y2, p, pN0, k);
   bnMontMul(p2, z1, z2, p, pN0, k);
@@ -183,16 +357,14 @@ function ptScalarMul(
   constantTime: boolean,
 ): void {
   const k = spec.k;
-  const p = Pointer.of(spec.p[0]);
-  const bMont = Pointer.of(spec.bMont[0]);
   const pR = Pointer.of(spec.pR[0]);
 
-  let rx: Array<u64, 6> = Array.fill(0);
-  let ry: Array<u64, 6> = Array.fill(0);
-  let rz: Array<u64, 6> = Array.fill(0);
-  let tx: Array<u64, 6> = Array.fill(0);
-  let ty: Array<u64, 6> = Array.fill(0);
-  let tz: Array<u64, 6> = Array.fill(0);
+  let rx: Array<u64, 9> = Array.fill(0);
+  let ry: Array<u64, 9> = Array.fill(0);
+  let rz: Array<u64, 9> = Array.fill(0);
+  let tx: Array<u64, 9> = Array.fill(0);
+  let ty: Array<u64, 9> = Array.fill(0);
+  let tz: Array<u64, 9> = Array.fill(0);
 
   const rxP = Pointer.of(rx[0]);
   const ryP = Pointer.of(ry[0]);
@@ -205,18 +377,18 @@ function ptScalarMul(
   bnCopy(ryP, pR, k);
   bnZero(rzP, k);
 
-  let bit = k * 64;
+  let bit = spec.bitLen;
   while (bit > 0) {
     bit -= 1;
-    ptAdd(rxP, ryP, rzP, rxP, ryP, rzP, rxP, ryP, rzP, p, spec.pN0, bMont, k);
+    ptAdd(rxP, ryP, rzP, rxP, ryP, rzP, rxP, ryP, rzP, spec);
     const b = bnGetBit(scalar, bit);
     if (constantTime) {
-      ptAdd(txP, tyP, tzP, rxP, ryP, rzP, baseX, baseY, baseZ, p, spec.pN0, bMont, k);
+      ptAdd(txP, tyP, tzP, rxP, ryP, rzP, baseX, baseY, baseZ, spec);
       bnCmov(rxP, txP, k, b);
       bnCmov(ryP, tyP, k, b);
       bnCmov(rzP, tzP, k, b);
     } else if (b !== 0) {
-      ptAdd(rxP, ryP, rzP, rxP, ryP, rzP, baseX, baseY, baseZ, p, spec.pN0, bMont, k);
+      ptAdd(rxP, ryP, rzP, rxP, ryP, rzP, baseX, baseY, baseZ, spec);
     }
   }
 
@@ -232,12 +404,13 @@ function modInvert(
   rOne: Pointer<u64>,
   n0: u64,
   k: usize,
+  bitLen: usize,
 ): void {
-  let exp: Array<u64, 6> = Array.fill(0);
-  let two: Array<u64, 6> = Array.fill(0);
+  let exp: Array<u64, 9> = Array.fill(0);
+  let two: Array<u64, 9> = Array.fill(0);
   two[0] = 2;
   const _b = bnSub(Pointer.of(exp[0]), modPtr, Pointer.of(two[0]), k);
-  bnMontExp(outMont, aMont, Pointer.of(exp[0]), k * 64, modPtr, rOne, n0, k, true);
+  bnMontExp(outMont, aMont, Pointer.of(exp[0]), bitLen, modPtr, rOne, n0, k, true);
 }
 
 function ptToAffineBytes(
@@ -254,10 +427,10 @@ function ptToAffineBytes(
   }
   const p = Pointer.of(spec.p[0]);
   const pR = Pointer.of(spec.pR[0]);
-  let zInv: Array<u64, 6> = Array.fill(0);
-  let ax: Array<u64, 6> = Array.fill(0);
-  let ay: Array<u64, 6> = Array.fill(0);
-  modInvert(Pointer.of(zInv[0]), zMont, p, pR, spec.pN0, k);
+  let zInv: Array<u64, 9> = Array.fill(0);
+  let ax: Array<u64, 9> = Array.fill(0);
+  let ay: Array<u64, 9> = Array.fill(0);
+  modInvert(Pointer.of(zInv[0]), zMont, p, pR, spec.pN0, k, spec.bitLen);
   bnMontMul(Pointer.of(ax[0]), xMont, Pointer.of(zInv[0]), p, spec.pN0, k);
   bnMontReduce(Pointer.of(ax[0]), Pointer.of(ax[0]), p, spec.pN0, k);
   bnToBeBytes(Pointer.of(ax[0]), k, outX, spec.byteLen);
@@ -287,8 +460,8 @@ function decodePublicKey(
     return false;
   }
   const prefix = unsafe pub.pointer().read();
-  let xRaw: Array<u64, 6> = Array.fill(0);
-  let yRaw: Array<u64, 6> = Array.fill(0);
+  let xRaw: Array<u64, 9> = Array.fill(0);
+  let yRaw: Array<u64, 9> = Array.fill(0);
   const xRawP = Pointer.of(xRaw[0]);
   const yRawP = Pointer.of(yRaw[0]);
 
@@ -298,17 +471,20 @@ function decodePublicKey(
   }
   bnMontMul(outXMont, xRawP, pR2, p, spec.pN0, k);
 
-  // rhs = x^3 - 3*x + b
-  let x2: Array<u64, 6> = Array.fill(0);
-  let x3: Array<u64, 6> = Array.fill(0);
-  let x3m: Array<u64, 6> = Array.fill(0);
-  let rhs: Array<u64, 6> = Array.fill(0);
+  let x2: Array<u64, 9> = Array.fill(0);
+  let x3: Array<u64, 9> = Array.fill(0);
+  let rhs: Array<u64, 9> = Array.fill(0);
   bnMontMul(Pointer.of(x2[0]), outXMont, outXMont, p, spec.pN0, k);
   bnMontMul(Pointer.of(x3[0]), Pointer.of(x2[0]), outXMont, p, spec.pN0, k);
-  bnModAdd(Pointer.of(x3m[0]), outXMont, outXMont, p, k);
-  bnModAdd(Pointer.of(x3m[0]), Pointer.of(x3m[0]), outXMont, p, k);
-  bnModSub(Pointer.of(rhs[0]), Pointer.of(x3[0]), Pointer.of(x3m[0]), p, k);
-  bnModAdd(Pointer.of(rhs[0]), Pointer.of(rhs[0]), bMont, p, k);
+  if (spec.aIsZero) {
+    bnModAdd(Pointer.of(rhs[0]), Pointer.of(x3[0]), bMont, p, k);
+  } else {
+    let x3m: Array<u64, 9> = Array.fill(0);
+    bnModAdd(Pointer.of(x3m[0]), outXMont, outXMont, p, k);
+    bnModAdd(Pointer.of(x3m[0]), Pointer.of(x3m[0]), outXMont, p, k);
+    bnModSub(Pointer.of(rhs[0]), Pointer.of(x3[0]), Pointer.of(x3m[0]), p, k);
+    bnModAdd(Pointer.of(rhs[0]), Pointer.of(rhs[0]), bMont, p, k);
+  }
 
   if (len === 1 + 2 * blen) {
     if (prefix !== 0x04) {
@@ -319,7 +495,7 @@ function decodePublicKey(
       return false;
     }
     bnMontMul(outYMont, yRawP, pR2, p, spec.pN0, k);
-    let y2: Array<u64, 6> = Array.fill(0);
+    let y2: Array<u64, 9> = Array.fill(0);
     bnMontMul(Pointer.of(y2[0]), outYMont, outYMont, p, spec.pN0, k);
     return bnCmp(Pointer.of(y2[0]), Pointer.of(rhs[0]), k) === 0;
   }
@@ -327,17 +503,17 @@ function decodePublicKey(
   if (prefix !== 0x02 && prefix !== 0x03) {
     return false;
   }
-  // Both P-256 and P-384 have p == 3 (mod 4), so sqrt(rhs) = rhs^((p + 1) / 4).
-  let exp: Array<u64, 6> = Array.fill(0);
-  let one: Array<u64, 6> = Array.fill(0);
+  // P-384, P-521, and secp256k1 all satisfy p == 3 (mod 4), so sqrt(rhs) = rhs^((p + 1) / 4).
+  let exp: Array<u64, 9> = Array.fill(0);
+  let one: Array<u64, 9> = Array.fill(0);
   one[0] = 1;
   const carry = bnAdd(Pointer.of(exp[0]), p, Pointer.of(one[0]), k);
   for (let i: usize = 0; i < k; i += 1) {
     const hi: u64 = i + 1 < k ? exp[i + 1] : carry;
     exp[i] = (exp[i] >> 2) | (hi << 62);
   }
-  bnMontExp(outYMont, Pointer.of(rhs[0]), Pointer.of(exp[0]), k * 64, p, pR, spec.pN0, k, false);
-  let check: Array<u64, 6> = Array.fill(0);
+  bnMontExp(outYMont, Pointer.of(rhs[0]), Pointer.of(exp[0]), spec.bitLen, p, pR, spec.pN0, k, false);
+  let check: Array<u64, 9> = Array.fill(0);
   bnMontMul(Pointer.of(check[0]), outYMont, outYMont, p, spec.pN0, k);
   if (bnCmp(Pointer.of(check[0]), Pointer.of(rhs[0]), k) !== 0) {
     return false;
@@ -345,7 +521,7 @@ function decodePublicKey(
   bnMontReduce(yRawP, outYMont, p, spec.pN0, k);
   const wantOdd: u64 = prefix === 0x03 ? 1 : 0;
   if ((yRaw[0] & 1) !== wantOdd) {
-    let zero: Array<u64, 6> = Array.fill(0);
+    let zero: Array<u64, 9> = Array.fill(0);
     bnModSub(outYMont, Pointer.of(zero[0]), outYMont, p, k);
   }
   return true;
@@ -376,12 +552,18 @@ function encodeDerSig(rRaw: Pointer<u8>, sRaw: Pointer<u8>, byteLen: usize): Byt
   const rDer = encodeDerInt(rRaw, byteLen);
   const sDer = encodeDerInt(sRaw, byteLen);
   const total = (rDer.length as usize) + (sDer.length as usize);
-  const out = bytesAlloc(2 + total);
+  const hdrLen: usize = total >= 128 ? 3 : 2;
+  const out = bytesAlloc(hdrLen + total);
   unsafe {
     out.pointer().write(0x30);
-    out.pointer().add(1).write(total as u8);
-    const _c1 = memcpy(out.pointer().add(2), rDer.pointer(), rDer.length as usize);
-    const _c2 = memcpy(out.pointer().add(2 + (rDer.length as usize)), sDer.pointer(), sDer.length as usize);
+    if (total >= 128) {
+      out.pointer().add(1).write(0x81);
+      out.pointer().add(2).write(total as u8);
+    } else {
+      out.pointer().add(1).write(total as u8);
+    }
+    const _c1 = memcpy(out.pointer().add(hdrLen), rDer.pointer(), rDer.length as usize);
+    const _c2 = memcpy(out.pointer().add(hdrLen + (rDer.length as usize)), sDer.pointer(), sDer.length as usize);
   }
   return out;
 }
@@ -457,24 +639,49 @@ function decodeDerSig(
   return true;
 }
 
+function digestToScalar(zP: Pointer<u64>, digest: Bytes, spec: CurveSpec): void {
+  const k = spec.k;
+  const blen = spec.byteLen;
+  const dLen = digest.length as usize;
+  const take = dLen < blen ? dLen : blen;
+  if (take > 0) {
+    bnFromBeBytes(zP, k, digest.pointer(), take);
+  }
+  // Right-shift when digest bits exceed curve order bit length (e.g. >521 bits on P-521).
+  const takenBits = take * 8;
+  if (takenBits > spec.bitLen) {
+    const shift = (takenBits - spec.bitLen) as u64;
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        const hi: u64 = i + 1 < k ? zP.add(i + 1).read() : 0;
+        zP.add(i).write((zP.add(i).read() >> shift) | (hi << (64 - shift)));
+      }
+    }
+  }
+  const nP = Pointer.of(spec.n[0]);
+  if (bnCmp(zP, nP, k) >= 0) {
+    const _b = bnSub(zP, zP, nP, k);
+  }
+}
+
 function ecPublicKey(privateKey: Bytes, spec: CurveSpec, name: string): Result<Bytes, CryptoError> {
   const k = spec.k;
   const blen = spec.byteLen;
   if ((privateKey.length as usize) !== blen) {
     return Err(new CryptoError(`${name} private key must be ${blen} bytes`));
   }
-  let d: Array<u64, 6> = Array.fill(0);
+  let d: Array<u64, 9> = Array.fill(0);
   const dP = Pointer.of(d[0]);
   const nP = Pointer.of(spec.n[0]);
   bnFromBeBytes(dP, k, privateKey.pointer(), blen);
   if (bnIsZero(dP, k) || bnCmp(dP, nP, k) >= 0) {
-    wipePtr(unsafe dP.cast<u8>(), 48);
+    wipePtr(unsafe dP.cast<u8>(), 72);
     return Err(new CryptoError(`${name} private key out of range`));
   }
 
-  let rx: Array<u64, 6> = Array.fill(0);
-  let ry: Array<u64, 6> = Array.fill(0);
-  let rz: Array<u64, 6> = Array.fill(0);
+  let rx: Array<u64, 9> = Array.fill(0);
+  let ry: Array<u64, 9> = Array.fill(0);
+  let rz: Array<u64, 9> = Array.fill(0);
   ptScalarMul(
     Pointer.of(rx[0]),
     Pointer.of(ry[0]),
@@ -486,7 +693,7 @@ function ecPublicKey(privateKey: Bytes, spec: CurveSpec, name: string): Result<B
     spec,
     true,
   );
-  wipePtr(unsafe dP.cast<u8>(), 48);
+  wipePtr(unsafe dP.cast<u8>(), 72);
 
   const pub = bytesAlloc(1 + 2 * blen);
   unsafe pub.pointer().write(0x04);
@@ -508,13 +715,16 @@ function ecGenerate(spec: CurveSpec, name: string): Result<Bytes, CryptoError> {
   const k = spec.k;
   const blen = spec.byteLen;
   const nP = Pointer.of(spec.n[0]);
-  let d: Array<u64, 6> = Array.fill(0);
+  let d: Array<u64, 9> = Array.fill(0);
   const dP = Pointer.of(d[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
     const cand = randomBytes(blen as number);
+    unsafe {
+      cand.pointer().write(cand.pointer().read() & spec.topMask);
+    }
     bnFromBeBytes(dP, k, cand.pointer(), blen);
     if (!bnIsZero(dP, k) && bnCmp(dP, nP, k) < 0) {
-      wipePtr(unsafe dP.cast<u8>(), 48);
+      wipePtr(unsafe dP.cast<u8>(), 72);
       return Ok(cand);
     }
     wipePtr(cand.pointer(), blen);
@@ -533,25 +743,25 @@ function ecSharedSecret(
   if ((privateKey.length as usize) !== blen) {
     return Err(new CryptoError(`${name} private key must be ${blen} bytes`));
   }
-  let d: Array<u64, 6> = Array.fill(0);
+  let d: Array<u64, 9> = Array.fill(0);
   const dP = Pointer.of(d[0]);
   const nP = Pointer.of(spec.n[0]);
   bnFromBeBytes(dP, k, privateKey.pointer(), blen);
   if (bnIsZero(dP, k) || bnCmp(dP, nP, k) >= 0) {
-    wipePtr(unsafe dP.cast<u8>(), 48);
+    wipePtr(unsafe dP.cast<u8>(), 72);
     return Err(new CryptoError(`${name} private key out of range`));
   }
 
-  let px: Array<u64, 6> = Array.fill(0);
-  let py: Array<u64, 6> = Array.fill(0);
+  let px: Array<u64, 9> = Array.fill(0);
+  let py: Array<u64, 9> = Array.fill(0);
   if (!decodePublicKey(peerPublicKey, spec, Pointer.of(px[0]), Pointer.of(py[0]))) {
-    wipePtr(unsafe dP.cast<u8>(), 48);
+    wipePtr(unsafe dP.cast<u8>(), 72);
     return Err(new CryptoError(`invalid ${name} peer public key`));
   }
 
-  let rx: Array<u64, 6> = Array.fill(0);
-  let ry: Array<u64, 6> = Array.fill(0);
-  let rz: Array<u64, 6> = Array.fill(0);
+  let rx: Array<u64, 9> = Array.fill(0);
+  let ry: Array<u64, 9> = Array.fill(0);
+  let rz: Array<u64, 9> = Array.fill(0);
   ptScalarMul(
     Pointer.of(rx[0]),
     Pointer.of(ry[0]),
@@ -563,7 +773,7 @@ function ecSharedSecret(
     spec,
     true,
   );
-  wipePtr(unsafe dP.cast<u8>(), 48);
+  wipePtr(unsafe dP.cast<u8>(), 72);
 
   const out = bytesAlloc(blen);
   if (!ptToAffineBytes(Pointer.of(rx[0]), Pointer.of(ry[0]), Pointer.of(rz[0]), spec, out.pointer(), null)) {
@@ -587,42 +797,39 @@ function ecSignDigest(
   const nR = Pointer.of(spec.nR[0]);
   const nR2 = Pointer.of(spec.nR2[0]);
 
-  let d: Array<u64, 6> = Array.fill(0);
+  let d: Array<u64, 9> = Array.fill(0);
   const dP = Pointer.of(d[0]);
   bnFromBeBytes(dP, k, privateKey.pointer(), blen);
   if (bnIsZero(dP, k) || bnCmp(dP, nP, k) >= 0) {
-    wipePtr(unsafe dP.cast<u8>(), 48);
+    wipePtr(unsafe dP.cast<u8>(), 72);
     return Err(new CryptoError(`${name} private key out of range`));
   }
 
-  let z: Array<u64, 6> = Array.fill(0);
+  let z: Array<u64, 9> = Array.fill(0);
   const zP = Pointer.of(z[0]);
-  const take = (digest.length as usize) < blen ? (digest.length as usize) : blen;
-  if (take > 0) {
-    bnFromBeBytes(zP, k, digest.pointer(), take);
-  }
-  if (bnCmp(zP, nP, k) >= 0) {
-    const _b = bnSub(zP, zP, nP, k);
-  }
+  digestToScalar(zP, digest, spec);
 
-  let dMont: Array<u64, 6> = Array.fill(0);
-  let zMont: Array<u64, 6> = Array.fill(0);
+  let dMont: Array<u64, 9> = Array.fill(0);
+  let zMont: Array<u64, 9> = Array.fill(0);
   bnMontMul(Pointer.of(dMont[0]), dP, nR2, nP, spec.nN0, k);
   bnMontMul(Pointer.of(zMont[0]), zP, nR2, nP, spec.nN0, k);
 
-  let kNonce: Array<u64, 6> = Array.fill(0);
+  let kNonce: Array<u64, 9> = Array.fill(0);
   const kP = Pointer.of(kNonce[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
     const rnd = randomBytes(blen as number);
+    unsafe {
+      rnd.pointer().write(rnd.pointer().read() & spec.topMask);
+    }
     bnFromBeBytes(kP, k, rnd.pointer(), blen);
     wipePtr(rnd.pointer(), blen);
     if (bnIsZero(kP, k) || bnCmp(kP, nP, k) >= 0) {
       continue;
     }
 
-    let rx: Array<u64, 6> = Array.fill(0);
-    let ry: Array<u64, 6> = Array.fill(0);
-    let rz: Array<u64, 6> = Array.fill(0);
+    let rx: Array<u64, 9> = Array.fill(0);
+    let ry: Array<u64, 9> = Array.fill(0);
+    let rz: Array<u64, 9> = Array.fill(0);
     ptScalarMul(
       Pointer.of(rx[0]),
       Pointer.of(ry[0]),
@@ -635,11 +842,11 @@ function ecSignDigest(
       true,
     );
 
-    let rBytes: Array<u8, 48> = Array.fill(0);
+    let rBytes: Array<u8, 66> = Array.fill(0);
     if (!ptToAffineBytes(Pointer.of(rx[0]), Pointer.of(ry[0]), Pointer.of(rz[0]), spec, Pointer.of(rBytes[0]), null)) {
       continue;
     }
-    let r: Array<u64, 6> = Array.fill(0);
+    let r: Array<u64, 9> = Array.fill(0);
     const rP = Pointer.of(r[0]);
     bnFromBeBytes(rP, k, Pointer.of(rBytes[0]), blen);
     if (bnCmp(rP, nP, k) >= 0) {
@@ -650,14 +857,14 @@ function ecSignDigest(
     }
 
     // s = k^(-1) * (z + r * d) mod n
-    let kMont: Array<u64, 6> = Array.fill(0);
-    let kInvMont: Array<u64, 6> = Array.fill(0);
-    let rMont: Array<u64, 6> = Array.fill(0);
-    let rdMont: Array<u64, 6> = Array.fill(0);
-    let sMont: Array<u64, 6> = Array.fill(0);
-    let s: Array<u64, 6> = Array.fill(0);
+    let kMont: Array<u64, 9> = Array.fill(0);
+    let kInvMont: Array<u64, 9> = Array.fill(0);
+    let rMont: Array<u64, 9> = Array.fill(0);
+    let rdMont: Array<u64, 9> = Array.fill(0);
+    let sMont: Array<u64, 9> = Array.fill(0);
+    let s: Array<u64, 9> = Array.fill(0);
     bnMontMul(Pointer.of(kMont[0]), kP, nR2, nP, spec.nN0, k);
-    modInvert(Pointer.of(kInvMont[0]), Pointer.of(kMont[0]), nP, nR, spec.nN0, k);
+    modInvert(Pointer.of(kInvMont[0]), Pointer.of(kMont[0]), nP, nR, spec.nN0, k, spec.bitLen);
     bnMontMul(Pointer.of(rMont[0]), rP, nR2, nP, spec.nN0, k);
     bnMontMul(Pointer.of(rdMont[0]), Pointer.of(rMont[0]), Pointer.of(dMont[0]), nP, spec.nN0, k);
     bnModAdd(Pointer.of(rdMont[0]), Pointer.of(rdMont[0]), Pointer.of(zMont[0]), nP, k);
@@ -667,18 +874,18 @@ function ecSignDigest(
       continue;
     }
 
-    let rOut: Array<u8, 48> = Array.fill(0);
-    let sOut: Array<u8, 48> = Array.fill(0);
+    let rOut: Array<u8, 66> = Array.fill(0);
+    let sOut: Array<u8, 66> = Array.fill(0);
     bnToBeBytes(rP, k, Pointer.of(rOut[0]), blen);
     bnToBeBytes(Pointer.of(s[0]), k, Pointer.of(sOut[0]), blen);
 
-    wipePtr(unsafe dP.cast<u8>(), 48);
-    wipePtr(unsafe Pointer.of(dMont[0]).cast<u8>(), 48);
-    wipePtr(unsafe kP.cast<u8>(), 48);
+    wipePtr(unsafe dP.cast<u8>(), 72);
+    wipePtr(unsafe Pointer.of(dMont[0]).cast<u8>(), 72);
+    wipePtr(unsafe kP.cast<u8>(), 72);
     return Ok(encodeDerSig(Pointer.of(rOut[0]), Pointer.of(sOut[0]), blen));
   }
-  wipePtr(unsafe dP.cast<u8>(), 48);
-  wipePtr(unsafe kP.cast<u8>(), 48);
+  wipePtr(unsafe dP.cast<u8>(), 72);
+  wipePtr(unsafe kP.cast<u8>(), 72);
   return Err(new CryptoError(`${name} signing failed`));
 }
 
@@ -694,14 +901,14 @@ function ecVerifyDigest(
   const nR = Pointer.of(spec.nR[0]);
   const nR2 = Pointer.of(spec.nR2[0]);
 
-  let qx: Array<u64, 6> = Array.fill(0);
-  let qy: Array<u64, 6> = Array.fill(0);
+  let qx: Array<u64, 9> = Array.fill(0);
+  let qy: Array<u64, 9> = Array.fill(0);
   if (!decodePublicKey(publicKey, spec, Pointer.of(qx[0]), Pointer.of(qy[0]))) {
     return false;
   }
 
-  let r: Array<u64, 6> = Array.fill(0);
-  let s: Array<u64, 6> = Array.fill(0);
+  let r: Array<u64, 9> = Array.fill(0);
+  let s: Array<u64, 9> = Array.fill(0);
   const rP = Pointer.of(r[0]);
   const sP = Pointer.of(s[0]);
   if (!decodeDerSig(signature, blen, rP, sP, k)) {
@@ -711,27 +918,21 @@ function ecVerifyDigest(
     return false;
   }
 
-  let z: Array<u64, 6> = Array.fill(0);
+  let z: Array<u64, 9> = Array.fill(0);
   const zP = Pointer.of(z[0]);
-  const take = (digest.length as usize) < blen ? (digest.length as usize) : blen;
-  if (take > 0) {
-    bnFromBeBytes(zP, k, digest.pointer(), take);
-  }
-  if (bnCmp(zP, nP, k) >= 0) {
-    const _b = bnSub(zP, zP, nP, k);
-  }
+  digestToScalar(zP, digest, spec);
 
-  let sMont: Array<u64, 6> = Array.fill(0);
-  let wMont: Array<u64, 6> = Array.fill(0);
-  let zMont: Array<u64, 6> = Array.fill(0);
-  let rMont: Array<u64, 6> = Array.fill(0);
-  let u1Mont: Array<u64, 6> = Array.fill(0);
-  let u2Mont: Array<u64, 6> = Array.fill(0);
-  let u1: Array<u64, 6> = Array.fill(0);
-  let u2: Array<u64, 6> = Array.fill(0);
+  let sMont: Array<u64, 9> = Array.fill(0);
+  let wMont: Array<u64, 9> = Array.fill(0);
+  let zMont: Array<u64, 9> = Array.fill(0);
+  let rMont: Array<u64, 9> = Array.fill(0);
+  let u1Mont: Array<u64, 9> = Array.fill(0);
+  let u2Mont: Array<u64, 9> = Array.fill(0);
+  let u1: Array<u64, 9> = Array.fill(0);
+  let u2: Array<u64, 9> = Array.fill(0);
 
   bnMontMul(Pointer.of(sMont[0]), sP, nR2, nP, spec.nN0, k);
-  modInvert(Pointer.of(wMont[0]), Pointer.of(sMont[0]), nP, nR, spec.nN0, k);
+  modInvert(Pointer.of(wMont[0]), Pointer.of(sMont[0]), nP, nR, spec.nN0, k, spec.bitLen);
   bnMontMul(Pointer.of(zMont[0]), zP, nR2, nP, spec.nN0, k);
   bnMontMul(Pointer.of(rMont[0]), rP, nR2, nP, spec.nN0, k);
   bnMontMul(Pointer.of(u1Mont[0]), Pointer.of(zMont[0]), Pointer.of(wMont[0]), nP, spec.nN0, k);
@@ -739,12 +940,12 @@ function ecVerifyDigest(
   bnMontReduce(Pointer.of(u1[0]), Pointer.of(u1Mont[0]), nP, spec.nN0, k);
   bnMontReduce(Pointer.of(u2[0]), Pointer.of(u2Mont[0]), nP, spec.nN0, k);
 
-  let p1x: Array<u64, 6> = Array.fill(0);
-  let p1y: Array<u64, 6> = Array.fill(0);
-  let p1z: Array<u64, 6> = Array.fill(0);
-  let p2x: Array<u64, 6> = Array.fill(0);
-  let p2y: Array<u64, 6> = Array.fill(0);
-  let p2z: Array<u64, 6> = Array.fill(0);
+  let p1x: Array<u64, 9> = Array.fill(0);
+  let p1y: Array<u64, 9> = Array.fill(0);
+  let p1z: Array<u64, 9> = Array.fill(0);
+  let p2x: Array<u64, 9> = Array.fill(0);
+  let p2y: Array<u64, 9> = Array.fill(0);
+  let p2z: Array<u64, 9> = Array.fill(0);
   ptScalarMul(
     Pointer.of(p1x[0]),
     Pointer.of(p1y[0]),
@@ -777,17 +978,14 @@ function ecVerifyDigest(
     Pointer.of(p2x[0]),
     Pointer.of(p2y[0]),
     Pointer.of(p2z[0]),
-    Pointer.of(spec.p[0]),
-    spec.pN0,
-    Pointer.of(spec.bMont[0]),
-    k,
+    spec,
   );
 
-  let xBytes: Array<u8, 48> = Array.fill(0);
+  let xBytes: Array<u8, 66> = Array.fill(0);
   if (!ptToAffineBytes(Pointer.of(p1x[0]), Pointer.of(p1y[0]), Pointer.of(p1z[0]), spec, Pointer.of(xBytes[0]), null)) {
     return false;
   }
-  let v: Array<u64, 6> = Array.fill(0);
+  let v: Array<u64, 9> = Array.fill(0);
   bnFromBeBytes(Pointer.of(v[0]), k, Pointer.of(xBytes[0]), blen);
   if (bnCmp(Pointer.of(v[0]), nP, k) >= 0) {
     const _b = bnSub(Pointer.of(v[0]), Pointer.of(v[0]), nP, k);
@@ -832,5 +1030,97 @@ export class P384 {
   @mustUse
   static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, Sha384.bytes(message), signature, p384Spec());
+  }
+}
+
+export class P521 {
+  @mustUse
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    return ecPublicKey(privateKey, p521Spec(), "P-521");
+  }
+
+  @mustUse
+  static generate(): Result<P521KeyPair, CryptoError> {
+    const spec = p521Spec();
+    const priv = try ecGenerate(spec, "P-521");
+    const pub = try ecPublicKey(priv, spec, "P-521");
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  @mustUse
+  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+    return ecSharedSecret(privateKey, peerPublicKey, p521Spec(), "P-521");
+  }
+
+  @mustUse
+  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+    return ecSignDigest(privateKey, digest, p521Spec(), "P-521");
+  }
+
+  @mustUse
+  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+    return ecSignDigest(privateKey, Sha512.bytes(message), p521Spec(), "P-521");
+  }
+
+  @mustUse
+  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+    return ecVerifyDigest(publicKey, digest, signature, p521Spec());
+  }
+
+  @mustUse
+  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+    return ecVerifyDigest(publicKey, Sha512.bytes(message), signature, p521Spec());
+  }
+}
+
+export class Secp256k1 {
+  @mustUse
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    return ecPublicKey(privateKey, secp256k1Spec(), "secp256k1");
+  }
+
+  @mustUse
+  static publicKeyCompressed(privateKey: Bytes): Result<Bytes, CryptoError> {
+    const uncompressed = try ecPublicKey(privateKey, secp256k1Spec(), "secp256k1");
+    const out = bytesAlloc(33);
+    const yOdd = (uncompressed[64] & 1) !== 0;
+    unsafe {
+      out.pointer().write(yOdd ? 0x03 : 0x02);
+      const _c = memcpy(out.pointer().add(1), uncompressed.pointer().add(1), 32);
+    }
+    return Ok(out);
+  }
+
+  @mustUse
+  static generate(): Result<Secp256k1KeyPair, CryptoError> {
+    const spec = secp256k1Spec();
+    const priv = try ecGenerate(spec, "secp256k1");
+    const pub = try ecPublicKey(priv, spec, "secp256k1");
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  @mustUse
+  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+    return ecSharedSecret(privateKey, peerPublicKey, secp256k1Spec(), "secp256k1");
+  }
+
+  @mustUse
+  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+    return ecSignDigest(privateKey, digest, secp256k1Spec(), "secp256k1");
+  }
+
+  @mustUse
+  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+    return ecSignDigest(privateKey, Sha256.bytes(message), secp256k1Spec(), "secp256k1");
+  }
+
+  @mustUse
+  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+    return ecVerifyDigest(publicKey, digest, signature, secp256k1Spec());
+  }
+
+  @mustUse
+  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+    return ecVerifyDigest(publicKey, Sha256.bytes(message), signature, secp256k1Spec());
   }
 }
