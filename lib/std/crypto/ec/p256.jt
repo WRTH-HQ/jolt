@@ -1,7 +1,7 @@
 import { wrap } from "std/math";
-import { Atomic, Pointer } from "std/mem";
+import { asm, Atomic, Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
-import { ctBarrierU64, wipePtr } from "std/crypto/hw";
+import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, wipePtr } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
 import { bytesAlloc, calloc, free, memcpy } from "std/sys/libc";
 
@@ -196,6 +196,20 @@ function limbsToBe32(a: Pointer<u64>, out: Pointer<u8>): void {
   }
 }
 
+@target("x86_64")
+function feAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; xorq %rdx, %rdx; addq 0({b}), %r8; adcq 8({b}), %r9; adcq 16({b}), %r10; adcq 24({b}), %r11; adcq $0, %rdx; movq %r8, %rax; movq %r9, %rcx; movq %r10, %r12; movq %r11, %r13; subq $-1, %rax; movl $0xffffffff, %r14d; sbbq %r14, %rcx; sbbq $0, %r12; movabsq $0xffffffff00000001, %r14; sbbq %r14, %r13; sbbq $0, %rdx; cmovcq %r8, %rax; cmovcq %r9, %rcx; cmovcq %r10, %r12; cmovcq %r11, %r13; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r12, 16({out}); movq %r13, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
 function feAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     const c0 = (a.read() as u128) + (b.read() as u128);
@@ -234,6 +248,20 @@ function feAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   }
 }
 
+@target("x86_64")
+function feDbl(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; xorq %rdx, %rdx; addq %r8, %r8; adcq %r9, %r9; adcq %r10, %r10; adcq %r11, %r11; adcq $0, %rdx; movq %r8, %rax; movq %r9, %rcx; movq %r10, %r12; movq %r11, %r13; subq $-1, %rax; movl $0xffffffff, %r14d; sbbq %r14, %rcx; sbbq $0, %r12; movabsq $0xffffffff00000001, %r14; sbbq %r14, %r13; sbbq $0, %rdx; cmovcq %r8, %rax; cmovcq %r9, %rcx; cmovcq %r10, %r12; cmovcq %r11, %r13; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r12, 16({out}); movq %r13, 24({out})",
+      {
+        in: { out, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
 function feDbl(out: Pointer<u64>, a: Pointer<u64>): void {
   unsafe {
     const a0 = a.read();
@@ -272,6 +300,20 @@ function feDbl(out: Pointer<u64>, a: Pointer<u64>): void {
   }
 }
 
+@target("x86_64")
+function feSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; subq 0({b}), %r8; sbbq 8({b}), %r9; sbbq 16({b}), %r10; sbbq 24({b}), %r11; sbbq %rdx, %rdx; movl $0xffffffff, %eax; movabsq $0xffffffff00000001, %rcx; andq %rdx, %rax; andq %rdx, %rcx; addq %rdx, %r8; adcq %rax, %r9; adcq $0, %r10; adcq %rcx, %r11; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
 function feSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     const a0 = a.read();
@@ -425,7 +467,43 @@ function feReduce8(
   }
 }
 
-function feMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+@target("x86_64")
+function feMulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; mulxq 8({b}), %rax, %r10; mulxq 16({b}), %rcx, %r11; mulxq 24({b}), %r13, %r12; addq %rax, %r9; adcq %rcx, %r10; adcq %r13, %r11; adcq $0, %r12; movq %r8, %rax; movq %r8, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r8, %rdx; subq %rax, %r8; sbbq %rcx, %rdx; addq %rax, %r9; adcq %rcx, %r10; adcq %r8, %r11; adcq %rdx, %r12; movq $0, %r8; adcq $0, %r8; movq 8({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r9; mulxq 8({b}), %rax, %r14; adcq %rax, %r10; mulxq 16({b}), %rax, %rcx; adcq %rax, %r11; mulxq 24({b}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; movq %r9, %rax; movq %r9, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r9, %rdx; subq %rax, %r9; sbbq %rcx, %rdx; addq %rax, %r10; adcq %rcx, %r11; adcq %r9, %r12; adcq %rdx, %r8; movq $0, %r9; adcq $0, %r9; movq 16({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r10; mulxq 8({b}), %rax, %r14; adcq %rax, %r11; mulxq 16({b}), %rax, %rcx; adcq %rax, %r12; mulxq 24({b}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; movq %r10, %rax; movq %r10, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r10, %rdx; subq %rax, %r10; sbbq %rcx, %rdx; addq %rax, %r11; adcq %rcx, %r12; adcq %r10, %r8; adcq %rdx, %r9; movq $0, %r10; adcq $0, %r10; movq 24({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r11; mulxq 8({b}), %rax, %r14; adcq %rax, %r12; mulxq 16({b}), %rax, %rcx; adcq %rax, %r8; mulxq 24({b}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; movq %r11, %rax; movq %r11, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r11, %rdx; subq %rax, %r11; sbbq %rcx, %rdx; addq %rax, %r12; adcq %rcx, %r8; adcq %r11, %r9; adcq %rdx, %r10; movq $0, %r11; adcq $0, %r11; movq %r12, %rax; movq %r8, %rcx; movq %r9, %r13; movq %r10, %r14; subq $-1, %rax; movl $0xffffffff, %edx; sbbq %rdx, %rcx; sbbq $0, %r13; movabsq $0xffffffff00000001, %rdx; sbbq %rdx, %r14; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r8, %rcx; cmovcq %r9, %r13; cmovcq %r10, %r14; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r13, 16({out}); movq %r14, 24({out})",
+      {
+        in: { out, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function feMulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  feMulSoft(out, a, b);
+}
+
+@target("x86_64")
+function feSqrBmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 8({a}), %r9, %r10; mulxq 16({a}), %rax, %r11; mulxq 24({a}), %rcx, %r12; addq %rax, %r10; adcq %rcx, %r11; adcq $0, %r12; movq 8({a}), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r11; mulxq 24({a}), %rax, %r13; adcq %rax, %r12; adcq $0, %r13; addq %rcx, %r12; adcq $0, %r13; movq 16({a}), %rdx; mulxq 24({a}), %rax, %r14; addq %rax, %r13; adcq $0, %r14; xorq %r15, %r15; addq %r9, %r9; adcq %r10, %r10; adcq %r11, %r11; adcq %r12, %r12; adcq %r13, %r13; adcq %r14, %r14; adcq $0, %r15; movq 0({a}), %rdx; mulxq %rdx, %r8, %rax; addq %rax, %r9; movq 8({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r10; adcq %rcx, %r11; movq 16({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r12; adcq %rcx, %r13; movq 24({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r14; adcq %rcx, %r15; movq %r8, %rax; movq %r8, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r8, %rdx; subq %rax, %r8; sbbq %rcx, %rdx; addq %rax, %r9; adcq %rcx, %r10; adcq %r8, %r11; adcq %rdx, %r12; movq $0, %r8; adcq $0, %r8; movq %r9, %rax; movq %r9, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r9, %rdx; subq %rax, %r9; sbbq %rcx, %rdx; addq %rax, %r10; adcq %rcx, %r11; adcq %r9, %r12; adcq %rdx, %r13; movq $0, %r9; adcq $0, %r9; addq %r8, %r13; adcq $0, %r9; movq %r10, %rax; movq %r10, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r10, %rdx; subq %rax, %r10; sbbq %rcx, %rdx; addq %rax, %r11; adcq %rcx, %r12; adcq %r10, %r13; adcq %rdx, %r14; movq $0, %r10; adcq $0, %r10; addq %r9, %r14; adcq $0, %r10; movq %r11, %rax; movq %r11, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r11, %rdx; subq %rax, %r11; sbbq %rcx, %rdx; addq %rax, %r12; adcq %rcx, %r13; adcq %r11, %r14; adcq %rdx, %r15; movq $0, %r11; adcq $0, %r11; addq %r10, %r15; adcq $0, %r11; movq %r12, %rax; movq %r13, %rcx; movq %r14, %r8; movq %r15, %r9; subq $-1, %rax; movl $0xffffffff, %edx; sbbq %rdx, %rcx; sbbq $0, %r8; movabsq $0xffffffff00000001, %rdx; sbbq %rdx, %r9; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r13, %rcx; cmovcq %r14, %r8; cmovcq %r15, %r9; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r8, 16({out}); movq %r9, 24({out})",
+      {
+        in: { out, a },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function feSqrBmi2(out: Pointer<u64>, a: Pointer<u64>): void {
+  feSqrSoft(out, a);
+}
+
+function feMulSoft(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     const a0 = a.read() as u128;
     const a1 = a.add(1).read() as u128;
@@ -480,7 +558,15 @@ function feMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   }
 }
 
-function feSqr(out: Pointer<u64>, a: Pointer<u64>): void {
+function feMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    feMulBmi2(out, a, b);
+    return;
+  }
+  feMulSoft(out, a, b);
+}
+
+function feSqrSoft(out: Pointer<u64>, a: Pointer<u64>): void {
   unsafe {
     const a0 = a.read() as u128;
     const a1 = a.add(1).read() as u128;
@@ -542,10 +628,25 @@ function feSqr(out: Pointer<u64>, a: Pointer<u64>): void {
   }
 }
 
+function feSqr(out: Pointer<u64>, a: Pointer<u64>): void {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    feSqrBmi2(out, a);
+    return;
+  }
+  feSqrSoft(out, a);
+}
+
 function feSqrN(out: Pointer<u64>, a: Pointer<u64>, n: i32): void {
-  feSqr(out, a);
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    feSqrBmi2(out, a);
+    for (let i: i32 = 1; i < n; i += 1) {
+      feSqrBmi2(out, out);
+    }
+    return;
+  }
+  feSqrSoft(out, a);
   for (let i: i32 = 1; i < n; i += 1) {
-    feSqr(out, out);
+    feSqrSoft(out, out);
   }
 }
 
@@ -847,7 +948,32 @@ function scMontReduce8(
   }
 }
 
-function scMontMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+@target("x86_64")
+function scMontMulBmi2Asm(buf: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  unsafe {
+    asm(
+      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; mulxq 8({b}), %rax, %r10; mulxq 16({b}), %rcx, %r11; mulxq 24({b}), %r13, %r12; addq %rax, %r9; adcq %rcx, %r10; adcq %r13, %r11; adcq $0, %r12; movq %r8, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r8; mulxq 8({buf}), %rax, %r14; adcq %rax, %r9; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r10; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r11; adcq $0, %r12; movq $0, %r8; addq %r13, %r9; adcq %r14, %r10; adcq %rcx, %r11; adcq %rdx, %r12; adcq $0, %r8; movq 8({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r9; mulxq 8({b}), %rax, %r14; adcq %rax, %r10; mulxq 16({b}), %rax, %rcx; adcq %rax, %r11; mulxq 24({b}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; movq %r9, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r9; mulxq 8({buf}), %rax, %r14; adcq %rax, %r10; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r11; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; movq $0, %r9; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; adcq $0, %r9; movq 16({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r10; mulxq 8({b}), %rax, %r14; adcq %rax, %r11; mulxq 16({b}), %rax, %rcx; adcq %rax, %r12; mulxq 24({b}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; movq %r10, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r10; mulxq 8({buf}), %rax, %r14; adcq %rax, %r11; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r12; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; movq $0, %r10; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; adcq $0, %r10; movq 24({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r11; mulxq 8({b}), %rax, %r14; adcq %rax, %r12; mulxq 16({b}), %rax, %rcx; adcq %rax, %r8; mulxq 24({b}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; movq %r11, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r11; mulxq 8({buf}), %rax, %r14; adcq %rax, %r12; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r8; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; movq $0, %r11; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; adcq $0, %r11; movq %r12, %rax; movq %r8, %rcx; movq %r9, %r13; movq %r10, %r14; subq 0({buf}), %rax; sbbq 8({buf}), %rcx; sbbq 16({buf}), %r13; sbbq 24({buf}), %r14; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r8, %rcx; cmovcq %r9, %r13; cmovcq %r10, %r14; movq %rax, 0({buf}); movq %rcx, 8({buf}); movq %r13, 16({buf}); movq %r14, 24({buf})",
+      {
+        in: { buf, a, b },
+        clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function scMontMulBmi2Asm(buf: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  scMontMulSoft(buf, a, b);
+}
+
+function scMontMulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  let buf: Array<u64, 5> = [N0, N1, N2, N3, N_N0];
+  const bufP = Pointer.of(buf[0]);
+  scMontMulBmi2Asm(bufP, a, b);
+  feCopy(out, bufP);
+}
+
+function scMontMulSoft(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     const a0 = a.read() as u128;
     const a1 = a.add(1).read() as u128;
@@ -902,7 +1028,15 @@ function scMontMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   }
 }
 
-function scMontSqr(out: Pointer<u64>, a: Pointer<u64>): void {
+function scMontMul(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    scMontMulBmi2(out, a, b);
+    return;
+  }
+  scMontMulSoft(out, a, b);
+}
+
+function scMontSqrSoft(out: Pointer<u64>, a: Pointer<u64>): void {
   unsafe {
     const a0 = a.read() as u128;
     const a1 = a.add(1).read() as u128;
@@ -958,10 +1092,25 @@ function scMontSqr(out: Pointer<u64>, a: Pointer<u64>): void {
   }
 }
 
+function scMontSqr(out: Pointer<u64>, a: Pointer<u64>): void {
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    scMontMulBmi2(out, a, a);
+    return;
+  }
+  scMontSqrSoft(out, a);
+}
+
 function scMontSqrN(out: Pointer<u64>, a: Pointer<u64>, n: i32): void {
-  scMontSqr(out, a);
+  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    scMontMulBmi2(out, a, a);
+    for (let i: i32 = 1; i < n; i += 1) {
+      scMontMulBmi2(out, out, out);
+    }
+    return;
+  }
+  scMontSqrSoft(out, a);
   for (let i: i32 = 1; i < n; i += 1) {
-    scMontSqr(out, out);
+    scMontSqrSoft(out, out);
   }
 }
 
@@ -1589,6 +1738,81 @@ function getBits6(scalar: Pointer<u64>, bitPos: usize): i32 {
   return (val & 0x3f) as i32;
 }
 
+@target("x86_64")
+function ctGatherAffineAvx2(
+  qx: Pointer<u64>,
+  qy: Pointer<u64>,
+  tbl: Pointer<u64>,
+  count: u64,
+  targetIdx: u64,
+): void {
+  unsafe {
+    asm(
+      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vmovq {targetIdx}, %xmm2; vpbroadcastq %xmm2, %ymm2; movq $1, %rax; movq {tbl}, %rcx; 1: vmovq %rax, %xmm3; vpbroadcastq %xmm3, %ymm3; vpcmpeqq %ymm2, %ymm3, %ymm3; vpand 0(%rcx), %ymm3, %ymm4; vpor %ymm4, %ymm0, %ymm0; vpand 32(%rcx), %ymm3, %ymm4; vpor %ymm4, %ymm1, %ymm1; addq $64, %rcx; incq %rax; cmpq {count}, %rax; jbe 1b; vmovdqu %ymm0, 0({qx}); vmovdqu %ymm1, 0({qy}); vzeroupper",
+      {
+        in: { qx, qy, tbl, count, targetIdx },
+        clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function ctGatherAffineAvx2(
+  qx: Pointer<u64>,
+  qy: Pointer<u64>,
+  tbl: Pointer<u64>,
+  count: u64,
+  targetIdx: u64,
+): void {
+  feCopy(qx, tbl);
+  feCopy(qy, unsafe tbl.add(4));
+  for (let j: u64 = 2; j <= count; j += 1) {
+    const sel = ctEqU64(targetIdx, j);
+    feCmov(qx, unsafe tbl.add(((j - 1) as usize) * 8), sel);
+    feCmov(qy, unsafe tbl.add(((j - 1) as usize) * 8 + 4), sel);
+  }
+}
+
+@target("x86_64")
+function ctGatherJac15Avx2(
+  wx: Pointer<u64>,
+  wy: Pointer<u64>,
+  wz: Pointer<u64>,
+  tbl: Pointer<u64>,
+  targetIdx: u64,
+): void {
+  unsafe {
+    asm(
+      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vmovq {targetIdx}, %xmm3; vpbroadcastq %xmm3, %ymm3; movq $1, %rax; movq {tbl}, %rcx; 1: vmovq %rax, %xmm4; vpbroadcastq %xmm4, %ymm4; vpcmpeqq %ymm3, %ymm4, %ymm4; vpand 0(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm0, %ymm0; vpand 32(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm1, %ymm1; vpand 64(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm2, %ymm2; addq $96, %rcx; incq %rax; cmpq $15, %rax; jbe 1b; vmovdqu %ymm0, 0({wx}); vmovdqu %ymm1, 0({wy}); vmovdqu %ymm2, 0({wz}); vzeroupper",
+      {
+        in: { wx, wy, wz, tbl, targetIdx },
+        clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "cc", "memory"],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function ctGatherJac15Avx2(
+  wx: Pointer<u64>,
+  wy: Pointer<u64>,
+  wz: Pointer<u64>,
+  tbl: Pointer<u64>,
+  targetIdx: u64,
+): void {
+  feCopy(wx, tbl);
+  feCopy(wy, unsafe tbl.add(4));
+  feCopy(wz, unsafe tbl.add(8));
+  for (let j: usize = 2; j <= 15; j += 1) {
+    const sel = ctEqU64(targetIdx, j as u64);
+    const entry = unsafe tbl.add((j - 1) * 12);
+    feCmov(wx, entry, sel);
+    feCmov(wy, unsafe entry.add(4), sel);
+    feCmov(wz, unsafe entry.add(8), sel);
+  }
+}
+
 // Constant-time k * G using signed 6-bit comb (0 doublings, 43 mixed affine adds).
 function scalarMulBaseCt(
   ox: Pointer<u64>,
@@ -1597,6 +1821,7 @@ function scalarMulBaseCt(
   scalar: Pointer<u64>,
 ): void {
   const tbl = getBaseTable();
+  const useAvx2 = (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0;
   let rx: Array<u64, 4> = [0, 0, 0, 0];
   let ry: Array<u64, 4> = [PR0, PR1, PR2, PR3];
   let rz: Array<u64, 4> = [0, 0, 0, 0];
@@ -1622,12 +1847,16 @@ function scalarMulBaseCt(
     const qInf: u64 = ctEqU64(absD, 0);
 
     const base = unsafe tbl.add(w * 256);
-    feCopy(qxP, base);
-    feCopy(qyP, unsafe base.add(4));
-    for (let j: usize = 2; j <= 32; j += 1) {
-      const sel = ctEqU64(absD, j as u64);
-      feCmov(qxP, unsafe base.add((j - 1) * 8), sel);
-      feCmov(qyP, unsafe base.add((j - 1) * 8 + 4), sel);
+    if (useAvx2) {
+      ctGatherAffineAvx2(qxP, qyP, base, 32, absD);
+    } else {
+      feCopy(qxP, base);
+      feCopy(qyP, unsafe base.add(4));
+      for (let j: usize = 2; j <= 32; j += 1) {
+        const sel = ctEqU64(absD, j as u64);
+        feCmov(qxP, unsafe base.add((j - 1) * 8), sel);
+        feCmov(qyP, unsafe base.add((j - 1) * 8 + 4), sel);
+      }
     }
     feNeg(qyNegP, qyP);
     feCmov(qyP, qyNegP, neg);
@@ -1637,12 +1866,16 @@ function scalarMulBaseCt(
   const topVal = (getBits6(scalar, 252) + carry) as u64;
   const topInf = ctEqU64(topVal, 0);
   const topBase = unsafe tbl.add(42 * 256);
-  feCopy(qxP, topBase);
-  feCopy(qyP, unsafe topBase.add(4));
-  for (let j: usize = 2; j <= 16; j += 1) {
-    const sel = ctEqU64(topVal, j as u64);
-    feCmov(qxP, unsafe topBase.add((j - 1) * 8), sel);
-    feCmov(qyP, unsafe topBase.add((j - 1) * 8 + 4), sel);
+  if (useAvx2) {
+    ctGatherAffineAvx2(qxP, qyP, topBase, 16, topVal);
+  } else {
+    feCopy(qxP, topBase);
+    feCopy(qyP, unsafe topBase.add(4));
+    for (let j: usize = 2; j <= 16; j += 1) {
+      const sel = ctEqU64(topVal, j as u64);
+      feCmov(qxP, unsafe topBase.add((j - 1) * 8), sel);
+      feCmov(qyP, unsafe topBase.add((j - 1) * 8 + 4), sel);
+    }
   }
   jacAddMixedCt(rxP, ryP, rzP, rxP, ryP, rzP, qxP, qyP, topInf);
 
@@ -1705,6 +1938,7 @@ function scalarMulVarCt(
   py: Pointer<u64>,
   scalar: Pointer<u64>,
 ): void {
+  const useAvx2 = (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0;
   // Table T[0..14] = 1P .. 15P in Jacobian (12 u64s each).
   let tbl: Array<u64, 180> = Array.fill(0);
   const tblP = Pointer.of(tbl[0]);
@@ -1752,15 +1986,19 @@ function scalarMulVarCt(
     const nib = ((unsafe scalar.add(limb).read()) >> shift) & 0x0f;
     const qInf = ctEqU64(nib, 0);
 
-    feCopy(wxP, tblP);
-    feCopy(wyP, unsafe tblP.add(4));
-    feCopy(wzP, unsafe tblP.add(8));
-    for (let j: usize = 2; j <= 15; j += 1) {
-      const sel = ctEqU64(nib, j as u64);
-      const entry = unsafe tblP.add((j - 1) * 12);
-      feCmov(wxP, entry, sel);
-      feCmov(wyP, unsafe entry.add(4), sel);
-      feCmov(wzP, unsafe entry.add(8), sel);
+    if (useAvx2) {
+      ctGatherJac15Avx2(wxP, wyP, wzP, tblP, nib);
+    } else {
+      feCopy(wxP, tblP);
+      feCopy(wyP, unsafe tblP.add(4));
+      feCopy(wzP, unsafe tblP.add(8));
+      for (let j: usize = 2; j <= 15; j += 1) {
+        const sel = ctEqU64(nib, j as u64);
+        const entry = unsafe tblP.add((j - 1) * 12);
+        feCmov(wxP, entry, sel);
+        feCmov(wyP, unsafe entry.add(4), sel);
+        feCmov(wzP, unsafe entry.add(8), sel);
+      }
     }
     jacAddCt(rxP, ryP, rzP, rxP, ryP, rzP, wxP, wyP, wzP, qInf);
   }
