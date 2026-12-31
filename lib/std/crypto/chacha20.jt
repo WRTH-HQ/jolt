@@ -1,27 +1,17 @@
 import { wrap } from "std/math";
-import { Pointer } from "std/mem";
+import { asm, Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
 import {
   CPU_X86_AVX2_BMI2,
-  V256,
   cpuCryptoFeatures,
   ctBarrierU64,
   ctBarrierU8,
   jolt_v128_add32,
   jolt_v128_from_u32,
-  jolt_v128_load,
   jolt_v128_shl32,
   jolt_v128_shr32,
   jolt_v128_store,
   jolt_v128_xor,
-  jolt_v256_add32,
-  jolt_v256_dup128,
-  jolt_v256_pair,
-  jolt_v256_shl32,
-  jolt_v256_shr32,
-  jolt_v256_shuf32_128,
-  jolt_v256_store,
-  jolt_v256_xor,
   wipePtr,
 } from "std/crypto/hw";
 import { bytesAlloc, memcpy } from "std/sys/libc";
@@ -143,47 +133,30 @@ function chacha20Block(
 }
 
 @target("x86_64")
-@targetFeature("+avx2")
-function v256Rotl16(v: V256): V256 {
-  return jolt_v256_xor(jolt_v256_shl32(v, 16), jolt_v256_shr32(v, 16));
-}
-
-@target("x86_64")
-@targetFeature("+avx2")
-function v256Rotl12(v: V256): V256 {
-  return jolt_v256_xor(jolt_v256_shl32(v, 12), jolt_v256_shr32(v, 20));
-}
-
-@target("x86_64")
-@targetFeature("+avx2")
-function v256Rotl8(v: V256): V256 {
-  return jolt_v256_xor(jolt_v256_shl32(v, 8), jolt_v256_shr32(v, 24));
-}
-
-@target("x86_64")
-@targetFeature("+avx2")
-function v256Rotl7(v: V256): V256 {
-  return jolt_v256_xor(jolt_v256_shl32(v, 7), jolt_v256_shr32(v, 25));
-}
-
-@target("x86_64")
-@targetFeature("+avx2")
-function storePairXorRow(
-  v: V256,
-  in0: Pointer<u8>,
-  in1: Pointer<u8>,
-  out0: Pointer<u8>,
-  out1: Pointer<u8>,
-  tmp: Pointer<u8>,
+function chacha20XorAvx2Asm(
+  state: Pointer<u32>,
+  masks: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  blocks8: usize,
 ): void {
-  const x = jolt_v256_xor(v, jolt_v256_pair(jolt_v128_load(in0), jolt_v128_load(in1)));
-  jolt_v256_store(tmp, x);
-  jolt_v128_store(out0, jolt_v128_load(tmp));
-  jolt_v128_store(out1, jolt_v128_load(unsafe tmp.add(16)));
+  unsafe {
+    asm(
+      "movq {inPtr}, %r8; movq {outPtr}, %r9; movq {blocks8}, %r10; 1: vpbroadcastd 0({state}), %ymm0; vpbroadcastd 4({state}), %ymm1; vpbroadcastd 8({state}), %ymm2; vpbroadcastd 12({state}), %ymm3; vpbroadcastd 16({state}), %ymm4; vpbroadcastd 20({state}), %ymm5; vpbroadcastd 24({state}), %ymm6; vpbroadcastd 28({state}), %ymm7; vpbroadcastd 32({state}), %ymm8; vpbroadcastd 36({state}), %ymm9; vpbroadcastd 40({state}), %ymm10; vpbroadcastd 44({state}), %ymm11; vmovdqu 64({masks}), %ymm12; vpbroadcastd 52({state}), %ymm13; vpbroadcastd 56({state}), %ymm14; vpbroadcastd 60({state}), %ymm15; vmovdqu %ymm15, 128({masks}); movq $10, %rcx; 2: vpaddd %ymm4, %ymm0, %ymm0; vpaddd %ymm5, %ymm1, %ymm1; vpaddd %ymm6, %ymm2, %ymm2; vpxor %ymm0, %ymm12, %ymm12; vpxor %ymm1, %ymm13, %ymm13; vpxor %ymm2, %ymm14, %ymm14; vpshufb 0({masks}), %ymm12, %ymm12; vpshufb 0({masks}), %ymm13, %ymm13; vpshufb 0({masks}), %ymm14, %ymm14; vpaddd %ymm12, %ymm8, %ymm8; vpaddd %ymm13, %ymm9, %ymm9; vpaddd %ymm14, %ymm10, %ymm10; vpxor %ymm8, %ymm4, %ymm4; vpxor %ymm9, %ymm5, %ymm5; vpxor %ymm10, %ymm6, %ymm6; vpslld $12, %ymm4, %ymm15; vpsrld $20, %ymm4, %ymm4; vpxor %ymm15, %ymm4, %ymm4; vpslld $12, %ymm5, %ymm15; vpsrld $20, %ymm5, %ymm5; vpxor %ymm15, %ymm5, %ymm5; vpslld $12, %ymm6, %ymm15; vpsrld $20, %ymm6, %ymm6; vpxor %ymm15, %ymm6, %ymm6; vpaddd %ymm4, %ymm0, %ymm0; vpaddd %ymm5, %ymm1, %ymm1; vpaddd %ymm6, %ymm2, %ymm2; vpxor %ymm0, %ymm12, %ymm12; vpxor %ymm1, %ymm13, %ymm13; vpxor %ymm2, %ymm14, %ymm14; vpshufb 32({masks}), %ymm12, %ymm12; vpshufb 32({masks}), %ymm13, %ymm13; vpshufb 32({masks}), %ymm14, %ymm14; vpaddd %ymm12, %ymm8, %ymm8; vpaddd %ymm13, %ymm9, %ymm9; vpaddd %ymm14, %ymm10, %ymm10; vpxor %ymm8, %ymm4, %ymm4; vpxor %ymm9, %ymm5, %ymm5; vpxor %ymm10, %ymm6, %ymm6; vpslld $7, %ymm4, %ymm15; vpsrld $25, %ymm4, %ymm4; vpxor %ymm15, %ymm4, %ymm4; vpslld $7, %ymm5, %ymm15; vpsrld $25, %ymm5, %ymm5; vpxor %ymm15, %ymm5, %ymm5; vpslld $7, %ymm6, %ymm15; vpsrld $25, %ymm6, %ymm6; vpxor %ymm15, %ymm6, %ymm6; vmovdqu 128({masks}), %ymm15; vmovdqu %ymm12, 128({masks}); vmovdqa %ymm15, %ymm12; vpaddd %ymm7, %ymm3, %ymm3; vpxor %ymm3, %ymm12, %ymm12; vpshufb 0({masks}), %ymm12, %ymm12; vpaddd %ymm12, %ymm11, %ymm11; vpxor %ymm11, %ymm7, %ymm7; vpslld $12, %ymm7, %ymm15; vpsrld $20, %ymm7, %ymm7; vpxor %ymm15, %ymm7, %ymm7; vpaddd %ymm7, %ymm3, %ymm3; vpxor %ymm3, %ymm12, %ymm12; vpshufb 32({masks}), %ymm12, %ymm12; vpaddd %ymm12, %ymm11, %ymm11; vpxor %ymm11, %ymm7, %ymm7; vpslld $7, %ymm7, %ymm15; vpsrld $25, %ymm7, %ymm7; vpxor %ymm15, %ymm7, %ymm7; vpaddd %ymm5, %ymm0, %ymm0; vpxor %ymm0, %ymm12, %ymm12; vpshufb 0({masks}), %ymm12, %ymm12; vpaddd %ymm12, %ymm10, %ymm10; vpxor %ymm10, %ymm5, %ymm5; vpslld $12, %ymm5, %ymm15; vpsrld $20, %ymm5, %ymm5; vpxor %ymm15, %ymm5, %ymm5; vpaddd %ymm5, %ymm0, %ymm0; vpxor %ymm0, %ymm12, %ymm12; vpshufb 32({masks}), %ymm12, %ymm12; vpaddd %ymm12, %ymm10, %ymm10; vpxor %ymm10, %ymm5, %ymm5; vpslld $7, %ymm5, %ymm15; vpsrld $25, %ymm5, %ymm5; vpxor %ymm15, %ymm5, %ymm5; vmovdqu 128({masks}), %ymm15; vmovdqu %ymm12, 128({masks}); vmovdqa %ymm15, %ymm12; vpaddd %ymm6, %ymm1, %ymm1; vpaddd %ymm7, %ymm2, %ymm2; vpaddd %ymm4, %ymm3, %ymm3; vpxor %ymm1, %ymm12, %ymm12; vpxor %ymm2, %ymm13, %ymm13; vpxor %ymm3, %ymm14, %ymm14; vpshufb 0({masks}), %ymm12, %ymm12; vpshufb 0({masks}), %ymm13, %ymm13; vpshufb 0({masks}), %ymm14, %ymm14; vpaddd %ymm12, %ymm11, %ymm11; vpaddd %ymm13, %ymm8, %ymm8; vpaddd %ymm14, %ymm9, %ymm9; vpxor %ymm11, %ymm6, %ymm6; vpxor %ymm8, %ymm7, %ymm7; vpxor %ymm9, %ymm4, %ymm4; vpslld $12, %ymm6, %ymm15; vpsrld $20, %ymm6, %ymm6; vpxor %ymm15, %ymm6, %ymm6; vpslld $12, %ymm7, %ymm15; vpsrld $20, %ymm7, %ymm7; vpxor %ymm15, %ymm7, %ymm7; vpslld $12, %ymm4, %ymm15; vpsrld $20, %ymm4, %ymm4; vpxor %ymm15, %ymm4, %ymm4; vpaddd %ymm6, %ymm1, %ymm1; vpaddd %ymm7, %ymm2, %ymm2; vpaddd %ymm4, %ymm3, %ymm3; vpxor %ymm1, %ymm12, %ymm12; vpxor %ymm2, %ymm13, %ymm13; vpxor %ymm3, %ymm14, %ymm14; vpshufb 32({masks}), %ymm12, %ymm12; vpshufb 32({masks}), %ymm13, %ymm13; vpshufb 32({masks}), %ymm14, %ymm14; vpaddd %ymm12, %ymm11, %ymm11; vpaddd %ymm13, %ymm8, %ymm8; vpaddd %ymm14, %ymm9, %ymm9; vpxor %ymm11, %ymm6, %ymm6; vpxor %ymm8, %ymm7, %ymm7; vpxor %ymm9, %ymm4, %ymm4; vpslld $7, %ymm6, %ymm15; vpsrld $25, %ymm6, %ymm6; vpxor %ymm15, %ymm6, %ymm6; vpslld $7, %ymm7, %ymm15; vpsrld $25, %ymm7, %ymm7; vpxor %ymm15, %ymm7, %ymm7; vpslld $7, %ymm4, %ymm15; vpsrld $25, %ymm4, %ymm4; vpxor %ymm15, %ymm4, %ymm4; decq %rcx; jnz 2b; vmovdqu %ymm14, 160({masks}); vpbroadcastd 0({state}), %ymm15; vpaddd %ymm15, %ymm0, %ymm0; vpbroadcastd 4({state}), %ymm15; vpaddd %ymm15, %ymm1, %ymm1; vpbroadcastd 8({state}), %ymm15; vpaddd %ymm15, %ymm2, %ymm2; vpbroadcastd 12({state}), %ymm15; vpaddd %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm14; vpunpckhdq %ymm1, %ymm0, %ymm0; vpunpckldq %ymm3, %ymm2, %ymm15; vpunpckhdq %ymm3, %ymm2, %ymm2; vpunpcklqdq %ymm15, %ymm14, %ymm1; vpunpckhqdq %ymm15, %ymm14, %ymm3; vpunpcklqdq %ymm2, %ymm0, %ymm14; vpunpckhqdq %ymm2, %ymm0, %ymm15; vpxor 0(%r8), %xmm1, %xmm0; vmovdqu %xmm0, 0(%r9); vextracti128 $1, %ymm1, %xmm0; vpxor 256(%r8), %xmm0, %xmm0; vmovdqu %xmm0, 256(%r9); vpxor 64(%r8), %xmm3, %xmm0; vmovdqu %xmm0, 64(%r9); vextracti128 $1, %ymm3, %xmm0; vpxor 320(%r8), %xmm0, %xmm0; vmovdqu %xmm0, 320(%r9); vpxor 128(%r8), %xmm14, %xmm0; vmovdqu %xmm0, 128(%r9); vextracti128 $1, %ymm14, %xmm0; vpxor 384(%r8), %xmm0, %xmm0; vmovdqu %xmm0, 384(%r9); vpxor 192(%r8), %xmm15, %xmm0; vmovdqu %xmm0, 192(%r9); vextracti128 $1, %ymm15, %xmm0; vpxor 448(%r8), %xmm0, %xmm0; vmovdqu %xmm0, 448(%r9); vpbroadcastd 16({state}), %ymm0; vpaddd %ymm0, %ymm4, %ymm4; vpbroadcastd 20({state}), %ymm0; vpaddd %ymm0, %ymm5, %ymm5; vpbroadcastd 24({state}), %ymm0; vpaddd %ymm0, %ymm6, %ymm6; vpbroadcastd 28({state}), %ymm0; vpaddd %ymm0, %ymm7, %ymm7; vpunpckldq %ymm5, %ymm4, %ymm0; vpunpckhdq %ymm5, %ymm4, %ymm4; vpunpckldq %ymm7, %ymm6, %ymm1; vpunpckhdq %ymm7, %ymm6, %ymm6; vpunpcklqdq %ymm1, %ymm0, %ymm5; vpunpckhqdq %ymm1, %ymm0, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpxor 16(%r8), %xmm5, %xmm2; vmovdqu %xmm2, 16(%r9); vextracti128 $1, %ymm5, %xmm2; vpxor 272(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 272(%r9); vpxor 80(%r8), %xmm7, %xmm2; vmovdqu %xmm2, 80(%r9); vextracti128 $1, %ymm7, %xmm2; vpxor 336(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 336(%r9); vpxor 144(%r8), %xmm0, %xmm2; vmovdqu %xmm2, 144(%r9); vextracti128 $1, %ymm0, %xmm2; vpxor 400(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 400(%r9); vpxor 208(%r8), %xmm1, %xmm2; vmovdqu %xmm2, 208(%r9); vextracti128 $1, %ymm1, %xmm2; vpxor 464(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 464(%r9); vpbroadcastd 32({state}), %ymm0; vpaddd %ymm0, %ymm8, %ymm8; vpbroadcastd 36({state}), %ymm0; vpaddd %ymm0, %ymm9, %ymm9; vpbroadcastd 40({state}), %ymm0; vpaddd %ymm0, %ymm10, %ymm10; vpbroadcastd 44({state}), %ymm0; vpaddd %ymm0, %ymm11, %ymm11; vpunpckldq %ymm9, %ymm8, %ymm0; vpunpckhdq %ymm9, %ymm8, %ymm8; vpunpckldq %ymm11, %ymm10, %ymm1; vpunpckhdq %ymm11, %ymm10, %ymm10; vpunpcklqdq %ymm1, %ymm0, %ymm9; vpunpckhqdq %ymm1, %ymm0, %ymm11; vpunpcklqdq %ymm10, %ymm8, %ymm0; vpunpckhqdq %ymm10, %ymm8, %ymm1; vpxor 32(%r8), %xmm9, %xmm2; vmovdqu %xmm2, 32(%r9); vextracti128 $1, %ymm9, %xmm2; vpxor 288(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 288(%r9); vpxor 96(%r8), %xmm11, %xmm2; vmovdqu %xmm2, 96(%r9); vextracti128 $1, %ymm11, %xmm2; vpxor 352(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 352(%r9); vpxor 160(%r8), %xmm0, %xmm2; vmovdqu %xmm2, 160(%r9); vextracti128 $1, %ymm0, %xmm2; vpxor 416(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 416(%r9); vpxor 224(%r8), %xmm1, %xmm2; vmovdqu %xmm2, 224(%r9); vextracti128 $1, %ymm1, %xmm2; vpxor 480(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 480(%r9); vmovdqu 160({masks}), %ymm14; vmovdqu 128({masks}), %ymm15; vpaddd 64({masks}), %ymm12, %ymm12; vpbroadcastd 52({state}), %ymm0; vpaddd %ymm0, %ymm13, %ymm13; vpbroadcastd 56({state}), %ymm0; vpaddd %ymm0, %ymm14, %ymm14; vpbroadcastd 60({state}), %ymm0; vpaddd %ymm0, %ymm15, %ymm15; vpunpckldq %ymm13, %ymm12, %ymm0; vpunpckhdq %ymm13, %ymm12, %ymm12; vpunpckldq %ymm15, %ymm14, %ymm1; vpunpckhdq %ymm15, %ymm14, %ymm14; vpunpcklqdq %ymm1, %ymm0, %ymm13; vpunpckhqdq %ymm1, %ymm0, %ymm15; vpunpcklqdq %ymm14, %ymm12, %ymm0; vpunpckhqdq %ymm14, %ymm12, %ymm1; vpxor 48(%r8), %xmm13, %xmm2; vmovdqu %xmm2, 48(%r9); vextracti128 $1, %ymm13, %xmm2; vpxor 304(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 304(%r9); vpxor 112(%r8), %xmm15, %xmm2; vmovdqu %xmm2, 112(%r9); vextracti128 $1, %ymm15, %xmm2; vpxor 368(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 368(%r9); vpxor 176(%r8), %xmm0, %xmm2; vmovdqu %xmm2, 176(%r9); vextracti128 $1, %ymm0, %xmm2; vpxor 432(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 432(%r9); vpxor 240(%r8), %xmm1, %xmm2; vmovdqu %xmm2, 240(%r9); vextracti128 $1, %ymm1, %xmm2; vpxor 496(%r8), %xmm2, %xmm2; vmovdqu %xmm2, 496(%r9); vmovdqu 64({masks}), %ymm0; vpaddd 96({masks}), %ymm0, %ymm0; vmovdqu %ymm0, 64({masks}); addq $512, %r8; addq $512, %r9; decq %r10; jnz 1b; vzeroupper",
+      {
+        in: { state, masks, inPtr, outPtr, blocks8 },
+        clobbers: [
+          "rcx", "r8", "r9", "r10",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
 }
 
 @target("x86_64")
-@targetFeature("+avx2")
 function chacha20XorAvx2(
   k0: u32,
   k1: u32,
@@ -201,98 +174,37 @@ function chacha20XorAvx2(
   len: usize,
   ctrStart: u32,
 ): usize {
-  const row0 = jolt_v256_dup128(jolt_v128_from_u32(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574));
-  const row1 = jolt_v256_dup128(jolt_v128_from_u32(k0, k1, k2, k3));
-  const row2 = jolt_v256_dup128(jolt_v128_from_u32(k4, k5, k6, k7));
-  const step6 = jolt_v256_dup128(jolt_v128_from_u32(6, 0, 0, 0));
-
-  let row3a = jolt_v256_pair(
-    jolt_v128_from_u32(ctrStart, n0, n1, n2),
-    jolt_v128_from_u32(wrap.add(ctrStart, 1 as u32), n0, n1, n2),
-  );
-  let row3b = jolt_v256_pair(
-    jolt_v128_from_u32(wrap.add(ctrStart, 2 as u32), n0, n1, n2),
-    jolt_v128_from_u32(wrap.add(ctrStart, 3 as u32), n0, n1, n2),
-  );
-  let row3c = jolt_v256_pair(
-    jolt_v128_from_u32(wrap.add(ctrStart, 4 as u32), n0, n1, n2),
-    jolt_v128_from_u32(wrap.add(ctrStart, 5 as u32), n0, n1, n2),
-  );
-
-  let tmpBuf: Array<u8, 32> = Array.fill(0);
-  const tmp = Pointer.of(tmpBuf[0]);
-  let pos: usize = 0;
-
-  // 6 blocks (384 B) in 3 row-major YMM pairs = 12 live state YMMs, fitting inside 16 YMMs with zero spills.
-  while (pos + 384 <= len) {
-    let a0 = row0.clone();
-    let a1 = row1.clone();
-    let a2 = row2.clone();
-    let a3 = row3a.clone();
-    let b0 = row0.clone();
-    let b1 = row1.clone();
-    let b2 = row2.clone();
-    let b3 = row3b.clone();
-    let c0 = row0.clone();
-    let c1 = row1.clone();
-    let c2 = row2.clone();
-    let c3 = row3c.clone();
-
-    for (let r: i32 = 0; r < 10; r += 1) {
-      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
-      a3 = v256Rotl16(jolt_v256_xor(a3, a0)); b3 = v256Rotl16(jolt_v256_xor(b3, b0)); c3 = v256Rotl16(jolt_v256_xor(c3, c0));
-      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
-      a1 = v256Rotl12(jolt_v256_xor(a1, a2)); b1 = v256Rotl12(jolt_v256_xor(b1, b2)); c1 = v256Rotl12(jolt_v256_xor(c1, c2));
-      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
-      a3 = v256Rotl8(jolt_v256_xor(a3, a0)); b3 = v256Rotl8(jolt_v256_xor(b3, b0)); c3 = v256Rotl8(jolt_v256_xor(c3, c0));
-      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
-      a1 = v256Rotl7(jolt_v256_xor(a1, a2)); b1 = v256Rotl7(jolt_v256_xor(b1, b2)); c1 = v256Rotl7(jolt_v256_xor(c1, c2));
-
-      a1 = jolt_v256_shuf32_128(a1, 1, 2, 3, 0); b1 = jolt_v256_shuf32_128(b1, 1, 2, 3, 0); c1 = jolt_v256_shuf32_128(c1, 1, 2, 3, 0);
-      a2 = jolt_v256_shuf32_128(a2, 2, 3, 0, 1); b2 = jolt_v256_shuf32_128(b2, 2, 3, 0, 1); c2 = jolt_v256_shuf32_128(c2, 2, 3, 0, 1);
-      a3 = jolt_v256_shuf32_128(a3, 3, 0, 1, 2); b3 = jolt_v256_shuf32_128(b3, 3, 0, 1, 2); c3 = jolt_v256_shuf32_128(c3, 3, 0, 1, 2);
-
-      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
-      a3 = v256Rotl16(jolt_v256_xor(a3, a0)); b3 = v256Rotl16(jolt_v256_xor(b3, b0)); c3 = v256Rotl16(jolt_v256_xor(c3, c0));
-      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
-      a1 = v256Rotl12(jolt_v256_xor(a1, a2)); b1 = v256Rotl12(jolt_v256_xor(b1, b2)); c1 = v256Rotl12(jolt_v256_xor(c1, c2));
-      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
-      a3 = v256Rotl8(jolt_v256_xor(a3, a0)); b3 = v256Rotl8(jolt_v256_xor(b3, b0)); c3 = v256Rotl8(jolt_v256_xor(c3, c0));
-      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
-      a1 = v256Rotl7(jolt_v256_xor(a1, a2)); b1 = v256Rotl7(jolt_v256_xor(b1, b2)); c1 = v256Rotl7(jolt_v256_xor(c1, c2));
-
-      a1 = jolt_v256_shuf32_128(a1, 3, 0, 1, 2); b1 = jolt_v256_shuf32_128(b1, 3, 0, 1, 2); c1 = jolt_v256_shuf32_128(c1, 3, 0, 1, 2);
-      a2 = jolt_v256_shuf32_128(a2, 2, 3, 0, 1); b2 = jolt_v256_shuf32_128(b2, 2, 3, 0, 1); c2 = jolt_v256_shuf32_128(c2, 2, 3, 0, 1);
-      a3 = jolt_v256_shuf32_128(a3, 1, 2, 3, 0); b3 = jolt_v256_shuf32_128(b3, 1, 2, 3, 0); c3 = jolt_v256_shuf32_128(c3, 1, 2, 3, 0);
-    }
-
-    unsafe {
-      const inp = inPtr.add(pos);
-      const outp = outPtr.add(pos);
-      storePairXorRow(jolt_v256_add32(a0, row0), inp.add(0), inp.add(64), outp.add(0), outp.add(64), tmp);
-      storePairXorRow(jolt_v256_add32(a1, row1), inp.add(16), inp.add(80), outp.add(16), outp.add(80), tmp);
-      storePairXorRow(jolt_v256_add32(a2, row2), inp.add(32), inp.add(96), outp.add(32), outp.add(96), tmp);
-      storePairXorRow(jolt_v256_add32(a3, row3a), inp.add(48), inp.add(112), outp.add(48), outp.add(112), tmp);
-
-      storePairXorRow(jolt_v256_add32(b0, row0), inp.add(128), inp.add(192), outp.add(128), outp.add(192), tmp);
-      storePairXorRow(jolt_v256_add32(b1, row1), inp.add(144), inp.add(208), outp.add(144), outp.add(208), tmp);
-      storePairXorRow(jolt_v256_add32(b2, row2), inp.add(160), inp.add(224), outp.add(160), outp.add(224), tmp);
-      storePairXorRow(jolt_v256_add32(b3, row3b), inp.add(176), inp.add(240), outp.add(176), outp.add(240), tmp);
-
-      storePairXorRow(jolt_v256_add32(c0, row0), inp.add(256), inp.add(320), outp.add(256), outp.add(320), tmp);
-      storePairXorRow(jolt_v256_add32(c1, row1), inp.add(272), inp.add(336), outp.add(272), outp.add(336), tmp);
-      storePairXorRow(jolt_v256_add32(c2, row2), inp.add(288), inp.add(352), outp.add(288), outp.add(352), tmp);
-      storePairXorRow(jolt_v256_add32(c3, row3c), inp.add(304), inp.add(368), outp.add(304), outp.add(368), tmp);
-    }
-
-    row3a = jolt_v256_add32(row3a, step6);
-    row3b = jolt_v256_add32(row3b, step6);
-    row3c = jolt_v256_add32(row3c, step6);
-    pos += 384;
+  const blocks8 = len >> 9;
+  if (blocks8 === 0) {
+    return 0;
   }
-
-  wipePtr(tmp, 32);
-  return pos;
+  let state: Array<u32, 16> = [
+    0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+    k0, k1, k2, k3, k4, k5, k6, k7,
+    ctrStart, n0, n1, n2,
+  ];
+  let masks: Array<u8, 192> = [
+    2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13,
+    2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13,
+    3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14,
+    3, 0, 1, 2, 7, 4, 5, 6, 11, 8, 9, 10, 15, 12, 13, 14,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    8, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0,
+    8, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  ];
+  const masksPtr = Pointer.of(masks[0]);
+  for (let i: u32 = 0; i < 8; i += 1) {
+    writeU32Le(masksPtr, 64 + ((i as usize) * 4), wrap.add(ctrStart, i));
+  }
+  chacha20XorAvx2Asm(Pointer.of(state[0]), masksPtr, inPtr, outPtr, blocks8);
+  wipePtr(unsafe Pointer.of(state[0]).cast<u8>(), 64);
+  wipePtr(masksPtr, 192);
+  return blocks8 << 9;
 }
 
 function v128Rotl16(v: u128): u128 {
@@ -466,7 +378,7 @@ function chacha20XorWide(
   len: usize,
   ctrStart: u32,
 ): usize {
-  if (len >= 384 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+  if (len >= 512 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
     return chacha20XorAvx2(k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, inPtr, outPtr, len, ctrStart);
   }
   if (len >= 256) {
@@ -576,6 +488,38 @@ function chacha20Xor(
   wipePtr(blkPtr, 64);
 }
 
+@target("x86_64")
+function poly1305Blocks4Avx2Asm(
+  lanes: Pointer<u64>,
+  consts: Pointer<u64>,
+  ctPtr: Pointer<u8>,
+  chunks4: usize,
+): void {
+  unsafe {
+    asm(
+      "movq {ctPtr}, %r8; movq {chunks4}, %r9; vmovdqu 0({lanes}), %ymm0; vmovdqu 32({lanes}), %ymm1; vmovdqu 64({lanes}), %ymm2; vmovdqu 96({lanes}), %ymm3; vmovdqu 128({lanes}), %ymm4; vmovdqu 320({consts}), %ymm15; 1: vmovdqu 0(%r8), %ymm5; vmovdqu 32(%r8), %ymm6; vpunpcklqdq %ymm6, %ymm5, %ymm7; vpunpckhqdq %ymm6, %ymm5, %ymm8; vpermq $0xd8, %ymm7, %ymm7; vpermq $0xd8, %ymm8, %ymm8; vpand %ymm15, %ymm7, %ymm5; vpaddq %ymm5, %ymm0, %ymm0; vpsrlq $26, %ymm7, %ymm5; vpand %ymm15, %ymm5, %ymm5; vpaddq %ymm5, %ymm1, %ymm1; vpsrlq $52, %ymm7, %ymm5; vpsllq $12, %ymm8, %ymm6; vpor %ymm6, %ymm5, %ymm5; vpand %ymm15, %ymm5, %ymm5; vpaddq %ymm5, %ymm2, %ymm2; vpsrlq $14, %ymm8, %ymm5; vpand %ymm15, %ymm5, %ymm5; vpaddq %ymm5, %ymm3, %ymm3; vpsrlq $40, %ymm8, %ymm5; vpor 0({consts}), %ymm5, %ymm5; vpaddq %ymm5, %ymm4, %ymm4; decq %r9; jz 2f; vpmuludq 32({consts}), %ymm0, %ymm5; vpmuludq 64({consts}), %ymm0, %ymm6; vpmuludq 96({consts}), %ymm0, %ymm7; vpmuludq 128({consts}), %ymm0, %ymm8; vpmuludq 160({consts}), %ymm0, %ymm9; vpmuludq 288({consts}), %ymm1, %ymm10; vpmuludq 32({consts}), %ymm1, %ymm11; vpmuludq 64({consts}), %ymm1, %ymm12; vpmuludq 96({consts}), %ymm1, %ymm13; vpmuludq 128({consts}), %ymm1, %ymm14; vpaddq %ymm10, %ymm5, %ymm5; vpaddq %ymm11, %ymm6, %ymm6; vpaddq %ymm12, %ymm7, %ymm7; vpaddq %ymm13, %ymm8, %ymm8; vpaddq %ymm14, %ymm9, %ymm9; vpmuludq 256({consts}), %ymm2, %ymm10; vpmuludq 288({consts}), %ymm2, %ymm11; vpmuludq 32({consts}), %ymm2, %ymm12; vpmuludq 64({consts}), %ymm2, %ymm13; vpmuludq 96({consts}), %ymm2, %ymm14; vpaddq %ymm10, %ymm5, %ymm5; vpaddq %ymm11, %ymm6, %ymm6; vpaddq %ymm12, %ymm7, %ymm7; vpaddq %ymm13, %ymm8, %ymm8; vpaddq %ymm14, %ymm9, %ymm9; vpmuludq 224({consts}), %ymm3, %ymm10; vpmuludq 256({consts}), %ymm3, %ymm11; vpmuludq 288({consts}), %ymm3, %ymm12; vpmuludq 32({consts}), %ymm3, %ymm13; vpmuludq 64({consts}), %ymm3, %ymm14; vpaddq %ymm10, %ymm5, %ymm5; vpaddq %ymm11, %ymm6, %ymm6; vpaddq %ymm12, %ymm7, %ymm7; vpaddq %ymm13, %ymm8, %ymm8; vpaddq %ymm14, %ymm9, %ymm9; vpmuludq 192({consts}), %ymm4, %ymm10; vpmuludq 224({consts}), %ymm4, %ymm11; vpmuludq 256({consts}), %ymm4, %ymm12; vpmuludq 288({consts}), %ymm4, %ymm13; vpmuludq 32({consts}), %ymm4, %ymm14; vpaddq %ymm10, %ymm5, %ymm5; vpaddq %ymm11, %ymm6, %ymm6; vpaddq %ymm12, %ymm7, %ymm7; vpaddq %ymm13, %ymm8, %ymm8; vpaddq %ymm14, %ymm9, %ymm9; vpsrlq $26, %ymm5, %ymm10; vpand %ymm15, %ymm5, %ymm0; vpaddq %ymm10, %ymm6, %ymm6; vpsrlq $26, %ymm6, %ymm10; vpand %ymm15, %ymm6, %ymm1; vpaddq %ymm10, %ymm7, %ymm7; vpsrlq $26, %ymm7, %ymm10; vpand %ymm15, %ymm7, %ymm2; vpaddq %ymm10, %ymm8, %ymm8; vpsrlq $26, %ymm8, %ymm10; vpand %ymm15, %ymm8, %ymm3; vpaddq %ymm10, %ymm9, %ymm9; vpsrlq $26, %ymm9, %ymm10; vpand %ymm15, %ymm9, %ymm4; vpsllq $2, %ymm10, %ymm11; vpaddq %ymm10, %ymm11, %ymm10; vpaddq %ymm10, %ymm0, %ymm0; vpsrlq $26, %ymm0, %ymm10; vpand %ymm15, %ymm0, %ymm0; vpaddq %ymm10, %ymm1, %ymm1; addq $64, %r8; jmp 1b; 2: vmovdqu %ymm0, 0({lanes}); vmovdqu %ymm1, 32({lanes}); vmovdqu %ymm2, 64({lanes}); vmovdqu %ymm3, 96({lanes}); vmovdqu %ymm4, 128({lanes}); vzeroupper",
+      {
+        in: { lanes, consts, ctPtr, chunks4 },
+        clobbers: [
+          "r8", "r9",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
+}
+
+@target("!x86_64")
+function poly1305Blocks4Avx2Asm(
+  lanes: Pointer<u64>,
+  consts: Pointer<u64>,
+  ctPtr: Pointer<u8>,
+  chunks4: usize,
+): void {
+}
+
 function poly1305AeadTag(
   otk: Pointer<u8>,
   aadPtr: Pointer<u8>,
@@ -653,7 +597,139 @@ function poly1305AeadTag(
 
   if (ctLen > 0) {
     let pos: usize = 0;
-    if (ctLen >= 32) {
+    if (ctLen >= 128 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+      const p0 = r0 * r0 + (2 as u128) * r1 * s2;
+      let p1 = (2 as u128) * r0 * r1 + r2 * s2;
+      let p2 = (2 as u128) * r0 * r2 + r1 * r1;
+      let q0 = (p0 & m44) as u64;
+      p1 += p0 >> 44;
+      let q1 = (p1 & m44) as u64;
+      p2 += p1 >> 44;
+      let q2 = (p2 & m42) as u64;
+      const pc = (p2 >> 42) as u64;
+      q0 = wrap.add(q0, wrap.mul(pc, 5));
+      q1 = wrap.add(q1, q0 >> 44);
+      q0 &= M44;
+      q2 = wrap.add(q2, q1 >> 44);
+      q1 &= M44;
+
+      const r2_0 = q0 as u128;
+      const r2_1 = q1 as u128;
+      const r2_2 = q2 as u128;
+      const s2_2 = (wrap.mul(q2, 20)) as u128;
+
+      const f0 = r2_0 * r2_0 + (2 as u128) * r2_1 * s2_2;
+      let f1 = (2 as u128) * r2_0 * r2_1 + r2_2 * s2_2;
+      let f2 = (2 as u128) * r2_0 * r2_2 + r2_1 * r2_1;
+      let u0 = (f0 & m44) as u64;
+      f1 += f0 >> 44;
+      let u1 = (f1 & m44) as u64;
+      f2 += f1 >> 44;
+      let u2 = (f2 & m42) as u64;
+      const fc = (f2 >> 42) as u64;
+      u0 = wrap.add(u0, wrap.mul(fc, 5));
+      u1 = wrap.add(u1, u0 >> 44);
+      u0 &= M44;
+      u2 = wrap.add(u2, u1 >> 44);
+      u1 &= M44;
+      const fc2 = u2 >> 42;
+      u2 &= M42;
+      u0 = wrap.add(u0, wrap.mul(fc2, 5));
+      u1 = wrap.add(u1, u0 >> 44);
+      u0 &= M44;
+
+      const m26: u64 = 0x3ff_ffff;
+      const k0 = u0 & m26;
+      const k1 = ((u0 >> 26) | (u1 << 18)) & m26;
+      const k2 = (u1 >> 8) & m26;
+      const k3 = ((u1 >> 34) | (u2 << 10)) & m26;
+      const k4 = u2 >> 16;
+      const sk1 = wrap.mul(k1, 5);
+      const sk2 = wrap.mul(k2, 5);
+      const sk3 = wrap.mul(k3, 5);
+      const sk4 = wrap.mul(k4, 5);
+      const hibit26: u64 = (1 as u64) << 24;
+
+      let consts: Array<u64, 44> = [
+        hibit26, hibit26, hibit26, hibit26,
+        k0, k0, k0, k0,
+        k1, k1, k1, k1,
+        k2, k2, k2, k2,
+        k3, k3, k3, k3,
+        k4, k4, k4, k4,
+        sk1, sk1, sk1, sk1,
+        sk2, sk2, sk2, sk2,
+        sk3, sk3, sk3, sk3,
+        sk4, sk4, sk4, sk4,
+        m26, m26, m26, m26,
+      ];
+
+      let hc = h1 >> 44;
+      h1 &= M44;
+      h2 = wrap.add(h2, hc);
+      hc = h2 >> 42;
+      h2 &= M42;
+      h0 = wrap.add(h0, wrap.mul(hc, 5));
+      hc = h0 >> 44;
+      h0 &= M44;
+      h1 = wrap.add(h1, hc);
+      hc = h1 >> 44;
+      h1 &= M44;
+      h2 = wrap.add(h2, hc);
+
+      let lanes: Array<u64, 20> = Array.fill(0);
+      lanes[0] = h0 & m26;
+      lanes[4] = ((h0 >> 26) | (h1 << 18)) & m26;
+      lanes[8] = (h1 >> 8) & m26;
+      lanes[12] = ((h1 >> 34) | (h2 << 10)) & m26;
+      lanes[16] = h2 >> 16;
+
+      const chunks4 = ctLen >> 6;
+      poly1305Blocks4Avx2Asm(Pointer.of(lanes[0]), Pointer.of(consts[0]), ctPtr, chunks4);
+      pos = chunks4 << 6;
+
+      h0 = 0;
+      h1 = 0;
+      h2 = 0;
+      for (let lane: usize = 0; lane < 4; lane += 1) {
+        let l0 = lanes[lane];
+        let l1 = lanes[4 + lane];
+        let l2 = lanes[8 + lane];
+        let l3 = lanes[12 + lane];
+        let l4 = lanes[16 + lane];
+        l1 = wrap.add(l1, l0 >> 26); l0 &= m26;
+        l2 = wrap.add(l2, l1 >> 26); l1 &= m26;
+        l3 = wrap.add(l3, l2 >> 26); l2 &= m26;
+        l4 = wrap.add(l4, l3 >> 26); l3 &= m26;
+        l0 = wrap.add(l0, wrap.mul(l4 >> 26, 5)); l4 &= m26;
+        l1 = wrap.add(l1, l0 >> 26); l0 &= m26;
+        l2 = wrap.add(l2, l1 >> 26); l1 &= m26;
+        l3 = wrap.add(l3, l2 >> 26); l2 &= m26;
+        l4 = wrap.add(l4, l3 >> 26); l3 &= m26;
+
+        const b0 = (l0 | (l1 << 26)) & M44;
+        const b1 = ((l1 >> 18) | (l2 << 8) | (l3 << 34)) & M44;
+        const b2 = (l3 >> 10) | (l4 << 16);
+
+        const a0 = wrap.add(h0, b0) as u128;
+        const a1 = wrap.add(h1, b1) as u128;
+        const a2 = wrap.add(h2, b2) as u128;
+        const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+        let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+        let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+        h0 = (d0 & m44) as u64;
+        d1 += d0 >> 44;
+        h1 = (d1 & m44) as u64;
+        d2 += d1 >> 44;
+        h2 = (d2 & m42) as u64;
+        const c = (d2 >> 42) as u64;
+        h0 = wrap.add(h0, wrap.mul(c, 5));
+        h1 = wrap.add(h1, h0 >> 44);
+        h0 &= M44;
+      }
+      wipePtr(unsafe Pointer.of(consts[0]).cast<u8>(), 352);
+      wipePtr(unsafe Pointer.of(lanes[0]).cast<u8>(), 160);
+    } else if (ctLen >= 32) {
       const p0 = r0 * r0 + (2 as u128) * r1 * s2;
       let p1 = (2 as u128) * r0 * r1 + r2 * s2;
       let p2 = (2 as u128) * r0 * r2 + r1 * r1;
