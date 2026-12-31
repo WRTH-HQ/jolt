@@ -2,7 +2,7 @@ import { Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
 import { Sha256 } from "std/crypto/sha256";
-import { Sha512 } from "std/crypto/sha512";
+import { Sha384, Sha512 } from "std/crypto/sha512";
 import { bytesAlloc, bytesAppend, memcpy } from "std/sys/libc";
 
 function validatePositiveInt(value: number, label: string): Result<usize, CryptoError> {
@@ -147,9 +147,8 @@ function hkdfExpandImpl(
   prk: Bytes,
   info: Bytes,
   length: number,
-  useSha512: boolean,
+  hashLen: usize,
 ): Result<Bytes, CryptoError> {
-  const hashLen: usize = useSha512 ? 64 : 32;
   if ((prk.length as usize) < hashLen) {
     return Err(new CryptoError(`HKDF PRK must be at least ${hashLen} bytes`));
   }
@@ -173,7 +172,13 @@ function hkdfExpandImpl(
       bytesAppend(input, info);
     }
     input.push(i as u8);
-    prev = useSha512 ? Sha512.hmacBytes(prk, input) : Sha256.hmacBytes(prk, input);
+    if (hashLen === 64) {
+      prev = Sha512.hmacBytes(prk, input);
+    } else if (hashLen === 48) {
+      prev = Sha384.hmacBytes(prk, input);
+    } else {
+      prev = Sha256.hmacBytes(prk, input);
+    }
     const rem = outLen - offset;
     const take = rem < hashLen ? rem : hashLen;
     const _c = unsafe memcpy(unsafe outPtr.add(offset), prev.pointer(), take);
@@ -192,7 +197,7 @@ export class Hkdf {
   }
 
   static expandSha256(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
-    return hkdfExpandImpl(prk, info, length, false);
+    return hkdfExpandImpl(prk, info, length, 32);
   }
 
   static sha256(
@@ -205,6 +210,28 @@ export class Hkdf {
     return Hkdf.expandSha256(prk, info, length);
   }
 
+  static extractSha384(salt: Bytes, ikm: Bytes): Bytes {
+    if (salt.length === 0) {
+      const zeros = bytesAlloc(48);
+      return Sha384.hmacBytes(zeros, ikm);
+    }
+    return Sha384.hmacBytes(salt, ikm);
+  }
+
+  static expandSha384(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+    return hkdfExpandImpl(prk, info, length, 48);
+  }
+
+  static sha384(
+    ikm: Bytes,
+    salt: Bytes,
+    info: Bytes,
+    length: number,
+  ): Result<Bytes, CryptoError> {
+    const prk = Hkdf.extractSha384(salt, ikm);
+    return Hkdf.expandSha384(prk, info, length);
+  }
+
   static extractSha512(salt: Bytes, ikm: Bytes): Bytes {
     if (salt.length === 0) {
       const zeros = bytesAlloc(64);
@@ -214,7 +241,7 @@ export class Hkdf {
   }
 
   static expandSha512(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
-    return hkdfExpandImpl(prk, info, length, true);
+    return hkdfExpandImpl(prk, info, length, 64);
   }
 
   static sha512(

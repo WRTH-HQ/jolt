@@ -1,0 +1,422 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
+import { ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+const M44: u64 = 0xfff_ffff_ffff;
+const M42: u64 = 0x3ff_ffff_ffff;
+const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
+
+function rotl32(x: u32, n: u32): u32 {
+  return (x << n) | (x >> (32 - n));
+}
+
+function readU32Le(p: Pointer<u8>, off: usize): u32 {
+  unsafe {
+    return (p.add(off).read() as u32) |
+      ((p.add(off + 1).read() as u32) << 8) |
+      ((p.add(off + 2).read() as u32) << 16) |
+      ((p.add(off + 3).read() as u32) << 24);
+  }
+}
+
+function writeU32Le(p: Pointer<u8>, off: usize, v: u32): void {
+  unsafe {
+    p.add(off).write((v & 0xff) as u8);
+    p.add(off + 1).write(((v >> 8) & 0xff) as u8);
+    p.add(off + 2).write(((v >> 16) & 0xff) as u8);
+    p.add(off + 3).write(((v >> 24) & 0xff) as u8);
+  }
+}
+
+function readU64Le(p: Pointer<u8>, off: usize): u64 {
+  unsafe {
+    return (p.add(off).read() as u64) |
+      ((p.add(off + 1).read() as u64) << 8) |
+      ((p.add(off + 2).read() as u64) << 16) |
+      ((p.add(off + 3).read() as u64) << 24) |
+      ((p.add(off + 4).read() as u64) << 32) |
+      ((p.add(off + 5).read() as u64) << 40) |
+      ((p.add(off + 6).read() as u64) << 48) |
+      ((p.add(off + 7).read() as u64) << 56);
+  }
+}
+
+function writeU64Le(p: Pointer<u8>, off: usize, v: u64): void {
+  unsafe {
+    p.add(off).write((v & 0xff) as u8);
+    p.add(off + 1).write(((v >> 8) & 0xff) as u8);
+    p.add(off + 2).write(((v >> 16) & 0xff) as u8);
+    p.add(off + 3).write(((v >> 24) & 0xff) as u8);
+    p.add(off + 4).write(((v >> 32) & 0xff) as u8);
+    p.add(off + 5).write(((v >> 40) & 0xff) as u8);
+    p.add(off + 6).write(((v >> 48) & 0xff) as u8);
+    p.add(off + 7).write(((v >> 56) & 0xff) as u8);
+  }
+}
+
+function chacha20Block(
+  k0: u32,
+  k1: u32,
+  k2: u32,
+  k3: u32,
+  k4: u32,
+  k5: u32,
+  k6: u32,
+  k7: u32,
+  counter: u32,
+  n0: u32,
+  n1: u32,
+  n2: u32,
+  out64: Pointer<u8>,
+): void {
+  let x0: u32 = 0x61707865;
+  let x1: u32 = 0x3320646e;
+  let x2: u32 = 0x79622d32;
+  let x3: u32 = 0x6b206574;
+  let x4 = k0;
+  let x5 = k1;
+  let x6 = k2;
+  let x7 = k3;
+  let x8 = k4;
+  let x9 = k5;
+  let x10 = k6;
+  let x11 = k7;
+  let x12 = counter;
+  let x13 = n0;
+  let x14 = n1;
+  let x15 = n2;
+
+  for (let i: i32 = 0; i < 10; i += 1) {
+    x0 = wrap.add(x0, x4); x12 = rotl32(x12 ^ x0, 16);
+    x8 = wrap.add(x8, x12); x4 = rotl32(x4 ^ x8, 12);
+    x0 = wrap.add(x0, x4); x12 = rotl32(x12 ^ x0, 8);
+    x8 = wrap.add(x8, x12); x4 = rotl32(x4 ^ x8, 7);
+
+    x1 = wrap.add(x1, x5); x13 = rotl32(x13 ^ x1, 16);
+    x9 = wrap.add(x9, x13); x5 = rotl32(x5 ^ x9, 12);
+    x1 = wrap.add(x1, x5); x13 = rotl32(x13 ^ x1, 8);
+    x9 = wrap.add(x9, x13); x5 = rotl32(x5 ^ x9, 7);
+
+    x2 = wrap.add(x2, x6); x14 = rotl32(x14 ^ x2, 16);
+    x10 = wrap.add(x10, x14); x6 = rotl32(x6 ^ x10, 12);
+    x2 = wrap.add(x2, x6); x14 = rotl32(x14 ^ x2, 8);
+    x10 = wrap.add(x10, x14); x6 = rotl32(x6 ^ x10, 7);
+
+    x3 = wrap.add(x3, x7); x15 = rotl32(x15 ^ x3, 16);
+    x11 = wrap.add(x11, x15); x7 = rotl32(x7 ^ x11, 12);
+    x3 = wrap.add(x3, x7); x15 = rotl32(x15 ^ x3, 8);
+    x11 = wrap.add(x11, x15); x7 = rotl32(x7 ^ x11, 7);
+
+    x0 = wrap.add(x0, x5); x15 = rotl32(x15 ^ x0, 16);
+    x10 = wrap.add(x10, x15); x5 = rotl32(x5 ^ x10, 12);
+    x0 = wrap.add(x0, x5); x15 = rotl32(x15 ^ x0, 8);
+    x10 = wrap.add(x10, x15); x5 = rotl32(x5 ^ x10, 7);
+
+    x1 = wrap.add(x1, x6); x12 = rotl32(x12 ^ x1, 16);
+    x11 = wrap.add(x11, x12); x6 = rotl32(x6 ^ x11, 12);
+    x1 = wrap.add(x1, x6); x12 = rotl32(x12 ^ x1, 8);
+    x11 = wrap.add(x11, x12); x6 = rotl32(x6 ^ x11, 7);
+
+    x2 = wrap.add(x2, x7); x13 = rotl32(x13 ^ x2, 16);
+    x8 = wrap.add(x8, x13); x7 = rotl32(x7 ^ x8, 12);
+    x2 = wrap.add(x2, x7); x13 = rotl32(x13 ^ x2, 8);
+    x8 = wrap.add(x8, x13); x7 = rotl32(x7 ^ x8, 7);
+
+    x3 = wrap.add(x3, x4); x14 = rotl32(x14 ^ x3, 16);
+    x9 = wrap.add(x9, x14); x4 = rotl32(x4 ^ x9, 12);
+    x3 = wrap.add(x3, x4); x14 = rotl32(x14 ^ x3, 8);
+    x9 = wrap.add(x9, x14); x4 = rotl32(x4 ^ x9, 7);
+  }
+
+  writeU32Le(out64, 0, wrap.add(x0, 0x61707865));
+  writeU32Le(out64, 4, wrap.add(x1, 0x3320646e));
+  writeU32Le(out64, 8, wrap.add(x2, 0x79622d32));
+  writeU32Le(out64, 12, wrap.add(x3, 0x6b206574));
+  writeU32Le(out64, 16, wrap.add(x4, k0));
+  writeU32Le(out64, 20, wrap.add(x5, k1));
+  writeU32Le(out64, 24, wrap.add(x6, k2));
+  writeU32Le(out64, 28, wrap.add(x7, k3));
+  writeU32Le(out64, 32, wrap.add(x8, k4));
+  writeU32Le(out64, 36, wrap.add(x9, k5));
+  writeU32Le(out64, 40, wrap.add(x10, k6));
+  writeU32Le(out64, 44, wrap.add(x11, k7));
+  writeU32Le(out64, 48, wrap.add(x12, counter));
+  writeU32Le(out64, 52, wrap.add(x13, n0));
+  writeU32Le(out64, 56, wrap.add(x14, n1));
+  writeU32Le(out64, 60, wrap.add(x15, n2));
+}
+
+function chacha20Xor(
+  keyPtr: Pointer<u8>,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  len: usize,
+  otkOut: Pointer<u8>,
+): void {
+  const k0 = readU32Le(keyPtr, 0);
+  const k1 = readU32Le(keyPtr, 4);
+  const k2 = readU32Le(keyPtr, 8);
+  const k3 = readU32Le(keyPtr, 12);
+  const k4 = readU32Le(keyPtr, 16);
+  const k5 = readU32Le(keyPtr, 20);
+  const k6 = readU32Le(keyPtr, 24);
+  const k7 = readU32Le(keyPtr, 28);
+  const n0 = readU32Le(noncePtr, 0);
+  const n1 = readU32Le(noncePtr, 4);
+  const n2 = readU32Le(noncePtr, 8);
+
+  let block: Array<u8, 64> = Array.fill(0);
+  const blkPtr = Pointer.of(block[0]);
+  chacha20Block(k0, k1, k2, k3, k4, k5, k6, k7, 0, n0, n1, n2, blkPtr);
+  const _c = unsafe memcpy(otkOut, blkPtr, 32);
+
+  let ctr: u32 = 1;
+  let pos: usize = 0;
+  while (pos + 64 <= len) {
+    chacha20Block(k0, k1, k2, k3, k4, k5, k6, k7, ctr, n0, n1, n2, blkPtr);
+    ctr = wrap.add(ctr, 1 as u32);
+    unsafe {
+      for (let i: usize = 0; i < 64; i += 8) {
+        const v = readU64Le(inPtr, pos + i) ^ readU64Le(blkPtr, i);
+        writeU64Le(outPtr, pos + i, v);
+      }
+    }
+    pos += 64;
+  }
+  if (pos < len) {
+    chacha20Block(k0, k1, k2, k3, k4, k5, k6, k7, ctr, n0, n1, n2, blkPtr);
+    const rem = len - pos;
+    unsafe {
+      for (let i: usize = 0; i < rem; i += 1) {
+        outPtr.add(pos + i).write(inPtr.add(pos + i).read() ^ block[i]);
+      }
+    }
+  }
+  wipePtr(blkPtr, 64);
+}
+
+function poly1305Block(
+  hPtr: Pointer<u64>,
+  r0: u64,
+  r1: u64,
+  r2: u64,
+  s1: u64,
+  s2: u64,
+  m0: u64,
+  m1: u64,
+  hibit: u64,
+): void {
+  let h0 = unsafe hPtr.add(0).read();
+  let h1 = unsafe hPtr.add(1).read();
+  let h2 = unsafe hPtr.add(2).read();
+
+  h0 = wrap.add(h0, m0 & M44);
+  h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+  h2 = wrap.add(h2, (m1 >> 24) | hibit);
+
+  const a0 = h0 as u128;
+  const a1 = h1 as u128;
+  const a2 = h2 as u128;
+  const d0 = a0 * (r0 as u128) + a1 * (s2 as u128) + a2 * (s1 as u128);
+  let d1 = a0 * (r1 as u128) + a1 * (r0 as u128) + a2 * (s2 as u128);
+  let d2 = a0 * (r2 as u128) + a1 * (r1 as u128) + a2 * (r0 as u128);
+
+  const m44 = M44 as u128;
+  const m42 = M42 as u128;
+  h0 = (d0 & m44) as u64;
+  d1 += d0 >> 44;
+  h1 = (d1 & m44) as u64;
+  d2 += d1 >> 44;
+  h2 = (d2 & m42) as u64;
+  const c = (d2 >> 42) as u64;
+
+  h0 = wrap.add(h0, wrap.mul(c, 5));
+  const c2 = h0 >> 44;
+  h0 &= M44;
+  h1 = wrap.add(h1, c2);
+
+  unsafe {
+    hPtr.add(0).write(h0);
+    hPtr.add(1).write(h1);
+    hPtr.add(2).write(h2);
+  }
+}
+
+function poly1305UpdatePadded(
+  hPtr: Pointer<u64>,
+  r0: u64,
+  r1: u64,
+  r2: u64,
+  s1: u64,
+  s2: u64,
+  data: Pointer<u8>,
+  len: usize,
+): void {
+  const hibit: u64 = (1 as u64) << 40;
+  let pos: usize = 0;
+  while (pos + 16 <= len) {
+    poly1305Block(hPtr, r0, r1, r2, s1, s2, readU64Le(data, pos), readU64Le(data, pos + 8), hibit);
+    pos += 16;
+  }
+  if (pos < len) {
+    let tail: Array<u8, 16> = Array.fill(0);
+    const _c = unsafe memcpy(Pointer.of(tail[0]), data.add(pos), len - pos);
+    const tp = Pointer.of(tail[0]);
+    poly1305Block(hPtr, r0, r1, r2, s1, s2, readU64Le(tp, 0), readU64Le(tp, 8), hibit);
+  }
+}
+
+function poly1305AeadTag(
+  otk: Pointer<u8>,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  ctPtr: Pointer<u8>,
+  ctLen: usize,
+  tagOut: Pointer<u8>,
+): void {
+  const t0 = readU64Le(otk, 0) & 0x0fff_fffc_0fff_ffff;
+  const t1 = readU64Le(otk, 8) & 0x0fff_fffc_0fff_fffc;
+  const r0 = t0 & M44;
+  const r1 = ((t0 >> 44) | (t1 << 20)) & M44;
+  const r2 = (t1 >> 24) & M42;
+  const s1 = wrap.mul(r1, 20);
+  const s2 = wrap.mul(r2, 20);
+
+  let h: Array<u64, 3> = [0, 0, 0];
+  const hPtr = Pointer.of(h[0]);
+
+  if (aadLen > 0) {
+    poly1305UpdatePadded(hPtr, r0, r1, r2, s1, s2, aadPtr, aadLen);
+  }
+  if (ctLen > 0) {
+    poly1305UpdatePadded(hPtr, r0, r1, r2, s1, s2, ctPtr, ctLen);
+  }
+  poly1305Block(hPtr, r0, r1, r2, s1, s2, aadLen as u64, ctLen as u64, (1 as u64) << 40);
+
+  let h0 = h[0];
+  let h1 = h[1];
+  let h2 = h[2];
+
+  let c = h1 >> 44;
+  h1 &= M44;
+  h2 = wrap.add(h2, c);
+  c = h2 >> 42;
+  h2 &= M42;
+  h0 = wrap.add(h0, wrap.mul(c, 5));
+  c = h0 >> 44;
+  h0 &= M44;
+  h1 = wrap.add(h1, c);
+  c = h1 >> 44;
+  h1 &= M44;
+  h2 = wrap.add(h2, c);
+
+  let g0 = wrap.add(h0, 5);
+  c = g0 >> 44;
+  g0 &= M44;
+  let g1 = wrap.add(h1, c);
+  c = g1 >> 44;
+  g1 &= M44;
+  const g2 = wrap.sub(wrap.add(h2, c), (1 as u64) << 42);
+
+  const mask = ctBarrierU64(wrap.sub(g2 >> 63, 1));
+  h0 = (h0 & ~mask) | (g0 & mask);
+  h1 = (h1 & ~mask) | (g1 & mask);
+  h2 = (h2 & ~mask) | (g2 & mask);
+
+  const lo = h0 | (h1 << 44);
+  const hi = (h1 >> 20) | (h2 << 24);
+  const f0 = (lo as u128) + (readU64Le(otk, 16) as u128);
+  const f1 = (hi as u128) + (readU64Le(otk, 24) as u128) + (f0 >> 64);
+
+  writeU64Le(tagOut, 0, (f0 & U64_MASK) as u64);
+  writeU64Le(tagOut, 8, (f1 & U64_MASK) as u64);
+}
+
+export class ChaCha20Poly1305 {
+  @mustUse
+  static encrypt(
+    key: Bytes,
+    nonce: Bytes,
+    plaintext: Bytes,
+    aad: Bytes? = null,
+  ): Result<Bytes, CryptoError> {
+    if (key.length !== 32) {
+      return Err(new CryptoError("ChaCha20-Poly1305 key must be 32 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("ChaCha20-Poly1305 nonce must be 12 bytes"));
+    }
+    const ptLen = plaintext.length as usize;
+    const out = bytesAlloc(ptLen + 16);
+    let dummy: u8 = 0;
+    const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
+    const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+    const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+
+    let otk: Array<u8, 32> = Array.fill(0);
+    chacha20Xor(key.pointer(), nonce.pointer(), ptPtr, out.pointer(), ptLen, Pointer.of(otk[0]));
+    poly1305AeadTag(
+      Pointer.of(otk[0]),
+      aadPtr,
+      aadLen,
+      out.pointer(),
+      ptLen,
+      unsafe out.pointer().add(ptLen),
+    );
+    wipePtr(Pointer.of(otk[0]), 32);
+    return Ok(out);
+  }
+
+  @mustUse
+  static decrypt(
+    key: Bytes,
+    nonce: Bytes,
+    ciphertextAndTag: Bytes,
+    aad: Bytes? = null,
+  ): Result<Bytes, CryptoError> {
+    if (key.length !== 32) {
+      return Err(new CryptoError("ChaCha20-Poly1305 key must be 32 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("ChaCha20-Poly1305 nonce must be 12 bytes"));
+    }
+    if (ciphertextAndTag.length < 16) {
+      return Err(
+        new CryptoError("ChaCha20-Poly1305 ciphertext must include 16-byte authentication tag"),
+      );
+    }
+    const ctLen = (ciphertextAndTag.length as usize) - 16;
+    const out = bytesAlloc(ctLen);
+    let dummy: u8 = 0;
+    const ctPtr = ctLen > 0 ? ciphertextAndTag.pointer() : Pointer.of(dummy);
+    const outPtr = ctLen > 0 ? out.pointer() : Pointer.of(dummy);
+    const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+    const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+
+    let otk: Array<u8, 32> = Array.fill(0);
+    chacha20Xor(key.pointer(), nonce.pointer(), ctPtr, outPtr, ctLen, Pointer.of(otk[0]));
+
+    let expectedTag: Array<u8, 16> = Array.fill(0);
+    poly1305AeadTag(Pointer.of(otk[0]), aadPtr, aadLen, ctPtr, ctLen, Pointer.of(expectedTag[0]));
+    wipePtr(Pointer.of(otk[0]), 32);
+
+    let diff: u8 = 0;
+    unsafe {
+      const gotTag = ciphertextAndTag.pointer().add(ctLen);
+      for (let i: usize = 0; i < 16; i += 1) {
+        diff |= expectedTag[i] ^ gotTag.add(i).read();
+      }
+    }
+    wipePtr(Pointer.of(expectedTag[0]), 16);
+    if (ctBarrierU8(diff) !== 0) {
+      if (ctLen > 0) {
+        wipePtr(outPtr, ctLen);
+      }
+      return Err(new CryptoError("ChaCha20-Poly1305 authentication failed"));
+    }
+    return Ok(out);
+  }
+}

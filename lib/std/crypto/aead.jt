@@ -1,6 +1,17 @@
 import { Pointer } from "std/mem";
-import { aes256GcmDecryptHw, aes256GcmEncryptHw, hasAesGcmHw } from "std/crypto/aesgcm_hw";
-import { aes256GcmDecryptSoft, aes256GcmEncryptSoft } from "std/crypto/aesgcm_soft";
+import {
+  aes128GcmDecryptHw,
+  aes128GcmEncryptHw,
+  aes256GcmDecryptHw,
+  aes256GcmEncryptHw,
+  hasAesGcmHw,
+} from "std/crypto/aesgcm_hw";
+import {
+  aes128GcmDecryptSoft,
+  aes128GcmEncryptSoft,
+  aes256GcmDecryptSoft,
+  aes256GcmEncryptSoft,
+} from "std/crypto/aesgcm_soft";
 import { CryptoError } from "std/crypto/encoding";
 import { getNativeCrypto } from "std/crypto/native";
 import { bytesAlloc, memcpy } from "std/sys/libc";
@@ -313,5 +324,48 @@ export class AesGcm {
       return Err(new CryptoError("AES-256-GCM authentication failed"));
     }
     return Ok(out);
+  }
+}
+
+export class Aes128Gcm {
+  @mustUse
+  static encrypt(
+    key: Bytes,
+    nonce: Bytes,
+    plaintext: Bytes,
+    aad: Bytes? = null,
+  ): Result<Bytes, CryptoError> {
+    if (key.length !== 16) {
+      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
+    }
+    if (hasAesGcmHw()) {
+      return aes128GcmEncryptHw(key, nonce, plaintext, aad);
+    }
+    return aes128GcmEncryptSoft(key, nonce, plaintext, aad);
+  }
+
+  @mustUse
+  static decrypt(
+    key: Bytes,
+    nonce: Bytes,
+    ciphertextAndTag: Bytes,
+    aad: Bytes? = null,
+  ): Result<Bytes, CryptoError> {
+    if (key.length !== 16) {
+      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
+    }
+    if (ciphertextAndTag.length < 16) {
+      return Err(new CryptoError("AES-128-GCM ciphertext must include 16-byte authentication tag"));
+    }
+    if (hasAesGcmHw()) {
+      return aes128GcmDecryptHw(key, nonce, ciphertextAndTag, aad);
+    }
+    return aes128GcmDecryptSoft(key, nonce, ciphertextAndTag, aad);
   }
 }

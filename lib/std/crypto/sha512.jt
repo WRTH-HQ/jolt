@@ -348,3 +348,137 @@ export class Sha512 {
     return Hex.encode(Sha512.hmacBytes(stringToBytes(key), stringToBytes(data)));
   }
 }
+
+export function sha384MultiPtr(
+  p1: Pointer<u8>,
+  l1: usize,
+  p2: Pointer<u8>,
+  l2: usize,
+  p3: Pointer<u8>,
+  l3: usize,
+  out48: Pointer<u8>,
+): void {
+  let state: Array<u64, 8> = [
+    0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+    0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+  ];
+  let buf: Array<u8, 256> = Array.fill(0);
+  const stPtr = Pointer.of(state[0]);
+  const bufPtr = Pointer.of(buf[0]);
+  let bufLen: usize = 0;
+  if (l1 > 0) {
+    bufLen = sha512FeedChunk(stPtr, bufPtr, bufLen, p1, l1);
+  }
+  if (l2 > 0) {
+    bufLen = sha512FeedChunk(stPtr, bufPtr, bufLen, p2, l2);
+  }
+  if (l3 > 0) {
+    bufLen = sha512FeedChunk(stPtr, bufPtr, bufLen, p3, l3);
+  }
+  const totalLen = l1 + l2 + l3;
+  for (let i: usize = bufLen; i < 256; i += 1) {
+    buf[i] = 0;
+  }
+  buf[bufLen] = 0x80;
+  const totalTail: usize = bufLen < 112 ? 128 : 256;
+  const bitLenHi: u64 = (totalLen as u64) >> 61;
+  const bitLenLo: u64 = (totalLen as u64) << 3;
+  buf[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
+  buf[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
+  buf[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
+  buf[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
+  buf[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
+  buf[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
+  buf[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
+  buf[totalTail - 9] = (bitLenHi & 0xff) as u8;
+  buf[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
+  buf[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
+  buf[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
+  buf[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
+  buf[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
+  buf[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
+  buf[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
+  buf[totalTail - 1] = (bitLenLo & 0xff) as u8;
+  compressBlock512Ptr(stPtr, bufPtr);
+  if (totalTail === 256) {
+    compressBlock512Ptr(stPtr, unsafe bufPtr.add(128));
+  }
+  unsafe {
+    for (let i: usize = 0; i < 6; i += 1) {
+      const v = state[i];
+      const p = i * 8;
+      out48.add(p).write(((v >> 56) & 0xff) as u8);
+      out48.add(p + 1).write(((v >> 48) & 0xff) as u8);
+      out48.add(p + 2).write(((v >> 40) & 0xff) as u8);
+      out48.add(p + 3).write(((v >> 32) & 0xff) as u8);
+      out48.add(p + 4).write(((v >> 24) & 0xff) as u8);
+      out48.add(p + 5).write(((v >> 16) & 0xff) as u8);
+      out48.add(p + 6).write(((v >> 8) & 0xff) as u8);
+      out48.add(p + 7).write((v & 0xff) as u8);
+    }
+  }
+}
+
+export class Sha384 {
+  @mustUse
+  static bytes(data: Bytes): Bytes {
+    const digest = bytesAlloc(48);
+    const len = data.length as usize;
+    const nullPtr = Pointer.null<u8>();
+    sha384MultiPtr(len > 0 ? data.pointer() : nullPtr, len, nullPtr, 0, nullPtr, 0, digest.pointer());
+    return digest;
+  }
+
+  @mustUse
+  static hash(text: string): string {
+    return Hex.encode(Sha384.bytes(stringToBytes(text)));
+  }
+
+  @mustUse
+  static hmacBytes(key: Bytes, data: Bytes): Bytes {
+    let kBlock: Array<u8, 128> = Array.fill(0);
+    const nullPtr = Pointer.null<u8>();
+    const keyLen = key.length as usize;
+    if (keyLen > 128) {
+      sha384MultiPtr(key.pointer(), keyLen, nullPtr, 0, nullPtr, 0, Pointer.of(kBlock[0]));
+    } else if (keyLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+    }
+
+    let ipad: Array<u8, 128> = Array.fill(0);
+    let opad: Array<u8, 128> = Array.fill(0);
+    for (let i: usize = 0; i < 128; i += 1) {
+      ipad[i] = kBlock[i] ^ 0x36;
+      opad[i] = kBlock[i] ^ 0x5c;
+    }
+
+    let innerDigest: Array<u8, 48> = Array.fill(0);
+    const dataLen = data.length as usize;
+    sha384MultiPtr(
+      Pointer.of(ipad[0]),
+      128,
+      dataLen > 0 ? data.pointer() : nullPtr,
+      dataLen,
+      nullPtr,
+      0,
+      Pointer.of(innerDigest[0]),
+    );
+
+    const digest = bytesAlloc(48);
+    sha384MultiPtr(
+      Pointer.of(opad[0]),
+      128,
+      Pointer.of(innerDigest[0]),
+      48,
+      nullPtr,
+      0,
+      digest.pointer(),
+    );
+    return digest;
+  }
+
+  @mustUse
+  static hmac(key: string, data: string): string {
+    return Hex.encode(Sha384.hmacBytes(stringToBytes(key), stringToBytes(data)));
+  }
+}

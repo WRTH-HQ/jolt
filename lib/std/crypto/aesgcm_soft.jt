@@ -262,7 +262,7 @@ const AES_SBOX: Array<u8, 256> = [
   0x16,
 ];
 
-const AES_RCON: Array<u8, 8> = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80];
+const AES_RCON: Array<u8, 10> = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
 
 function subWord(w: u32): u32 {
   const b0 = AES_SBOX[(w >> 24 & 0xff) as usize] as u32;
@@ -281,6 +281,28 @@ function xtime(b: u8): u8 {
   return ((v << 1 ^ (v >> 7 & 1) * 0x1b) & 0xff) as u8;
 }
 
+function expandAes128Key(key: Pointer<u8>): Array<u32, 60> {
+  let w: Array<u32, 60> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 4; i += 1) {
+      const p = i * 4;
+      w[i] =
+        (key.add(p).read() as u32) << 24 |
+        (key.add(p + 1).read() as u32) << 16 |
+        (key.add(p + 2).read() as u32) << 8 |
+        (key.add(p + 3).read() as u32);
+    }
+  }
+  for (let i: usize = 4; i < 44; i += 1) {
+    let temp = w[i - 1];
+    if ((i & 3) === 0) {
+      temp = subWord(rotWord(temp)) ^ (AES_RCON[(i >> 2) - 1] as u32) << 24;
+    }
+    w[i] = w[i - 4] ^ temp;
+  }
+  return w;
+}
+
 function expandAes256Key(key: Pointer<u8>): Array<u32, 60> {
   let w: Array<u32, 60> = Array.fill(0);
   unsafe {
@@ -290,7 +312,7 @@ function expandAes256Key(key: Pointer<u8>): Array<u32, 60> {
         (key.add(p).read() as u32) << 24 |
         (key.add(p + 1).read() as u32) << 16 |
         (key.add(p + 2).read() as u32) << 8 |
-        key.add(p + 3).read() as u32;
+        (key.add(p + 3).read() as u32);
     }
   }
   for (let i: usize = 8; i < 60; i += 1) {
@@ -319,8 +341,9 @@ function addRoundKey(s: Pointer<u8>, rk: Array<u32, 60>, round: usize): void {
   }
 }
 
-function aes256EncryptBlock(
+function aesEncryptBlock(
   rk: Array<u32, 60>,
+  rounds: usize,
   input: Pointer<u8>,
   output: Pointer<u8>,
 ): void {
@@ -328,12 +351,11 @@ function aes256EncryptBlock(
   const _cp = unsafe memcpy(Pointer.of(s[0]), input, 16);
   addRoundKey(Pointer.of(s[0]), rk, 0);
 
-  for (let round: usize = 1; round <= 14; round += 1) {
+  for (let round: usize = 1; round <= rounds; round += 1) {
     for (let i: usize = 0; i < 16; i += 1) {
       s[i] = AES_SBOX[s[i] as usize];
     }
 
-    // ShiftRows
     const t1 = s[1];
     s[1] = s[5];
     s[5] = s[9];
@@ -353,7 +375,7 @@ function aes256EncryptBlock(
     s[7] = s[3];
     s[3] = t3;
 
-    if (round < 14) {
+    if (round < rounds) {
       for (let col: usize = 0; col < 4; col += 1) {
         const off = col * 4;
         const a0 = s[off];
@@ -476,6 +498,7 @@ function inc32(counter: Pointer<u8>): void {
 
 function gctrXor(
   rk: Array<u32, 60>,
+  rounds: usize,
   j0: Pointer<u8>,
   input: Pointer<u8>,
   output: Pointer<u8>,
@@ -487,7 +510,7 @@ function gctrXor(
   let off: usize = 0;
   while (off < len) {
     inc32(Pointer.of(ctr[0]));
-    aes256EncryptBlock(rk, Pointer.of(ctr[0]), Pointer.of(ks[0]));
+    aesEncryptBlock(rk, rounds, Pointer.of(ctr[0]), Pointer.of(ks[0]));
     const take: usize = len - off < 16 ? len - off : 16;
     unsafe {
       for (let i: usize = 0; i < take; i += 1) {
@@ -500,6 +523,7 @@ function gctrXor(
 
 function computeGcmTag(
   rk: Array<u32, 60>,
+  rounds: usize,
   j0: Pointer<u8>,
   aadPtr: Pointer<u8>,
   aadLen: usize,
@@ -509,7 +533,7 @@ function computeGcmTag(
 ): void {
   let zeroBlock: Array<u8, 16> = Array.fill(0);
   let hBlock: Array<u8, 16> = Array.fill(0);
-  aes256EncryptBlock(rk, Pointer.of(zeroBlock[0]), Pointer.of(hBlock[0]));
+  aesEncryptBlock(rk, rounds, Pointer.of(zeroBlock[0]), Pointer.of(hBlock[0]));
   const hHi = readBe64(Pointer.of(hBlock[0]));
   const hLo = readBe64(unsafe Pointer.of(hBlock[0]).add(8));
 
@@ -530,7 +554,7 @@ function computeGcmTag(
   writeBe64(unsafe Pointer.of(sBlock[0]).add(8), yLo);
 
   let mask: Array<u8, 16> = Array.fill(0);
-  aes256EncryptBlock(rk, j0, Pointer.of(mask[0]));
+  aesEncryptBlock(rk, rounds, j0, Pointer.of(mask[0]));
   unsafe {
     for (let i: usize = 0; i < 16; i += 1) {
       tagOut.add(i).write(sBlock[i] ^ mask[i]);
@@ -538,13 +562,13 @@ function computeGcmTag(
   }
 }
 
-export function aes256GcmEncryptSoft(
-  key: Bytes,
+function aesGcmEncryptSoftInner(
+  rk: Array<u32, 60>,
+  rounds: usize,
   nonce: Bytes,
   plaintext: Bytes,
   aad: Bytes?,
 ): Result<Bytes, CryptoError> {
-  const rk = expandAes256Key(key.pointer());
   let j0: Array<u8, 16> = Array.fill(0);
   const _cp = unsafe memcpy(Pointer.of(j0[0]), nonce.pointer(), 12);
   j0[15] = 1;
@@ -554,13 +578,14 @@ export function aes256GcmEncryptSoft(
   let dummy: u8 = 0;
   const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
   if (ptLen > 0) {
-    gctrXor(rk, Pointer.of(j0[0]), ptPtr, out.pointer(), ptLen);
+    gctrXor(rk, rounds, Pointer.of(j0[0]), ptPtr, out.pointer(), ptLen);
   }
 
   const aadLen: usize = aad !== null ? aad.length as usize : 0;
   const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
   computeGcmTag(
     rk,
+    rounds,
     Pointer.of(j0[0]),
     aadPtr,
     aadLen,
@@ -571,13 +596,14 @@ export function aes256GcmEncryptSoft(
   return Ok(out);
 }
 
-export function aes256GcmDecryptSoft(
-  key: Bytes,
+function aesGcmDecryptSoftInner(
+  rk: Array<u32, 60>,
+  rounds: usize,
   nonce: Bytes,
   ciphertextAndTag: Bytes,
   aad: Bytes?,
+  errMsg: string,
 ): Result<Bytes, CryptoError> {
-  const rk = expandAes256Key(key.pointer());
   let j0: Array<u8, 16> = Array.fill(0);
   const _cp = unsafe memcpy(Pointer.of(j0[0]), nonce.pointer(), 12);
   j0[15] = 1;
@@ -591,6 +617,7 @@ export function aes256GcmDecryptSoft(
   let expectedTag: Array<u8, 16> = Array.fill(0);
   computeGcmTag(
     rk,
+    rounds,
     Pointer.of(j0[0]),
     aadPtr,
     aadLen,
@@ -607,12 +634,62 @@ export function aes256GcmDecryptSoft(
     }
   }
   if (diff !== 0) {
-    return Err(new CryptoError("AES-256-GCM authentication failed"));
+    return Err(new CryptoError(errMsg));
   }
 
   const out = bytesAlloc(ctLen);
   if (ctLen > 0) {
-    gctrXor(rk, Pointer.of(j0[0]), ctPtr, out.pointer(), ctLen);
+    gctrXor(rk, rounds, Pointer.of(j0[0]), ctPtr, out.pointer(), ctLen);
   }
   return Ok(out);
+}
+
+export function aes128GcmEncryptSoft(
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  return aesGcmEncryptSoftInner(expandAes128Key(key.pointer()), 10, nonce, plaintext, aad);
+}
+
+export function aes128GcmDecryptSoft(
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  return aesGcmDecryptSoftInner(
+    expandAes128Key(key.pointer()),
+    10,
+    nonce,
+    ciphertextAndTag,
+    aad,
+    "AES-128-GCM authentication failed",
+  );
+}
+
+export function aes256GcmEncryptSoft(
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  return aesGcmEncryptSoftInner(expandAes256Key(key.pointer()), 14, nonce, plaintext, aad);
+}
+
+export function aes256GcmDecryptSoft(
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  return aesGcmDecryptSoftInner(
+    expandAes256Key(key.pointer()),
+    14,
+    nonce,
+    ciphertextAndTag,
+    aad,
+    "AES-256-GCM authentication failed",
+  );
 }
