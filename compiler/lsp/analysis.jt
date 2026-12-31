@@ -170,7 +170,8 @@ function itemNameSpan(tree: Tree, stmt: StmtId): Span? {
     item.kind === ItemKind.Class ||
     item.kind === ItemKind.Interface ||
     item.kind === ItemKind.Enum ||
-    item.kind === ItemKind.TypeAlias
+    item.kind === ItemKind.TypeAlias ||
+    item.kind === ItemKind.Namespace
   ) {
     return item.name.span.clone();
   }
@@ -310,8 +311,9 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
     return hoverCard(text, hoverSpan, label);
   }
 
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     const st = tree.stmt(stmt);
     if (st.kind === StmtKind.Item) {
       const item = tree.itemNode(st.a);
@@ -326,7 +328,7 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
           return hoverCard(text, fn.name.span.clone(), label);
         }
       } else if (
-        (item.kind === ItemKind.Class || item.kind === ItemKind.Interface || item.kind === ItemKind.Enum || item.kind === ItemKind.TypeAlias) &&
+        (item.kind === ItemKind.Class || item.kind === ItemKind.Interface || item.kind === ItemKind.Enum || item.kind === ItemKind.TypeAlias || item.kind === ItemKind.Namespace) &&
         item.name.span.start < analysis.parts.fileEnd &&
         offset >= item.name.span.start &&
         offset <= item.name.span.end
@@ -335,6 +337,7 @@ export function hover(text: string, analysis: Analysis, offset: u32): Json? {
           item.kind === ItemKind.Class ? "class"
           : item.kind === ItemKind.Interface ? "interface"
           : item.kind === ItemKind.Enum ? "enum"
+          : item.kind === ItemKind.Namespace ? "namespace"
           : "type";
         const label = appendDocAndDep(
           `\`\`\`ts\n${kindLabel} ${tree.text(item.name.symbol)}\n\`\`\``,
@@ -636,6 +639,12 @@ export function completions(text: string, analysis: Analysis?, offset: u32): Jso
           seen.add(label.clone());
           out.push(completionItem(label, 22, "type"));
         }
+      } else if (item.kind === ItemKind.Namespace) {
+        const label = tree.text(item.name.symbol);
+        if (!seen.has(label)) {
+          seen.add(label.clone());
+          out.push(completionItem(label, 9, "namespace"));
+        }
       }
     }
     if (analysis.names !== null) {
@@ -831,8 +840,9 @@ function targetAtOffset(analysis: Analysis, offset: u32): SymbolTarget? {
     }
   }
 
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     const span = itemNameSpan(tree, stmt);
     if (span !== null && span.start < analysis.parts.fileEnd && offset >= span.start && offset <= span.end) {
       const st = tree.stmt(stmt);
@@ -1203,6 +1213,65 @@ function collectTreeSymbols(tree: Tree, fileEnd: u32): SymbolEntry[] {
         selSpan: item.name.span.clone(),
         children: [],
       });
+    } else if (item.kind === ItemKind.Namespace) {
+      const children: ChildSymbol[] = [];
+      for (let k: u32 = 0; k < item.b; k += 1) {
+        const childStmt = tree.extraIds[(item.a + k) as usize];
+        const childSt = tree.stmt(childStmt);
+        if (childSt.kind !== StmtKind.Item) { continue; }
+        const childItem = tree.itemNode(childSt.a);
+        const childFull = tree.stmtSpan(childStmt);
+        if (childItem.kind === ItemKind.Function) {
+          const fn = tree.fnNode(childItem.a);
+          if (fn.hasName) {
+            children.push({
+              name: tree.text(fn.name.symbol),
+              kind: 12.0,
+              fullSpan: childFull,
+              selSpan: fn.name.span.clone(),
+            });
+          }
+        } else if (
+          childItem.kind === ItemKind.Class ||
+          childItem.kind === ItemKind.Interface ||
+          childItem.kind === ItemKind.Enum ||
+          childItem.kind === ItemKind.TypeAlias ||
+          childItem.kind === ItemKind.Namespace
+        ) {
+          const cKind =
+            childItem.kind === ItemKind.Class ? 5.0
+            : childItem.kind === ItemKind.Interface ? 11.0
+            : childItem.kind === ItemKind.Enum ? 10.0
+            : childItem.kind === ItemKind.Namespace ? 3.0
+            : 26.0;
+          children.push({
+            name: tree.text(childItem.name.symbol),
+            kind: cKind,
+            fullSpan: childFull,
+            selSpan: childItem.name.span.clone(),
+          });
+        } else if (childItem.kind === ItemKind.Variable) {
+          for (let j: u32 = 0; j < childItem.b; j += 1) {
+            const decl = tree.extraDeclarators[(childItem.a + j) as usize];
+            const pat = tree.pattern(decl.pattern);
+            if (pat.kind === PatternKind.Name) {
+              children.push({
+                name: tree.text(tree.extraNames[pat.a as usize].symbol),
+                kind: 14.0,
+                fullSpan: childFull.clone(),
+                selSpan: tree.patternSpan(decl.pattern),
+              });
+            }
+          }
+        }
+      }
+      out.push({
+        name: tree.text(item.name.symbol),
+        kind: 3.0,
+        fullSpan,
+        selSpan: item.name.span.clone(),
+        children,
+      });
     }
   }
   return out;
@@ -1564,8 +1633,9 @@ export function semanticTokensFull(text: string, analysis: Analysis): Json {
     }
   }
 
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     const k = itemSemanticKind(tree, stmt);
     if (k !== null && k !== 0) {
       const sp = itemNameSpan(tree, stmt);

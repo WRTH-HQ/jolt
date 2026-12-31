@@ -524,15 +524,40 @@ export function stmtMatchesTarget(
   return active;
 }
 
+function filterStmtListForTarget(
+  mut tree: Tree,
+  stmts: StmtId[],
+  target: TargetFilter,
+  mut diagnostics: Diagnostic[],
+): StmtId[] {
+  const kept: StmtId[] = [];
+  for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+    const sid = stmts[i];
+    if (!stmtMatchesTarget(tree, sid, target, diagnostics)) {
+      continue;
+    }
+    const st = tree.stmt(sid);
+    if (st.kind === StmtKind.Item) {
+      const it = tree.itemNode(st.a);
+      if (it.kind === ItemKind.Namespace && it.b > 0) {
+        const sub: StmtId[] = [];
+        for (let j: u32 = 0; j < it.b; j += 1) {
+          sub.push(tree.extraIds[(it.a + j) as usize]);
+        }
+        const keptSub = filterStmtListForTarget(tree, sub, target, diagnostics);
+        const nr = tree.pushIds(keptSub);
+        tree.items[st.a as usize].a = nr.start;
+        tree.items[st.a as usize].b = nr.len;
+      }
+    }
+    kept.push(sid);
+  }
+  return kept;
+}
+
 export function filterTreeForTarget(mut tree: Tree, target: TargetFilter): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-  const kept: StmtId[] = [];
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const sid = tree.root[i];
-    if (stmtMatchesTarget(tree, sid, target, diagnostics)) {
-      kept.push(sid);
-    }
-  }
-  tree.root = kept;
+  const rootStmts = tree.root.clone();
+  tree.root = filterStmtListForTarget(tree, rootStmts, target, diagnostics);
   return diagnostics;
 }

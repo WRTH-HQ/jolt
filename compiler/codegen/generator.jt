@@ -1532,8 +1532,9 @@ function emitEntry(mut g: CodegenState, prog: Program, eng: CodegenEngine, mainI
 
 function emitProgram(mut g: CodegenState, prog: Program, eng: CodegenEngine): void {
   const allFns: FunctionId[] = [];
-  for (let i: usize = 0; i < (prog.tree.root.length as usize); i += 1) {
-    const st = prog.tree.stmt(prog.tree.root[i]);
+  const topStmts = prog.tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const st = prog.tree.stmt(topStmts[i]);
     if (st.kind === StmtKind.Item) {
       const it = prog.tree.itemNode(st.a);
       if (it.kind === ItemKind.Function) {

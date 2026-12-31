@@ -783,7 +783,7 @@ function moduleItem(
     classCheck(c, tree, names, flows, eng, stmt, item);
     return;
   }
-  if (item.kind === ItemKind.Variable) {
+  if (item.kind === ItemKind.Variable || item.kind === ItemKind.Namespace) {
     return;
   }
   c.unbuiltItem(tree, item);
@@ -796,8 +796,9 @@ function checkModule(
   flows: Flows,
   eng: TypeEngine,
 ): void {
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     const st = tree.stmt(stmt);
     if (st.kind === StmtKind.Item) {
       const item = tree.itemNode(st.a);
@@ -811,8 +812,8 @@ function checkModule(
     }
   }
   moduleConstants(c, tree, names, flows, eng);
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     const st = tree.stmt(stmt);
     if (st.kind === StmtKind.Item) {
       const item = tree.itemNode(st.a);

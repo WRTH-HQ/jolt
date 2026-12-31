@@ -1,0 +1,78 @@
+export namespace Tls {
+  const DEFAULT_PORT: i32 = 443;
+
+  function hiddenPort(): i32 {
+    return DEFAULT_PORT;
+  }
+
+  export const MAX_RECORD: i32 = 16384;
+
+  export enum Version {
+    V12 = 12,
+    V13 = 13,
+  }
+
+  export interface ConnectOptions {
+    host: string;
+    port: i32?;
+  }
+
+  export type Endpoint = {
+    host: string;
+    port: i32;
+    version: Version;
+  };
+
+  export class Stream {
+    host: string;
+    port: i32;
+
+    constructor(host: string, port: i32) {
+      this.host = host;
+      this.port = port;
+    }
+
+    static open(opts: ConnectOptions): Stream {
+      const p = opts.port ?? hiddenPort();
+      return new Stream(opts.host, p);
+    }
+
+    describe(): string {
+      return `${this.host}:${this.port}`;
+    }
+  }
+
+  export class Holder<T> {
+    value: T;
+
+    constructor(value: T) {
+      this.value = value;
+    }
+  }
+
+  export function connect(opts: ConnectOptions): Stream {
+    return Stream.open(opts);
+  }
+
+  export function hold<T>(v: T): Holder<T> {
+    return new Holder<T>(v);
+  }
+
+  export namespace Inner {
+    export type Tag = string;
+
+    export function label(t: Tag): string {
+      return `[${t}:${DEFAULT_PORT}]`;
+    }
+  }
+}
+
+export namespace Net.Quic {
+  export const VERSION: i32 = 1;
+
+  export type ConnId = i32;
+
+  export function format(id: ConnId): string {
+    return `quic#${id}@v${VERSION}`;
+  }
+}

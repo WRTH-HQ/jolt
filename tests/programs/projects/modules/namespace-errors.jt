@@ -1,0 +1,38 @@
+// projects #modules: namespace visibility and misuse errors
+namespace Vault {
+  const SECRET: i32 = 1;
+  type SecretType = i32;
+  // error: module-level-let
+  let mutable = 2;
+
+  function hidden(): i32 {
+    return SECRET;
+  }
+
+  export type PublicType = SecretType;
+  export function peek(): i32 {
+    return hidden();
+  }
+}
+
+function badType(
+  // error: unknown-type
+  a: Vault.SecretType,
+  // error: unknown-type
+  b: Vault,
+): void {}
+
+function main() {
+  // error: unknown-member
+  const x = Vault.SECRET;
+  // error: unknown-member
+  const y = Vault.hidden();
+  // error: unknown-member
+  const z = Vault.PublicType;
+  // error: not-a-function
+  Vault();
+  // error: top-level-statement
+  namespace Inside {
+    export const A = 1;
+  }
+}

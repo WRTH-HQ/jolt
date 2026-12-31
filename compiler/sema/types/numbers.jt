@@ -1046,7 +1046,7 @@ export function moduleConstants(
   flows: Flows,
   eng: TypeEngine,
 ): void {
-  const stmts = tree.rootInOrder();
+  const stmts = tree.allTopLevelInOrder();
   for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
     const stmtId = stmts[i];
     const st = tree.stmt(stmtId);

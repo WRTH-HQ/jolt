@@ -1071,6 +1071,28 @@ class Formatter {
         parts.push(this.braces(members));
         break;
       }
+      case ItemKind.Namespace: {
+        parts.push(this.arena.text("namespace "));
+        let cur = it;
+        let open = this.find(cur.name.span.end, 123);
+        parts.push(this.name(cur.name.clone()));
+        while (cur.b === 1) {
+          const childId = this.tree.extraIds[cur.a as usize];
+          const childSt = this.tree.stmt(childId);
+          if (childSt.kind !== StmtKind.Item) { break; }
+          const childIt = this.tree.itemNode(childSt.a);
+          if (childIt.kind !== ItemKind.Namespace) { break; }
+          if (this.tree.stmtSpan(childId).start >= open) { break; }
+          parts.push(this.arena.text("."));
+          parts.push(this.name(childIt.name.clone()));
+          cur = childIt;
+          open = this.find(cur.name.span.end, 123);
+        }
+        parts.push(this.arena.text(" "));
+        const body = this.readIds(cur.a, cur.b);
+        parts.push(this.block(body, makeSpan(open + 1, span.end - 1)));
+        break;
+      }
     }
     return this.arena.concat(parts);
   }

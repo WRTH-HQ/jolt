@@ -1,0 +1,59 @@
+// projects #modules: namespace declarations, nested/dotted namespaces, and cross-module imports
+import { Net, Tls } from "./parts/ns_reexport.jt";
+
+function checkForward(): string {
+  const cfg: Local.Config = { tag: "fwd" };
+  return `${Local.describe(cfg)}:${Local.LIMIT}:${Local.Box.make(7).n}`;
+}
+
+namespace Local {
+  const SECRET: i32 = 9;
+  export const LIMIT: i32 = SECRET + 1;
+  export type Config = { tag: string };
+
+  export class Box {
+    n: i32;
+    constructor(n: i32) {
+      this.n = n;
+    }
+    static make(n: i32): Box {
+      return new Box(n);
+    }
+  }
+
+  export function describe(c: Config): string {
+    return c.tag;
+  }
+}
+
+namespace Alpha {
+  export function ping(): string {
+    return "alpha";
+  }
+}
+
+namespace Beta {
+  export function ping(): string {
+    return "beta";
+  }
+}
+
+function main() {
+  const opts: Tls.ConnectOptions = { host: "example.com", port: null };
+  const s1: Tls.Stream = Tls.connect(opts);
+  const s2 = new Tls.Stream("api.dev", 8443);
+  const ep: Tls.Endpoint = { host: s1.host.clone(), port: s1.port, version: Tls.Version.V13 };
+  const h: Tls.Holder<i32> = Tls.hold<i32>(42);
+  const tag: Tls.Inner.Tag = "v1";
+  const qid: Net.Quic.ConnId = 99;
+  const namespace = "contextual";
+
+  // prints: fwd:10:7
+  console.log(checkForward());
+  // prints: example.com:443 api.dev:8443 13 16384
+  console.log(s1.describe(), s2.describe(), ep.version as i32, Tls.MAX_RECORD);
+  // prints: 42 [v1:443] quic#99@v1
+  console.log(h.value, Tls.Inner.label(tag), Net.Quic.format(qid));
+  // prints: alpha beta contextual
+  console.log(Alpha.ping(), Beta.ping(), namespace);
+}

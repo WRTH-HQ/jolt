@@ -2101,7 +2101,7 @@ export function evaluateConstants(
 ): Result<Constants, Diagnostic[]> {
   const evaluator = new Evaluator();
   const diagnostics: Diagnostic[] = [];
-  const ordered = tree.rootInOrder();
+  const ordered = tree.allTopLevelInOrder();
   for (let s: usize = 0; s < (ordered.length as usize); s += 1) {
     const stmtId = ordered[s];
     const stmt = tree.stmt(stmtId);
