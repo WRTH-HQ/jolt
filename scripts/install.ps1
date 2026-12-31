@@ -13,6 +13,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$PrevProgressPreference = $ProgressPreference
+$ProgressPreference = "SilentlyContinue"
 $Repo = "WRTH-HQ/jolt"
 $Target = "windows-x86_64"
 $UseColor = -not [bool]$env:NO_COLOR
@@ -41,41 +43,42 @@ function Write-StepOk([string]$Label, [string]$Detail) {
   Write-Tone $Detail "DarkGray"
 }
 
-if (-not $Version) {
-  if ($DryRun) {
-    $Version = "latest"
-  } else {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "jolt-installer" }
-    $Version = $release.tag_name
-    if (-not $Version) {
-      throw "Failed to resolve latest Jolt release tag from GitHub."
+$TmpDir = $null
+try {
+  if (-not $Version) {
+    if ($DryRun) {
+      $Version = "latest"
+    } else {
+      $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "jolt-installer" }
+      $Version = $release.tag_name
+      if (-not $Version) {
+        throw "Failed to resolve latest Jolt release tag from GitHub."
+      }
     }
   }
-}
 
-if ($Version -ne "latest" -and -not $Version.StartsWith("v")) {
-  $Version = "v$Version"
-}
+  if ($Version -ne "latest" -and -not $Version.StartsWith("v")) {
+    $Version = "v$Version"
+  }
 
-$Archive = "jolt-$Version-$Target.zip"
-$BaseUrl = "https://github.com/$Repo/releases/download/$Version"
-$ArchiveUrl = "$BaseUrl/$Archive"
-$SumsUrl = "$BaseUrl/SHA256SUMS"
-$PrettyDir = Format-PrettyPath $Dir
+  $Archive = "jolt-$Version-$Target.zip"
+  $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
+  $ArchiveUrl = "$BaseUrl/$Archive"
+  $SumsUrl = "$BaseUrl/SHA256SUMS"
+  $PrettyDir = Format-PrettyPath $Dir
 
-if ($DryRun) {
-  Write-Tone "⚡ Jolt" "Yellow" -NoNewline
-  Write-Host " $Version " -NoNewline
-  Write-Tone "($Target)" "DarkGray"
-  Write-Host "  install dir  $PrettyDir"
-  Write-Host "  archive url  $ArchiveUrl"
-  exit 0
-}
+  if ($DryRun) {
+    Write-Tone "⚡ Jolt" "Yellow" -NoNewline
+    Write-Host " $Version " -NoNewline
+    Write-Tone "($Target)" "DarkGray"
+    Write-Host "  install dir  $PrettyDir"
+    Write-Host "  archive url  $ArchiveUrl"
+    return
+  }
 
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jolt-install-" + [System.Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+  $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("jolt-install-" + [System.Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 
-try {
   $ArchivePath = Join-Path $TmpDir $Archive
   $SumsPath = Join-Path $TmpDir "SHA256SUMS"
 
@@ -83,7 +86,6 @@ try {
   Write-Tone "⚡ Jolt" "Yellow" -NoNewline
   Write-Host " $Version  " -NoNewline
   Write-Tone "($Target)" "DarkGray"
-  Write-Host ""
   Write-Host "  " -NoNewline
   Write-Tone "downloading  " "DarkGray" -NoNewline
   Write-Host $Archive
@@ -171,5 +173,8 @@ try {
   Write-Tone "    jolt --help" "Cyan"
   Write-Host ""
 } finally {
-  Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
+  $ProgressPreference = $PrevProgressPreference
+  if ($TmpDir) {
+    Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
+  }
 }
