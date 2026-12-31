@@ -13,7 +13,7 @@ import {
   Http,
 } from "std/http";
 import { Utf8 } from "std/io";
-import { Dns, UnixListener, UnixStream } from "std/net";
+import { Dns, Unix } from "std/net";
 import { Os } from "std/os";
 import { Assert, describe, test, testAsync } from "std/test";
 import { AbortController, Time } from "std/time";
@@ -231,7 +231,7 @@ testAsync("concurrency stress: scheduler waiter handshake, Promise.all, and Prom
   Assert.eq(raceWins, 100);
 });
 
-async function unixAcceptOne(listener: UnixListener): Promise<string> {
+async function unixAcceptOne(listener: Unix.Listener): Promise<string> {
   const c = await listener.accept();
   if (!c.ok) { return ""; }
   const stream = c.value;
@@ -243,7 +243,7 @@ async function unixAcceptOne(listener: UnixListener): Promise<string> {
 }
 
 async function unixDialOne(sock: string): Promise<string> {
-  const c = await UnixStream.connect(sock);
+  const c = await Unix.connect(sock);
   if (!c.ok) { return ""; }
   const stream = c.value;
   const _w = await stream.write("ipc-msg");
@@ -309,7 +309,7 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
     Assert.isOk(td);
     if (td.ok) {
       const sock = `${td.value}/stress.sock`;
-      const lRes = await UnixListener.bind(sock);
+      const lRes = await Unix.listen(sock);
       Assert.isOk(lRes);
       if (lRes.ok) {
         const listener = lRes.value;

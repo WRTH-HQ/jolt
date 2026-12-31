@@ -1,6 +1,6 @@
-// ownership #2: consuming static close() on File and TcpListener
+// ownership #2: consuming static close() on File and Tcp.Listener
 import { File, Fs } from "std/fs";
-import { TcpListener } from "std/net";
+import { Tcp } from "std/net";
 import { Os } from "std/os";
 import { Path } from "std/path";
 
@@ -27,12 +27,12 @@ async function main(): Promise<void> {
   // prints: 5
   console.log(data.length);
 
-  const listener = await TcpListener.bind("127.0.0.1", 0) catch (e) {
+  const listener = await Tcp.listen("127.0.0.1", 0) catch (e) {
     console.log(e.message);
     return;
   };
   const port = listener.localPort();
-  TcpListener.close(listener);
+  Tcp.Listener.close(listener);
   // prints: true
   console.log(port > 0);
 }

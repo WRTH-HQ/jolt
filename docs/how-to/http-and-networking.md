@@ -205,12 +205,12 @@ For raw encrypted sockets without HTTP, use `Tls.listen(host, port, { cert: cert
 
 ## Build a TCP server and client
 
-Use `TcpListener` and `TcpStream` from `std/net` for custom line or binary protocols. Both implement `[Symbol.dispose]()`, so sockets close automatically when leaving scope.
+Use `Tcp` (`Tcp.listen`, `Tcp.connect`, `Tcp.Listener`, `Tcp.Stream`) from `std/net` for custom line or binary protocols. Both implement `[Symbol.dispose]()`, so sockets close automatically when leaving scope.
 
 ```ts
-import { TcpListener, TcpStream } from "std/net";
+import { Tcp } from "std/net";
 
-async function serveOne(listener: TcpListener): Promise<Result<string, Error>> {
+async function serveOne(listener: Tcp.Listener): Promise<Result<string, Error>> {
   const conn = try await listener.accept();
   const received = try await conn.read(1024);
   try await conn.write(`echo: ${received}`);
@@ -218,16 +218,16 @@ async function serveOne(listener: TcpListener): Promise<Result<string, Error>> {
 }
 
 async function callServer(port: number): Promise<Result<string, Error>> {
-  const client = try await TcpStream.connect("127.0.0.1", port);
+  const client = try await Tcp.connect("127.0.0.1", port);
   try client.setReadTimeout(5000);
   try await client.write("ping");
   const reply = try await client.read(1024);
-  TcpStream.close(client);
+  Tcp.Stream.close(client);
   return Ok(reply);
 }
 
 async function main(): Promise<Result<void, Error>> {
-  const listener = try await TcpListener.bind("127.0.0.1", 0);
+  const listener = try await Tcp.listen("127.0.0.1", 0);
   const port = listener.localPort();
 
   const serverTask = serveOne(listener);
@@ -240,26 +240,26 @@ async function main(): Promise<Result<void, Error>> {
 }
 ```
 
-Calling the static consuming method `TcpStream.close(client)` moves `client` out of scope, turning any accidental use after close into a compile-time error. For binary protocols, use `readBytes` and `writeBytes` instead of `read` and `write`.
+Calling the static consuming method `Tcp.Stream.close(client)` moves `client` out of scope, turning any accidental use after close into a compile-time error. For binary protocols, use `readBytes` and `writeBytes` instead of `read` and `write`.
 
 ## Send and receive UDP datagrams
 
-Use `UdpSocket.bind` from `std/net` for connectionless datagram messaging. `recv` returns a `Datagram` carrying `data: Bytes`, `host`, `port`, and a `text()` helper.
+Use `Udp.bind` from `std/net` for connectionless datagram messaging. `recv` returns a `Udp.Datagram` carrying `data: Bytes`, `host`, `port`, and a `text()` helper.
 
 ```ts
-import { UdpSocket } from "std/net";
+import { Udp } from "std/net";
 
 async function main(): Promise<Result<void, Error>> {
-  const receiver = try await UdpSocket.bind("127.0.0.1", 0);
-  const sender = try await UdpSocket.bind("127.0.0.1", 0);
+  const receiver = try await Udp.bind("127.0.0.1", 0);
+  const sender = try await Udp.bind("127.0.0.1", 0);
   const targetPort = receiver.localPort();
 
   try await sender.send("heartbeat", "127.0.0.1", targetPort);
   const dgram = try await receiver.recv(1024);
   console.log(`${dgram.host}:${dgram.port} sent ${dgram.text()}`);
 
-  UdpSocket.close(sender);
-  UdpSocket.close(receiver);
+  Udp.Socket.close(sender);
+  Udp.Socket.close(receiver);
   return Ok();
 }
 ```

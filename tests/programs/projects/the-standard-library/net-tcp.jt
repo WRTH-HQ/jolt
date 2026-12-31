@@ -1,7 +1,7 @@
-// projects #the-standard-library: `std/net` provides async `TcpListener`, `TcpStream`, and `NetError` with cleanup on drop
-import { NetError, TcpListener, TcpStream } from "std/net";
+// projects #the-standard-library: `std/net` provides async `Tcp.Listener`, `Tcp.Stream`, and `NetError` with cleanup on drop
+import { NetError, Tcp } from "std/net";
 
-async function handleClient(listener: TcpListener): Promise<Result<string, NetError>> {
+async function handleClient(listener: Tcp.Listener): Promise<Result<string, NetError>> {
   const conn = try await listener.accept();
   const received = try await conn.read(1024);
   try await conn.write("echo:" + received);
@@ -9,7 +9,7 @@ async function handleClient(listener: TcpListener): Promise<Result<string, NetEr
 }
 
 async function runClient(port: number): Promise<Result<[number, string, boolean], NetError>> {
-  const client = try await TcpStream.connect("127.0.0.1", port);
+  const client = try await Tcp.connect("127.0.0.1", port);
   try client.setReadTimeout(5000);
   const sent = try await client.write("hello jolt");
   const reply = try await client.read(1024);
@@ -18,7 +18,7 @@ async function runClient(port: number): Promise<Result<[number, string, boolean]
 }
 
 async function main(): Promise<Result<void, NetError>> {
-  const listener = try await TcpListener.bind("127.0.0.1", 0);
+  const listener = try await Tcp.listen("127.0.0.1", 0);
   const port = listener.localPort();
   // prints: true
   console.log(port > 0);
@@ -35,7 +35,7 @@ async function main(): Promise<Result<void, NetError>> {
   // prints: hello jolt
   console.log(serverGot);
 
-  const closed = await TcpStream.connect("127.0.0.1", port);
+  const closed = await Tcp.connect("127.0.0.1", port);
   // prints: false refused
   console.log(closed.ok, !closed.ok ? closed.error.kind : "");
   return Ok();

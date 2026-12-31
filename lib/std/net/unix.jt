@@ -32,7 +32,11 @@ import {
   platformUnlink,
 } from "std/sys/platform";
 
-declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+declare function jolt_reactor_wait(
+  fd: i32,
+  events: i16,
+  timeoutMs: i64,
+): Promise<i32>;
 
 const AF_UNIX: i32 = 1;
 
@@ -70,7 +74,9 @@ function fillUnixAddr(pathBytes: Bytes, buf: Pointer<u8>): u32 {
 
 @target("windows")
 async function unixBindFd(_path: string): Promise<Result<i32, NetError>> {
-  return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+  return Err(
+    new NetError("other", "Unix sockets are not supported on Windows"),
+  );
 }
 
 @target("!windows")
@@ -80,7 +86,9 @@ async function unixBindFd(path: string): Promise<Result<i32, NetError>> {
   }
   const pathBytes = stringToBytes(path);
   if ((pathBytes.length as usize) > UNIX_MAX_PATH_LEN) {
-    return Err(new NetError("other", "Unix socket path exceeds maximum length"));
+    return Err(
+      new NetError("other", "Unix socket path exceeds maximum length"),
+    );
   }
   platformNetInit();
   const fd = platformSocket(AF_UNIX, SOCK_STREAM, 0);
@@ -109,7 +117,9 @@ async function unixBindFd(path: string): Promise<Result<i32, NetError>> {
 
 @target("windows")
 async function unixConnectFd(_path: string): Promise<Result<i32, NetError>> {
-  return Err(new NetError("other", "Unix sockets are not supported on Windows"));
+  return Err(
+    new NetError("other", "Unix sockets are not supported on Windows"),
+  );
 }
 
 @target("!windows")
@@ -119,7 +129,9 @@ async function unixConnectFd(path: string): Promise<Result<i32, NetError>> {
   }
   const pathBytes = stringToBytes(path);
   if ((pathBytes.length as usize) > UNIX_MAX_PATH_LEN) {
-    return Err(new NetError("other", "Unix socket path exceeds maximum length"));
+    return Err(
+      new NetError("other", "Unix socket path exceeds maximum length"),
+    );
   }
   platformNetInit();
   const fd = platformSocket(AF_UNIX, SOCK_STREAM, 0);
@@ -149,7 +161,8 @@ async function unixConnectFd(path: string): Promise<Result<i32, NetError>> {
         platformSoError(),
         unsafe Pointer.of(soErr).cast<u8>(),
         Pointer.of(soLen),
-      ) === 0 &&
+      ) ===
+        0 &&
       soErr === 0
     ) {
       return Ok(fd);
@@ -161,117 +174,133 @@ async function unixConnectFd(path: string): Promise<Result<i32, NetError>> {
   return Err(netErrorFromErrno(err));
 }
 
-async function acceptUnixStreamFd(fd: i32): Promise<Result<UnixStream, NetError>> {
-  const clientFd = try await tcpAcceptFd(fd);
-  return Ok(new UnixStream(clientFd));
-}
-
-export class UnixStream {
-  private fd: i32;
-  private readTimeoutMs: i64 = -1;
-  private writeTimeoutMs: i64 = -1;
-
-  constructor(fd: i32) {
-    this.fd = fd;
+export namespace Unix {
+  async function acceptUnixStreamFd(fd: i32): Promise<
+    Result<Stream, NetError>,
+  > {
+    const clientFd = try await tcpAcceptFd(fd);
+    return Ok(new Stream(clientFd));
   }
 
-  static async connect(path: string): Promise<Result<UnixStream, NetError>> {
+  export async function connect(path: string): Promise<
+    Result<Stream, NetError>,
+  > {
     const fd = try await unixConnectFd(path);
-    return Ok(new UnixStream(fd));
+    return Ok(new Stream(fd));
   }
 
-  async read(maxBytes: number): Promise<Result<string, NetError>> {
-    const bytes = try await tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
-    if (!isValidUtf8Bytes(bytes)) {
-      return Err(new NetError("other", "stream bytes are not valid UTF-8"));
-    }
-    return Ok(stringFromBytes(bytes));
-  }
-
-  write(data: string): Promise<Result<number, NetError>> {
-    return tcpWriteChunk(this.fd, stringToBytes(data), this.writeTimeoutMs);
-  }
-
-  readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
-    return tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
-  }
-
-  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
-    return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
-  }
-
-  setReadTimeout(ms: number): Result<void, NetError> {
-    if (ms - ms !== 0.0 || ms < 0.0) {
-      return Err(new NetError("other", "timeout must be a non-negative finite number"));
-    }
-    this.readTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
-    return Ok();
-  }
-
-  setWriteTimeout(ms: number): Result<void, NetError> {
-    if (ms - ms !== 0.0 || ms < 0.0) {
-      return Err(new NetError("other", "timeout must be a non-negative finite number"));
-    }
-    this.writeTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
-    return Ok();
-  }
-
-  static close(own stream: UnixStream): void {
-    stream.close();
-  }
-
-  close(): void {
-    if (this.fd >= 0) {
-      const f = this.fd;
-      this.fd = -1;
-      tcpCloseFd(f);
-    }
-  }
-
-  [Symbol.dispose](): void {
-    this.close();
-  }
-}
-
-export class UnixListener {
-  private fd: i32;
-  private socketPath: string;
-
-  constructor(fd: i32, socketPath: string) {
-    this.fd = fd;
-    this.socketPath = socketPath;
-  }
-
-  static async bind(path: string): Promise<Result<UnixListener, NetError>> {
+  export async function listen(path: string): Promise<
+    Result<Listener, NetError>,
+  > {
     const fd = try await unixBindFd(path);
-    return Ok(new UnixListener(fd, path));
+    return Ok(new Listener(fd, path));
   }
 
-  path(): string {
-    return this.socketPath.clone();
-  }
+  export class Stream {
+    private fd: i32;
+    private readTimeoutMs: i64 = -1;
+    private writeTimeoutMs: i64 = -1;
 
-  accept(): Promise<Result<UnixStream, NetError>> {
-    return acceptUnixStreamFd(this.fd);
-  }
+    constructor(fd: i32) {
+      this.fd = fd;
+    }
 
-  static close(own listener: UnixListener): void {
-    listener.close();
-  }
+    async read(maxBytes: number): Promise<Result<string, NetError>> {
+      const bytes = try await tcpReadChunk(
+        this.fd,
+        maxBytes,
+        this.readTimeoutMs,
+      );
+      if (!isValidUtf8Bytes(bytes)) {
+        return Err(new NetError("other", "stream bytes are not valid UTF-8"));
+      }
+      return Ok(stringFromBytes(bytes));
+    }
 
-  close(): void {
-    if (this.fd >= 0) {
-      const f = this.fd;
-      this.fd = -1;
-      tcpCloseFd(f);
-      if (this.socketPath !== "") {
-        const cpath = cstrBytes(this.socketPath);
-        const _u = platformUnlink(cpath.pointer());
+    write(data: string): Promise<Result<number, NetError>> {
+      return tcpWriteChunk(this.fd, stringToBytes(data), this.writeTimeoutMs);
+    }
+
+    readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
+      return tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
+    }
+
+    writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+      return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
+    }
+
+    setReadTimeout(ms: number): Result<void, NetError> {
+      if (ms - ms !== 0.0 || ms < 0.0) {
+        return Err(
+          new NetError("other", "timeout must be a non-negative finite number"),
+        );
+      }
+      this.readTimeoutMs = ms === 0.0 ? -1 : Math.floor(ms) as i64;
+      return Ok();
+    }
+
+    setWriteTimeout(ms: number): Result<void, NetError> {
+      if (ms - ms !== 0.0 || ms < 0.0) {
+        return Err(
+          new NetError("other", "timeout must be a non-negative finite number"),
+        );
+      }
+      this.writeTimeoutMs = ms === 0.0 ? -1 : Math.floor(ms) as i64;
+      return Ok();
+    }
+
+    static close(own stream: Stream): void {
+      stream.close();
+    }
+
+    close(): void {
+      if (this.fd >= 0) {
+        const f = this.fd;
+        this.fd = -1;
+        tcpCloseFd(f);
       }
     }
+
+    [Symbol.dispose](): void {
+      this.close();
+    }
   }
 
-  [Symbol.dispose](): void {
-    this.close();
+  export class Listener {
+    private fd: i32;
+    private socketPath: string;
+
+    constructor(fd: i32, socketPath: string) {
+      this.fd = fd;
+      this.socketPath = socketPath;
+    }
+
+    path(): string {
+      return this.socketPath.clone();
+    }
+
+    accept(): Promise<Result<Stream, NetError>> {
+      return acceptUnixStreamFd(this.fd);
+    }
+
+    static close(own listener: Listener): void {
+      listener.close();
+    }
+
+    close(): void {
+      if (this.fd >= 0) {
+        const f = this.fd;
+        this.fd = -1;
+        tcpCloseFd(f);
+        if (this.socketPath !== "") {
+          const cpath = cstrBytes(this.socketPath);
+          const _u = platformUnlink(cpath.pointer());
+        }
+      }
+    }
+
+    [Symbol.dispose](): void {
+      this.close();
+    }
   }
 }

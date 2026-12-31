@@ -6,7 +6,7 @@ import {
   Url,
   Http,
 } from "std/http";
-import { TcpStream } from "std/net";
+import { Tcp } from "std/net";
 import { Time } from "std/time";
 
 async function handleReq(req: Request): Promise<Response> {
@@ -77,7 +77,7 @@ async function main(): Promise<Result<void, HttpError>> {
   // prints: 200 6 255 0 3 128
   console.log(binRes.status, binOut.length, binOut[0], binOut[1], binOut[2], binOut[4]);
 
-  const sock = await TcpStream.connect("127.0.0.1", server.port) catch (err) {
+  const sock = await Tcp.connect("127.0.0.1", server.port) catch (err) {
     return Err(new HttpError("network", err.message));
   };
   const _w1 = await sock.write("GET /ka?n=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");

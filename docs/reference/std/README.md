@@ -49,7 +49,7 @@ Application code may import any safe `std/*` module directly. Third-party depend
 | Module | Permission | Key exports |
 | --- | --- | --- |
 | [`std/http`](http.md) | `net` | `Http`, `HttpClient`, `HttpListener`, `Request`, `Response`, `Router`, `Cookie`, `Multipart`, `Static`, `WebSocket`, `HttpError` |
-| [`std/net`](net.md) | `net` | `Dns`, `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `Tls`, `NetError` |
+| [`std/net`](net.md) | `net` | `Dns`, `Tcp`, `Tls`, `Udp`, `Unix`, `NetError` |
 | [`std/time`](time.md) | None | `Time`, `DateTime`, `ZonedDateTime`, `TimeZone`, `AbortController`, `AbortSignal`, `TimeoutError`, `DateTimeError` |
 
 ### Math, memory, randomness, and testing

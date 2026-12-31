@@ -1,8 +1,8 @@
-// projects #the-standard-library: TcpStream read timeout cancels in-flight async reads cleanly with no leaks
-import { TcpListener, TcpStream } from "std/net";
+// projects #the-standard-library: Tcp.Stream read timeout cancels in-flight async reads cleanly with no leaks
+import { Tcp } from "std/net";
 import { Time } from "std/time";
 
-async function holdOpen(listener: TcpListener): Promise<void> {
+async function holdOpen(listener: Tcp.Listener): Promise<void> {
   const conn = await listener.accept() catch {
     return;
   };
@@ -16,12 +16,12 @@ async function holdOpen(listener: TcpListener): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const listener = await TcpListener.bind("127.0.0.1", 0) catch {
+  const listener = await Tcp.listen("127.0.0.1", 0) catch {
     return;
   };
   const port = listener.localPort();
   const srv = holdOpen(listener);
-  const client = await TcpStream.connect("127.0.0.1", port) catch {
+  const client = await Tcp.connect("127.0.0.1", port) catch {
     await srv;
     return;
   };

@@ -1,6 +1,6 @@
-import { TcpListener, TcpStream } from "std/net";
+import { Tcp } from "std/net";
 
-async function serveOne(listener: TcpListener): Promise<
+async function serveOne(listener: Tcp.Listener): Promise<
   Result<string, Error>,
 > {
   const conn = try await listener.accept();
@@ -10,7 +10,7 @@ async function serveOne(listener: TcpListener): Promise<
 }
 
 async function talk(port: number): Promise<Result<string, Error>> {
-  const client = try await TcpStream.connect("127.0.0.1", port);
+  const client = try await Tcp.connect("127.0.0.1", port);
   try client.setReadTimeout(5000);
   try await client.write("hello from jolt");
   const reply = try await client.read(1024);
@@ -18,7 +18,7 @@ async function talk(port: number): Promise<Result<string, Error>> {
 }
 
 async function main(): Promise<Result<void, Error>> {
-  const listener = try await TcpListener.bind("127.0.0.1", 0);
+  const listener = try await Tcp.listen("127.0.0.1", 0);
   const port = listener.localPort();
 
   const server = serveOne(listener);

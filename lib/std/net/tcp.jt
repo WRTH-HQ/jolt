@@ -58,7 +58,11 @@ import {
   platformSolSocket,
 } from "std/sys/platform";
 
-declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
+declare function jolt_reactor_wait(
+  fd: i32,
+  events: i16,
+  timeoutMs: i64,
+): Promise<i32>;
 declare function jolt_reactor_wait_abortable(
   fd: i32,
   events: i16,
@@ -91,7 +95,11 @@ declare function jolt_uring_send_submit(
 
 @target("linux")
 @extern("C")
-declare function jolt_uring_slot_take(slotIdx: i32, dst: Pointer<u8>, maxLen: usize): i32;
+declare function jolt_uring_slot_take(
+  slotIdx: i32,
+  dst: Pointer<u8>,
+  maxLen: usize,
+): i32;
 
 @target("linux")
 @extern("C")
@@ -102,13 +110,24 @@ declare function jolt_uring_slot_release(slotIdx: i32): void;
 declare function jolt_uring_slot_abandon(slotIdx: i32, gen: u32): void;
 
 @target("linux")
-async function tryUringRecv(fd: i32, dst: Pointer<u8>, cap: usize, timeoutMs: i64): Promise<i32> {
-  if ((unsafe jolt_linux_uring_active()) === 0 || cap > 16384) {
+async function tryUringRecv(
+  fd: i32,
+  dst: Pointer<u8>,
+  cap: usize,
+  timeoutMs: i64,
+): Promise<i32> {
+  if (unsafe jolt_linux_uring_active() === 0 || cap > 16384) {
     return -38;
   }
   let slot: i32 = -1;
   let gen: u32 = 0;
-  const res = await jolt_uring_recv_submit(fd, cap, timeoutMs, Pointer.of(slot), Pointer.of(gen));
+  const res = await jolt_uring_recv_submit(
+    fd,
+    cap,
+    timeoutMs,
+    Pointer.of(slot),
+    Pointer.of(gen),
+  );
   if (slot < 0) {
     return -38;
   }
@@ -124,7 +143,12 @@ async function tryUringRecv(fd: i32, dst: Pointer<u8>, cap: usize, timeoutMs: i6
 }
 
 @target("!linux")
-async function tryUringRecv(_fd: i32, _dst: Pointer<u8>, _cap: usize, _timeoutMs: i64): Promise<i32> {
+async function tryUringRecv(
+  _fd: i32,
+  _dst: Pointer<u8>,
+  _cap: usize,
+  _timeoutMs: i64,
+): Promise<i32> {
   return -38;
 }
 
@@ -135,13 +159,20 @@ async function tryUringSend(
   len: usize,
   timeoutMs: i64,
 ): Promise<i32> {
-  if ((unsafe jolt_linux_uring_active()) === 0 || len === 0) {
+  if (unsafe jolt_linux_uring_active() === 0 || len === 0) {
     return -38;
   }
   const sendLen: usize = len < 16384 ? len : 16384;
   let slot: i32 = -1;
   let gen: u32 = 0;
-  const res = await jolt_uring_send_submit(fd, src, sendLen, timeoutMs, Pointer.of(slot), Pointer.of(gen));
+  const res = await jolt_uring_send_submit(
+    fd,
+    src,
+    sendLen,
+    timeoutMs,
+    Pointer.of(slot),
+    Pointer.of(gen),
+  );
   if (slot < 0) {
     return -38;
   }
@@ -187,7 +218,11 @@ export class NetError implements Error {
 }
 
 export function netErrorFromErrno(errnum: i32): NetError {
-  let kind: "refused" | "addr-in-use" | "reset" | "timed-out" | "other" = "other";
+  let kind: "refused"
+    | "addr-in-use"
+    | "reset"
+    | "timed-out"
+    | "other" = "other";
   if (errnum === platformErrEconnrefused()) {
     kind = "refused";
   } else if (errnum === platformErrEaddrinuse()) {
@@ -198,7 +233,9 @@ export function netErrorFromErrno(errnum: i32): NetError {
     errnum === ERR_EPIPE
   ) {
     kind = "reset";
-  } else if (errnum === platformErrEtimedout() || errnum === platformErrEagain()) {
+  } else if (
+    errnum === platformErrEtimedout() || errnum === platformErrEagain()
+  ) {
     kind = "timed-out";
   }
   const msg = errnum >= 10000 ? `socket error ${errnum}` : errnoMessage(errnum);
@@ -214,19 +251,29 @@ export function validatePort(port: number): i32 {
 
 function formatSockaddr(addr: Pointer<u8>): string {
   const family = platformSockaddrFamily(addr);
-  const portHi = (unsafe addr[2]) as u32;
-  const portLo = (unsafe addr[3]) as u32;
-  const port = (portHi << 8) | portLo;
+  const portHi = unsafe addr[2] as u32;
+  const portLo = unsafe addr[3] as u32;
+  const port = portHi << 8 | portLo;
   let ipBuf: Array<u8, 64> = Array.fill(0);
   const afInet6 = platformAfInet6();
   if (family === AF_INET) {
-    const res = platformInetNtop(AF_INET, unsafe addr.add(4), Pointer.of(ipBuf[0]), 64);
+    const res = platformInetNtop(
+      AF_INET,
+      unsafe addr.add(4),
+      Pointer.of(ipBuf[0]),
+      64,
+    );
     if (res !== null) {
       const ipLen = unsafe strlen(res);
       return `${stringFromPtr(res, ipLen)}:${port}`;
     }
   } else if (family === afInet6) {
-    const res = platformInetNtop(afInet6, unsafe addr.add(8), Pointer.of(ipBuf[0]), 64);
+    const res = platformInetNtop(
+      afInet6,
+      unsafe addr.add(8),
+      Pointer.of(ipBuf[0]),
+      64,
+    );
     if (res !== null) {
       const ipLen = unsafe strlen(res);
       return `[${stringFromPtr(res, ipLen)}]:${port}`;
@@ -235,7 +282,10 @@ function formatSockaddr(addr: Pointer<u8>): string {
   return "";
 }
 
-export function tcpConnectBlockingFd(host: string, port: i32): Result<i32, NetError> {
+export function tcpConnectBlockingFd(host: string, port: i32): Result<
+  i32,
+  NetError,
+> {
   platformNetInit();
   const cHost = cstrBytes(host);
   const cPort = cstrBytes(`${port}`);
@@ -364,7 +414,12 @@ export async function tcpWriteChunk(
   }
   let written: usize = 0;
   while (written < len) {
-    const n = platformSend(fd, unsafe data.pointer().add(written), len - written, platformMsgNosignal());
+    const n = platformSend(
+      fd,
+      unsafe data.pointer().add(written),
+      len - written,
+      platformMsgNosignal(),
+    );
     if (n > 0) {
       written += n as usize;
       continue;
@@ -377,7 +432,12 @@ export async function tcpWriteChunk(
       continue;
     }
     if (err === platformErrEagain()) {
-      const ures = await tryUringSend(fd, unsafe data.pointer().add(written), len - written, timeoutMs);
+      const ures = await tryUringSend(
+        fd,
+        unsafe data.pointer().add(written),
+        len - written,
+        timeoutMs,
+      );
       if (ures > 0) {
         written += ures as usize;
         continue;
@@ -406,7 +466,10 @@ export async function tcpWriteChunk(
   return Ok(written as number);
 }
 
-export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<isize, NetError> {
+export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<
+  isize,
+  NetError,
+> {
   if (fd < 0) {
     return Err(new NetError("other", "stream is closed"));
   }
@@ -441,11 +504,10 @@ export function tcpReadNow(fd: i32, mut dst: Bytes, maxBytes: usize): Result<isi
   }
 }
 
-export function tcpWritePtrNow(
-  fd: i32,
-  ptr: Pointer<u8>,
-  len: usize,
-): Result<usize, NetError> {
+export function tcpWritePtrNow(fd: i32, ptr: Pointer<u8>, len: usize): Result<
+  usize,
+  NetError,
+> {
   if (fd < 0) {
     return Err(new NetError("other", "stream is closed"));
   }
@@ -500,7 +562,9 @@ export function tcpCloseFd(fd: i32): void {
   }
 }
 
-export async function tcpConnectFd(host: string, port: number): Promise<Result<i32, NetError>> {
+export async function tcpConnectFd(host: string, port: number): Promise<
+  Result<i32, NetError>,
+> {
   platformNetInit();
   const portNum = validatePort(port);
   if (portNum < 0) {
@@ -584,7 +648,9 @@ export async function tcpConnectFd(host: string, port: number): Promise<Result<i
   return Ok(connectedFd);
 }
 
-export async function tcpBindFd(host: string, port: number): Promise<Result<i32, NetError>> {
+export async function tcpBindFd(host: string, port: number): Promise<
+  Result<i32, NetError>,
+> {
   platformNetInit();
   const portNum = validatePort(port);
   if (portNum < 0) {
@@ -629,7 +695,10 @@ export async function tcpBindFd(host: string, port: number): Promise<Result<i32,
         unsafe Pointer.of(reuse).cast<u8>(),
         4,
       );
-      if (platformBind(fd, sockAddr, info.addrlen) === 0 && platformListen(fd, 128) === 0) {
+      if (
+        platformBind(fd, sockAddr, info.addrlen) === 0 &&
+        platformListen(fd, 128) === 0
+      ) {
         const nbErr = platformSetNonblocking(fd);
         if (nbErr === 0) {
           boundFd = fd;
@@ -661,7 +730,11 @@ export async function tcpAcceptFd(fd: i32): Promise<Result<i32, NetError>> {
   while (true) {
     let addr: Array<u8, 128> = Array.fill(0);
     let addrLen: u32 = 128;
-    const clientFd = platformAccept(fd, Pointer.of(addr[0]), Pointer.of(addrLen));
+    const clientFd = platformAccept(
+      fd,
+      Pointer.of(addr[0]),
+      Pointer.of(addrLen),
+    );
     if (clientFd >= 0) {
       const nbErr = platformSetNonblocking(clientFd);
       if (nbErr !== 0) {
@@ -694,12 +767,7 @@ export function tcpLocalPort(fd: i32): number {
   }
   const portHi = addr[2] as u32;
   const portLo = addr[3] as u32;
-  return ((portHi << 8) | portLo) as number;
-}
-
-async function acceptStreamFd(fd: i32): Promise<Result<TcpStream, NetError>> {
-  const clientFd = try await tcpAcceptFd(fd);
-  return Ok(new TcpStream(clientFd));
+  return (portHi << 8 | portLo) as number;
 }
 
 async function acceptConnFd(fd: i32): Promise<Result<TcpConn, NetError>> {
@@ -717,7 +785,11 @@ export async function tcpAcceptConnAbortable(
   while (true) {
     let addr: Array<u8, 128> = Array.fill(0);
     let addrLen: u32 = 128;
-    const clientFd = platformAccept(fd, Pointer.of(addr[0]), Pointer.of(addrLen));
+    const clientFd = platformAccept(
+      fd,
+      Pointer.of(addr[0]),
+      Pointer.of(addrLen),
+    );
     if (clientFd >= 0) {
       const nbErr = platformSetNonblocking(clientFd);
       if (nbErr !== 0) {
@@ -732,7 +804,12 @@ export async function tcpAcceptConnAbortable(
       continue;
     }
     if (err === platformErrEagain()) {
-      const ready = await jolt_reactor_wait_abortable(fd, POLLIN, -1, abortHandle);
+      const ready = await jolt_reactor_wait_abortable(
+        fd,
+        POLLIN,
+        -1,
+        abortHandle,
+      );
       if (ready <= 0) {
         return null;
       }
@@ -751,7 +828,9 @@ export class TcpConn {
     this.fd = fd;
   }
 
-  static async connect(host: string, port: number): Promise<Result<TcpConn, NetError>> {
+  static async connect(host: string, port: number): Promise<
+    Result<TcpConn, NetError>,
+  > {
     const fd = try await tcpConnectFd(host, port);
     return Ok(new TcpConn(fd));
   }
@@ -788,7 +867,9 @@ export class TcpBind {
     this.fd = fd;
   }
 
-  static async bind(host: string, port: number): Promise<Result<TcpBind, NetError>> {
+  static async bind(host: string, port: number): Promise<
+    Result<TcpBind, NetError>,
+  > {
     const fd = try await tcpBindFd(host, port);
     return Ok(new TcpBind(fd));
   }
@@ -818,125 +899,146 @@ export class TcpBind {
   }
 }
 
-export class TcpStream {
-  private fd: i32;
-  private readTimeoutMs: i64 = -1;
-  private writeTimeoutMs: i64 = -1;
-
-  constructor(fd: i32) {
-    this.fd = fd;
+export namespace Tcp {
+  async function acceptStreamFd(fd: i32): Promise<Result<Stream, NetError>> {
+    const clientFd = try await tcpAcceptFd(fd);
+    return Ok(new Stream(clientFd));
   }
 
-  static async connect(host: string, port: number): Promise<Result<TcpStream, NetError>> {
+  export async function connect(host: string, port: number): Promise<
+    Result<Stream, NetError>,
+  > {
     const fd = try await tcpConnectFd(host, port);
-    return Ok(new TcpStream(fd));
+    return Ok(new Stream(fd));
   }
 
-  setNoDelay(enabled: boolean): boolean {
-    if (this.fd < 0) {
-      return false;
-    }
-    return platformSetTcpNoDelay(this.fd, enabled);
-  }
-
-  async read(maxBytes: number): Promise<Result<string, NetError>> {
-    const bytes = try await tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
-    if (!isValidUtf8Bytes(bytes)) {
-      return Err(new NetError("other", "stream bytes are not valid UTF-8"));
-    }
-    return Ok(stringFromBytes(bytes));
-  }
-
-  write(data: string): Promise<Result<number, NetError>> {
-    return tcpWriteChunk(this.fd, stringToBytes(data), this.writeTimeoutMs);
-  }
-
-  readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
-    return tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
-  }
-
-  writeBytes(data: Bytes): Promise<Result<number, NetError>> {
-    return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
-  }
-
-  setReadTimeout(ms: number): Result<void, NetError> {
-    if (ms - ms !== 0.0 || ms < 0.0) {
-      return Err(new NetError("other", "timeout must be a non-negative finite number"));
-    }
-    this.readTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
-    return Ok();
-  }
-
-  setWriteTimeout(ms: number): Result<void, NetError> {
-    if (ms - ms !== 0.0 || ms < 0.0) {
-      return Err(new NetError("other", "timeout must be a non-negative finite number"));
-    }
-    this.writeTimeoutMs = ms === 0.0 ? -1 : (Math.floor(ms) as i64);
-    return Ok();
-  }
-
-  peerAddr(): string {
-    if (this.fd < 0) {
-      return "";
-    }
-    let addr: Array<u8, 128> = Array.fill(0);
-    let len: u32 = 128;
-    if (platformGetpeername(this.fd, Pointer.of(addr[0]), Pointer.of(len)) !== 0) {
-      return "";
-    }
-    return formatSockaddr(Pointer.of(addr[0]));
-  }
-
-  static close(own stream: TcpStream): void {
-    stream.close();
-  }
-
-  close(): void {
-    if (this.fd >= 0) {
-      const f = this.fd;
-      this.fd = -1;
-      tcpCloseFd(f);
-    }
-  }
-
-  [Symbol.dispose](): void {
-    this.close();
-  }
-}
-
-export class TcpListener {
-  private fd: i32;
-
-  constructor(fd: i32) {
-    this.fd = fd;
-  }
-
-  static async bind(host: string, port: number): Promise<Result<TcpListener, NetError>> {
+  export async function listen(host: string, port: number): Promise<
+    Result<Listener, NetError>,
+  > {
     const fd = try await tcpBindFd(host, port);
-    return Ok(new TcpListener(fd));
+    return Ok(new Listener(fd));
   }
 
-  localPort(): number {
-    return tcpLocalPort(this.fd);
-  }
+  export class Stream {
+    private fd: i32;
+    private readTimeoutMs: i64 = -1;
+    private writeTimeoutMs: i64 = -1;
 
-  accept(): Promise<Result<TcpStream, NetError>> {
-    return acceptStreamFd(this.fd);
-  }
+    constructor(fd: i32) {
+      this.fd = fd;
+    }
 
-  static close(own listener: TcpListener): void {
-    listener.close();
-  }
+    setNoDelay(enabled: boolean): boolean {
+      if (this.fd < 0) {
+        return false;
+      }
+      return platformSetTcpNoDelay(this.fd, enabled);
+    }
 
-  close(): void {
-    if (this.fd >= 0) {
-      const f = this.fd;
-      this.fd = -1;
-      tcpCloseFd(f);
+    async read(maxBytes: number): Promise<Result<string, NetError>> {
+      const bytes = try await tcpReadChunk(
+        this.fd,
+        maxBytes,
+        this.readTimeoutMs,
+      );
+      if (!isValidUtf8Bytes(bytes)) {
+        return Err(new NetError("other", "stream bytes are not valid UTF-8"));
+      }
+      return Ok(stringFromBytes(bytes));
+    }
+
+    write(data: string): Promise<Result<number, NetError>> {
+      return tcpWriteChunk(this.fd, stringToBytes(data), this.writeTimeoutMs);
+    }
+
+    readBytes(maxBytes: number): Promise<Result<Bytes, NetError>> {
+      return tcpReadChunk(this.fd, maxBytes, this.readTimeoutMs);
+    }
+
+    writeBytes(data: Bytes): Promise<Result<number, NetError>> {
+      return tcpWriteChunk(this.fd, data.clone(), this.writeTimeoutMs);
+    }
+
+    setReadTimeout(ms: number): Result<void, NetError> {
+      if (ms - ms !== 0.0 || ms < 0.0) {
+        return Err(
+          new NetError("other", "timeout must be a non-negative finite number"),
+        );
+      }
+      this.readTimeoutMs = ms === 0.0 ? -1 : Math.floor(ms) as i64;
+      return Ok();
+    }
+
+    setWriteTimeout(ms: number): Result<void, NetError> {
+      if (ms - ms !== 0.0 || ms < 0.0) {
+        return Err(
+          new NetError("other", "timeout must be a non-negative finite number"),
+        );
+      }
+      this.writeTimeoutMs = ms === 0.0 ? -1 : Math.floor(ms) as i64;
+      return Ok();
+    }
+
+    peerAddr(): string {
+      if (this.fd < 0) {
+        return "";
+      }
+      let addr: Array<u8, 128> = Array.fill(0);
+      let len: u32 = 128;
+      if (
+        platformGetpeername(this.fd, Pointer.of(addr[0]), Pointer.of(len)) !== 0
+      ) {
+        return "";
+      }
+      return formatSockaddr(Pointer.of(addr[0]));
+    }
+
+    static close(own stream: Stream): void {
+      stream.close();
+    }
+
+    close(): void {
+      if (this.fd >= 0) {
+        const f = this.fd;
+        this.fd = -1;
+        tcpCloseFd(f);
+      }
+    }
+
+    [Symbol.dispose](): void {
+      this.close();
     }
   }
 
-  [Symbol.dispose](): void {
-    this.close();
+  export class Listener {
+    private fd: i32;
+
+    constructor(fd: i32) {
+      this.fd = fd;
+    }
+
+    localPort(): number {
+      return tcpLocalPort(this.fd);
+    }
+
+    accept(): Promise<Result<Stream, NetError>> {
+      return acceptStreamFd(this.fd);
+    }
+
+    static close(own listener: Listener): void {
+      listener.close();
+    }
+
+    close(): void {
+      if (this.fd >= 0) {
+        const f = this.fd;
+        this.fd = -1;
+        tcpCloseFd(f);
+      }
+    }
+
+    [Symbol.dispose](): void {
+      this.close();
+    }
   }
 }

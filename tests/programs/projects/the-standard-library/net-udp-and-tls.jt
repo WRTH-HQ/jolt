@@ -1,9 +1,9 @@
-// projects #the-standard-library: `std/net` supports non-blocking `UdpSocket` datagrams and timeouts
-import { NetError, Tls, UdpSocket } from "std/net";
+// projects #the-standard-library: `std/net` supports non-blocking `Udp.Socket` datagrams and timeouts
+import { NetError, Tls, Udp } from "std/net";
 
 async function main(): Promise<Result<void, NetError>> {
-  const server = try await UdpSocket.bind("127.0.0.1", 0);
-  const client = try await UdpSocket.bind("127.0.0.1", 0);
+  const server = try await Udp.bind("127.0.0.1", 0);
+  const client = try await Udp.bind("127.0.0.1", 0);
   const serverPort = server.localPort();
 
   const sent = try await client.send("hello-udp", "127.0.0.1", serverPort);
