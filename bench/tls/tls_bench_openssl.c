@@ -31,14 +31,90 @@ static uint8_t *make_buf(size_t len, uint8_t seed) {
   return b;
 }
 
-static void emit(const char *name, double value, const char *unit, double elapsed_ms, int iters) {
+typedef struct {
+  int batch;
+  int in_batch;
+  double t_batch;
+  double *samples;
+  int count;
+  int cap;
+} LatRec;
+
+static int cmp_double(const void *a, const void *b) {
+  double da = *(const double *)a;
+  double db = *(const double *)b;
+  return (da > db) - (da < db);
+}
+
+static void lat_init(LatRec *r, int iters, double t0) {
+  r->batch = iters > 250 ? ((iters + 199) / 200) : 1;
+  r->in_batch = 0;
+  r->t_batch = t0;
+  r->cap = (iters / r->batch) + 4;
+  r->samples = (double *)malloc((size_t)r->cap * sizeof(double));
+  if (!r->samples) {
+    fprintf(stderr, "oom\n");
+    exit(1);
+  }
+  r->count = 0;
+}
+
+static inline void lat_tick(LatRec *r) {
+  r->in_batch++;
+  if (r->in_batch >= r->batch) {
+    double now = now_ms();
+    if (r->count < r->cap) {
+      r->samples[r->count++] = (now - r->t_batch) * 1000.0 / (double)r->in_batch;
+    }
+    r->in_batch = 0;
+    r->t_batch = now;
+  }
+}
+
+static void lat_finish(LatRec *r) {
+  if (r->in_batch > 0 && r->count < r->cap) {
+    double now = now_ms();
+    r->samples[r->count++] = (now - r->t_batch) * 1000.0 / (double)r->in_batch;
+    r->in_batch = 0;
+  }
+  if (r->count > 1) {
+    qsort(r->samples, (size_t)r->count, sizeof(double), cmp_double);
+  }
+}
+
+static double lat_pct(const LatRec *r, double p) {
+  if (r->count <= 0) return 0.0;
+  int idx = (int)(p * (double)(r->count - 1));
+  if (idx < 0) idx = 0;
+  if (idx >= r->count) idx = r->count - 1;
+  return r->samples[idx];
+}
+
+static void lat_free(LatRec *r) {
+  free(r->samples);
+  r->samples = NULL;
+}
+
+static void emit(
+    const char *name,
+    double value,
+    const char *unit,
+    double elapsed_ms,
+    int iters,
+    const LatRec *lat) {
+  double avg_us = iters > 0 ? elapsed_ms * 1000.0 / (double)iters : 0.0;
   printf(
-      "{\"bench\":\"%s\",\"value\":%.2f,\"unit\":\"%s\",\"elapsed_ms\":%.2f,\"iters\":%d}\n",
+      "{\"bench\":\"%s\",\"value\":%.2f,\"unit\":\"%s\",\"elapsed_ms\":%.2f,\"iters\":%d,"
+      "\"avg_us\":%.3f,\"p50_us\":%.3f,\"p95_us\":%.3f,\"p99_us\":%.3f}\n",
       name,
       value,
       unit,
       elapsed_ms,
-      iters);
+      iters,
+      avg_us,
+      lat_pct(lat, 0.5),
+      lat_pct(lat, 0.95),
+      lat_pct(lat, 0.99));
 }
 
 static void die_ssl(const char *msg) {
@@ -212,17 +288,22 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
     if (SSL_read(p.s, wire, 16384) != 16384) die_ssl("warm read");
 
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       int w = SSL_write(p.c, chunk, 16384);
       if (w != 16384) die_ssl("SSL_write");
       int n = BIO_read(p.c_io, wire, (int)sizeof(wire));
       if (n <= 0) die_ssl("BIO_read send");
       sink += (size_t)n;
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (sink == 0) die_ssl("zero sink");
     double mib = (double)iters * 16384.0 / (1024.0 * 1024.0);
-    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+    lat_free(&lat);
     free(chunk);
   } else if (strcmp(mode, "tls_recv_16k") == 0) {
     const int iters = 8192;
@@ -242,17 +323,22 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
     uint8_t dst[16384];
     size_t sink = 0;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       int w = BIO_write(p.s_io, wire_all + (size_t)i * rec_stride, rec_lens[i]);
       if (w != rec_lens[i]) die_ssl("BIO_write recv");
       int r = SSL_read(p.s, dst, 16384);
       if (r != 16384) die_ssl("SSL_read recv");
       sink += (size_t)r;
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (sink != (size_t)iters * 16384) die_ssl("recv size mismatch");
     double mib = (double)iters * 16384.0 / (1024.0 * 1024.0);
-    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+    lat_free(&lat);
     free(wire_all);
     free(rec_lens);
     free(chunk);
@@ -264,6 +350,8 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
     size_t sink = 0;
 
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       size_t sent = 0, recvd = 0;
       while (recvd < msg_len) {
@@ -285,11 +373,14 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
         }
       }
       sink += recvd;
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (sink != (size_t)iters * msg_len) die_ssl("roundtrip mismatch");
     double mib = (double)iters;
-    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+    lat_free(&lat);
     free(chunk);
     free(dst);
   } else if (strcmp(mode, "tls_small_64b") == 0) {
@@ -298,15 +389,20 @@ static void bench_tls_bulk(const char *certs_dir, const char *mode) {
     uint8_t dst[64];
     size_t sink = 0;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       if (SSL_write(p.c, chunk, 64) != 64) die_ssl("small write");
       pump_bio(p.c_io, p.s_io);
       if (SSL_read(p.s, dst, 64) != 64) die_ssl("small read");
       sink += 64;
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (sink != (size_t)iters * 64) die_ssl("small mismatch");
-    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+    lat_free(&lat);
     free(chunk);
   }
 
@@ -345,6 +441,8 @@ static void bench_tls_handshake(const char *certs_dir, const char *mode) {
 
     iters = 500;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       SSL_SESSION *dup = SSL_SESSION_dup(g_captured_session);
       if (!dup) die_ssl("SSL_SESSION_dup");
@@ -356,9 +454,12 @@ static void bench_tls_handshake(const char *certs_dir, const char *mode) {
         die_ssl("expected resumed PSK session");
       }
       pair_free(&p);
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
-    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "hs/s", elapsed, iters);
+    lat_finish(&lat);
+    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "hs/s", elapsed, iters, &lat);
+    lat_free(&lat);
     SSL_SESSION_free(g_captured_session);
     g_captured_session = NULL;
     SSL_CTX_free(c_ctx);
@@ -370,14 +471,19 @@ static void bench_tls_handshake(const char *certs_dir, const char *mode) {
   }
 
   double t0 = now_ms();
+  LatRec lat;
+  lat_init(&lat, iters, t0);
   for (int i = 0; i < iters; i++) {
     TlsPair p;
     pair_init(&p, c_ctx, s_ctx, NULL);
     drive_handshake(&p);
     pair_free(&p);
+    lat_tick(&lat);
   }
   double elapsed = now_ms() - t0;
-  emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "hs/s", elapsed, iters);
+  lat_finish(&lat);
+  emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "hs/s", elapsed, iters, &lat);
+  lat_free(&lat);
 
   SSL_CTX_free(c_ctx);
   SSL_CTX_free(s_ctx);
@@ -416,16 +522,21 @@ static void bench_hash(const char *name, int is_sha512, size_t size, int iters) 
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
   size_t sink = 0;
   double t0 = now_ms();
+  LatRec lat;
+  lat_init(&lat, iters, t0);
   for (int i = 0; i < iters; i++) {
     EVP_DigestInit_ex(ctx, md, NULL);
     EVP_DigestUpdate(ctx, data, size);
     EVP_DigestFinal_ex(ctx, out, &out_len);
     sink += out[0];
+    lat_tick(&lat);
   }
   double elapsed = now_ms() - t0;
+  lat_finish(&lat);
   if (sink == 999999999) printf("never\n");
   double mib = (double)iters * (double)size / (1024.0 * 1024.0);
-  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters);
+  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+  lat_free(&lat);
   EVP_MD_CTX_free(ctx);
   free(data);
 }
@@ -443,6 +554,8 @@ static void bench_aead(const char *name, int kind, size_t size, int iters) {
   size_t sink = 0;
 
   double t0 = now_ms();
+  LatRec lat;
+  lat_init(&lat, iters, t0);
   for (int i = 0; i < iters; i++) {
     int outl = 0, finl = 0;
     EVP_EncryptInit_ex(ctx, cipher, NULL, key, nonce);
@@ -451,11 +564,14 @@ static void bench_aead(const char *name, int kind, size_t size, int iters) {
     EVP_EncryptFinal_ex(ctx, out + outl, &finl);
     EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, tag);
     sink += out[0] + tag[0];
+    lat_tick(&lat);
   }
   double elapsed = now_ms() - t0;
+  lat_finish(&lat);
   if (sink == 999999999) printf("never\n");
   double mib = (double)iters * (double)size / (1024.0 * 1024.0);
-  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters);
+  emit(name, elapsed > 0 ? mib * 1000.0 / elapsed : 0, "MiB/s", elapsed, iters, &lat);
+  lat_free(&lat);
 
   EVP_CIPHER_CTX_free(ctx);
   free(key);
@@ -491,6 +607,8 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
     uint8_t ss[32];
     size_t sink = 0;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     for (int i = 0; i < iters; i++) {
       EVP_PKEY_CTX *dctx = EVP_PKEY_CTX_new(k1, NULL);
       size_t sslen = sizeof(ss);
@@ -499,10 +617,13 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
       EVP_PKEY_derive(dctx, ss, &sslen);
       EVP_PKEY_CTX_free(dctx);
       sink += ss[0];
+      lat_tick(&lat);
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (sink == 999999999) printf("never\n");
-    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+    lat_free(&lat);
     EVP_PKEY_free(k1);
     EVP_PKEY_free(k2);
     free(msg);
@@ -520,21 +641,27 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
     const int iters = 2000;
     int ok = 0;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     if (strcmp(mode, "ed25519_sign") == 0) {
       for (int i = 0; i < iters; i++) {
         size_t sl = sizeof(sig);
         EVP_DigestSignInit(mctx, NULL, NULL, NULL, k);
         if (EVP_DigestSign(mctx, sig, &sl, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
     } else {
       for (int i = 0; i < iters; i++) {
         EVP_DigestVerifyInit(mctx, NULL, NULL, NULL, k);
         if (EVP_DigestVerify(mctx, sig, siglen, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (ok != iters) die_ssl("ed25519 mismatch");
-    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+    lat_free(&lat);
     EVP_MD_CTX_free(mctx);
     EVP_PKEY_free(k);
     free(msg);
@@ -552,21 +679,27 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
     const int iters = 2000;
     int ok = 0;
     double t0 = now_ms();
+    LatRec lat;
+    lat_init(&lat, iters, t0);
     if (strcmp(mode, "p256_sign") == 0) {
       for (int i = 0; i < iters; i++) {
         size_t sl = sizeof(sig);
         EVP_DigestSignInit(mctx, NULL, EVP_sha256(), NULL, k);
         if (EVP_DigestSign(mctx, sig, &sl, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
     } else {
       for (int i = 0; i < iters; i++) {
         EVP_DigestVerifyInit(mctx, NULL, EVP_sha256(), NULL, k);
         if (EVP_DigestVerify(mctx, sig, siglen, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
     }
     double elapsed = now_ms() - t0;
+    lat_finish(&lat);
     if (ok != iters) die_ssl("p256 mismatch");
-    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+    emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+    lat_free(&lat);
     EVP_MD_CTX_free(mctx);
     EVP_PKEY_free(k);
     free(msg);
@@ -588,6 +721,8 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
       const int iters = 200;
       int ok = 0;
       double t0 = now_ms();
+      LatRec lat;
+      lat_init(&lat, iters, t0);
       for (int i = 0; i < iters; i++) {
         size_t sl = sizeof(sig);
         EVP_PKEY_CTX *pc = NULL;
@@ -595,24 +730,32 @@ static void bench_asymmetric(const char *certs_dir, const char *mode) {
         EVP_PKEY_CTX_set_rsa_padding(pc, RSA_PKCS1_PSS_PADDING);
         EVP_PKEY_CTX_set_rsa_pss_saltlen(pc, RSA_PSS_SALTLEN_DIGEST);
         if (EVP_DigestSign(mctx, sig, &sl, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
       double elapsed = now_ms() - t0;
+      lat_finish(&lat);
       if (ok != iters) die_ssl("rsa2048 sign mismatch");
-      emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+      emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+      lat_free(&lat);
     } else {
       const int iters = 2000;
       int ok = 0;
       double t0 = now_ms();
+      LatRec lat;
+      lat_init(&lat, iters, t0);
       for (int i = 0; i < iters; i++) {
         EVP_PKEY_CTX *pc = NULL;
         EVP_DigestVerifyInit(mctx, &pc, EVP_sha256(), NULL, k);
         EVP_PKEY_CTX_set_rsa_padding(pc, RSA_PKCS1_PSS_PADDING);
         EVP_PKEY_CTX_set_rsa_pss_saltlen(pc, RSA_PSS_SALTLEN_DIGEST);
         if (EVP_DigestVerify(mctx, sig, siglen, msg, 128) == 1) ok++;
+        lat_tick(&lat);
       }
       double elapsed = now_ms() - t0;
+      lat_finish(&lat);
       if (ok != iters) die_ssl("rsa2048 verify mismatch");
-      emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters);
+      emit(mode, elapsed > 0 ? (double)iters * 1000.0 / elapsed : 0, "ops/s", elapsed, iters, &lat);
+      lat_free(&lat);
     }
     EVP_MD_CTX_free(mctx);
     EVP_PKEY_free(k);

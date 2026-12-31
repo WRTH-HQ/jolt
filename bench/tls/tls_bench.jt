@@ -36,9 +36,66 @@ function fmt2(v: number): string {
   return `${Math.round(v * 100) / 100}`;
 }
 
-function emit(name: string, value: number, unit: string, elapsedMs: number, iters: number): void {
+function fmt3(v: number): string {
+  return `${Math.round(v * 1000) / 1000}`;
+}
+
+class LatencyRecorder {
+  batch: i32;
+  inBatch: i32;
+  tBatch: number;
+  samples: number[];
+
+  constructor(iters: i32, t0: number) {
+    this.batch = iters > 250 ? (Math.floor(((iters + 199) as number) / 200.0) as i32) : (1 as i32);
+    this.inBatch = 0;
+    this.tBatch = t0;
+    this.samples = [];
+  }
+
+  tick(): void {
+    this.inBatch += 1;
+    if (this.inBatch >= this.batch) {
+      const now = Time.monotonicMs();
+      this.samples.push((now - this.tBatch) * 1000.0 / (this.inBatch as number));
+      this.inBatch = 0;
+      this.tBatch = now;
+    }
+  }
+
+  finish(): void {
+    if (this.inBatch > 0) {
+      const now = Time.monotonicMs();
+      this.samples.push((now - this.tBatch) * 1000.0 / (this.inBatch as number));
+      this.inBatch = 0;
+    }
+    this.samples.sort((a: number, b: number): number => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
+  pct(p: number): number {
+    const n = this.samples.length as usize;
+    if (n === 0) {
+      return 0;
+    }
+    let idx = Math.floor(p * ((n - 1) as number)) as usize;
+    if (idx >= n) {
+      idx = n - 1;
+    }
+    return this.samples[idx];
+  }
+}
+
+function emit(
+  name: string,
+  value: number,
+  unit: string,
+  elapsedMs: number,
+  iters: number,
+  lat: LatencyRecorder,
+): void {
+  const avgUs = iters > 0 ? elapsedMs * 1000.0 / iters : 0;
   console.log(
-    `{"bench":"${name}","value":${fmt2(value)},"unit":"${unit}","elapsed_ms":${fmt2(elapsedMs)},"iters":${iters}}`,
+    `{"bench":"${name}","value":${fmt2(value)},"unit":"${unit}","elapsed_ms":${fmt2(elapsedMs)},"iters":${iters},"avg_us":${fmt3(avgUs)},"p50_us":${fmt3(lat.pct(0.5))},"p95_us":${fmt3(lat.pct(0.95))},"p99_us":${fmt3(lat.pct(0.99))}}`,
   );
 }
 
@@ -99,17 +156,20 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
     const _w = server.read(16384);
 
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const rec = try client.write(chunk);
       sink += rec.length as usize;
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (sink === 0) {
       return Err(new CryptoError("unexpected zero sink"));
     }
     const mib = (iters as number) * 16384.0 / (1024.0 * 1024.0);
     const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-    emit(mode, mibSec, "MiB/s", elapsed, iters as number);
+    emit(mode, mibSec, "MiB/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -123,18 +183,21 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
 
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       try server.receive(records[i as usize]);
       const got = server.read(16384);
       sink += got.length as usize;
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (sink !== (iters as usize) * 16384) {
       return Err(new CryptoError("decrypted byte count mismatch"));
     }
     const mib = (iters as number) * 16384.0 / (1024.0 * 1024.0);
     const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-    emit(mode, mibSec, "MiB/s", elapsed, iters as number);
+    emit(mode, mibSec, "MiB/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -145,20 +208,23 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
     const iters: i32 = 128;
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const nWire = try client.writeInto(chunk, wire);
       try server.receive(wire);
       bytesConsume(wire, nWire);
       const got = server.readInto(dst, 1048576);
       sink += got;
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (sink !== (iters as usize) * 1048576) {
       return Err(new CryptoError("roundtrip byte count mismatch"));
     }
     const mib = (iters as number) * 1.0;
     const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-    emit(mode, mibSec, "MiB/s", elapsed, iters as number);
+    emit(mode, mibSec, "MiB/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -167,18 +233,21 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
     const iters: i32 = 40000;
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const wire = try client.write(chunk);
       try server.receive(wire);
       const got = server.read(64);
       sink += got.length as usize;
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (sink !== (iters as usize) * 64) {
       return Err(new CryptoError("small record byte count mismatch"));
     }
     const opsSec = elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0;
-    emit(mode, opsSec, "ops/s", elapsed, iters as number);
+    emit(mode, opsSec, "ops/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -194,6 +263,7 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
     const usePq = mode === "hs_full_pqc_mlkem768";
     const iters: i32 = 100;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const c = try Tls.client({
         host: "bench.jolt.test",
@@ -209,10 +279,12 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
         maxVersion: "1.3",
       });
       try driveHandshake(c, s);
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     const hsSec = elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0;
-    emit(mode, hsSec, "hs/s", elapsed, iters as number);
+    emit(mode, hsSec, "hs/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -221,6 +293,7 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
     const srvKey = try X509.parseKey(try readPem(certsDir, "srv_ed25519.key"));
     const iters: i32 = 100;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const c = try Tls.client({
         host: "bench.jolt.test",
@@ -236,10 +309,12 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
         maxVersion: "1.3",
       });
       try driveHandshake(c, s);
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     const hsSec = elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0;
-    emit(mode, hsSec, "hs/s", elapsed, iters as number);
+    emit(mode, hsSec, "hs/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -248,6 +323,7 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
     const srvKey = try X509.parseKey(try readPem(certsDir, "srv_rsa2048.key"));
     const iters: i32 = 30;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const c = try Tls.client({
         host: "bench.jolt.test",
@@ -263,10 +339,12 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
         maxVersion: "1.3",
       });
       try driveHandshake(c, s);
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     const hsSec = elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0;
-    emit(mode, hsSec, "hs/s", elapsed, iters as number);
+    emit(mode, hsSec, "hs/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -298,6 +376,7 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
 
     const iters: i32 = 300;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const c = try Tls.client({
         host: "bench.jolt.test",
@@ -318,10 +397,12 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
       if (!c.isResumed() || !s.isResumed()) {
         return Err(new CryptoError("expected resumed PSK handshake"));
       }
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     const hsSec = elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0;
-    emit(mode, hsSec, "hs/s", elapsed, iters as number);
+    emit(mode, hsSec, "hs/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -363,17 +444,20 @@ function benchHash(name: string, isSha512: boolean, size: usize, iters: i32): vo
   const data = makeBuf(size, 23);
   let sink: usize = 0;
   const t0 = Time.monotonicMs();
+  const lat = new LatencyRecorder(iters, t0);
   for (let i: i32 = 0; i < iters; i += 1) {
     const h = isSha512 ? Sha512.bytes(data) : Sha256.bytes(data);
     sink += (unsafe h.pointer().read()) as usize;
+    lat.tick();
   }
   const elapsed = Time.monotonicMs() - t0;
+  lat.finish();
   if (sink === 999999999) {
     console.log("never");
   }
   const mib = (iters as number) * (size as number) / (1024.0 * 1024.0);
   const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-  emit(name, mibSec, "MiB/s", elapsed, iters as number);
+  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat);
 }
 
 function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<void, CryptoError> {
@@ -384,6 +468,7 @@ function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<voi
   const out = makeBuf(size + 16, 0);
   let sink: usize = 0;
   const t0 = Time.monotonicMs();
+  const lat = new LatencyRecorder(iters, t0);
   for (let i: i32 = 0; i < iters; i += 1) {
     if (kind === 0) {
       const _n = try Aes128Gcm.encryptInto(key, nonce, data, aad, out);
@@ -395,14 +480,16 @@ function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<voi
       const _n = try ChaCha20Poly1305.encryptInto(key, nonce, data, aad, out);
       sink += (unsafe out.pointer().read()) as usize;
     }
+    lat.tick();
   }
   const elapsed = Time.monotonicMs() - t0;
+  lat.finish();
   if (sink === 999999999) {
     console.log("never");
   }
   const mib = (iters as number) * (size as number) / (1024.0 * 1024.0);
   const mibSec = elapsed > 0 ? mib * 1000.0 / elapsed : 0;
-  emit(name, mibSec, "MiB/s", elapsed, iters as number);
+  emit(name, mibSec, "MiB/s", elapsed, iters as number, lat);
   return Ok();
 }
 
@@ -415,15 +502,18 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
     const iters: i32 = 2000;
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     for (let i: i32 = 0; i < iters; i += 1) {
       const ss = try X25519.sharedSecret(kp1.privateKey, kp2.publicKey);
       sink += (unsafe ss.pointer().read()) as usize;
+      lat.tick();
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (sink === 999999999) {
       console.log("never");
     }
-    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number);
+    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -433,25 +523,29 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
     const iters: i32 = 1000;
     let okCount: i32 = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     if (mode === "ed25519_sign") {
       for (let i: i32 = 0; i < iters; i += 1) {
         const s = try Ed25519.sign(kp.privateKey, msg);
         if (s.length === 64) {
           okCount += 1;
         }
+        lat.tick();
       }
     } else {
       for (let i: i32 = 0; i < iters; i += 1) {
         if (try Ed25519.verify(kp.publicKey, msg, sig)) {
           okCount += 1;
         }
+        lat.tick();
       }
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (okCount !== iters) {
       return Err(new CryptoError("ed25519 mismatch"));
     }
-    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number);
+    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -461,25 +555,29 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
     const iters: i32 = 400;
     let okCount: i32 = 0;
     const t0 = Time.monotonicMs();
+    const lat = new LatencyRecorder(iters, t0);
     if (mode === "p256_sign") {
       for (let i: i32 = 0; i < iters; i += 1) {
         const s = try P256.sign(kp.privateKey, msg);
         if (s.length > 0) {
           okCount += 1;
         }
+        lat.tick();
       }
     } else {
       for (let i: i32 = 0; i < iters; i += 1) {
         if (P256.verify(kp.publicKey, msg, sig)) {
           okCount += 1;
         }
+        lat.tick();
       }
     }
     const elapsed = Time.monotonicMs() - t0;
+    lat.finish();
     if (okCount !== iters) {
       return Err(new CryptoError("p256 mismatch"));
     }
-    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number);
+    emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number, lat);
     return Ok();
   }
 
@@ -501,32 +599,38 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
       const iters: i32 = 40;
       let okCount: i32 = 0;
       const t0 = Time.monotonicMs();
+      const lat = new LatencyRecorder(iters, t0);
       for (let i: i32 = 0; i < iters; i += 1) {
         const s = try Rsa.signPssCrt(priv, RsaHash.Sha256, msg);
         if (s.length === 256) {
           okCount += 1;
         }
+        lat.tick();
       }
       const elapsed = Time.monotonicMs() - t0;
+      lat.finish();
       if (okCount !== iters) {
         return Err(new CryptoError("rsa2048 sign mismatch"));
       }
-      emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number);
+      emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number, lat);
       return Ok();
     } else {
       const iters: i32 = 400;
       let okCount: i32 = 0;
       const t0 = Time.monotonicMs();
+      const lat = new LatencyRecorder(iters, t0);
       for (let i: i32 = 0; i < iters; i += 1) {
         if (Rsa.verifyPss(pub, RsaHash.Sha256, msg, sig)) {
           okCount += 1;
         }
+        lat.tick();
       }
       const elapsed = Time.monotonicMs() - t0;
+      lat.finish();
       if (okCount !== iters) {
         return Err(new CryptoError("rsa2048 verify mismatch"));
       }
-      emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number);
+      emit(mode, elapsed > 0 ? (iters as number) * 1000.0 / elapsed : 0, "ops/s", elapsed, iters as number, lat);
       return Ok();
     }
   }
