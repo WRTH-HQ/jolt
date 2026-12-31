@@ -3,6 +3,52 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.13
+
+Release v0.8.13 includes 11 features, 2 fixes, 14 performance improvements, 2 refactors: add @simd layout and AVX2/ARM64 SHA intrinsics; add AEAD-only TLS 1.2, TLS 1.3 PSK resumption, and fix ML-KEM modQ; add pure-Jolt TLS 1.3 with X25519MLKEM768 PQC and replace libssl.
+
+feat:
+- **compiler:** add @simd layout and AVX2/ARM64 SHA intrinsics ([`207a321`](https://github.com/WRTH-HQ/jolt/commit/207a321c9ff78fa14056020cd40af4be9f3eaef6f7b0a421aa750417b83027dc))
+- **tls:** add AEAD-only TLS 1.2, TLS 1.3 PSK resumption, and fix ML-KEM modQ ([`96072dd`](https://github.com/WRTH-HQ/jolt/commit/96072ddc7912eac233858b7779526f605ba65d91fd199114e38125b07723a3a7))
+- **tls:** add pure-Jolt TLS 1.3 with X25519MLKEM768 PQC and replace libssl ([`6ada0d6`](https://github.com/WRTH-HQ/jolt/commit/6ada0d629448b1ec53bc3cfa2737bad9b105257b5677c04d1f8b75f138522c77))
+- **crypto:** add ASN.1 DER, PEM, X.509 v3 verifier, and OS root CAs ([`eaf0313`](https://github.com/WRTH-HQ/jolt/commit/eaf0313f10ae4fcff1196d09d76cc2dc0bc9ae629a1a79deb6425f8dd8f8e202))
+- **crypto:** add NIST P-256, P-384, and RSA PSS/PKCS#1 v1.5 ([`14d5b59`](https://github.com/WRTH-HQ/jolt/commit/14d5b5952b9d2bae5e4ee85c8723441ea197f6fca935ea7a07ccf5cd033fdf7a))
+- **crypto:** add FIPS 202 SHA-3/SHAKE and FIPS 203 ML-KEM-768 PQC ([`79b46b2`](https://github.com/WRTH-HQ/jolt/commit/79b46b2a584893ed4dd61402f56afac6cdc5e9d90c323c9bc491b6b900d2c870))
+- **crypto:** add AES-128-GCM, ChaCha20-Poly1305, SHA-384, and HKDF-SHA384 ([`1307f69`](https://github.com/WRTH-HQ/jolt/commit/1307f69ca9867f8c3117103fb45617b2a0da65e416799461d6660538a9a4b033))
+- **crypto:** add pure-Jolt hardware AES-GCM, 5x51 Curve25519, and SHA-2 ([`d40b160`](https://github.com/WRTH-HQ/jolt/commit/d40b1604144fd8f49b6c8180764d9a8fc2319aedfe224e40498180388df4c271))
+- **compiler:** add @targetFeature and crypto/SIMD intrinsics ([`c929971`](https://github.com/WRTH-HQ/jolt/commit/c929971f4907086075a367e97cf6c6fda091c74eb7f84ccf4a1b3ced410f1906))
+- **crypto:** add Windows BCrypt AES-GCM and pure-Jolt AEAD/Curve25519 fallbacks ([`63c0983`](https://github.com/WRTH-HQ/jolt/commit/63c0983eeaed8a312b6cd347db3b556fffca1fb534c6807d035a347ecd00dae0))
+- **cli:** add grouped colored help, per-command docs, and typo hints ([`a6be204`](https://github.com/WRTH-HQ/jolt/commit/a6be20413f293b52a7f8b485bc094742a6167c0bdcd6ab35d938e27d3e18313a))
+
+fix:
+- **codegen:** preserve 1-CGU cache hits while inlining stdlib ([`03abeec`](https://github.com/WRTH-HQ/jolt/commit/03abeec82ec0bd9766de7935260ae23d40a0cb905a90be925e91c3ece2a5b83f))
+- **cli:** inherit stdio in Windows jolt run and forward Ctrl+C to child ([`a332d70`](https://github.com/WRTH-HQ/jolt/commit/a332d7020100eab4eafff11ab223656ae02d273536d22ecfb070b04893089ef9))
+
+perf:
+- **crypto:** tile AVX2 ChaCha20-Poly1305 in 4 KiB L1-hot chunks ([`111b138`](https://github.com/WRTH-HQ/jolt/commit/111b13879c1ff56c5aea85a67db195390ae06566db7eb5be144682accc92627d))
+- **crypto:** add pipelined 2-block AVX2+BMI2 SHA-512 asm kernel ([`c1befbd`](https://github.com/WRTH-HQ/jolt/commit/c1befbd2636f646f80b6fd209973b865c73c46714af2b62d0230b5c621951f47))
+- **crypto:** add pipelined 8-block and 2-block AVX2+BMI2 SHA-256 asm kernels ([`6436783`](https://github.com/WRTH-HQ/jolt/commit/643678379f0eb889666c63db4dc7fd9e6c2277245110d0922eb0253af2bfb18f))
+- **crypto:** add AVX2 radix-2^29 RSA-1024 and BMI2 32-limb kernels ([`7fbf45e`](https://github.com/WRTH-HQ/jolt/commit/7fbf45eaac4039ed2fa3f6fdf8fe3a6563ab1f61010888bafcb4a0bbd8969f70))
+- **crypto:** add 8-block AVX2 ChaCha20 and 4-way AVX2 Poly1305 asm kernels ([`eb0723e`](https://github.com/WRTH-HQ/jolt/commit/eb0723e483522786f79cfb9bcd2b653b0da1237b85ac7a4513aaeaa698eef638))
+- **crypto:** add x86_64 BMI2/AVX2 kernels to X25519 and Ed25519 ([`dbf8a13`](https://github.com/WRTH-HQ/jolt/commit/dbf8a1356593023297b048b6d2e17da8f3a30e5d203ce2527f0c421afc56e4d0))
+- **crypto:** add x86_64 BMI2/AVX2 inline asm kernels to P-256 ([`ac1ee23`](https://github.com/WRTH-HQ/jolt/commit/ac1ee232f5f9071052c32fd0634a73e42d1e1fe49cbdb86e8a92e5fdc9698aa5))
+- **crypto:** add x86_64 BMI2 mulx and AVX2 gather kernels to BigInt ([`8c72bcf`](https://github.com/WRTH-HQ/jolt/commit/8c72bcff22846809d4f6d557e96789af3fd491b815f467d6d22b934456886019))
+- **crypto:** add dedicated 4-limb P-256 engine with 6-bit comb and affine wNAF ([`2244f02`](https://github.com/WRTH-HQ/jolt/commit/2244f02f2bbe349d683c072aa41cc3d51456bb001fa0e1506bc1d4b57be80fe1))
+- **crypto:** optimize BigInt Montgomery math and add RSA CRT signing ([`397b5b8`](https://github.com/WRTH-HQ/jolt/commit/397b5b80dd8aaebf31cbb45a0014af24c8b3dd470355e87d90940549b2114d2e))
+- **crypto:** vectorize ChaCha20 (6-block AVX2 / 4-block NEON) and 2-way Poly1305 ([`8aedf4d`](https://github.com/WRTH-HQ/jolt/commit/8aedf4d241751b1f4f5772cf242c1cd5dd27597b2918f9ba253d844f00d4ff70))
+- **codegen:** keep foreign AvailableExternally bodies for release cross-CGU inlining ([`2238eb3`](https://github.com/WRTH-HQ/jolt/commit/2238eb354c1af7b9522f48971752f05f90dd565b985e63d36b0560ede1031f24))
+- **tls:** cache pre-expanded AES-GCM keys and zero-copy TLS 1.3 records ([`f3b3599`](https://github.com/WRTH-HQ/jolt/commit/f3b3599f222aef85e895aec51e4a15bdd906e103ee262526df539095cd24d543))
+- **crypto:** interleave dual-lane AVX2 SHA-256/512 and add ARM64 SHA-512 ([`e6e4bb0`](https://github.com/WRTH-HQ/jolt/commit/e6e4bb09d73699615fd8079005760b80df48353bdc7f5036700e75bed820193f))
+
+refactor:
+- **crypto:** remove libcrypto, libssl, and BCrypt AES-GCM wrappers ([`46541fd`](https://github.com/WRTH-HQ/jolt/commit/46541fd721401274ddfa0b83cb22f9d6983ea22aa5a2ea49a785dc1c3d413581))
+- **crypto,tls:** simplify X509, Pem, Rsa, and Tls public APIs ([`0c11361`](https://github.com/WRTH-HQ/jolt/commit/0c1136159b4577c37a56dd5e2fd93c356c4119ce6b7e504a68ffff82afc32eb4))
+
+chore:
+- **bench:** add paired Jolt vs OpenSSL TLS benchmark suite ([`c55077b`](https://github.com/WRTH-HQ/jolt/commit/c55077ba97c577ca3bd9fd16ae396c8372e8bceb2354b24f016c2569703acc79))
+
+**Full Changelog**: [`v0.8.12...v0.8.13`](https://github.com/WRTH-HQ/jolt/compare/v0.8.12...v0.8.13)
+
 ## v0.8.12
 
 Release v0.8.12 includes 1 feature, 1 fix, 9 performance improvements, 1 refactor, 1 CI update: make Standard Library sidebar section collapsible.
