@@ -530,6 +530,8 @@ export function printMainHelp(version: string, toStderr: boolean): void {
     `  ${styleBrightCyan("-h, --help", c)}${" ".repeat(15)}Print help`,
     `  ${styleBrightCyan("-v, --version", c)}${" ".repeat(12)}Print version ${styleDim("(also -V)", c)}`,
     `      ${styleBrightCyan("--color", c)} ${styleDim("<mode>", c)}${" ".repeat(7)}Color output: auto, always, never`,
+    "",
+    `${styleDim("Learn more about Jolt:", c)}     ${styleBrightCyan("https://jolt-lang.dev/docs", c)}`,
   ];
   writeOut(lines.join("\n"), toStderr);
 }
