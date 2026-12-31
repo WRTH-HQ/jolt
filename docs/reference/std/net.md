@@ -72,6 +72,8 @@ All listener, socket, and stream types implement `[Symbol.dispose]()` for automa
 
 ### `Tls`, `TlsListener`, and `TlsStream`
 
+> **Security notice:** Jolt's pure-Jolt TLS 1.2/1.3 and X.509 stack is tested against RFC test vectors and OpenSSL 3 interoperability checks, but has **not** yet undergone an independent third-party security audit. Evaluate accordingly before relying on it for high-risk production workloads.
+
 | Type | Members |
 | --- | --- |
 | `Tls` | `Tls.connect(host, port, options?: TlsConnectOptions?)`, `Tls.listen(host, port, options: TlsListenOptions)` (pure-Jolt TLS 1.3 + TLS 1.2 with post-quantum X25519MLKEM768, multi-domain SNI `sniCerts`, ALPN, mTLS, and stateless session tickets) |

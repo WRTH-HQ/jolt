@@ -1,5 +1,7 @@
 # Module `std/crypto`
 
+> **Security notice:** Jolt's pure-Jolt cryptography, X.509, and TLS implementations are verified against RFC/NIST/FIPS test vectors and OpenSSL 3 interoperability tests, but have **not** yet undergone an independent third-party cryptographic or side-channel audit. Bugs or timing side channels may still exist; evaluate accordingly before relying on them for high-risk production workloads.
+
 Pure-Jolt cryptography with hardware acceleration (x86-64 AES-NI/PCLMULQDQ/SHA-NI/AVX2 and ARM64 Crypto Extensions/NEON) and zero external `libcrypto` or `libssl` runtime dependencies. Includes hashing (`Sha256`, `Sha384`, `Sha512`, `Sha3_256`, `Sha3_512`, `Shake128`, `Shake256`, `Blake2b`, `Blake3`), streaming `Hmac`, KDFs and password hashing (`Pbkdf2`, `Hkdf`, `Argon2id`, `Scrypt`), symmetric ciphers and AEADs (`AesGcm`, `Aes128Gcm`, `AesCtr`, `AesCbc`, `ChaCha20Poly1305`, `XChaCha20Poly1305`), elliptic curves and RSA (`Ed25519`, `X25519`, `Ed448`, `X448`, `P256`, `P384`, `P521`, `Secp256k1`, `Rsa`), post-quantum hybrid KEM (`MlKem768`, `X25519MlKem768`), X.509 PKI (`Pem`, `X509`), OS CSPRNG (`Crypto`), and `Hex`/`Base64` codecs. No dependency permission required.
 
 Low-level sans-I/O TLS 1.2 / 1.3 and QUIC cryptographic hooks live in `std/crypto/tls`.
