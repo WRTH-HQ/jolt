@@ -1,0 +1,76 @@
+import { Base64, CryptoError } from "std/crypto/encoding";
+import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export type PemBlock = {
+  label: string;
+  der: Bytes;
+};
+
+function sliceAscii(b: Bytes, start: usize, end: usize): string {
+  const len = end > start ? end - start : 0;
+  const out = bytesAlloc(len);
+  if (len > 0) {
+    const _c = unsafe memcpy(out.pointer(), b.pointer().add(start), len);
+  }
+  return stringFromBytes(out);
+}
+
+export class Pem {
+  @mustUse
+  static decodeAll(text: string): Result<PemBlock[], CryptoError> {
+    const blocks: PemBlock[] = [];
+    const lines = text.split("\n");
+    let inBlock = false;
+    let currentLabel = "";
+    let b64Chunks: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!inBlock) {
+        if (line.startsWith("-----BEGIN ") && line.endsWith("-----") && line.byteLength > 16) {
+          const lb = stringToBytes(line);
+          currentLabel = sliceAscii(lb, 11, (lb.length as usize) - 5);
+          b64Chunks = [];
+          inBlock = true;
+        }
+      } else {
+        if (line === `-----END ${currentLabel}-----`) {
+          const der = try Base64.decode(b64Chunks.join(""));
+          blocks.push({ label: currentLabel, der });
+          inBlock = false;
+          currentLabel = "";
+          b64Chunks = [];
+        } else if (line.byteLength > 0 && !line.startsWith("-----")) {
+          b64Chunks.push(line);
+        }
+      }
+    }
+    return Ok(blocks);
+  }
+
+  @mustUse
+  static decodeFirst(text: string, expectedLabel: string? = null): Result<PemBlock, CryptoError> {
+    const all = try Pem.decodeAll(text);
+    for (let i: usize = 0; i < (all.length as usize); i += 1) {
+      if (expectedLabel === null || all[i].label === expectedLabel) {
+        return Ok({ label: all[i].label.clone(), der: all[i].der.clone() });
+      }
+    }
+    return Err(new CryptoError("PEM block not found"));
+  }
+
+  @mustUse
+  static encode(label: string, der: Bytes): string {
+    const b64 = stringToBytes(Base64.encode(der));
+    const out: string[] = [`-----BEGIN ${label}-----`];
+    let pos: usize = 0;
+    const len = b64.length as usize;
+    while (pos < len) {
+      const next = pos + 64 < len ? pos + 64 : len;
+      out.push(sliceAscii(b64, pos, next));
+      pos = next;
+    }
+    out.push(`-----END ${label}-----`);
+    return out.join("\n") + "\n";
+  }
+}

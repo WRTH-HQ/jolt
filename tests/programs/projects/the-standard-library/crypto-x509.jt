@@ -1,0 +1,112 @@
+// projects #the-standard-library: ASN.1 DER, PEM, X.509 v3, and private key parsing
+import { CryptoError, Pem, X509, X509KeyKind } from "std/crypto";
+
+const ROOT_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBjjCCATOgAwIBAgIUeSzXScDPXO/G9v4UhS1PxkSdiLUwCgYIKoZIzj0EAwIw\n" +
+  "HDEaMBgGA1UEAwwRSm9sdCBUZXN0IFJvb3QgQ0EwHhcNMjYxMjMxMDA0NDQ0WhcN\n" +
+  "MzYxMjI4MDA0NDQ0WjAcMRowGAYDVQQDDBFKb2x0IFRlc3QgUm9vdCBDQTBZMBMG\n" +
+  "ByqGSM49AgEGCCqGSM49AwEHA0IABOmD2vRXhHObRkwz1vcyJ6ucwRx82erUYYcr\n" +
+  "SEfJD2nnQALLWg5mgjn88pJdGSaTmiVyeGuLZWrasxWjui9JYJujUzBRMB0GA1Ud\n" +
+  "DgQWBBQnhBF6r1tooqqDhNDd/MYkGQJ3UDAfBgNVHSMEGDAWgBQnhBF6r1tooqqD\n" +
+  "hNDd/MYkGQJ3UDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQCU\n" +
+  "zVMHlS1uZ1qMxsr2wH+FChwAb35Hs0pWnxUG6Ci72wIhAOvmFqF+yDWzcsKw0+dm\n" +
+  "UkC63DXwVHc8T2uf3QRXykOC\n" +
+  "-----END CERTIFICATE-----\n";
+
+const ROOT_KEY_PEM =
+  "-----BEGIN EC PRIVATE KEY-----\n" +
+  "MHcCAQEEIHHV3EMVSmreYEvg8hpwbPcQpaiDlc94/9ngj0BXs9FqoAoGCCqGSM49\n" +
+  "AwEHoUQDQgAE6YPa9FeEc5tGTDPW9zInq5zBHHzZ6tRhhytIR8kPaedAAstaDmaC\n" +
+  "Ofzykl0ZJpOaJXJ4a4tlatqzFaO6L0lgmw==\n" +
+  "-----END EC PRIVATE KEY-----\n";
+
+const LEAF_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBzzCCAXagAwIBAgIUJxKhOL7F907OG52fhzhDpHW5deowCgYIKoZIzj0EAwIw\n" +
+  "HDEaMBgGA1UEAwwRSm9sdCBUZXN0IFJvb3QgQ0EwHhcNMjYxMjMxMDA0NzQwWhcN\n" +
+  "MzYxMjI4MDA0NzQwWjAYMRYwFAYDVQQDDA1hcGkuam9sdC50ZXN0MHYwEAYHKoZI\n" +
+  "zj0CAQYFK4EEACIDYgAEntT9KXkzw7EnjfJTXloC4QmVxspUPiNZeZHDVg9sznIj\n" +
+  "mYltiQEldORmWuy6VXIbGUIlJzsEHTPLFME3VR/0qc/6Me7isAstt4AVDIHWLKm4\n" +
+  "l8GSQMReTQDyRscWy9iho30wezAuBgNVHREEJzAlggsqLmpvbHQudGVzdIcEfwAA\n" +
+  "AYcQAAAAAAAAAAAAAAAAAAAAATAJBgNVHRMEAjAAMB0GA1UdDgQWBBRdoWtoBE6e\n" +
+  "Cih8ADhECovHzwidKjAfBgNVHSMEGDAWgBQnhBF6r1tooqqDhNDd/MYkGQJ3UDAK\n" +
+  "BggqhkjOPQQDAgNHADBEAiAl+orlvYCWs5PvpxxkyGBD/6QbA1Bdf9gpAUqkRw51\n" +
+  "iAIgWKSvyd1ss5PUMA2E6bGYMrMxvuiIyh3kVXR6pI3WLuo=\n" +
+  "-----END CERTIFICATE-----\n";
+
+const LEAF_KEY_PEM =
+  "-----BEGIN EC PRIVATE KEY-----\n" +
+  "MIGkAgEBBDBQ4lLfbt6HA7UdQs6ThgSeCYENPoGrfjV3ZHGOIMSsPKuEQan2bgGP\n" +
+  "UzfL8SgoZQOgBwYFK4EEACKhZANiAASe1P0peTPDsSeN8lNeWgLhCZXGylQ+I1l5\n" +
+  "kcNWD2zOciOZiW2JASV05GZa7LpVchsZQiUnOwQdM8sUwTdVH/Spz/ox7uKwCy23\n" +
+  "gBUMgdYsqbiXwZJAxF5NAPJGxxbL2KE=\n" +
+  "-----END EC PRIVATE KEY-----\n";
+
+const ED_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBXDCCAQ6gAwIBAgIUK6d0l0fi4wtbmEXC4Bsxxr59FOswBQYDK2VwMBcxFTAT\n" +
+  "BgNVBAMMDHNlbGYuZWQudGVzdDAeFw0yNjEyMzEwMDQ0NDRaFw0zNjEyMjgwMDQ0\n" +
+  "NDRaMBcxFTATBgNVBAMMDHNlbGYuZWQudGVzdDAqMAUGAytlcAMhAJrhifCMCqQh\n" +
+  "BGRQ0U2mWFh8JUp079lm87TYkaKTysDeo2wwajAdBgNVHQ4EFgQUhkO4w86z2OKq\n" +
+  "50ObLSaHyzhXofQwHwYDVR0jBBgwFoAUhkO4w86z2OKq50ObLSaHyzhXofQwDwYD\n" +
+  "VR0TAQH/BAUwAwEB/zAXBgNVHREEEDAOggxzZWxmLmVkLnRlc3QwBQYDK2VwA0EA\n" +
+  "2PueEYU1GN5TK6trJDEVt59XOjwf2fWK2hGCikfT8ho2K8nlESH5kQRrWHsPjN2R\n" +
+  "gUrwDsyMSkgbh1z4zlbLBg==\n" +
+  "-----END CERTIFICATE-----\n";
+
+const ED_KEY_PEM =
+  "-----BEGIN PRIVATE KEY-----\n" +
+  "MC4CAQAwBQYDK2VwBCIEIK+1/WjMHTdosB/Lt7gl/zIgZILYlOybiCmaO4re4ZNN\n" +
+  "-----END PRIVATE KEY-----\n";
+
+function main(): Result<void, CryptoError> {
+  const root = try X509.parsePem(ROOT_CERT_PEM);
+  const leaf = try X509.parsePem(LEAF_CERT_PEM);
+  const edCert = try X509.parsePem(ED_CERT_PEM);
+
+  const rootKey = try X509.parsePrivateKeyPem(ROOT_KEY_PEM);
+  const leafKey = try X509.parsePrivateKeyPem(LEAF_KEY_PEM);
+  const edKey = try X509.parsePrivateKeyPem(ED_KEY_PEM);
+
+  const keysOk =
+    root.isCa &&
+    root.keyKind === X509KeyKind.P256 &&
+    leaf.keyKind === X509KeyKind.P384 &&
+    edCert.keyKind === X509KeyKind.Ed25519 &&
+    X509.matchesPrivateKey(root, rootKey) &&
+    X509.matchesPrivateKey(leaf, leafKey) &&
+    X509.matchesPrivateKey(edCert, edKey) &&
+    !X509.matchesPrivateKey(leaf, rootKey);
+
+  const hostOk =
+    X509.matchesHost(leaf, "api.jolt.test") &&
+    X509.matchesHost(leaf, "API.JOLT.TEST.") &&
+    !X509.matchesHost(leaf, "jolt.test") &&
+    !X509.matchesHost(leaf, "a.b.jolt.test") &&
+    X509.matchesHost(leaf, "127.0.0.1") &&
+    !X509.matchesHost(leaf, "127.0.0.2") &&
+    X509.matchesHost(leaf, "::1") &&
+    X509.matchesHost(leaf, "[::1]") &&
+    !X509.matchesHost(leaf, "::2");
+
+  const rePem = Pem.encode("CERTIFICATE", leaf.der);
+  const reParsed = try X509.parsePem(rePem);
+  const bundle = try X509.parsePemBundle(ROOT_CERT_PEM + LEAF_CERT_PEM);
+
+  const midTime = leaf.notBefore + 3600;
+  const roots = [root];
+  const chainOk =
+    reParsed.subjectCn === "api.jolt.test" &&
+    bundle.length === 2 &&
+    X509.verifyChain([leaf.der.clone()], roots, "sub.jolt.test", midTime).ok &&
+    !X509.verifyChain([leaf.der.clone()], roots, "wrong.example", midTime).ok &&
+    !X509.verifyChain([leaf.der.clone()], roots, "sub.jolt.test", leaf.notBefore - 1).ok &&
+    !X509.verifyChain([leaf.der.clone()], roots, "sub.jolt.test", leaf.notAfter + 1).ok &&
+    !X509.verifyChain([edCert.der.clone()], roots, "self.ed.test", midTime).ok &&
+    X509.verifyChain([edCert.der.clone()], [edCert], "self.ed.test", midTime).ok;
+
+  // prints: true true true
+  console.log(keysOk, hostOk, chainOk);
+  return Ok();
+}

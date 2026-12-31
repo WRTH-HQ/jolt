@@ -1,0 +1,201 @@
+import { Pointer } from "std/mem";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+export type DerElem = {
+  ok: boolean;
+  tag: u8;
+  start: usize;
+  bodyStart: usize;
+  bodyEnd: usize;
+  next: usize;
+};
+
+export function derNext(buf: Bytes, pos: usize, limit: usize): DerElem {
+  const fail: DerElem = { ok: false, tag: 0, start: pos, bodyStart: pos, bodyEnd: pos, next: pos };
+  if (pos + 2 > limit) {
+    return fail;
+  }
+  const p = buf.pointer();
+  unsafe {
+    const tag = p.add(pos).read();
+    const lenByte = p.add(pos + 1).read();
+    let bodyStart: usize = pos + 2;
+    let bodyLen: usize = 0;
+    if ((lenByte & 0x80) === 0) {
+      bodyLen = lenByte as usize;
+    } else {
+      const nBytes = (lenByte & 0x7f) as usize;
+      if (nBytes === 0 || nBytes > 4 || bodyStart + nBytes > limit) {
+        return fail;
+      }
+      for (let i: usize = 0; i < nBytes; i += 1) {
+        bodyLen = (bodyLen << 8) | (p.add(bodyStart + i).read() as usize);
+      }
+      bodyStart += nBytes;
+    }
+    const bodyEnd = bodyStart + bodyLen;
+    if (bodyEnd > limit) {
+      return fail;
+    }
+    return { ok: true, tag, start: pos, bodyStart, bodyEnd, next: bodyEnd };
+  }
+}
+
+export function derSlice(buf: Bytes, start: usize, end: usize): Bytes {
+  const len = end > start ? end - start : 0;
+  const out = bytesAlloc(len);
+  if (len > 0) {
+    const _c = unsafe memcpy(out.pointer(), buf.pointer().add(start), len);
+  }
+  return out;
+}
+
+export function derBytesEq(buf: Bytes, start: usize, end: usize, expected: u8[]): boolean {
+  const len = end - start;
+  if (len !== (expected.length as usize)) {
+    return false;
+  }
+  unsafe {
+    const p = buf.pointer().add(start);
+    for (let i: usize = 0; i < len; i += 1) {
+      if (p.add(i).read() !== expected[i]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function derSliceEq(a: Bytes, b: Bytes): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const len = a.length as usize;
+  unsafe {
+    const pa = a.pointer();
+    const pb = b.pointer();
+    for (let i: usize = 0; i < len; i += 1) {
+      if (pa.add(i).read() !== pb.add(i).read()) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function parse2Digits(p: Pointer<u8>, off: usize): i64 {
+  unsafe {
+    const c0 = p.add(off).read();
+    const c1 = p.add(off + 1).read();
+    if (c0 < 48 || c0 > 57 || c1 < 48 || c1 > 57) {
+      return -1;
+    }
+    return ((c0 - 48) as i64) * 10 + ((c1 - 48) as i64);
+  }
+}
+
+function isLeapYear(year: i64): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function daysFromCivil(year: i64, month: i64, day: i64): i64 {
+  let y = year;
+  if (month <= 2) {
+    y -= 1;
+  }
+  const eraNum = y >= 0 ? y : y - 399;
+  const era: i64 = Math.floor((eraNum as f64) / 400.0) as i64;
+  const yoe = y - era * 400;
+  const mAdj = month > 2 ? month - 3 : month + 9;
+  const doy = (Math.floor(((153 * mAdj + 2) as f64) / 5.0) as i64) + day - 1;
+  const doe =
+    yoe * 365 +
+    (Math.floor((yoe as f64) / 4.0) as i64) -
+    (Math.floor((yoe as f64) / 100.0) as i64) +
+    doy;
+  return era * 146097 + doe - 719468;
+}
+
+export function derUnsignedInt(buf: Bytes, start: usize, end: usize): Bytes? {
+  if (end <= start) {
+    return null;
+  }
+  let s = start;
+  unsafe {
+    const first = buf.pointer().add(s).read();
+    if ((first & 0x80) !== 0) {
+      return null;
+    }
+    while (s + 1 < end && buf.pointer().add(s).read() === 0) {
+      s += 1;
+    }
+  }
+  return derSlice(buf, s, end);
+}
+
+export function derBitStringBytes(buf: Bytes, start: usize, end: usize): Bytes? {
+  if (end <= start) {
+    return null;
+  }
+  if ((unsafe buf.pointer().add(start).read()) !== 0) {
+    return null;
+  }
+  return derSlice(buf, start + 1, end);
+}
+
+export function derParseTime(buf: Bytes, tag: u8, start: usize, end: usize): i64? {
+  const len = end - start;
+  const p = unsafe buf.pointer().add(start);
+  let year: i64 = 0;
+  let off: usize = 0;
+  if (tag === 0x17) {
+    // UTCTime: YYMMDDHHMMSSZ
+    if (len !== 13 || (unsafe p.add(12).read()) !== 90) {
+      return null;
+    }
+    const yy = parse2Digits(p, 0);
+    if (yy < 0) {
+      return null;
+    }
+    year = yy >= 50 ? 1900 + yy : 2000 + yy;
+    off = 2;
+  } else if (tag === 0x18) {
+    // GeneralizedTime: YYYYMMDDHHMMSSZ
+    if (len !== 15 || (unsafe p.add(14).read()) !== 90) {
+      return null;
+    }
+    const hi = parse2Digits(p, 0);
+    const lo = parse2Digits(p, 2);
+    if (hi < 0 || lo < 0) {
+      return null;
+    }
+    year = hi * 100 + lo;
+    off = 4;
+  } else {
+    return null;
+  }
+
+  const month = parse2Digits(p, off);
+  const day = parse2Digits(p, off + 2);
+  const hour = parse2Digits(p, off + 4);
+  const min = parse2Digits(p, off + 6);
+  const sec = parse2Digits(p, off + 8);
+  if (
+    month < 1 || month > 12 ||
+    day < 1 || day > 31 ||
+    hour < 0 || hour > 23 ||
+    min < 0 || min > 59 ||
+    sec < 0 || sec > 60
+  ) {
+    return null;
+  }
+  const maxDay: i64 =
+    month === 2
+      ? (isLeapYear(year) ? 29 : 28)
+      : (month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31);
+  if (day > maxDay) {
+    return null;
+  }
+  const days = daysFromCivil(year, month, day);
+  return days * 86400 + hour * 3600 + min * 60 + sec;
+}

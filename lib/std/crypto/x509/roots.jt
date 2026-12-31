@@ -1,0 +1,164 @@
+import { Pointer } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
+import { X509, X509Certificate } from "std/crypto/x509/x509";
+import {
+  O_RDONLY,
+  bytesAlloc,
+  cstrBytes,
+  getenv,
+  memcpy,
+  stringFromBytes,
+  stringFromPtr,
+  strlen,
+} from "std/sys/libc";
+import {
+  platformCloseFd,
+  platformDynOpen,
+  platformDynSym,
+  platformOpen,
+  platformReadFd,
+} from "std/sys/platform";
+
+function readFileTextRaw(path: string): string? {
+  const cpath = cstrBytes(path);
+  const fd = platformOpen(cpath.pointer(), O_RDONLY, 0);
+  if (fd < 0) {
+    return null;
+  }
+  const raw: Bytes = [];
+  let chunk: Array<u8, 4096> = Array.fill(0);
+  while (true) {
+    const n = platformReadFd(fd, Pointer.of(chunk[0]), 4096);
+    if (n <= 0) {
+      break;
+    }
+    for (let i: usize = 0; i < (n as usize); i += 1) {
+      raw.push(chunk[i]);
+    }
+  }
+  const _c = platformCloseFd(fd);
+  if (raw.length === 0) {
+    return null;
+  }
+  return stringFromBytes(raw);
+}
+
+function getEnvValue(name: string): string? {
+  const cname = cstrBytes(name);
+  const ptr = unsafe getenv(cname.pointer());
+  if (ptr === null) {
+    return null;
+  }
+  const len = unsafe strlen(ptr);
+  if (len === 0) {
+    return null;
+  }
+  return stringFromPtr(ptr, len);
+}
+
+@target("windows")
+@layout("C")
+type WinCertContext = {
+  dwCertEncodingType: u32;
+  pad0: u32;
+  pbCertEncoded: Pointer<u8>;
+  cbCertEncoded: u32;
+  pad1: u32;
+  pCertInfo: Pointer<u8>;
+  hCertStore: Pointer<u8>;
+};
+
+@target("windows")
+function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
+  const libName = cstrBytes("crypt32.dll");
+  const lib = platformDynOpen(libName.pointer());
+  if (lib === null) {
+    return Err(new CryptoError("failed to load crypt32.dll for Windows root CAs"));
+  }
+  const openName = cstrBytes("CertOpenSystemStoreA");
+  const enumName = cstrBytes("CertEnumCertificatesInStore");
+  const closeName = cstrBytes("CertCloseStore");
+  const openFn = platformDynSym(lib, openName.pointer());
+  const enumFn = platformDynSym(lib, enumName.pointer());
+  const closeFn = platformDynSym(lib, closeName.pointer());
+  if (openFn === null || enumFn === null || closeFn === null) {
+    return Err(new CryptoError("crypt32.dll certificate store symbols unavailable"));
+  }
+
+  const rootName = cstrBytes("ROOT");
+  const store = unsafe openFn.call<Pointer<u8>>(Pointer.null<u8>(), rootName.pointer());
+  if (store.isNull()) {
+    return Err(new CryptoError("failed to open Windows ROOT certificate store"));
+  }
+
+  const out: X509Certificate[] = [];
+  let prev = Pointer.null<u8>();
+  while (true) {
+    const next = unsafe enumFn.call<Pointer<u8>>(store, prev);
+    if (next.isNull()) {
+      break;
+    }
+    const ctx = unsafe next.cast<WinCertContext>().read();
+    // X509_ASN_ENCODING == 0x00000001
+    if ((ctx.dwCertEncodingType & 1) !== 0 && !ctx.pbCertEncoded.isNull() && ctx.cbCertEncoded > 0) {
+      const der = bytesAlloc(ctx.cbCertEncoded as usize);
+      const _c = unsafe memcpy(der.pointer(), ctx.pbCertEncoded, ctx.cbCertEncoded as usize);
+      const parsed = X509.parseDer(der);
+      if (parsed.ok) {
+        out.push(parsed.value);
+      }
+    }
+    prev = next;
+  }
+  const _closed = unsafe closeFn.call<i32>(store, 0 as u32);
+  return Ok(out);
+}
+
+@target("!windows")
+function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
+  return Err(new CryptoError("not on Windows"));
+}
+
+@target("macos", "ios")
+function defaultCaBundlePaths(): string[] {
+  return ["/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem"];
+}
+
+@target("windows")
+function defaultCaBundlePaths(): string[] {
+  return [];
+}
+
+@target("!windows", "!macos", "!ios")
+function defaultCaBundlePaths(): string[] {
+  return [
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+  ];
+}
+
+export function loadSystemRootCerts(): Result<X509Certificate[], CryptoError> {
+  const envFile = getEnvValue("SSL_CERT_FILE");
+  if (envFile !== null) {
+    const txt = readFileTextRaw(envFile);
+    if (txt !== null) {
+      return X509.parsePemBundle(txt);
+    }
+  }
+
+  const paths = defaultCaBundlePaths();
+  for (let i: usize = 0; i < (paths.length as usize); i += 1) {
+    const txt = readFileTextRaw(paths[i]);
+    if (txt !== null) {
+      const parsed = X509.parsePemBundle(txt);
+      if (parsed.ok && parsed.value.length > 0) {
+        return parsed;
+      }
+    }
+  }
+
+  return loadWindowsRoots();
+}
