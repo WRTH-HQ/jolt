@@ -21,14 +21,7 @@ export { Sha3_256, Sha3_512, Shake128, Shake256 } from "std/crypto/sha3";
 export { Sha384, Sha512 } from "std/crypto/sha512";
 export { X25519, X25519KeyPair } from "std/crypto/x25519";
 export { Pem, PemBlock } from "std/crypto/x509/pem";
-export { loadSystemRootCerts } from "std/crypto/x509/roots";
-export {
-  X509,
-  X509Certificate,
-  X509KeyKind,
-  X509PrivateKey,
-  X509SigAlg,
-} from "std/crypto/x509/x509";
+export { Cert, KeyKind, PrivateKey, SignatureAlgorithm, X509 } from "std/crypto/x509/x509";
 
 export class Crypto {
   static randomBytes(count: number): Bytes {

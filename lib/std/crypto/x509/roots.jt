@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
-import { X509, X509Certificate } from "std/crypto/x509/x509";
+import { Pem } from "std/crypto/x509/pem";
 import {
   O_RDONLY,
   bytesAlloc,
@@ -56,6 +56,17 @@ function getEnvValue(name: string): string? {
   return stringFromPtr(ptr, len);
 }
 
+function extractCertDersFromPem(pemText: string): Result<Bytes[], CryptoError> {
+  const blocks = try Pem.decodeAll(pemText);
+  const out: Bytes[] = [];
+  for (let i: usize = 0; i < (blocks.length as usize); i += 1) {
+    if (blocks[i].label === "CERTIFICATE") {
+      out.push(blocks[i].der.clone());
+    }
+  }
+  return Ok(out);
+}
+
 @target("windows")
 @layout("C")
 type WinCertContext = {
@@ -69,7 +80,7 @@ type WinCertContext = {
 };
 
 @target("windows")
-function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
+function loadWindowsRootDers(): Result<Bytes[], CryptoError> {
   const libName = cstrBytes("crypt32.dll");
   const lib = platformDynOpen(libName.pointer());
   if (lib === null) {
@@ -91,7 +102,7 @@ function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
     return Err(new CryptoError("failed to open Windows ROOT certificate store"));
   }
 
-  const out: X509Certificate[] = [];
+  const out: Bytes[] = [];
   let prev = Pointer.null<u8>();
   while (true) {
     const next = unsafe enumFn.call<Pointer<u8>>(store, prev);
@@ -99,14 +110,10 @@ function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
       break;
     }
     const ctx = unsafe next.cast<WinCertContext>().read();
-    // X509_ASN_ENCODING == 0x00000001
     if ((ctx.dwCertEncodingType & 1) !== 0 && !ctx.pbCertEncoded.isNull() && ctx.cbCertEncoded > 0) {
       const der = bytesAlloc(ctx.cbCertEncoded as usize);
       const _c = unsafe memcpy(der.pointer(), ctx.pbCertEncoded, ctx.cbCertEncoded as usize);
-      const parsed = X509.parseDer(der);
-      if (parsed.ok) {
-        out.push(parsed.value);
-      }
+      out.push(der);
     }
     prev = next;
   }
@@ -115,7 +122,7 @@ function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
 }
 
 @target("!windows")
-function loadWindowsRoots(): Result<X509Certificate[], CryptoError> {
+function loadWindowsRootDers(): Result<Bytes[], CryptoError> {
   return Err(new CryptoError("not on Windows"));
 }
 
@@ -140,12 +147,12 @@ function defaultCaBundlePaths(): string[] {
   ];
 }
 
-export function loadSystemRootCerts(): Result<X509Certificate[], CryptoError> {
+export function loadSystemRootDers(): Result<Bytes[], CryptoError> {
   const envFile = getEnvValue("SSL_CERT_FILE");
   if (envFile !== null) {
     const txt = readFileTextRaw(envFile);
     if (txt !== null) {
-      return X509.parsePemBundle(txt);
+      return extractCertDersFromPem(txt);
     }
   }
 
@@ -153,12 +160,12 @@ export function loadSystemRootCerts(): Result<X509Certificate[], CryptoError> {
   for (let i: usize = 0; i < (paths.length as usize); i += 1) {
     const txt = readFileTextRaw(paths[i]);
     if (txt !== null) {
-      const parsed = X509.parsePemBundle(txt);
-      if (parsed.ok && parsed.value.length > 0) {
-        return parsed;
+      const ders = extractCertDersFromPem(txt);
+      if (ders.ok && ders.value.length > 0) {
+        return ders;
       }
     }
   }
 
-  return loadWindowsRoots();
+  return loadWindowsRootDers();
 }

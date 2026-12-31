@@ -89,6 +89,77 @@ export const HRR_RANDOM: Array<u8, 32> = [
   0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
+export type TlsVersion = "1.2" | "1.3";
+
+export type TlsGroup = "X25519MLKEM768" | "X25519" | "P-256" | "P-384" | "";
+
+export type TlsCipher =
+  | "TLS_AES_128_GCM_SHA256"
+  | "TLS_AES_256_GCM_SHA384"
+  | "TLS_CHACHA20_POLY1305_SHA256"
+  | "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256"
+  | "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"
+  | "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"
+  | "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+  | "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256"
+  | "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+  | "";
+
+export function tlsVersionToWire(v: TlsVersion): u16 {
+  return v === "1.2" ? TLS_VERSION_1_2 : TLS_VERSION_1_3;
+}
+
+export function tlsVersionName(v: u16): TlsVersion {
+  return v === TLS_VERSION_1_2 ? "1.2" : "1.3";
+}
+
+export function tlsGroupName(g: u16): TlsGroup {
+  if (g === GROUP_X25519MLKEM768) {
+    return "X25519MLKEM768";
+  }
+  if (g === GROUP_X25519) {
+    return "X25519";
+  }
+  if (g === GROUP_SECP256R1) {
+    return "P-256";
+  }
+  if (g === GROUP_SECP384R1) {
+    return "P-384";
+  }
+  return "";
+}
+
+export function tlsCipherName(suite: u16): TlsCipher {
+  if (suite === SUITE_TLS_AES_128_GCM_SHA256) {
+    return "TLS_AES_128_GCM_SHA256";
+  }
+  if (suite === SUITE_TLS_AES_256_GCM_SHA384) {
+    return "TLS_AES_256_GCM_SHA384";
+  }
+  if (suite === SUITE_TLS_CHACHA20_POLY1305_SHA256) {
+    return "TLS_CHACHA20_POLY1305_SHA256";
+  }
+  if (suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256) {
+    return "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256";
+  }
+  if (suite === SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256) {
+    return "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256";
+  }
+  if (suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384) {
+    return "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384";
+  }
+  if (suite === SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) {
+    return "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384";
+  }
+  if (suite === SUITE_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256) {
+    return "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256";
+  }
+  if (suite === SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256) {
+    return "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256";
+  }
+  return "";
+}
+
 export function suiteUsesSha384(suite: u16): boolean {
   return (
     suite === SUITE_TLS_AES_256_GCM_SHA384 ||

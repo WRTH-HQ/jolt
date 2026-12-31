@@ -98,6 +98,13 @@ import {
   TLS_VERSION_1_0,
   TLS_VERSION_1_2,
   TLS_VERSION_1_3,
+  TlsCipher,
+  TlsGroup,
+  TlsVersion,
+  tlsCipherName,
+  tlsGroupName,
+  tlsVersionName,
+  tlsVersionToWire,
   appendBytes,
   appendU16,
   appendU24,
@@ -119,8 +126,7 @@ import {
   suiteUsesSha384,
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
-import { loadSystemRootCerts } from "std/crypto/x509/roots";
-import { X509, X509Certificate, X509KeyKind, X509PrivateKey } from "std/crypto/x509/x509";
+import { Cert, KeyKind, PrivateKey, X509 } from "std/crypto/x509/x509";
 import { bytesAlloc, bytesZero, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { platformNowMs } from "std/sys/platform";
 
@@ -152,7 +158,7 @@ const STATE_TLS12_SERVER_WAIT_FINISHED: i32 = 52;
 
 const STATE_ESTABLISHED: i32 = 20;
 
-export type TlsSessionTicket = {
+export type TlsTicket = {
   ticket: Bytes;
   nonce: Bytes;
   resumptionMasterSecret: Bytes;
@@ -161,31 +167,55 @@ export type TlsSessionTicket = {
   ageAdd: u32;
 };
 
-export type TlsClientConfig = {
+export type TlsClientOptions = {
+  host: string;
+  verify: boolean?;
+  alpn: string[]?;
+  roots: Cert[]?;
+  clientCerts: Bytes[]?;
+  clientKey: PrivateKey?;
+  postQuantum: boolean?;
+  minVersion: TlsVersion?;
+  maxVersion: TlsVersion?;
+  ticket: TlsTicket?;
+};
+
+export type TlsServerOptions = {
+  certs: Bytes[];
+  key: PrivateKey;
+  alpn: string[]?;
+  clientRoots: Cert[]?;
+  requireClientCert: boolean?;
+  minVersion: TlsVersion?;
+  maxVersion: TlsVersion?;
+  ticketKey: Bytes?;
+};
+
+type ResolvedClientConfig = {
   serverName: string;
   verifyCert: boolean;
   alpnProtos: string[];
-  rootCerts: X509Certificate[];
+  rootCerts: Cert[];
   clientCertChain: Bytes[];
-  clientKey: X509PrivateKey?;
+  clientKey: PrivateKey?;
   enablePostQuantum: boolean;
   minVersion: u16;
   maxVersion: u16;
-  sessionTicket: TlsSessionTicket?;
+  sessionTicket: TlsTicket?;
 };
 
-export type TlsServerConfig = {
+type ResolvedServerConfig = {
   certChain: Bytes[];
-  privateKey: X509PrivateKey;
+  privateKey: PrivateKey;
   alpnProtos: string[];
-  clientCaRoots: X509Certificate[];
+  clientCaRoots: Cert[];
   requireClientCert: boolean;
   minVersion: u16;
   maxVersion: u16;
   ticketKey: Bytes;
 };
 
-export type Tls13SessionState = {
+export type TlsSessionState = {
   isServer: boolean;
   version: u16;
   suite: u16;
@@ -204,39 +234,31 @@ export type Tls13SessionState = {
   pendingRecv: Bytes;
 };
 
-export function defaultTlsClientConfig(
-  serverName: string,
-  verifyCert: boolean = true,
-  alpnProtos: string[] = [],
-): TlsClientConfig {
+function resolveClientOptions(opts: TlsClientOptions): ResolvedClientConfig {
   return {
-    serverName,
-    verifyCert,
-    alpnProtos,
-    rootCerts: [],
-    clientCertChain: [],
-    clientKey: null,
-    enablePostQuantum: true,
-    minVersion: TLS_VERSION_1_2,
-    maxVersion: TLS_VERSION_1_3,
-    sessionTicket: null,
+    serverName: opts.host.clone(),
+    verifyCert: opts.verify ?? true,
+    alpnProtos: opts.alpn !== null ? opts.alpn.clone() : [],
+    rootCerts: opts.roots !== null ? opts.roots.clone() : [],
+    clientCertChain: opts.clientCerts !== null ? opts.clientCerts.clone() : [],
+    clientKey: opts.clientKey !== null ? opts.clientKey.clone() : null,
+    enablePostQuantum: opts.postQuantum ?? true,
+    minVersion: tlsVersionToWire(opts.minVersion ?? "1.2"),
+    maxVersion: tlsVersionToWire(opts.maxVersion ?? "1.3"),
+    sessionTicket: opts.ticket !== null ? opts.ticket.clone() : null,
   };
 }
 
-export function defaultTlsServerConfig(
-  certChain: Bytes[],
-  privateKey: X509PrivateKey,
-  alpnProtos: string[] = [],
-): TlsServerConfig {
+function resolveServerOptions(opts: TlsServerOptions): ResolvedServerConfig {
   return {
-    certChain,
-    privateKey,
-    alpnProtos,
-    clientCaRoots: [],
-    requireClientCert: false,
-    minVersion: TLS_VERSION_1_2,
-    maxVersion: TLS_VERSION_1_3,
-    ticketKey: [],
+    certChain: opts.certs.clone(),
+    privateKey: opts.key.clone(),
+    alpnProtos: opts.alpn !== null ? opts.alpn.clone() : [],
+    clientCaRoots: opts.clientRoots !== null ? opts.clientRoots.clone() : [],
+    requireClientCert: opts.requireClientCert ?? false,
+    minVersion: tlsVersionToWire(opts.minVersion ?? "1.2"),
+    maxVersion: tlsVersionToWire(opts.maxVersion ?? "1.3"),
+    ticketKey: opts.ticketKey !== null ? opts.ticketKey.clone() : [],
   };
 }
 
@@ -444,12 +466,12 @@ function splitPrefix(buf: Bytes, count: usize): SplitBytes {
   return { head, tail };
 }
 
-export class Tls13Connection {
+export class TlsConn {
   private isServer: boolean;
   private state: i32;
-  private version: u16;
-  private clientCfg: TlsClientConfig?;
-  private serverCfg: TlsServerConfig?;
+  private versionId: u16;
+  private clientCfg: ResolvedClientConfig?;
+  private serverCfg: ResolvedServerConfig?;
 
   private clientRandom: Bytes;
   private serverRandom: Bytes;
@@ -459,7 +481,7 @@ export class Tls13Connection {
   private cookie: Bytes;
 
   private suite: u16;
-  private group: u16;
+  private groupId: u16;
   private selectedAlpn: string;
   private peerSni: string;
 
@@ -485,7 +507,7 @@ export class Tls13Connection {
   private tls12PendingServerKey: Bytes;
   private tls12PendingServerIv: Bytes;
 
-  private peerCert: X509Certificate?;
+  private peerCert: Cert?;
   private clientCertReqCtx: Bytes;
   private clientCertSigAlgs: u16[];
   private clientCertRequested: boolean;
@@ -497,14 +519,14 @@ export class Tls13Connection {
   private hsBuf: Bytes;
   private outBuf: Bytes;
   private appBuf: Bytes;
-  private tickets: TlsSessionTicket[];
+  private ticketList: TlsTicket[];
   private eofReceived: boolean;
   private closed: boolean;
 
   private constructor(isServer: boolean) {
     this.isServer = isServer;
     this.state = isServer ? STATE_SERVER_WAIT_CH : STATE_CLIENT_WAIT_SH;
-    this.version = TLS_VERSION_1_3;
+    this.versionId = TLS_VERSION_1_3;
     this.clientCfg = null;
     this.serverCfg = null;
     this.clientRandom = [];
@@ -514,7 +536,7 @@ export class Tls13Connection {
     this.hrrReceived = false;
     this.cookie = [];
     this.suite = 0;
-    this.group = 0;
+    this.groupId = 0;
     this.selectedAlpn = "";
     this.peerSni = "";
     this.transcript = [];
@@ -544,16 +566,17 @@ export class Tls13Connection {
     this.hsBuf = [];
     this.outBuf = [];
     this.appBuf = [];
-    this.tickets = [];
+    this.ticketList = [];
     this.eofReceived = false;
     this.closed = false;
   }
 
   @mustUse
-  static newClient(cfg: TlsClientConfig): Result<Tls13Connection, CryptoError> {
+  static client(options: TlsClientOptions): Result<TlsConn, CryptoError> {
+    const cfg = resolveClientOptions(options);
     const enablePq = cfg.enablePostQuantum && cfg.maxVersion >= TLS_VERSION_1_3;
     const enable13 = cfg.maxVersion >= TLS_VERSION_1_3;
-    const conn = new Tls13Connection(false);
+    const conn = new TlsConn(false);
     conn.clientCfg = cfg;
     conn.clientRandom = randomBytes(32);
     conn.sessionId = randomBytes(32);
@@ -574,16 +597,17 @@ export class Tls13Connection {
   }
 
   @mustUse
-  static newServer(cfg: TlsServerConfig): Result<Tls13Connection, CryptoError> {
+  static server(options: TlsServerOptions): Result<TlsConn, CryptoError> {
+    const cfg = resolveServerOptions(options);
     if (cfg.certChain.length === 0) {
       return Err(new CryptoError("TLS server config requires at least one certificate"));
     }
-    const conn = new Tls13Connection(true);
+    const conn = new TlsConn(true);
     conn.serverCfg = cfg;
     return Ok(conn);
   }
 
-  isHandshakeComplete(): boolean {
+  isEstablished(): boolean {
     return this.state === STATE_ESTABLISHED;
   }
 
@@ -591,8 +615,8 @@ export class Tls13Connection {
     return this.closed || this.eofReceived;
   }
 
-  protocolVersion(): u16 {
-    return this.version;
+  version(): TlsVersion {
+    return tlsVersionName(this.versionId);
   }
 
   isResumed(): boolean {
@@ -603,12 +627,12 @@ export class Tls13Connection {
     return this.selectedAlpn.clone();
   }
 
-  cipherSuite(): u16 {
-    return this.suite;
+  cipher(): TlsCipher {
+    return tlsCipherName(this.suite);
   }
 
-  negotiatedGroup(): u16 {
-    return this.group;
+  group(): TlsGroup {
+    return tlsGroupName(this.groupId);
   }
 
   serverName(): string {
@@ -628,11 +652,11 @@ export class Tls13Connection {
     return out;
   }
 
-  hasAppData(): boolean {
+  hasReadable(): boolean {
     return this.appBuf.length > 0;
   }
 
-  takeAppData(maxBytes: usize): Bytes {
+  read(maxBytes: usize): Bytes {
     if (this.appBuf.length === 0 || maxBytes === 0) {
       return [];
     }
@@ -641,24 +665,24 @@ export class Tls13Connection {
     return sp.head.clone();
   }
 
-  receivedTickets(): TlsSessionTicket[] {
-    return this.tickets.clone();
+  tickets(): TlsTicket[] {
+    return this.ticketList.clone();
   }
 
   @mustUse
-  encryptAppData(plaintext: Bytes): Result<Bytes, CryptoError> {
+  write(plaintext: Bytes): Result<Bytes, CryptoError> {
     if (this.state !== STATE_ESTABLISHED || !this.writeState.active) {
       return Err(new CryptoError("TLS connection is not established"));
     }
-    if (this.version === TLS_VERSION_1_2) {
+    if (this.versionId === TLS_VERSION_1_2) {
       return tls12EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
     }
     return tls13EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
   }
 
   @mustUse
-  issueSessionTicket(): Result<Bytes, CryptoError> {
-    if (!this.isServer || this.state !== STATE_ESTABLISHED || this.version !== TLS_VERSION_1_3) {
+  issueTicket(): Result<Bytes, CryptoError> {
+    if (!this.isServer || this.state !== STATE_ESTABLISHED || this.versionId !== TLS_VERSION_1_3) {
       return Err(new CryptoError("session tickets require an established TLS 1.3 server"));
     }
     const cfg = this.serverCfg!;
@@ -687,7 +711,7 @@ export class Tls13Connection {
   closeNotify(): Bytes {
     this.closed = true;
     let rec: Bytes = [];
-    if (this.version === TLS_VERSION_1_2 && this.writeState.active) {
+    if (this.versionId === TLS_VERSION_1_2 && this.writeState.active) {
       const payload = tlsAlertPayload(ALERT_WARNING, ALERT_CLOSE_NOTIFY);
       const res = tls12EncryptChunk(this.writeState, CONTENT_ALERT, payload, 0, 2);
       rec = res.ok ? res.value : tlsPlainRecord(CONTENT_ALERT, TLS_VERSION_1_2, payload);
@@ -704,12 +728,12 @@ export class Tls13Connection {
     wipeTrafficState(this.writeState);
   }
 
-  exportSession(): Tls13SessionState {
+  exportSession(): TlsSessionState {
     return {
       isServer: this.isServer,
-      version: this.version,
+      version: this.versionId,
       suite: this.suite,
-      group: this.group,
+      group: this.groupId,
       alpn: this.selectedAlpn.clone(),
       resumed: this.resumed,
       readKey: this.readState.key.clone(),
@@ -902,7 +926,7 @@ export class Tls13Connection {
   }
 
   @mustUse
-  feed(data: Bytes): Result<void, CryptoError> {
+  receive(data: Bytes): Result<void, CryptoError> {
     if (this.closed) {
       return Err(new CryptoError("TLS connection is closed"));
     }
@@ -923,7 +947,7 @@ export class Tls13Connection {
       this.recvBuf = sp.tail.clone();
 
       if (recType === CONTENT_CHANGE_CIPHER_SPEC) {
-        if (this.version === TLS_VERSION_1_2) {
+        if (this.versionId === TLS_VERSION_1_2) {
           try this.handleTls12ChangeCipherSpec(body);
           continue;
         }
@@ -934,7 +958,7 @@ export class Tls13Connection {
       }
 
       // TLS 1.2 encrypted record path (record type is outer contentType!).
-      if (this.version === TLS_VERSION_1_2 && this.readState.active) {
+      if (this.versionId === TLS_VERSION_1_2 && this.readState.active) {
         const plain = try tls12DecryptRecord(this.readState, recType, body);
         if (recType === CONTENT_APPLICATION_DATA) {
           if (this.state !== STATE_ESTABLISHED) {
@@ -1082,7 +1106,7 @@ export class Tls13Connection {
     rawMsg: Bytes,
   ): Result<void, CryptoError> {
     if (this.state === STATE_ESTABLISHED) {
-      if (this.version === TLS_VERSION_1_3) {
+      if (this.versionId === TLS_VERSION_1_3) {
         return this.handlePostHandshakeMsg(msgType, body);
       }
       return Err(new CryptoError("unexpected post-handshake TLS 1.2 message"));
@@ -1205,15 +1229,15 @@ export class Tls13Connection {
     }
     const cfg = this.clientCfg!;
     if (cfg.verifyCert) {
-      let roots: X509Certificate[] = cfg.rootCerts.clone();
+      let roots: Cert[] = cfg.rootCerts.clone();
       if (roots.length === 0) {
-        roots = try loadSystemRootCerts();
+        roots = try X509.systemRoots();
       }
       const nowSec = Math.floor(platformNowMs() / 1000.0) as i64;
       const verifiedLeaf = try X509.verifyChain(ders, roots, cfg.serverName, nowSec);
       this.peerCert = verifiedLeaf;
     } else {
-      const leaf = try X509.parseDer(ders[0]);
+      const leaf = try X509.parseCertDer(ders[0]);
       this.peerCert = leaf;
     }
     return Ok();
@@ -1312,7 +1336,7 @@ export class Tls13Connection {
       if (!isSupportedTls12Suite(suite)) {
         return Err(new CryptoError("server selected unsupported TLS 1.2 cipher suite"));
       }
-      this.version = TLS_VERSION_1_2;
+      this.versionId = TLS_VERSION_1_2;
       this.suite = suite;
       this.serverRandom = rnd;
       this.tls12UseEms = shEms;
@@ -1358,9 +1382,9 @@ export class Tls13Connection {
     if (this.hrrReceived && suite !== this.suite) {
       return Err(new CryptoError("ServerHello changed cipher suite after HRR"));
     }
-    this.version = TLS_VERSION_1_3;
+    this.versionId = TLS_VERSION_1_3;
     this.suite = suite;
-    this.group = ksGroup;
+    this.groupId = ksGroup;
 
     let sharedSecret: Bytes? = null;
     for (let i: usize = 0; i < (this.clientShares.length as usize); i += 1) {
@@ -1438,7 +1462,7 @@ export class Tls13Connection {
       return Err(new CryptoError("TLS 1.2 ServerKeyExchange signature invalid"));
     }
 
-    this.group = grp;
+    this.groupId = grp;
     this.tls12ServerGroup = grp;
     this.tls12ServerPub = pub;
     return Ok();
@@ -1670,7 +1694,7 @@ export class Tls13Connection {
     rawMsg: Bytes,
   ): Result<void, CryptoError> {
     if (this.state === STATE_ESTABLISHED) {
-      if (this.version === TLS_VERSION_1_3) {
+      if (this.versionId === TLS_VERSION_1_3) {
         return this.handlePostHandshakeMsg(msgType, body);
       }
       return Err(new CryptoError("unexpected post-handshake TLS 1.2 message"));
@@ -1829,7 +1853,7 @@ export class Tls13Connection {
       // Automatically issue a stateless resumption ticket when server ticketKey is configured.
       const cfg = this.serverCfg!;
       if (cfg.ticketKey.length === 32) {
-        const tktRec = this.issueSessionTicket();
+        const tktRec = this.issueTicket();
         if (tktRec.ok) {
           appendBytes(this.outBuf, tktRec.value);
         }
@@ -2009,7 +2033,7 @@ export class Tls13Connection {
     if (chosenSuite === 0) {
       return Err(new CryptoError("no common TLS 1.3 cipher suite"));
     }
-    this.version = TLS_VERSION_1_3;
+    this.versionId = TLS_VERSION_1_3;
     this.suite = chosenSuite;
 
     const prefGroups: u16[] = [
@@ -2082,7 +2106,7 @@ export class Tls13Connection {
       appendBytes(this.outBuf, dummyCcsRecord());
       return Ok();
     }
-    this.group = chosenGroup;
+    this.groupId = chosenGroup;
 
     // Try PSK resumption if server ticketKey is configured and client offered pre_shared_key.
     let acceptedPsk: Bytes = [];
@@ -2259,7 +2283,7 @@ export class Tls13Connection {
     clientEms: boolean,
   ): Result<void, CryptoError> {
     const cfg = this.serverCfg!;
-    const keyIsRsa = cfg.privateKey.kind === X509KeyKind.Rsa;
+    const keyIsRsa = cfg.privateKey.kind === KeyKind.Rsa;
     const prefSuites: u16[] = keyIsRsa
       ? [
           SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -2309,9 +2333,9 @@ export class Tls13Connection {
     if (sigScheme === 0) {
       if (keyIsRsa) {
         sigScheme = SIG_RSA_PKCS1_SHA256;
-      } else if (cfg.privateKey.kind === X509KeyKind.P256) {
+      } else if (cfg.privateKey.kind === KeyKind.P256) {
         sigScheme = SIG_ECDSA_SECP256R1_SHA256;
-      } else if (cfg.privateKey.kind === X509KeyKind.P384) {
+      } else if (cfg.privateKey.kind === KeyKind.P384) {
         sigScheme = SIG_ECDSA_SECP384R1_SHA384;
       } else {
         return Err(new CryptoError("no compatible TLS 1.2 signature algorithm"));
@@ -2319,9 +2343,9 @@ export class Tls13Connection {
     }
     const _chkRsa = tls12SuiteIsRsa(chosenSuite);
 
-    this.version = TLS_VERSION_1_2;
+    this.versionId = TLS_VERSION_1_2;
     this.suite = chosenSuite;
-    this.group = chosenGroup;
+    this.groupId = chosenGroup;
     this.tls12UseEms = clientEms;
     this.serverRandom = randomBytes(32);
     // RFC 8446 §4.1.3 downgrade canary when TLS 1.3 server negotiates TLS 1.2.
@@ -2413,7 +2437,7 @@ export class Tls13Connection {
         return Err(new CryptoError("invalid NewSessionTicket length"));
       }
       const ticket = sliceBytes(body, pos, pos + tLen);
-      this.tickets.push({
+      this.ticketList.push({
         ticket,
         nonce,
         resumptionMasterSecret: this.resumptionMasterSecret.clone(),
@@ -2450,5 +2474,17 @@ export class Tls13Connection {
     }
 
     return Err(new CryptoError("unexpected post-handshake TLS 1.3 message"));
+  }
+}
+
+export class Tls {
+  @mustUse
+  static client(options: TlsClientOptions): Result<TlsConn, CryptoError> {
+    return TlsConn.client(options);
+  }
+
+  @mustUse
+  static server(options: TlsServerOptions): Result<TlsConn, CryptoError> {
+    return TlsConn.server(options);
   }
 }

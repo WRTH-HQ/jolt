@@ -1,7 +1,7 @@
 import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
-import { TlsStream } from "std/net/tls";
+import { Tls, TlsStream } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
 import { bytesAppendPtr, bytesAppendString, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
@@ -1116,11 +1116,11 @@ async function httpClientDriver(
     } else if (mode === "http1") {
       alpnProtos = ["http/1.1"];
     }
-    const s = await TlsStream.connectAlpn(parsed.host, parsed.port, alpnProtos, !insecure) catch (err) {
+    const s = await Tls.connect(parsed.host, parsed.port, { alpn: alpnProtos, verify: !insecure }) catch (err) {
       const _r = readyCh.sendNow(Err(new HttpError("network", err.message)));
       return;
     };
-    const negotiated = s.protocol();
+    const negotiated = s.alpn();
     if (mode === "http2" && negotiated !== "h2") {
       s.close();
       const _r = readyCh.sendNow(
@@ -1170,12 +1170,10 @@ async function httpClientDriver(
           const _ = buf.pop();
         }
         if (parsed.tls) {
-          const s = await TlsStream.connectAlpn(
-            parsed.host,
-            parsed.port,
-            ["http/1.1"],
-            !insecure,
-          ) catch (err) {
+          const s = await Tls.connect(parsed.host, parsed.port, {
+            alpn: ["http/1.1"],
+            verify: !insecure,
+          }) catch (err) {
             const _s = replyCh.sendNow(Err(new HttpError("network", err.message)));
             continue;
           };
@@ -1681,12 +1679,10 @@ async function http1ClientFetch(
   if (!conn.connected) {
     consumeBytes(conn.buf, conn.buf.length as usize);
     if (conn.parsed.tls) {
-      const s = await TlsStream.connectAlpn(
-        conn.parsed.host,
-        conn.parsed.port,
-        ["http/1.1"],
-        !conn.insecure,
-      ) catch (err) {
+      const s = await Tls.connect(conn.parsed.host, conn.parsed.port, {
+        alpn: ["http/1.1"],
+        verify: !conn.insecure,
+      }) catch (err) {
         const _put = connCh.sendNow(conn);
         return Err(new HttpError("network", err.message));
       };
@@ -1782,12 +1778,10 @@ export class HttpClient {
       return Ok(new HttpClient(null, ch, "http/1.1"));
     }
     if (parsed.tls && mode === "http1") {
-      const s = await TlsStream.connectAlpn(
-        parsed.host,
-        parsed.port,
-        ["http/1.1"],
-        !insecure,
-      ) catch (err) {
+      const s = await Tls.connect(parsed.host, parsed.port, {
+        alpn: ["http/1.1"],
+        verify: !insecure,
+      }) catch (err) {
         return Err(new HttpError("network", err.message));
       };
       const authority = parsed.hostHeader.clone();

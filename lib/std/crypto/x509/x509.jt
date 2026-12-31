@@ -13,9 +13,10 @@ import {
   derUnsignedInt,
 } from "std/crypto/x509/asn1";
 import { Pem } from "std/crypto/x509/pem";
+import { loadSystemRootDers } from "std/crypto/x509/roots";
 import { bytesAlloc, bytesZero, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 
-export enum X509KeyKind {
+export enum KeyKind {
   Unknown,
   Rsa,
   P256,
@@ -23,7 +24,7 @@ export enum X509KeyKind {
   Ed25519,
 }
 
-export enum X509SigAlg {
+export enum SignatureAlgorithm {
   Unknown,
   RsaPkcs1Sha256,
   RsaPkcs1Sha384,
@@ -36,17 +37,17 @@ export enum X509SigAlg {
   Ed25519,
 }
 
-export type X509Certificate = {
+export type Cert = {
   der: Bytes;
   tbsDer: Bytes;
-  sigAlg: X509SigAlg;
+  sigAlg: SignatureAlgorithm;
   signature: Bytes;
   issuerDer: Bytes;
   subjectDer: Bytes;
   subjectCn: string;
   notBefore: i64;
   notAfter: i64;
-  keyKind: X509KeyKind;
+  keyKind: KeyKind;
   publicKey: Bytes;
   rsaN: Bytes;
   rsaE: Bytes;
@@ -57,8 +58,8 @@ export type X509Certificate = {
   ipAddresses: Bytes[];
 };
 
-export type X509PrivateKey = {
-  kind: X509KeyKind;
+export type PrivateKey = {
+  kind: KeyKind;
   rawKey: Bytes;
   rsaN: Bytes;
   rsaE: Bytes;
@@ -83,69 +84,69 @@ const OID_EXT_SAN: u8[] = [0x55, 0x1d, 0x11];
 const OID_EXT_BASIC_CONSTRAINTS: u8[] = [0x55, 0x1d, 0x13];
 const OID_COMMON_NAME: u8[] = [0x55, 0x04, 0x03];
 
-function parseRsaPssHash(buf: Bytes, start: usize, end: usize): X509SigAlg {
+function parseRsaPssHash(buf: Bytes, start: usize, end: usize): SignatureAlgorithm {
   const seq = derNext(buf, start, end);
   if (!seq.ok || seq.tag !== 0x30) {
-    return X509SigAlg.Unknown;
+    return SignatureAlgorithm.Unknown;
   }
   let pos = seq.bodyStart;
   while (pos < seq.bodyEnd) {
     const elem = derNext(buf, pos, seq.bodyEnd);
     if (!elem.ok) {
-      return X509SigAlg.Unknown;
+      return SignatureAlgorithm.Unknown;
     }
     if (elem.tag === 0xa0) {
       const algSeq = derNext(buf, elem.bodyStart, elem.bodyEnd);
       if (!algSeq.ok || algSeq.tag !== 0x30) {
-        return X509SigAlg.Unknown;
+        return SignatureAlgorithm.Unknown;
       }
       const oid = derNext(buf, algSeq.bodyStart, algSeq.bodyEnd);
       if (!oid.ok || oid.tag !== 0x06) {
-        return X509SigAlg.Unknown;
+        return SignatureAlgorithm.Unknown;
       }
       if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_SHA256)) {
-        return X509SigAlg.RsaPssSha256;
+        return SignatureAlgorithm.RsaPssSha256;
       }
       if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_SHA384)) {
-        return X509SigAlg.RsaPssSha384;
+        return SignatureAlgorithm.RsaPssSha384;
       }
       if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_SHA512)) {
-        return X509SigAlg.RsaPssSha512;
+        return SignatureAlgorithm.RsaPssSha512;
       }
-      return X509SigAlg.Unknown;
+      return SignatureAlgorithm.Unknown;
     }
     pos = elem.next;
   }
-  return X509SigAlg.Unknown;
+  return SignatureAlgorithm.Unknown;
 }
 
-function parseSigAlg(buf: Bytes, start: usize, end: usize): X509SigAlg {
+function parseSigAlg(buf: Bytes, start: usize, end: usize): SignatureAlgorithm {
   const oid = derNext(buf, start, end);
   if (!oid.ok || oid.tag !== 0x06) {
-    return X509SigAlg.Unknown;
+    return SignatureAlgorithm.Unknown;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_RSA_SHA256)) {
-    return X509SigAlg.RsaPkcs1Sha256;
+    return SignatureAlgorithm.RsaPkcs1Sha256;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_RSA_SHA384)) {
-    return X509SigAlg.RsaPkcs1Sha384;
+    return SignatureAlgorithm.RsaPkcs1Sha384;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_RSA_SHA512)) {
-    return X509SigAlg.RsaPkcs1Sha512;
+    return SignatureAlgorithm.RsaPkcs1Sha512;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_ECDSA_SHA256)) {
-    return X509SigAlg.EcdsaSha256;
+    return SignatureAlgorithm.EcdsaSha256;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_ECDSA_SHA384)) {
-    return X509SigAlg.EcdsaSha384;
+    return SignatureAlgorithm.EcdsaSha384;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_ED25519)) {
-    return X509SigAlg.Ed25519;
+    return SignatureAlgorithm.Ed25519;
   }
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_RSA_PSS)) {
     return parseRsaPssHash(buf, oid.next, end);
   }
-  return X509SigAlg.Unknown;
+  return SignatureAlgorithm.Unknown;
 }
 
 function extractSubjectCn(buf: Bytes, start: usize, end: usize): string {
@@ -176,7 +177,7 @@ function extractSubjectCn(buf: Bytes, start: usize, end: usize): string {
 }
 
 type ParsedSpki = {
-  kind: X509KeyKind;
+  kind: KeyKind;
   publicKey: Bytes;
   rsaN: Bytes;
   rsaE: Bytes;
@@ -219,28 +220,28 @@ function parseSpki(buf: Bytes, start: usize, end: usize): Result<ParsedSpki, Cry
     if (nBytes === null || eBytes === null) {
       return Err(new CryptoError("negative RSA public key integer"));
     }
-    return Ok({ kind: X509KeyKind.Rsa, publicKey: [], rsaN: nBytes, rsaE: eBytes });
+    return Ok({ kind: KeyKind.Rsa, publicKey: [], rsaN: nBytes, rsaE: eBytes });
   }
 
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_EC_PUBLIC_KEY)) {
     const curveOid = derNext(buf, oid.next, algSeq.bodyEnd);
     if (!curveOid.ok || curveOid.tag !== 0x06) {
-      return Ok({ kind: X509KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
+      return Ok({ kind: KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
     }
     if (derBytesEq(buf, curveOid.bodyStart, curveOid.bodyEnd, OID_PRIME256V1)) {
-      return Ok({ kind: X509KeyKind.P256, publicKey: keyBits, rsaN: [], rsaE: [] });
+      return Ok({ kind: KeyKind.P256, publicKey: keyBits, rsaN: [], rsaE: [] });
     }
     if (derBytesEq(buf, curveOid.bodyStart, curveOid.bodyEnd, OID_SECP384R1)) {
-      return Ok({ kind: X509KeyKind.P384, publicKey: keyBits, rsaN: [], rsaE: [] });
+      return Ok({ kind: KeyKind.P384, publicKey: keyBits, rsaN: [], rsaE: [] });
     }
-    return Ok({ kind: X509KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
+    return Ok({ kind: KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
   }
 
   if (derBytesEq(buf, oid.bodyStart, oid.bodyEnd, OID_ED25519)) {
-    return Ok({ kind: X509KeyKind.Ed25519, publicKey: keyBits, rsaN: [], rsaE: [] });
+    return Ok({ kind: KeyKind.Ed25519, publicKey: keyBits, rsaN: [], rsaE: [] });
   }
 
-  return Ok({ kind: X509KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
+  return Ok({ kind: KeyKind.Unknown, publicKey: keyBits, rsaN: [], rsaE: [] });
 }
 
 function padLeftBytes(src: Bytes, targetLen: usize): Bytes? {
@@ -262,7 +263,7 @@ function padLeftBytes(src: Bytes, targetLen: usize): Bytes? {
   return out;
 }
 
-function parseRsaPrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
+function parseRsaPrivateDer(der: Bytes): Result<PrivateKey, CryptoError> {
   const seq = derNext(der, 0, der.length as usize);
   if (!seq.ok || seq.tag !== 0x30) {
     return Err(new CryptoError("invalid PKCS#1 RSA private key"));
@@ -290,7 +291,7 @@ function parseRsaPrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
     return Err(new CryptoError("invalid RSA private key integer"));
   }
   return Ok({
-    kind: X509KeyKind.Rsa,
+    kind: KeyKind.Rsa,
     rawKey: [],
     rsaN: nBytes,
     rsaE: eBytes,
@@ -300,8 +301,8 @@ function parseRsaPrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
 
 function parseSec1EcPrivateDer(
   der: Bytes,
-  hintKind: X509KeyKind,
-): Result<X509PrivateKey, CryptoError> {
+  hintKind: KeyKind,
+): Result<PrivateKey, CryptoError> {
   const seq = derNext(der, 0, der.length as usize);
   if (!seq.ok || seq.tag !== 0x30) {
     return Err(new CryptoError("invalid SEC1 EC private key"));
@@ -327,25 +328,25 @@ function parseSec1EcPrivateDer(
       const curveOid = derNext(der, opt.bodyStart, opt.bodyEnd);
       if (curveOid.ok && curveOid.tag === 0x06) {
         if (derBytesEq(der, curveOid.bodyStart, curveOid.bodyEnd, OID_PRIME256V1)) {
-          kind = X509KeyKind.P256;
+          kind = KeyKind.P256;
         } else if (derBytesEq(der, curveOid.bodyStart, curveOid.bodyEnd, OID_SECP384R1)) {
-          kind = X509KeyKind.P384;
+          kind = KeyKind.P384;
         }
       }
     }
     pos = opt.next;
   }
 
-  if (kind === X509KeyKind.Unknown) {
+  if (kind === KeyKind.Unknown) {
     if (raw.length === 32) {
-      kind = X509KeyKind.P256;
+      kind = KeyKind.P256;
     } else if (raw.length === 48) {
-      kind = X509KeyKind.P384;
+      kind = KeyKind.P384;
     } else {
       return Err(new CryptoError("unsupported EC private key curve"));
     }
   }
-  const targetLen: usize = kind === X509KeyKind.P256 ? 32 : 48;
+  const targetLen: usize = kind === KeyKind.P256 ? 32 : 48;
   const padded = padLeftBytes(raw, targetLen);
   if (padded === null) {
     return Err(new CryptoError("EC private key exceeds curve size"));
@@ -353,7 +354,7 @@ function parseSec1EcPrivateDer(
   return Ok({ kind, rawKey: padded, rsaN: [], rsaE: [], rsaD: [] });
 }
 
-function parsePkcs8PrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
+function parsePkcs8PrivateDer(der: Bytes): Result<PrivateKey, CryptoError> {
   const seq = derNext(der, 0, der.length as usize);
   if (!seq.ok || seq.tag !== 0x30) {
     return Err(new CryptoError("invalid PKCS#8 PrivateKeyInfo"));
@@ -380,13 +381,13 @@ function parsePkcs8PrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
     return parseRsaPrivateDer(inner);
   }
   if (derBytesEq(der, oid.bodyStart, oid.bodyEnd, OID_EC_PUBLIC_KEY)) {
-    let hint = X509KeyKind.Unknown;
+    let hint = KeyKind.Unknown;
     const curveOid = derNext(der, oid.next, algSeq.bodyEnd);
     if (curveOid.ok && curveOid.tag === 0x06) {
       if (derBytesEq(der, curveOid.bodyStart, curveOid.bodyEnd, OID_PRIME256V1)) {
-        hint = X509KeyKind.P256;
+        hint = KeyKind.P256;
       } else if (derBytesEq(der, curveOid.bodyStart, curveOid.bodyEnd, OID_SECP384R1)) {
-        hint = X509KeyKind.P384;
+        hint = KeyKind.P384;
       }
     }
     return parseSec1EcPrivateDer(inner, hint);
@@ -397,7 +398,7 @@ function parsePkcs8PrivateDer(der: Bytes): Result<X509PrivateKey, CryptoError> {
       return Err(new CryptoError("invalid PKCS#8 Ed25519 private key"));
     }
     return Ok({
-      kind: X509KeyKind.Ed25519,
+      kind: KeyKind.Ed25519,
       rawKey: derSlice(inner, seedEl.bodyStart, seedEl.bodyEnd),
       rsaN: [],
       rsaE: [],
@@ -598,7 +599,7 @@ function matchDnsPattern(patternRaw: string, hostRaw: string): boolean {
 
 export class X509 {
   @mustUse
-  static parseDer(der: Bytes): Result<X509Certificate, CryptoError> {
+  static parseCertDer(der: Bytes): Result<Cert, CryptoError> {
     const certSeq = derNext(der, 0, der.length as usize);
     if (!certSeq.ok || certSeq.tag !== 0x30) {
       return Err(new CryptoError("invalid X.509 certificate sequence"));
@@ -790,18 +791,18 @@ export class X509 {
   }
 
   @mustUse
-  static parsePem(pemText: string): Result<X509Certificate, CryptoError> {
-    const blk = try Pem.decodeFirst(pemText, "CERTIFICATE");
-    return X509.parseDer(blk.der);
+  static parseCert(pemText: string): Result<Cert, CryptoError> {
+    const blk = try Pem.decode(pemText, "CERTIFICATE");
+    return X509.parseCertDer(blk.der);
   }
 
   @mustUse
-  static parsePemBundle(pemText: string): Result<X509Certificate[], CryptoError> {
+  static parseCerts(pemText: string): Result<Cert[], CryptoError> {
     const blocks = try Pem.decodeAll(pemText);
-    const out: X509Certificate[] = [];
+    const out: Cert[] = [];
     for (const blk of blocks) {
       if (blk.label === "CERTIFICATE") {
-        const parsed = X509.parseDer(blk.der);
+        const parsed = X509.parseCertDer(blk.der);
         if (parsed.ok) {
           out.push(parsed.value);
         }
@@ -811,14 +812,14 @@ export class X509 {
   }
 
   @mustUse
-  static parsePrivateKeyPem(pemText: string): Result<X509PrivateKey, CryptoError> {
+  static parseKey(pemText: string): Result<PrivateKey, CryptoError> {
     const blocks = try Pem.decodeAll(pemText);
     for (const blk of blocks) {
       if (blk.label === "PRIVATE KEY") {
         return parsePkcs8PrivateDer(blk.der);
       }
       if (blk.label === "EC PRIVATE KEY") {
-        return parseSec1EcPrivateDer(blk.der, X509KeyKind.Unknown);
+        return parseSec1EcPrivateDer(blk.der, KeyKind.Unknown);
       }
       if (blk.label === "RSA PRIVATE KEY") {
         return parseRsaPrivateDer(blk.der);
@@ -828,22 +829,35 @@ export class X509 {
   }
 
   @mustUse
-  static matchesPrivateKey(cert: X509Certificate, priv: X509PrivateKey): boolean {
+  static systemRoots(): Result<Cert[], CryptoError> {
+    const ders = try loadSystemRootDers();
+    const out: Cert[] = [];
+    for (let i: usize = 0; i < (ders.length as usize); i += 1) {
+      const parsed = X509.parseCertDer(ders[i]);
+      if (parsed.ok) {
+        out.push(parsed.value);
+      }
+    }
+    return Ok(out);
+  }
+
+  @mustUse
+  static matchesKey(cert: Cert, priv: PrivateKey): boolean {
     if (cert.keyKind !== priv.kind) {
       return false;
     }
-    if (priv.kind === X509KeyKind.Rsa) {
+    if (priv.kind === KeyKind.Rsa) {
       return derSliceEq(cert.rsaN, priv.rsaN) && derSliceEq(cert.rsaE, priv.rsaE);
     }
-    if (priv.kind === X509KeyKind.P256) {
+    if (priv.kind === KeyKind.P256) {
       const pubRes = P256.publicKey(priv.rawKey);
       return pubRes.ok && derSliceEq(cert.publicKey, pubRes.value);
     }
-    if (priv.kind === X509KeyKind.P384) {
+    if (priv.kind === KeyKind.P384) {
       const pubRes = P384.publicKey(priv.rawKey);
       return pubRes.ok && derSliceEq(cert.publicKey, pubRes.value);
     }
-    if (priv.kind === X509KeyKind.Ed25519) {
+    if (priv.kind === KeyKind.Ed25519) {
       const pubRes = Ed25519.publicKey(priv.rawKey);
       return pubRes.ok && derSliceEq(cert.publicKey, pubRes.value);
     }
@@ -851,53 +865,53 @@ export class X509 {
   }
 
   @mustUse
-  static verifySignature(child: X509Certificate, issuer: X509Certificate): boolean {
-    if (child.sigAlg === X509SigAlg.EcdsaSha256) {
-      if (issuer.keyKind !== X509KeyKind.P256) {
+  static verifySignature(child: Cert, issuer: Cert): boolean {
+    if (child.sigAlg === SignatureAlgorithm.EcdsaSha256) {
+      if (issuer.keyKind !== KeyKind.P256) {
         return false;
       }
       return P256.verify(issuer.publicKey, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.EcdsaSha384) {
-      if (issuer.keyKind !== X509KeyKind.P384) {
+    if (child.sigAlg === SignatureAlgorithm.EcdsaSha384) {
+      if (issuer.keyKind !== KeyKind.P384) {
         return false;
       }
       return P384.verify(issuer.publicKey, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.Ed25519) {
-      if (issuer.keyKind !== X509KeyKind.Ed25519) {
+    if (child.sigAlg === SignatureAlgorithm.Ed25519) {
+      if (issuer.keyKind !== KeyKind.Ed25519) {
         return false;
       }
       const res = Ed25519.verify(issuer.publicKey, child.tbsDer, child.signature);
       return res.ok && res.value;
     }
-    if (issuer.keyKind !== X509KeyKind.Rsa) {
+    if (issuer.keyKind !== KeyKind.Rsa) {
       return false;
     }
     const pub = { n: issuer.rsaN.clone(), e: issuer.rsaE.clone() };
-    if (child.sigAlg === X509SigAlg.RsaPkcs1Sha256) {
-      return Rsa.verifyPkcs1v15(pub, RsaHash.Sha256, child.tbsDer, child.signature);
+    if (child.sigAlg === SignatureAlgorithm.RsaPkcs1Sha256) {
+      return Rsa.verifyPkcs1(pub, RsaHash.Sha256, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.RsaPkcs1Sha384) {
-      return Rsa.verifyPkcs1v15(pub, RsaHash.Sha384, child.tbsDer, child.signature);
+    if (child.sigAlg === SignatureAlgorithm.RsaPkcs1Sha384) {
+      return Rsa.verifyPkcs1(pub, RsaHash.Sha384, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.RsaPkcs1Sha512) {
-      return Rsa.verifyPkcs1v15(pub, RsaHash.Sha512, child.tbsDer, child.signature);
+    if (child.sigAlg === SignatureAlgorithm.RsaPkcs1Sha512) {
+      return Rsa.verifyPkcs1(pub, RsaHash.Sha512, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.RsaPssSha256) {
+    if (child.sigAlg === SignatureAlgorithm.RsaPssSha256) {
       return Rsa.verifyPss(pub, RsaHash.Sha256, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.RsaPssSha384) {
+    if (child.sigAlg === SignatureAlgorithm.RsaPssSha384) {
       return Rsa.verifyPss(pub, RsaHash.Sha384, child.tbsDer, child.signature);
     }
-    if (child.sigAlg === X509SigAlg.RsaPssSha512) {
+    if (child.sigAlg === SignatureAlgorithm.RsaPssSha512) {
       return Rsa.verifyPss(pub, RsaHash.Sha512, child.tbsDer, child.signature);
     }
     return false;
   }
 
   @mustUse
-  static matchesHost(cert: X509Certificate, hostname: string): boolean {
+  static matchesHost(cert: Cert, hostname: string): boolean {
     if (hostname.byteLength === 0) {
       return false;
     }
@@ -936,16 +950,16 @@ export class X509 {
   @mustUse
   static verifyChain(
     chainDers: Bytes[],
-    roots: X509Certificate[],
+    roots: Cert[],
     hostname: string,
     nowUnix: i64,
-  ): Result<X509Certificate, CryptoError> {
+  ): Result<Cert, CryptoError> {
     if (chainDers.length === 0) {
       return Err(new CryptoError("empty certificate chain"));
     }
-    const certs: X509Certificate[] = [];
+    const certs: Cert[] = [];
     for (let i: usize = 0; i < (chainDers.length as usize); i += 1) {
-      const parsed = try X509.parseDer(chainDers[i]);
+      const parsed = try X509.parseCertDer(chainDers[i]);
       certs.push(parsed);
     }
     if (nowUnix < certs[0].notBefore || nowUnix > certs[0].notAfter) {

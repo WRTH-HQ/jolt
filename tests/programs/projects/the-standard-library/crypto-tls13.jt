@@ -1,14 +1,6 @@
 // projects #the-standard-library: pure-Jolt TLS 1.3 (PQC + mTLS + PSK) and AEAD TLS 1.2
 import { Crypto, CryptoError, X509 } from "std/crypto";
-import {
-  GROUP_X25519MLKEM768,
-  SUITE_TLS_AES_128_GCM_SHA256,
-  TLS_VERSION_1_2,
-  TLS_VERSION_1_3,
-  Tls13Connection,
-  defaultTlsClientConfig,
-  defaultTlsServerConfig,
-} from "std/crypto/tls";
+import { Tls, TlsConn } from "std/crypto/tls";
 
 const CA_CERT_PEM =
   "-----BEGIN CERTIFICATE-----\n" +
@@ -58,22 +50,17 @@ const CLI_KEY_PEM =
   "MC4CAQAwBQYDK2VwBCIEICoZmu+edOz87p9aqLQ74MXKbIdRMsTmXZYQzoo/KiZ5\n" +
   "-----END PRIVATE KEY-----\n";
 
-function drive(c: Tls13Connection, s: Tls13Connection): Result<void, CryptoError> {
+function drive(c: TlsConn, s: TlsConn): Result<void, CryptoError> {
   for (let round: i32 = 0; round < 10; round += 1) {
     const c2s = c.takeOutbound();
     if (c2s.length > 0) {
-      try s.feed(c2s);
+      try s.receive(c2s);
     }
     const s2c = s.takeOutbound();
     if (s2c.length > 0) {
-      try c.feed(s2c);
+      try c.receive(s2c);
     }
-    if (
-      c.isHandshakeComplete() &&
-      s.isHandshakeComplete() &&
-      !c.hasOutbound() &&
-      !s.hasOutbound()
-    ) {
+    if (c.isEstablished() && s.isEstablished() && !c.hasOutbound() && !s.hasOutbound()) {
       break;
     }
   }
@@ -81,51 +68,52 @@ function drive(c: Tls13Connection, s: Tls13Connection): Result<void, CryptoError
 }
 
 function main(): Result<void, CryptoError> {
-  const caCert = try X509.parsePem(CA_CERT_PEM);
-  const srvCert = try X509.parsePem(SRV_CERT_PEM);
-  const srvKey = try X509.parsePrivateKeyPem(SRV_KEY_PEM);
-  const cliCert = try X509.parsePem(CLI_CERT_PEM);
-  const cliKey = try X509.parsePrivateKeyPem(CLI_KEY_PEM);
+  const caCert = try X509.parseCert(CA_CERT_PEM);
+  const srvCert = try X509.parseCert(SRV_CERT_PEM);
+  const srvKey = try X509.parseKey(SRV_KEY_PEM);
+  const cliCert = try X509.parseCert(CLI_CERT_PEM);
+  const cliKey = try X509.parseKey(CLI_KEY_PEM);
   const ticketKey = Crypto.randomBytes(32);
 
   // 1. TLS 1.3 + Post-Quantum X25519MLKEM768 + mTLS + stateless session ticket issuance.
-  const cCfg = defaultTlsClientConfig("api.jolt.test", true, ["h2", "http/1.1"]);
-  cCfg.rootCerts = [caCert.clone()];
-  cCfg.clientCertChain = [cliCert.der.clone()];
-  cCfg.clientKey = cliKey;
-  const sCfg = defaultTlsServerConfig([srvCert.der.clone()], srvKey.clone(), ["h2", "http/1.1"]);
-  sCfg.clientCaRoots = [caCert.clone()];
-  sCfg.requireClientCert = true;
-  sCfg.ticketKey = ticketKey.clone();
-
-  const client = try Tls13Connection.newClient(cCfg);
-  const server = try Tls13Connection.newServer(sCfg);
+  const client = try Tls.client({
+    host: "api.jolt.test",
+    alpn: ["h2", "http/1.1"],
+    roots: [caCert.clone()],
+    clientCerts: [cliCert.der.clone()],
+    clientKey: cliKey,
+  });
+  const server = try Tls.server({
+    certs: [srvCert.der.clone()],
+    key: srvKey.clone(),
+    alpn: ["h2", "http/1.1"],
+    clientRoots: [caCert.clone()],
+    requireClientCert: true,
+    ticketKey: ticketKey.clone(),
+  });
   try drive(client, server);
 
   const hsOk =
-    client.isHandshakeComplete() &&
-    server.isHandshakeComplete() &&
-    client.protocolVersion() === TLS_VERSION_1_3 &&
-    client.negotiatedGroup() === GROUP_X25519MLKEM768 &&
-    server.negotiatedGroup() === GROUP_X25519MLKEM768 &&
-    client.cipherSuite() === SUITE_TLS_AES_128_GCM_SHA256 &&
+    client.isEstablished() &&
+    server.isEstablished() &&
+    client.version() === "1.3" &&
+    client.group() === "X25519MLKEM768" &&
+    server.group() === "X25519MLKEM768" &&
+    client.cipher() === "TLS_AES_128_GCM_SHA256" &&
     client.alpn() === "h2" &&
     server.alpn() === "h2" &&
     server.serverName() === "api.jolt.test";
 
   const msg1 = Crypto.randomBytes(36000);
-  const wire1 = try client.encryptAppData(msg1);
-  try server.feed(wire1);
-  const got1 = server.takeAppData(65536);
+  try server.receive(try client.write(msg1));
+  const got1 = server.read(65536);
 
   const msg2 = Crypto.randomBytes(20000);
-  const wire2 = try server.encryptAppData(msg2);
-  try client.feed(wire2);
-  const got2 = client.takeAppData(65536);
+  try client.receive(try server.write(msg2));
+  const got2 = client.read(65536);
 
-  const tickets = client.receivedTickets();
-  const cn = client.closeNotify();
-  try server.feed(cn);
+  const tickets = client.tickets();
+  try server.receive(client.closeNotify());
   const ioOk =
     Crypto.secureEqual(msg1, got1) &&
     Crypto.secureEqual(msg2, got2) &&
@@ -134,41 +122,51 @@ function main(): Result<void, CryptoError> {
   server.wipeSecrets();
 
   // 2. TLS 1.3 PSK session ticket resumption with X25519MLKEM768.
-  const cResCfg = defaultTlsClientConfig("api.jolt.test", true, ["h2"]);
-  cResCfg.rootCerts = [caCert.clone()];
-  cResCfg.sessionTicket = tickets[0].clone();
-  const sResCfg = defaultTlsServerConfig([srvCert.der.clone()], srvKey.clone(), ["h2"]);
-  sResCfg.ticketKey = ticketKey;
-  const cRes = try Tls13Connection.newClient(cResCfg);
-  const sRes = try Tls13Connection.newServer(sResCfg);
+  const cRes = try Tls.client({
+    host: "api.jolt.test",
+    alpn: ["h2"],
+    roots: [caCert.clone()],
+    ticket: tickets[0].clone(),
+  });
+  const sRes = try Tls.server({
+    certs: [srvCert.der.clone()],
+    key: srvKey.clone(),
+    alpn: ["h2"],
+    ticketKey,
+  });
   try drive(cRes, sRes);
-  try sRes.feed(try cRes.encryptAppData(msg2));
+  try sRes.receive(try cRes.write(msg2));
   const pskOk =
     cRes.isResumed() &&
     sRes.isResumed() &&
-    cRes.negotiatedGroup() === GROUP_X25519MLKEM768 &&
-    Crypto.secureEqual(msg2, sRes.takeAppData(32768));
+    cRes.group() === "X25519MLKEM768" &&
+    Crypto.secureEqual(msg2, sRes.read(32768));
   cRes.wipeSecrets();
   sRes.wipeSecrets();
 
   // 3. Modern AEAD-only TLS 1.2 (ECDHE + Extended Master Secret).
-  const c12Cfg = defaultTlsClientConfig("api.jolt.test", true, ["http/1.1"]);
-  c12Cfg.rootCerts = [caCert];
-  c12Cfg.maxVersion = TLS_VERSION_1_2;
-  const s12Cfg = defaultTlsServerConfig([srvCert.der.clone()], srvKey, ["http/1.1"]);
-  const c12 = try Tls13Connection.newClient(c12Cfg);
-  const s12 = try Tls13Connection.newServer(s12Cfg);
+  const c12 = try Tls.client({
+    host: "api.jolt.test",
+    alpn: ["http/1.1"],
+    roots: [caCert],
+    maxVersion: "1.2",
+  });
+  const s12 = try Tls.server({
+    certs: [srvCert.der.clone()],
+    key: srvKey,
+    alpn: ["http/1.1"],
+  });
   try drive(c12, s12);
-  try s12.feed(try c12.encryptAppData(msg2));
-  try c12.feed(try s12.encryptAppData(msg1));
+  try s12.receive(try c12.write(msg2));
+  try c12.receive(try s12.write(msg1));
   const tls12Ok =
-    c12.isHandshakeComplete() &&
-    s12.isHandshakeComplete() &&
-    c12.protocolVersion() === TLS_VERSION_1_2 &&
-    s12.protocolVersion() === TLS_VERSION_1_2 &&
+    c12.isEstablished() &&
+    s12.isEstablished() &&
+    c12.version() === "1.2" &&
+    s12.version() === "1.2" &&
     c12.alpn() === "http/1.1" &&
-    Crypto.secureEqual(msg2, s12.takeAppData(32768)) &&
-    Crypto.secureEqual(msg1, c12.takeAppData(65536));
+    Crypto.secureEqual(msg2, s12.read(32768)) &&
+    Crypto.secureEqual(msg1, c12.read(65536));
   c12.wipeSecrets();
   s12.wipeSecrets();
 

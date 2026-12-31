@@ -54,11 +54,11 @@ function main(): Result<void, CryptoError> {
   const rsaPub = { n: rsaN.clone(), e: rsaE.clone() };
   const rsaPriv = { n: rsaN, e: rsaE, d: rsaD };
 
-  const sigPk1 = try Rsa.signPkcs1v15(rsaPriv, RsaHash.Sha256, msg);
+  const sigPk1 = try Rsa.signPkcs1(rsaPriv, RsaHash.Sha256, msg);
   const sigPss = try Rsa.signPss(rsaPriv, RsaHash.Sha256, msg);
   const rsaOk =
-    Rsa.verifyPkcs1v15(rsaPub, RsaHash.Sha256, msg, sigPk1) &&
-    !Rsa.verifyPkcs1v15(rsaPub, RsaHash.Sha256, bad, sigPk1) &&
+    Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, msg, sigPk1) &&
+    !Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, bad, sigPk1) &&
     Rsa.verifyPss(rsaPub, RsaHash.Sha256, msg, sigPss) &&
     !Rsa.verifyPss(rsaPub, RsaHash.Sha256, bad, sigPss);
 

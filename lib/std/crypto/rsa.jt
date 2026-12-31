@@ -236,7 +236,7 @@ function buildPkcs1v15Em(hash: RsaHash, digest: Bytes, emLen: usize): Result<Byt
 
 export class Rsa {
   @mustUse
-  static verifyPkcs1v15Digest(
+  static verifyPkcs1Digest(
     pub: RsaPublicKey,
     hash: RsaHash,
     digest: Bytes,
@@ -269,17 +269,17 @@ export class Rsa {
   }
 
   @mustUse
-  static verifyPkcs1v15(
+  static verifyPkcs1(
     pub: RsaPublicKey,
     hash: RsaHash,
     message: Bytes,
     signature: Bytes,
   ): boolean {
-    return Rsa.verifyPkcs1v15Digest(pub, hash, hashBytes(hash, message), signature);
+    return Rsa.verifyPkcs1Digest(pub, hash, hashBytes(hash, message), signature);
   }
 
   @mustUse
-  static signPkcs1v15Digest(
+  static signPkcs1Digest(
     priv: RsaPrivateKey,
     hash: RsaHash,
     digest: Bytes,
@@ -291,12 +291,12 @@ export class Rsa {
   }
 
   @mustUse
-  static signPkcs1v15(
+  static signPkcs1(
     priv: RsaPrivateKey,
     hash: RsaHash,
     message: Bytes,
   ): Result<Bytes, CryptoError> {
-    return Rsa.signPkcs1v15Digest(priv, hash, hashBytes(hash, message));
+    return Rsa.signPkcs1Digest(priv, hash, hashBytes(hash, message));
   }
 
   @mustUse

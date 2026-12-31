@@ -1,5 +1,5 @@
 // projects #the-standard-library: ASN.1 DER, PEM, X.509 v3, and private key parsing
-import { CryptoError, Pem, X509, X509KeyKind } from "std/crypto";
+import { CryptoError, Pem, X509, KeyKind } from "std/crypto";
 
 const ROOT_CERT_PEM =
   "-----BEGIN CERTIFICATE-----\n" +
@@ -61,23 +61,23 @@ const ED_KEY_PEM =
   "-----END PRIVATE KEY-----\n";
 
 function main(): Result<void, CryptoError> {
-  const root = try X509.parsePem(ROOT_CERT_PEM);
-  const leaf = try X509.parsePem(LEAF_CERT_PEM);
-  const edCert = try X509.parsePem(ED_CERT_PEM);
+  const root = try X509.parseCert(ROOT_CERT_PEM);
+  const leaf = try X509.parseCert(LEAF_CERT_PEM);
+  const edCert = try X509.parseCert(ED_CERT_PEM);
 
-  const rootKey = try X509.parsePrivateKeyPem(ROOT_KEY_PEM);
-  const leafKey = try X509.parsePrivateKeyPem(LEAF_KEY_PEM);
-  const edKey = try X509.parsePrivateKeyPem(ED_KEY_PEM);
+  const rootKey = try X509.parseKey(ROOT_KEY_PEM);
+  const leafKey = try X509.parseKey(LEAF_KEY_PEM);
+  const edKey = try X509.parseKey(ED_KEY_PEM);
 
   const keysOk =
     root.isCa &&
-    root.keyKind === X509KeyKind.P256 &&
-    leaf.keyKind === X509KeyKind.P384 &&
-    edCert.keyKind === X509KeyKind.Ed25519 &&
-    X509.matchesPrivateKey(root, rootKey) &&
-    X509.matchesPrivateKey(leaf, leafKey) &&
-    X509.matchesPrivateKey(edCert, edKey) &&
-    !X509.matchesPrivateKey(leaf, rootKey);
+    root.keyKind === KeyKind.P256 &&
+    leaf.keyKind === KeyKind.P384 &&
+    edCert.keyKind === KeyKind.Ed25519 &&
+    X509.matchesKey(root, rootKey) &&
+    X509.matchesKey(leaf, leafKey) &&
+    X509.matchesKey(edCert, edKey) &&
+    !X509.matchesKey(leaf, rootKey);
 
   const hostOk =
     X509.matchesHost(leaf, "api.jolt.test") &&
@@ -91,8 +91,8 @@ function main(): Result<void, CryptoError> {
     !X509.matchesHost(leaf, "::2");
 
   const rePem = Pem.encode("CERTIFICATE", leaf.der);
-  const reParsed = try X509.parsePem(rePem);
-  const bundle = try X509.parsePemBundle(ROOT_CERT_PEM + LEAF_CERT_PEM);
+  const reParsed = try X509.parseCert(rePem);
+  const bundle = try X509.parseCerts(ROOT_CERT_PEM + LEAF_CERT_PEM);
 
   const midTime = leaf.notBefore + 3600;
   const roots = [root];

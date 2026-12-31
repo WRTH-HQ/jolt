@@ -49,7 +49,7 @@ export class Pem {
   }
 
   @mustUse
-  static decodeFirst(text: string, expectedLabel: string? = null): Result<PemBlock, CryptoError> {
+  static decode(text: string, expectedLabel: string? = null): Result<PemBlock, CryptoError> {
     const all = try Pem.decodeAll(text);
     for (let i: usize = 0; i < (all.length as usize); i += 1) {
       if (expectedLabel === null || all[i].label === expectedLabel) {
