@@ -101,6 +101,7 @@ export const CPU_ARM_SHA2: u32 = 8;
 export const CPU_X86_AVX_AES_PCLMUL: u32 = 16;
 export const CPU_X86_AVX2_BMI2: u32 = 32;
 export const CPU_ARM_SHA512: u32 = 64;
+export const CPU_X86_ADX: u32 = 128;
 
 const CPU_INIT_FLAG: u32 = 0x8000_0000;
 const CPU_FEATURES_CACHE: Atomic<u32> = new Atomic<u32>(0);
@@ -151,8 +152,12 @@ function detectCpuFeaturesRaw(): u32 {
         const hasBmi1 = (ebx & (1 << 3)) !== 0;
         const hasAvx2 = (ebx & (1 << 5)) !== 0;
         const hasBmi2 = (ebx & (1 << 8)) !== 0;
+        const hasAdx = (ebx & (1 << 19)) !== 0;
         if (hasAvx && hasOsxsave && hasAvx2 && hasBmi1 && hasBmi2) {
           flags |= CPU_X86_AVX2_BMI2;
+        }
+        if (hasAdx) {
+          flags |= CPU_X86_ADX;
         }
       }
     }
