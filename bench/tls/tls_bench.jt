@@ -392,8 +392,8 @@ function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<voi
       const _n = try AesGcm.encryptInto(key, nonce, data, aad, out);
       sink += (unsafe out.pointer().read()) as usize;
     } else {
-      const ct = try ChaCha20Poly1305.encrypt(key, nonce, data, aad);
-      sink += (unsafe ct.pointer().read()) as usize;
+      const _n = try ChaCha20Poly1305.encryptInto(key, nonce, data, aad, out);
+      sink += (unsafe out.pointer().read()) as usize;
     }
   }
   const elapsed = Time.monotonicMs() - t0;

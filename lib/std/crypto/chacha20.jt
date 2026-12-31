@@ -1,7 +1,29 @@
 import { wrap } from "std/math";
 import { Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
-import { ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
+import {
+  CPU_X86_AVX2_BMI2,
+  V256,
+  cpuCryptoFeatures,
+  ctBarrierU64,
+  ctBarrierU8,
+  jolt_v128_add32,
+  jolt_v128_from_u32,
+  jolt_v128_load,
+  jolt_v128_shl32,
+  jolt_v128_shr32,
+  jolt_v128_store,
+  jolt_v128_xor,
+  jolt_v256_add32,
+  jolt_v256_dup128,
+  jolt_v256_pair,
+  jolt_v256_shl32,
+  jolt_v256_shr32,
+  jolt_v256_shuf32_128,
+  jolt_v256_store,
+  jolt_v256_xor,
+  wipePtr,
+} from "std/crypto/hw";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 
 const M44: u64 = 0xfff_ffff_ffff;
@@ -13,47 +35,19 @@ function rotl32(x: u32, n: u32): u32 {
 }
 
 function readU32Le(p: Pointer<u8>, off: usize): u32 {
-  unsafe {
-    return (p.add(off).read() as u32) |
-      ((p.add(off + 1).read() as u32) << 8) |
-      ((p.add(off + 2).read() as u32) << 16) |
-      ((p.add(off + 3).read() as u32) << 24);
-  }
+  return unsafe p.add(off).cast<u32>().read();
 }
 
 function writeU32Le(p: Pointer<u8>, off: usize, v: u32): void {
-  unsafe {
-    p.add(off).write((v & 0xff) as u8);
-    p.add(off + 1).write(((v >> 8) & 0xff) as u8);
-    p.add(off + 2).write(((v >> 16) & 0xff) as u8);
-    p.add(off + 3).write(((v >> 24) & 0xff) as u8);
-  }
+  unsafe p.add(off).cast<u32>().write(v);
 }
 
 function readU64Le(p: Pointer<u8>, off: usize): u64 {
-  unsafe {
-    return (p.add(off).read() as u64) |
-      ((p.add(off + 1).read() as u64) << 8) |
-      ((p.add(off + 2).read() as u64) << 16) |
-      ((p.add(off + 3).read() as u64) << 24) |
-      ((p.add(off + 4).read() as u64) << 32) |
-      ((p.add(off + 5).read() as u64) << 40) |
-      ((p.add(off + 6).read() as u64) << 48) |
-      ((p.add(off + 7).read() as u64) << 56);
-  }
+  return unsafe p.add(off).cast<u64>().read();
 }
 
 function writeU64Le(p: Pointer<u8>, off: usize, v: u64): void {
-  unsafe {
-    p.add(off).write((v & 0xff) as u8);
-    p.add(off + 1).write(((v >> 8) & 0xff) as u8);
-    p.add(off + 2).write(((v >> 16) & 0xff) as u8);
-    p.add(off + 3).write(((v >> 24) & 0xff) as u8);
-    p.add(off + 4).write(((v >> 32) & 0xff) as u8);
-    p.add(off + 5).write(((v >> 40) & 0xff) as u8);
-    p.add(off + 6).write(((v >> 48) & 0xff) as u8);
-    p.add(off + 7).write(((v >> 56) & 0xff) as u8);
-  }
+  unsafe p.add(off).cast<u64>().write(v);
 }
 
 function chacha20Block(
@@ -148,6 +142,363 @@ function chacha20Block(
   writeU32Le(out64, 60, wrap.add(x15, n2));
 }
 
+@target("x86_64")
+@targetFeature("+avx2")
+function v256Rotl16(v: V256): V256 {
+  return jolt_v256_xor(jolt_v256_shl32(v, 16), jolt_v256_shr32(v, 16));
+}
+
+@target("x86_64")
+@targetFeature("+avx2")
+function v256Rotl12(v: V256): V256 {
+  return jolt_v256_xor(jolt_v256_shl32(v, 12), jolt_v256_shr32(v, 20));
+}
+
+@target("x86_64")
+@targetFeature("+avx2")
+function v256Rotl8(v: V256): V256 {
+  return jolt_v256_xor(jolt_v256_shl32(v, 8), jolt_v256_shr32(v, 24));
+}
+
+@target("x86_64")
+@targetFeature("+avx2")
+function v256Rotl7(v: V256): V256 {
+  return jolt_v256_xor(jolt_v256_shl32(v, 7), jolt_v256_shr32(v, 25));
+}
+
+@target("x86_64")
+@targetFeature("+avx2")
+function storePairXorRow(
+  v: V256,
+  in0: Pointer<u8>,
+  in1: Pointer<u8>,
+  out0: Pointer<u8>,
+  out1: Pointer<u8>,
+  tmp: Pointer<u8>,
+): void {
+  const x = jolt_v256_xor(v, jolt_v256_pair(jolt_v128_load(in0), jolt_v128_load(in1)));
+  jolt_v256_store(tmp, x);
+  jolt_v128_store(out0, jolt_v128_load(tmp));
+  jolt_v128_store(out1, jolt_v128_load(unsafe tmp.add(16)));
+}
+
+@target("x86_64")
+@targetFeature("+avx2")
+function chacha20XorAvx2(
+  k0: u32,
+  k1: u32,
+  k2: u32,
+  k3: u32,
+  k4: u32,
+  k5: u32,
+  k6: u32,
+  k7: u32,
+  n0: u32,
+  n1: u32,
+  n2: u32,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  len: usize,
+  ctrStart: u32,
+): usize {
+  const row0 = jolt_v256_dup128(jolt_v128_from_u32(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574));
+  const row1 = jolt_v256_dup128(jolt_v128_from_u32(k0, k1, k2, k3));
+  const row2 = jolt_v256_dup128(jolt_v128_from_u32(k4, k5, k6, k7));
+  const step6 = jolt_v256_dup128(jolt_v128_from_u32(6, 0, 0, 0));
+
+  let row3a = jolt_v256_pair(
+    jolt_v128_from_u32(ctrStart, n0, n1, n2),
+    jolt_v128_from_u32(wrap.add(ctrStart, 1 as u32), n0, n1, n2),
+  );
+  let row3b = jolt_v256_pair(
+    jolt_v128_from_u32(wrap.add(ctrStart, 2 as u32), n0, n1, n2),
+    jolt_v128_from_u32(wrap.add(ctrStart, 3 as u32), n0, n1, n2),
+  );
+  let row3c = jolt_v256_pair(
+    jolt_v128_from_u32(wrap.add(ctrStart, 4 as u32), n0, n1, n2),
+    jolt_v128_from_u32(wrap.add(ctrStart, 5 as u32), n0, n1, n2),
+  );
+
+  let tmpBuf: Array<u8, 32> = Array.fill(0);
+  const tmp = Pointer.of(tmpBuf[0]);
+  let pos: usize = 0;
+
+  // 6 blocks (384 B) in 3 row-major YMM pairs = 12 live state YMMs, fitting inside 16 YMMs with zero spills.
+  while (pos + 384 <= len) {
+    let a0 = row0.clone();
+    let a1 = row1.clone();
+    let a2 = row2.clone();
+    let a3 = row3a.clone();
+    let b0 = row0.clone();
+    let b1 = row1.clone();
+    let b2 = row2.clone();
+    let b3 = row3b.clone();
+    let c0 = row0.clone();
+    let c1 = row1.clone();
+    let c2 = row2.clone();
+    let c3 = row3c.clone();
+
+    for (let r: i32 = 0; r < 10; r += 1) {
+      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
+      a3 = v256Rotl16(jolt_v256_xor(a3, a0)); b3 = v256Rotl16(jolt_v256_xor(b3, b0)); c3 = v256Rotl16(jolt_v256_xor(c3, c0));
+      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
+      a1 = v256Rotl12(jolt_v256_xor(a1, a2)); b1 = v256Rotl12(jolt_v256_xor(b1, b2)); c1 = v256Rotl12(jolt_v256_xor(c1, c2));
+      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
+      a3 = v256Rotl8(jolt_v256_xor(a3, a0)); b3 = v256Rotl8(jolt_v256_xor(b3, b0)); c3 = v256Rotl8(jolt_v256_xor(c3, c0));
+      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
+      a1 = v256Rotl7(jolt_v256_xor(a1, a2)); b1 = v256Rotl7(jolt_v256_xor(b1, b2)); c1 = v256Rotl7(jolt_v256_xor(c1, c2));
+
+      a1 = jolt_v256_shuf32_128(a1, 1, 2, 3, 0); b1 = jolt_v256_shuf32_128(b1, 1, 2, 3, 0); c1 = jolt_v256_shuf32_128(c1, 1, 2, 3, 0);
+      a2 = jolt_v256_shuf32_128(a2, 2, 3, 0, 1); b2 = jolt_v256_shuf32_128(b2, 2, 3, 0, 1); c2 = jolt_v256_shuf32_128(c2, 2, 3, 0, 1);
+      a3 = jolt_v256_shuf32_128(a3, 3, 0, 1, 2); b3 = jolt_v256_shuf32_128(b3, 3, 0, 1, 2); c3 = jolt_v256_shuf32_128(c3, 3, 0, 1, 2);
+
+      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
+      a3 = v256Rotl16(jolt_v256_xor(a3, a0)); b3 = v256Rotl16(jolt_v256_xor(b3, b0)); c3 = v256Rotl16(jolt_v256_xor(c3, c0));
+      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
+      a1 = v256Rotl12(jolt_v256_xor(a1, a2)); b1 = v256Rotl12(jolt_v256_xor(b1, b2)); c1 = v256Rotl12(jolt_v256_xor(c1, c2));
+      a0 = jolt_v256_add32(a0, a1); b0 = jolt_v256_add32(b0, b1); c0 = jolt_v256_add32(c0, c1);
+      a3 = v256Rotl8(jolt_v256_xor(a3, a0)); b3 = v256Rotl8(jolt_v256_xor(b3, b0)); c3 = v256Rotl8(jolt_v256_xor(c3, c0));
+      a2 = jolt_v256_add32(a2, a3); b2 = jolt_v256_add32(b2, b3); c2 = jolt_v256_add32(c2, c3);
+      a1 = v256Rotl7(jolt_v256_xor(a1, a2)); b1 = v256Rotl7(jolt_v256_xor(b1, b2)); c1 = v256Rotl7(jolt_v256_xor(c1, c2));
+
+      a1 = jolt_v256_shuf32_128(a1, 3, 0, 1, 2); b1 = jolt_v256_shuf32_128(b1, 3, 0, 1, 2); c1 = jolt_v256_shuf32_128(c1, 3, 0, 1, 2);
+      a2 = jolt_v256_shuf32_128(a2, 2, 3, 0, 1); b2 = jolt_v256_shuf32_128(b2, 2, 3, 0, 1); c2 = jolt_v256_shuf32_128(c2, 2, 3, 0, 1);
+      a3 = jolt_v256_shuf32_128(a3, 1, 2, 3, 0); b3 = jolt_v256_shuf32_128(b3, 1, 2, 3, 0); c3 = jolt_v256_shuf32_128(c3, 1, 2, 3, 0);
+    }
+
+    unsafe {
+      const inp = inPtr.add(pos);
+      const outp = outPtr.add(pos);
+      storePairXorRow(jolt_v256_add32(a0, row0), inp.add(0), inp.add(64), outp.add(0), outp.add(64), tmp);
+      storePairXorRow(jolt_v256_add32(a1, row1), inp.add(16), inp.add(80), outp.add(16), outp.add(80), tmp);
+      storePairXorRow(jolt_v256_add32(a2, row2), inp.add(32), inp.add(96), outp.add(32), outp.add(96), tmp);
+      storePairXorRow(jolt_v256_add32(a3, row3a), inp.add(48), inp.add(112), outp.add(48), outp.add(112), tmp);
+
+      storePairXorRow(jolt_v256_add32(b0, row0), inp.add(128), inp.add(192), outp.add(128), outp.add(192), tmp);
+      storePairXorRow(jolt_v256_add32(b1, row1), inp.add(144), inp.add(208), outp.add(144), outp.add(208), tmp);
+      storePairXorRow(jolt_v256_add32(b2, row2), inp.add(160), inp.add(224), outp.add(160), outp.add(224), tmp);
+      storePairXorRow(jolt_v256_add32(b3, row3b), inp.add(176), inp.add(240), outp.add(176), outp.add(240), tmp);
+
+      storePairXorRow(jolt_v256_add32(c0, row0), inp.add(256), inp.add(320), outp.add(256), outp.add(320), tmp);
+      storePairXorRow(jolt_v256_add32(c1, row1), inp.add(272), inp.add(336), outp.add(272), outp.add(336), tmp);
+      storePairXorRow(jolt_v256_add32(c2, row2), inp.add(288), inp.add(352), outp.add(288), outp.add(352), tmp);
+      storePairXorRow(jolt_v256_add32(c3, row3c), inp.add(304), inp.add(368), outp.add(304), outp.add(368), tmp);
+    }
+
+    row3a = jolt_v256_add32(row3a, step6);
+    row3b = jolt_v256_add32(row3b, step6);
+    row3c = jolt_v256_add32(row3c, step6);
+    pos += 384;
+  }
+
+  wipePtr(tmp, 32);
+  return pos;
+}
+
+function v128Rotl16(v: u128): u128 {
+  return jolt_v128_xor(jolt_v128_shl32(v, 16), jolt_v128_shr32(v, 16));
+}
+
+function v128Rotl12(v: u128): u128 {
+  return jolt_v128_xor(jolt_v128_shl32(v, 12), jolt_v128_shr32(v, 20));
+}
+
+function v128Rotl8(v: u128): u128 {
+  return jolt_v128_xor(jolt_v128_shl32(v, 8), jolt_v128_shr32(v, 24));
+}
+
+function v128Rotl7(v: u128): u128 {
+  return jolt_v128_xor(jolt_v128_shl32(v, 7), jolt_v128_shr32(v, 25));
+}
+
+function chacha20XorVec4(
+  k0: u32,
+  k1: u32,
+  k2: u32,
+  k3: u32,
+  k4: u32,
+  k5: u32,
+  k6: u32,
+  k7: u32,
+  n0: u32,
+  n1: u32,
+  n2: u32,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  len: usize,
+  ctrStart: u32,
+): usize {
+  let vctr = jolt_v128_from_u32(
+    ctrStart,
+    wrap.add(ctrStart, 1 as u32),
+    wrap.add(ctrStart, 2 as u32),
+    wrap.add(ctrStart, 3 as u32),
+  );
+
+  let ks: Array<u32, 64> = Array.fill(0);
+  const ksU8 = unsafe Pointer.of(ks[0]).cast<u8>();
+  let pos: usize = 0;
+
+  while (pos + 256 <= len) {
+    let x0 = jolt_v128_from_u32(0x61707865, 0x61707865, 0x61707865, 0x61707865);
+    let x1 = jolt_v128_from_u32(0x3320646e, 0x3320646e, 0x3320646e, 0x3320646e);
+    let x2 = jolt_v128_from_u32(0x79622d32, 0x79622d32, 0x79622d32, 0x79622d32);
+    let x3 = jolt_v128_from_u32(0x6b206574, 0x6b206574, 0x6b206574, 0x6b206574);
+    let x4 = jolt_v128_from_u32(k0, k0, k0, k0);
+    let x5 = jolt_v128_from_u32(k1, k1, k1, k1);
+    let x6 = jolt_v128_from_u32(k2, k2, k2, k2);
+    let x7 = jolt_v128_from_u32(k3, k3, k3, k3);
+    let x8 = jolt_v128_from_u32(k4, k4, k4, k4);
+    let x9 = jolt_v128_from_u32(k5, k5, k5, k5);
+    let x10 = jolt_v128_from_u32(k6, k6, k6, k6);
+    let x11 = jolt_v128_from_u32(k7, k7, k7, k7);
+    let x12 = vctr;
+    let x13 = jolt_v128_from_u32(n0, n0, n0, n0);
+    let x14 = jolt_v128_from_u32(n1, n1, n1, n1);
+    let x15 = jolt_v128_from_u32(n2, n2, n2, n2);
+
+    for (let r: i32 = 0; r < 10; r += 1) {
+      x0 = jolt_v128_add32(x0, x4); x12 = v128Rotl16(jolt_v128_xor(x12, x0));
+      x8 = jolt_v128_add32(x8, x12); x4 = v128Rotl12(jolt_v128_xor(x4, x8));
+      x0 = jolt_v128_add32(x0, x4); x12 = v128Rotl8(jolt_v128_xor(x12, x0));
+      x8 = jolt_v128_add32(x8, x12); x4 = v128Rotl7(jolt_v128_xor(x4, x8));
+
+      x1 = jolt_v128_add32(x1, x5); x13 = v128Rotl16(jolt_v128_xor(x13, x1));
+      x9 = jolt_v128_add32(x9, x13); x5 = v128Rotl12(jolt_v128_xor(x5, x9));
+      x1 = jolt_v128_add32(x1, x5); x13 = v128Rotl8(jolt_v128_xor(x13, x1));
+      x9 = jolt_v128_add32(x9, x13); x5 = v128Rotl7(jolt_v128_xor(x5, x9));
+
+      x2 = jolt_v128_add32(x2, x6); x14 = v128Rotl16(jolt_v128_xor(x14, x2));
+      x10 = jolt_v128_add32(x10, x14); x6 = v128Rotl12(jolt_v128_xor(x6, x10));
+      x2 = jolt_v128_add32(x2, x6); x14 = v128Rotl8(jolt_v128_xor(x14, x2));
+      x10 = jolt_v128_add32(x10, x14); x6 = v128Rotl7(jolt_v128_xor(x6, x10));
+
+      x3 = jolt_v128_add32(x3, x7); x15 = v128Rotl16(jolt_v128_xor(x15, x3));
+      x11 = jolt_v128_add32(x11, x15); x7 = v128Rotl12(jolt_v128_xor(x7, x11));
+      x3 = jolt_v128_add32(x3, x7); x15 = v128Rotl8(jolt_v128_xor(x15, x3));
+      x11 = jolt_v128_add32(x11, x15); x7 = v128Rotl7(jolt_v128_xor(x7, x11));
+
+      x0 = jolt_v128_add32(x0, x5); x15 = v128Rotl16(jolt_v128_xor(x15, x0));
+      x10 = jolt_v128_add32(x10, x15); x5 = v128Rotl12(jolt_v128_xor(x5, x10));
+      x0 = jolt_v128_add32(x0, x5); x15 = v128Rotl8(jolt_v128_xor(x15, x0));
+      x10 = jolt_v128_add32(x10, x15); x5 = v128Rotl7(jolt_v128_xor(x5, x10));
+
+      x1 = jolt_v128_add32(x1, x6); x12 = v128Rotl16(jolt_v128_xor(x12, x1));
+      x11 = jolt_v128_add32(x11, x12); x6 = v128Rotl12(jolt_v128_xor(x6, x11));
+      x1 = jolt_v128_add32(x1, x6); x12 = v128Rotl8(jolt_v128_xor(x12, x1));
+      x11 = jolt_v128_add32(x11, x12); x6 = v128Rotl7(jolt_v128_xor(x6, x11));
+
+      x2 = jolt_v128_add32(x2, x7); x13 = v128Rotl16(jolt_v128_xor(x13, x2));
+      x8 = jolt_v128_add32(x8, x13); x7 = v128Rotl12(jolt_v128_xor(x7, x8));
+      x2 = jolt_v128_add32(x2, x7); x13 = v128Rotl8(jolt_v128_xor(x13, x2));
+      x8 = jolt_v128_add32(x8, x13); x7 = v128Rotl7(jolt_v128_xor(x7, x8));
+
+      x3 = jolt_v128_add32(x3, x4); x14 = v128Rotl16(jolt_v128_xor(x14, x3));
+      x9 = jolt_v128_add32(x9, x14); x4 = v128Rotl12(jolt_v128_xor(x4, x9));
+      x3 = jolt_v128_add32(x3, x4); x14 = v128Rotl8(jolt_v128_xor(x14, x3));
+      x9 = jolt_v128_add32(x9, x14); x4 = v128Rotl7(jolt_v128_xor(x4, x9));
+    }
+
+    unsafe {
+      jolt_v128_store(ksU8.add(0), jolt_v128_add32(x0, jolt_v128_from_u32(0x61707865, 0x61707865, 0x61707865, 0x61707865)));
+      jolt_v128_store(ksU8.add(16), jolt_v128_add32(x1, jolt_v128_from_u32(0x3320646e, 0x3320646e, 0x3320646e, 0x3320646e)));
+      jolt_v128_store(ksU8.add(32), jolt_v128_add32(x2, jolt_v128_from_u32(0x79622d32, 0x79622d32, 0x79622d32, 0x79622d32)));
+      jolt_v128_store(ksU8.add(48), jolt_v128_add32(x3, jolt_v128_from_u32(0x6b206574, 0x6b206574, 0x6b206574, 0x6b206574)));
+      jolt_v128_store(ksU8.add(64), jolt_v128_add32(x4, jolt_v128_from_u32(k0, k0, k0, k0)));
+      jolt_v128_store(ksU8.add(80), jolt_v128_add32(x5, jolt_v128_from_u32(k1, k1, k1, k1)));
+      jolt_v128_store(ksU8.add(96), jolt_v128_add32(x6, jolt_v128_from_u32(k2, k2, k2, k2)));
+      jolt_v128_store(ksU8.add(112), jolt_v128_add32(x7, jolt_v128_from_u32(k3, k3, k3, k3)));
+      jolt_v128_store(ksU8.add(128), jolt_v128_add32(x8, jolt_v128_from_u32(k4, k4, k4, k4)));
+      jolt_v128_store(ksU8.add(144), jolt_v128_add32(x9, jolt_v128_from_u32(k5, k5, k5, k5)));
+      jolt_v128_store(ksU8.add(160), jolt_v128_add32(x10, jolt_v128_from_u32(k6, k6, k6, k6)));
+      jolt_v128_store(ksU8.add(176), jolt_v128_add32(x11, jolt_v128_from_u32(k7, k7, k7, k7)));
+      jolt_v128_store(ksU8.add(192), jolt_v128_add32(x12, vctr));
+      jolt_v128_store(ksU8.add(208), jolt_v128_add32(x13, jolt_v128_from_u32(n0, n0, n0, n0)));
+      jolt_v128_store(ksU8.add(224), jolt_v128_add32(x14, jolt_v128_from_u32(n1, n1, n1, n1)));
+      jolt_v128_store(ksU8.add(240), jolt_v128_add32(x15, jolt_v128_from_u32(n2, n2, n2, n2)));
+
+      for (let b: usize = 0; b < 4; b += 1) {
+        const bp = pos + b * 64;
+        const inB = inPtr.add(bp).cast<u32>();
+        const outB = outPtr.add(bp).cast<u32>();
+        outB.add(0).write(inB.add(0).read() ^ ks[b]);
+        outB.add(1).write(inB.add(1).read() ^ ks[4 + b]);
+        outB.add(2).write(inB.add(2).read() ^ ks[8 + b]);
+        outB.add(3).write(inB.add(3).read() ^ ks[12 + b]);
+        outB.add(4).write(inB.add(4).read() ^ ks[16 + b]);
+        outB.add(5).write(inB.add(5).read() ^ ks[20 + b]);
+        outB.add(6).write(inB.add(6).read() ^ ks[24 + b]);
+        outB.add(7).write(inB.add(7).read() ^ ks[28 + b]);
+        outB.add(8).write(inB.add(8).read() ^ ks[32 + b]);
+        outB.add(9).write(inB.add(9).read() ^ ks[36 + b]);
+        outB.add(10).write(inB.add(10).read() ^ ks[40 + b]);
+        outB.add(11).write(inB.add(11).read() ^ ks[44 + b]);
+        outB.add(12).write(inB.add(12).read() ^ ks[48 + b]);
+        outB.add(13).write(inB.add(13).read() ^ ks[52 + b]);
+        outB.add(14).write(inB.add(14).read() ^ ks[56 + b]);
+        outB.add(15).write(inB.add(15).read() ^ ks[60 + b]);
+      }
+    }
+
+    vctr = jolt_v128_add32(vctr, jolt_v128_from_u32(4, 4, 4, 4));
+    pos += 256;
+  }
+
+  wipePtr(ksU8, 256);
+  return pos;
+}
+
+@target("x86_64")
+function chacha20XorWide(
+  k0: u32,
+  k1: u32,
+  k2: u32,
+  k3: u32,
+  k4: u32,
+  k5: u32,
+  k6: u32,
+  k7: u32,
+  n0: u32,
+  n1: u32,
+  n2: u32,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  len: usize,
+  ctrStart: u32,
+): usize {
+  if (len >= 384 && (cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
+    return chacha20XorAvx2(k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, inPtr, outPtr, len, ctrStart);
+  }
+  if (len >= 256) {
+    return chacha20XorVec4(k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, inPtr, outPtr, len, ctrStart);
+  }
+  return 0;
+}
+
+@target("!x86_64")
+function chacha20XorWide(
+  k0: u32,
+  k1: u32,
+  k2: u32,
+  k3: u32,
+  k4: u32,
+  k5: u32,
+  k6: u32,
+  k7: u32,
+  n0: u32,
+  n1: u32,
+  n2: u32,
+  inPtr: Pointer<u8>,
+  outPtr: Pointer<u8>,
+  len: usize,
+  ctrStart: u32,
+): usize {
+  if (len >= 256) {
+    return chacha20XorVec4(k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, inPtr, outPtr, len, ctrStart);
+  }
+  return 0;
+}
+
 function chacha20Xor(
   keyPtr: Pointer<u8>,
   noncePtr: Pointer<u8>,
@@ -173,8 +524,35 @@ function chacha20Xor(
   chacha20Block(k0, k1, k2, k3, k4, k5, k6, k7, 0, n0, n1, n2, blkPtr);
   const _c = unsafe memcpy(otkOut, blkPtr, 32);
 
-  let ctr: u32 = 1;
   let pos: usize = 0;
+  let ctr: u32 = 1;
+  if (len >= 256) {
+    const done = chacha20XorWide(k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, inPtr, outPtr, len, ctr);
+    pos = done;
+    ctr = wrap.add(ctr, (done >> 6) as u32);
+    if (len - pos >= 256) {
+      const done4 = chacha20XorVec4(
+        k0,
+        k1,
+        k2,
+        k3,
+        k4,
+        k5,
+        k6,
+        k7,
+        n0,
+        n1,
+        n2,
+        unsafe inPtr.add(pos),
+        unsafe outPtr.add(pos),
+        len - pos,
+        ctr,
+      );
+      pos += done4;
+      ctr = wrap.add(ctr, (done4 >> 6) as u32);
+    }
+  }
+
   while (pos + 64 <= len) {
     chacha20Block(k0, k1, k2, k3, k4, k5, k6, k7, ctr, n0, n1, n2, blkPtr);
     ctr = wrap.add(ctr, 1 as u32);
@@ -198,77 +576,6 @@ function chacha20Xor(
   wipePtr(blkPtr, 64);
 }
 
-function poly1305Block(
-  hPtr: Pointer<u64>,
-  r0: u64,
-  r1: u64,
-  r2: u64,
-  s1: u64,
-  s2: u64,
-  m0: u64,
-  m1: u64,
-  hibit: u64,
-): void {
-  let h0 = unsafe hPtr.add(0).read();
-  let h1 = unsafe hPtr.add(1).read();
-  let h2 = unsafe hPtr.add(2).read();
-
-  h0 = wrap.add(h0, m0 & M44);
-  h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
-  h2 = wrap.add(h2, (m1 >> 24) | hibit);
-
-  const a0 = h0 as u128;
-  const a1 = h1 as u128;
-  const a2 = h2 as u128;
-  const d0 = a0 * (r0 as u128) + a1 * (s2 as u128) + a2 * (s1 as u128);
-  let d1 = a0 * (r1 as u128) + a1 * (r0 as u128) + a2 * (s2 as u128);
-  let d2 = a0 * (r2 as u128) + a1 * (r1 as u128) + a2 * (r0 as u128);
-
-  const m44 = M44 as u128;
-  const m42 = M42 as u128;
-  h0 = (d0 & m44) as u64;
-  d1 += d0 >> 44;
-  h1 = (d1 & m44) as u64;
-  d2 += d1 >> 44;
-  h2 = (d2 & m42) as u64;
-  const c = (d2 >> 42) as u64;
-
-  h0 = wrap.add(h0, wrap.mul(c, 5));
-  const c2 = h0 >> 44;
-  h0 &= M44;
-  h1 = wrap.add(h1, c2);
-
-  unsafe {
-    hPtr.add(0).write(h0);
-    hPtr.add(1).write(h1);
-    hPtr.add(2).write(h2);
-  }
-}
-
-function poly1305UpdatePadded(
-  hPtr: Pointer<u64>,
-  r0: u64,
-  r1: u64,
-  r2: u64,
-  s1: u64,
-  s2: u64,
-  data: Pointer<u8>,
-  len: usize,
-): void {
-  const hibit: u64 = (1 as u64) << 40;
-  let pos: usize = 0;
-  while (pos + 16 <= len) {
-    poly1305Block(hPtr, r0, r1, r2, s1, s2, readU64Le(data, pos), readU64Le(data, pos + 8), hibit);
-    pos += 16;
-  }
-  if (pos < len) {
-    let tail: Array<u8, 16> = Array.fill(0);
-    const _c = unsafe memcpy(Pointer.of(tail[0]), data.add(pos), len - pos);
-    const tp = Pointer.of(tail[0]);
-    poly1305Block(hPtr, r0, r1, r2, s1, s2, readU64Le(tp, 0), readU64Le(tp, 8), hibit);
-  }
-}
-
 function poly1305AeadTag(
   otk: Pointer<u8>,
   aadPtr: Pointer<u8>,
@@ -279,26 +586,195 @@ function poly1305AeadTag(
 ): void {
   const t0 = readU64Le(otk, 0) & 0x0fff_fffc_0fff_ffff;
   const t1 = readU64Le(otk, 8) & 0x0fff_fffc_0fff_fffc;
-  const r0 = t0 & M44;
-  const r1 = ((t0 >> 44) | (t1 << 20)) & M44;
-  const r2 = (t1 >> 24) & M42;
-  const s1 = wrap.mul(r1, 20);
-  const s2 = wrap.mul(r2, 20);
+  const r0 = (t0 & M44) as u128;
+  const r1 = (((t0 >> 44) | (t1 << 20)) & M44) as u128;
+  const r2 = ((t1 >> 24) & M42) as u128;
+  const s1 = (wrap.mul(r1 as u64, 20)) as u128;
+  const s2 = (wrap.mul(r2 as u64, 20)) as u128;
+  const m44 = M44 as u128;
+  const m42 = M42 as u128;
+  const hibit: u64 = (1 as u64) << 40;
 
-  let h: Array<u64, 3> = [0, 0, 0];
-  const hPtr = Pointer.of(h[0]);
+  let h0: u64 = 0;
+  let h1: u64 = 0;
+  let h2: u64 = 0;
 
   if (aadLen > 0) {
-    poly1305UpdatePadded(hPtr, r0, r1, r2, s1, s2, aadPtr, aadLen);
+    let pos: usize = 0;
+    while (pos + 16 <= aadLen) {
+      const m0 = readU64Le(aadPtr, pos);
+      const m1 = readU64Le(aadPtr, pos + 8);
+      h0 = wrap.add(h0, m0 & M44);
+      h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+      h2 = wrap.add(h2, (m1 >> 24) | hibit);
+      const a0 = h0 as u128;
+      const a1 = h1 as u128;
+      const a2 = h2 as u128;
+      const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+      let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+      let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+      h0 = (d0 & m44) as u64;
+      d1 += d0 >> 44;
+      h1 = (d1 & m44) as u64;
+      d2 += d1 >> 44;
+      h2 = (d2 & m42) as u64;
+      const c = (d2 >> 42) as u64;
+      h0 = wrap.add(h0, wrap.mul(c, 5));
+      h1 = wrap.add(h1, h0 >> 44);
+      h0 &= M44;
+      pos += 16;
+    }
+    if (pos < aadLen) {
+      let tail: Array<u8, 16> = Array.fill(0);
+      const _c = unsafe memcpy(Pointer.of(tail[0]), aadPtr.add(pos), aadLen - pos);
+      const tp = Pointer.of(tail[0]);
+      const m0 = readU64Le(tp, 0);
+      const m1 = readU64Le(tp, 8);
+      h0 = wrap.add(h0, m0 & M44);
+      h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+      h2 = wrap.add(h2, (m1 >> 24) | hibit);
+      const a0 = h0 as u128;
+      const a1 = h1 as u128;
+      const a2 = h2 as u128;
+      const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+      let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+      let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+      h0 = (d0 & m44) as u64;
+      d1 += d0 >> 44;
+      h1 = (d1 & m44) as u64;
+      d2 += d1 >> 44;
+      h2 = (d2 & m42) as u64;
+      const c = (d2 >> 42) as u64;
+      h0 = wrap.add(h0, wrap.mul(c, 5));
+      h1 = wrap.add(h1, h0 >> 44);
+      h0 &= M44;
+    }
   }
-  if (ctLen > 0) {
-    poly1305UpdatePadded(hPtr, r0, r1, r2, s1, s2, ctPtr, ctLen);
-  }
-  poly1305Block(hPtr, r0, r1, r2, s1, s2, aadLen as u64, ctLen as u64, (1 as u64) << 40);
 
-  let h0 = h[0];
-  let h1 = h[1];
-  let h2 = h[2];
+  if (ctLen > 0) {
+    let pos: usize = 0;
+    if (ctLen >= 32) {
+      const p0 = r0 * r0 + (2 as u128) * r1 * s2;
+      let p1 = (2 as u128) * r0 * r1 + r2 * s2;
+      let p2 = (2 as u128) * r0 * r2 + r1 * r1;
+      let q0 = (p0 & m44) as u64;
+      p1 += p0 >> 44;
+      let q1 = (p1 & m44) as u64;
+      p2 += p1 >> 44;
+      let q2 = (p2 & m42) as u64;
+      const pc = (p2 >> 42) as u64;
+      q0 = wrap.add(q0, wrap.mul(pc, 5));
+      q1 = wrap.add(q1, q0 >> 44);
+      q0 &= M44;
+      q2 = wrap.add(q2, q1 >> 44);
+      q1 &= M44;
+
+      const r2_0 = q0 as u128;
+      const r2_1 = q1 as u128;
+      const r2_2 = q2 as u128;
+      const s2_1 = (wrap.mul(q1, 20)) as u128;
+      const s2_2 = (wrap.mul(q2, 20)) as u128;
+
+      while (pos + 32 <= ctLen) {
+        const m0 = readU64Le(ctPtr, pos);
+        const m1 = readU64Le(ctPtr, pos + 8);
+        const n0 = readU64Le(ctPtr, pos + 16);
+        const n1 = readU64Le(ctPtr, pos + 24);
+        const a0 = wrap.add(h0, m0 & M44) as u128;
+        const a1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44) as u128;
+        const a2 = wrap.add(h2, (m1 >> 24) | hibit) as u128;
+        const b0 = (n0 & M44) as u128;
+        const b1 = (((n0 >> 44) | (n1 << 20)) & M44) as u128;
+        const b2 = ((n1 >> 24) | hibit) as u128;
+
+        const d0 = a0 * r2_0 + a1 * s2_2 + a2 * s2_1 + b0 * r0 + b1 * s2 + b2 * s1;
+        let d1 = a0 * r2_1 + a1 * r2_0 + a2 * s2_2 + b0 * r1 + b1 * r0 + b2 * s2;
+        let d2 = a0 * r2_2 + a1 * r2_1 + a2 * r2_0 + b0 * r2 + b1 * r1 + b2 * r0;
+
+        h0 = (d0 & m44) as u64;
+        d1 += d0 >> 44;
+        h1 = (d1 & m44) as u64;
+        d2 += d1 >> 44;
+        h2 = (d2 & m42) as u64;
+        const c = (d2 >> 42) as u64;
+        h0 = wrap.add(h0, wrap.mul(c, 5));
+        h1 = wrap.add(h1, h0 >> 44);
+        h0 &= M44;
+        pos += 32;
+      }
+    }
+    while (pos + 16 <= ctLen) {
+      const m0 = readU64Le(ctPtr, pos);
+      const m1 = readU64Le(ctPtr, pos + 8);
+      h0 = wrap.add(h0, m0 & M44);
+      h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+      h2 = wrap.add(h2, (m1 >> 24) | hibit);
+      const a0 = h0 as u128;
+      const a1 = h1 as u128;
+      const a2 = h2 as u128;
+      const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+      let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+      let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+      h0 = (d0 & m44) as u64;
+      d1 += d0 >> 44;
+      h1 = (d1 & m44) as u64;
+      d2 += d1 >> 44;
+      h2 = (d2 & m42) as u64;
+      const c = (d2 >> 42) as u64;
+      h0 = wrap.add(h0, wrap.mul(c, 5));
+      h1 = wrap.add(h1, h0 >> 44);
+      h0 &= M44;
+      pos += 16;
+    }
+    if (pos < ctLen) {
+      let tail: Array<u8, 16> = Array.fill(0);
+      const _c = unsafe memcpy(Pointer.of(tail[0]), ctPtr.add(pos), ctLen - pos);
+      const tp = Pointer.of(tail[0]);
+      const m0 = readU64Le(tp, 0);
+      const m1 = readU64Le(tp, 8);
+      h0 = wrap.add(h0, m0 & M44);
+      h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+      h2 = wrap.add(h2, (m1 >> 24) | hibit);
+      const a0 = h0 as u128;
+      const a1 = h1 as u128;
+      const a2 = h2 as u128;
+      const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+      let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+      let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+      h0 = (d0 & m44) as u64;
+      d1 += d0 >> 44;
+      h1 = (d1 & m44) as u64;
+      d2 += d1 >> 44;
+      h2 = (d2 & m42) as u64;
+      const c = (d2 >> 42) as u64;
+      h0 = wrap.add(h0, wrap.mul(c, 5));
+      h1 = wrap.add(h1, h0 >> 44);
+      h0 &= M44;
+    }
+  }
+
+  {
+    const m0 = aadLen as u64;
+    const m1 = ctLen as u64;
+    h0 = wrap.add(h0, m0 & M44);
+    h1 = wrap.add(h1, ((m0 >> 44) | (m1 << 20)) & M44);
+    h2 = wrap.add(h2, (m1 >> 24) | hibit);
+    const a0 = h0 as u128;
+    const a1 = h1 as u128;
+    const a2 = h2 as u128;
+    const d0 = a0 * r0 + a1 * s2 + a2 * s1;
+    let d1 = a0 * r1 + a1 * r0 + a2 * s2;
+    let d2 = a0 * r2 + a1 * r1 + a2 * r0;
+    h0 = (d0 & m44) as u64;
+    d1 += d0 >> 44;
+    h1 = (d1 & m44) as u64;
+    d2 += d1 >> 44;
+    h2 = (d2 & m42) as u64;
+    const c = (d2 >> 42) as u64;
+    h0 = wrap.add(h0, wrap.mul(c, 5));
+    h1 = wrap.add(h1, h0 >> 44);
+    h0 &= M44;
+  }
 
   let c = h1 >> 44;
   h1 &= M44;
@@ -351,6 +827,28 @@ export class ChaCha20Poly1305 {
     }
     const ptLen = plaintext.length as usize;
     const out = bytesAlloc(ptLen + 16);
+    const _n = try ChaCha20Poly1305.encryptInto(key, nonce, plaintext, aad, out);
+    return Ok(out);
+  }
+
+  @mustUse
+  static encryptInto(
+    key: Bytes,
+    nonce: Bytes,
+    plaintext: Bytes,
+    aad: Bytes?,
+    out: Bytes,
+  ): Result<usize, CryptoError> {
+    if (key.length !== 32) {
+      return Err(new CryptoError("ChaCha20-Poly1305 key must be 32 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("ChaCha20-Poly1305 nonce must be 12 bytes"));
+    }
+    const ptLen = plaintext.length as usize;
+    if ((out.length as usize) < ptLen + 16) {
+      return Err(new CryptoError("ChaCha20-Poly1305 output buffer too small"));
+    }
     let dummy: u8 = 0;
     const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
     const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
@@ -367,7 +865,7 @@ export class ChaCha20Poly1305 {
       unsafe out.pointer().add(ptLen),
     );
     wipePtr(Pointer.of(otk[0]), 32);
-    return Ok(out);
+    return Ok(ptLen + 16);
   }
 
   @mustUse
