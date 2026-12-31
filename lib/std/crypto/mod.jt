@@ -2,8 +2,9 @@ import { secureEqual, secureEqualText } from "std/crypto/encoding";
 import { randomBytes, uuid } from "std/crypto/random";
 
 export { Aes128Gcm, AesGcm } from "std/crypto/aead";
+export { AesCbc, AesCtr } from "std/crypto/aes";
 export { Blake2b, Blake2bHasher, Blake3, Blake3Hasher } from "std/crypto/blake";
-export { ChaCha20Poly1305 } from "std/crypto/chacha20";
+export { ChaCha20Poly1305, XChaCha20Poly1305 } from "std/crypto/chacha20";
 export { Ed25519, Ed25519KeyPair, X25519, X25519KeyPair } from "std/crypto/curve25519";
 export { P256, P256KeyPair } from "std/crypto/ec/p256";
 export { P384, P384KeyPair } from "std/crypto/ec/weierstrass";
