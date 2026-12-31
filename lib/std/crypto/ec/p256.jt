@@ -200,7 +200,37 @@ function limbsToBe32(a: Pointer<u64>, out: Pointer<u8>): void {
 function feAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; xorq %rdx, %rdx; addq 0({b}), %r8; adcq 8({b}), %r9; adcq 16({b}), %r10; adcq 24({b}), %r11; adcq $0, %rdx; movq %r8, %rax; movq %r9, %rcx; movq %r10, %r12; movq %r11, %r13; subq $-1, %rax; movl $0xffffffff, %r14d; sbbq %r14, %rcx; sbbq $0, %r12; movabsq $0xffffffff00000001, %r14; sbbq %r14, %r13; sbbq $0, %rdx; cmovcq %r8, %rax; cmovcq %r9, %rcx; cmovcq %r10, %r12; cmovcq %r11, %r13; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r12, 16({out}); movq %r13, 24({out})",
+      `
+        movq 0({a}), %r8
+        movq 8({a}), %r9
+        movq 16({a}), %r10
+        movq 24({a}), %r11
+        xorq %rdx, %rdx
+        addq 0({b}), %r8
+        adcq 8({b}), %r9
+        adcq 16({b}), %r10
+        adcq 24({b}), %r11
+        adcq $0, %rdx
+        movq %r8, %rax
+        movq %r9, %rcx
+        movq %r10, %r12
+        movq %r11, %r13
+        subq $-1, %rax
+        movl $0xffffffff, %r14d
+        sbbq %r14, %rcx
+        sbbq $0, %r12
+        movabsq $0xffffffff00000001, %r14
+        sbbq %r14, %r13
+        sbbq $0, %rdx
+        cmovcq %r8, %rax
+        cmovcq %r9, %rcx
+        cmovcq %r10, %r12
+        cmovcq %r11, %r13
+        movq %rax, 0({out})
+        movq %rcx, 8({out})
+        movq %r12, 16({out})
+        movq %r13, 24({out})
+      `,
       {
         in: { out, a, b },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
@@ -252,7 +282,37 @@ function feAdd(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
 function feDbl(out: Pointer<u64>, a: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; xorq %rdx, %rdx; addq %r8, %r8; adcq %r9, %r9; adcq %r10, %r10; adcq %r11, %r11; adcq $0, %rdx; movq %r8, %rax; movq %r9, %rcx; movq %r10, %r12; movq %r11, %r13; subq $-1, %rax; movl $0xffffffff, %r14d; sbbq %r14, %rcx; sbbq $0, %r12; movabsq $0xffffffff00000001, %r14; sbbq %r14, %r13; sbbq $0, %rdx; cmovcq %r8, %rax; cmovcq %r9, %rcx; cmovcq %r10, %r12; cmovcq %r11, %r13; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r12, 16({out}); movq %r13, 24({out})",
+      `
+        movq 0({a}), %r8
+        movq 8({a}), %r9
+        movq 16({a}), %r10
+        movq 24({a}), %r11
+        xorq %rdx, %rdx
+        addq %r8, %r8
+        adcq %r9, %r9
+        adcq %r10, %r10
+        adcq %r11, %r11
+        adcq $0, %rdx
+        movq %r8, %rax
+        movq %r9, %rcx
+        movq %r10, %r12
+        movq %r11, %r13
+        subq $-1, %rax
+        movl $0xffffffff, %r14d
+        sbbq %r14, %rcx
+        sbbq $0, %r12
+        movabsq $0xffffffff00000001, %r14
+        sbbq %r14, %r13
+        sbbq $0, %rdx
+        cmovcq %r8, %rax
+        cmovcq %r9, %rcx
+        cmovcq %r10, %r12
+        cmovcq %r11, %r13
+        movq %rax, 0({out})
+        movq %rcx, 8({out})
+        movq %r12, 16({out})
+        movq %r13, 24({out})
+      `,
       {
         in: { out, a },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
@@ -304,7 +364,29 @@ function feDbl(out: Pointer<u64>, a: Pointer<u64>): void {
 function feSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %r8; movq 8({a}), %r9; movq 16({a}), %r10; movq 24({a}), %r11; subq 0({b}), %r8; sbbq 8({b}), %r9; sbbq 16({b}), %r10; sbbq 24({b}), %r11; sbbq %rdx, %rdx; movl $0xffffffff, %eax; movabsq $0xffffffff00000001, %rcx; andq %rdx, %rax; andq %rdx, %rcx; addq %rdx, %r8; adcq %rax, %r9; adcq $0, %r10; adcq %rcx, %r11; movq %r8, 0({out}); movq %r9, 8({out}); movq %r10, 16({out}); movq %r11, 24({out})",
+      `
+        movq 0({a}), %r8
+        movq 8({a}), %r9
+        movq 16({a}), %r10
+        movq 24({a}), %r11
+        subq 0({b}), %r8
+        sbbq 8({b}), %r9
+        sbbq 16({b}), %r10
+        sbbq 24({b}), %r11
+        sbbq %rdx, %rdx
+        movl $0xffffffff, %eax
+        movabsq $0xffffffff00000001, %rcx
+        andq %rdx, %rax
+        andq %rdx, %rcx
+        addq %rdx, %r8
+        adcq %rax, %r9
+        adcq $0, %r10
+        adcq %rcx, %r11
+        movq %r8, 0({out})
+        movq %r9, 8({out})
+        movq %r10, 16({out})
+        movq %r11, 24({out})
+      `,
       {
         in: { out, a, b },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "cc", "memory"],
@@ -471,7 +553,130 @@ function feReduce8(
 function feMulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; mulxq 8({b}), %rax, %r10; mulxq 16({b}), %rcx, %r11; mulxq 24({b}), %r13, %r12; addq %rax, %r9; adcq %rcx, %r10; adcq %r13, %r11; adcq $0, %r12; movq %r8, %rax; movq %r8, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r8, %rdx; subq %rax, %r8; sbbq %rcx, %rdx; addq %rax, %r9; adcq %rcx, %r10; adcq %r8, %r11; adcq %rdx, %r12; movq $0, %r8; adcq $0, %r8; movq 8({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r9; mulxq 8({b}), %rax, %r14; adcq %rax, %r10; mulxq 16({b}), %rax, %rcx; adcq %rax, %r11; mulxq 24({b}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; movq %r9, %rax; movq %r9, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r9, %rdx; subq %rax, %r9; sbbq %rcx, %rdx; addq %rax, %r10; adcq %rcx, %r11; adcq %r9, %r12; adcq %rdx, %r8; movq $0, %r9; adcq $0, %r9; movq 16({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r10; mulxq 8({b}), %rax, %r14; adcq %rax, %r11; mulxq 16({b}), %rax, %rcx; adcq %rax, %r12; mulxq 24({b}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; movq %r10, %rax; movq %r10, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r10, %rdx; subq %rax, %r10; sbbq %rcx, %rdx; addq %rax, %r11; adcq %rcx, %r12; adcq %r10, %r8; adcq %rdx, %r9; movq $0, %r10; adcq $0, %r10; movq 24({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r11; mulxq 8({b}), %rax, %r14; adcq %rax, %r12; mulxq 16({b}), %rax, %rcx; adcq %rax, %r8; mulxq 24({b}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; movq %r11, %rax; movq %r11, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r11, %rdx; subq %rax, %r11; sbbq %rcx, %rdx; addq %rax, %r12; adcq %rcx, %r8; adcq %r11, %r9; adcq %rdx, %r10; movq $0, %r11; adcq $0, %r11; movq %r12, %rax; movq %r8, %rcx; movq %r9, %r13; movq %r10, %r14; subq $-1, %rax; movl $0xffffffff, %edx; sbbq %rdx, %rcx; sbbq $0, %r13; movabsq $0xffffffff00000001, %rdx; sbbq %rdx, %r14; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r8, %rcx; cmovcq %r9, %r13; cmovcq %r10, %r14; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r13, 16({out}); movq %r14, 24({out})",
+      `
+        movq 0({a}), %rdx
+        mulxq 0({b}), %r8, %r9
+        mulxq 8({b}), %rax, %r10
+        mulxq 16({b}), %rcx, %r11
+        mulxq 24({b}), %r13, %r12
+        addq %rax, %r9
+        adcq %rcx, %r10
+        adcq %r13, %r11
+        adcq $0, %r12
+        movq %r8, %rax
+        movq %r8, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r8, %rdx
+        subq %rax, %r8
+        sbbq %rcx, %rdx
+        addq %rax, %r9
+        adcq %rcx, %r10
+        adcq %r8, %r11
+        adcq %rdx, %r12
+        movq $0, %r8
+        adcq $0, %r8
+        movq 8({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r9
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r10
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r11
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r12
+        adcq $0, %r8
+        addq %r13, %r10
+        adcq %r14, %r11
+        adcq %rcx, %r12
+        adcq %rdx, %r8
+        movq %r9, %rax
+        movq %r9, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r9, %rdx
+        subq %rax, %r9
+        sbbq %rcx, %rdx
+        addq %rax, %r10
+        adcq %rcx, %r11
+        adcq %r9, %r12
+        adcq %rdx, %r8
+        movq $0, %r9
+        adcq $0, %r9
+        movq 16({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r10
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r11
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r12
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r8
+        adcq $0, %r9
+        addq %r13, %r11
+        adcq %r14, %r12
+        adcq %rcx, %r8
+        adcq %rdx, %r9
+        movq %r10, %rax
+        movq %r10, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r10, %rdx
+        subq %rax, %r10
+        sbbq %rcx, %rdx
+        addq %rax, %r11
+        adcq %rcx, %r12
+        adcq %r10, %r8
+        adcq %rdx, %r9
+        movq $0, %r10
+        adcq $0, %r10
+        movq 24({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r11
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r12
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r8
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r9
+        adcq $0, %r10
+        addq %r13, %r12
+        adcq %r14, %r8
+        adcq %rcx, %r9
+        adcq %rdx, %r10
+        movq %r11, %rax
+        movq %r11, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r11, %rdx
+        subq %rax, %r11
+        sbbq %rcx, %rdx
+        addq %rax, %r12
+        adcq %rcx, %r8
+        adcq %r11, %r9
+        adcq %rdx, %r10
+        movq $0, %r11
+        adcq $0, %r11
+        movq %r12, %rax
+        movq %r8, %rcx
+        movq %r9, %r13
+        movq %r10, %r14
+        subq $-1, %rax
+        movl $0xffffffff, %edx
+        sbbq %rdx, %rcx
+        sbbq $0, %r13
+        movabsq $0xffffffff00000001, %rdx
+        sbbq %rdx, %r14
+        sbbq $0, %r11
+        cmovcq %r12, %rax
+        cmovcq %r8, %rcx
+        cmovcq %r9, %r13
+        cmovcq %r10, %r14
+        movq %rax, 0({out})
+        movq %rcx, 8({out})
+        movq %r13, 16({out})
+        movq %r14, 24({out})
+      `,
       {
         in: { out, a, b },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
@@ -489,7 +694,127 @@ function feMulBmi2(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
 function feSqrBmi2(out: Pointer<u64>, a: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %rdx; mulxq 8({a}), %r9, %r10; mulxq 16({a}), %rax, %r11; mulxq 24({a}), %rcx, %r12; addq %rax, %r10; adcq %rcx, %r11; adcq $0, %r12; movq 8({a}), %rdx; mulxq 16({a}), %rax, %rcx; addq %rax, %r11; mulxq 24({a}), %rax, %r13; adcq %rax, %r12; adcq $0, %r13; addq %rcx, %r12; adcq $0, %r13; movq 16({a}), %rdx; mulxq 24({a}), %rax, %r14; addq %rax, %r13; adcq $0, %r14; xorq %r15, %r15; addq %r9, %r9; adcq %r10, %r10; adcq %r11, %r11; adcq %r12, %r12; adcq %r13, %r13; adcq %r14, %r14; adcq $0, %r15; movq 0({a}), %rdx; mulxq %rdx, %r8, %rax; addq %rax, %r9; movq 8({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r10; adcq %rcx, %r11; movq 16({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r12; adcq %rcx, %r13; movq 24({a}), %rdx; mulxq %rdx, %rax, %rcx; adcq %rax, %r14; adcq %rcx, %r15; movq %r8, %rax; movq %r8, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r8, %rdx; subq %rax, %r8; sbbq %rcx, %rdx; addq %rax, %r9; adcq %rcx, %r10; adcq %r8, %r11; adcq %rdx, %r12; movq $0, %r8; adcq $0, %r8; movq %r9, %rax; movq %r9, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r9, %rdx; subq %rax, %r9; sbbq %rcx, %rdx; addq %rax, %r10; adcq %rcx, %r11; adcq %r9, %r12; adcq %rdx, %r13; movq $0, %r9; adcq $0, %r9; addq %r8, %r13; adcq $0, %r9; movq %r10, %rax; movq %r10, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r10, %rdx; subq %rax, %r10; sbbq %rcx, %rdx; addq %rax, %r11; adcq %rcx, %r12; adcq %r10, %r13; adcq %rdx, %r14; movq $0, %r10; adcq $0, %r10; addq %r9, %r14; adcq $0, %r10; movq %r11, %rax; movq %r11, %rcx; shlq $32, %rax; shrq $32, %rcx; movq %r11, %rdx; subq %rax, %r11; sbbq %rcx, %rdx; addq %rax, %r12; adcq %rcx, %r13; adcq %r11, %r14; adcq %rdx, %r15; movq $0, %r11; adcq $0, %r11; addq %r10, %r15; adcq $0, %r11; movq %r12, %rax; movq %r13, %rcx; movq %r14, %r8; movq %r15, %r9; subq $-1, %rax; movl $0xffffffff, %edx; sbbq %rdx, %rcx; sbbq $0, %r8; movabsq $0xffffffff00000001, %rdx; sbbq %rdx, %r9; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r13, %rcx; cmovcq %r14, %r8; cmovcq %r15, %r9; movq %rax, 0({out}); movq %rcx, 8({out}); movq %r8, 16({out}); movq %r9, 24({out})",
+      `
+        movq 0({a}), %rdx
+        mulxq 8({a}), %r9, %r10
+        mulxq 16({a}), %rax, %r11
+        mulxq 24({a}), %rcx, %r12
+        addq %rax, %r10
+        adcq %rcx, %r11
+        adcq $0, %r12
+        movq 8({a}), %rdx
+        mulxq 16({a}), %rax, %rcx
+        addq %rax, %r11
+        mulxq 24({a}), %rax, %r13
+        adcq %rax, %r12
+        adcq $0, %r13
+        addq %rcx, %r12
+        adcq $0, %r13
+        movq 16({a}), %rdx
+        mulxq 24({a}), %rax, %r14
+        addq %rax, %r13
+        adcq $0, %r14
+        xorq %r15, %r15
+        addq %r9, %r9
+        adcq %r10, %r10
+        adcq %r11, %r11
+        adcq %r12, %r12
+        adcq %r13, %r13
+        adcq %r14, %r14
+        adcq $0, %r15
+        movq 0({a}), %rdx
+        mulxq %rdx, %r8, %rax
+        addq %rax, %r9
+        movq 8({a}), %rdx
+        mulxq %rdx, %rax, %rcx
+        adcq %rax, %r10
+        adcq %rcx, %r11
+        movq 16({a}), %rdx
+        mulxq %rdx, %rax, %rcx
+        adcq %rax, %r12
+        adcq %rcx, %r13
+        movq 24({a}), %rdx
+        mulxq %rdx, %rax, %rcx
+        adcq %rax, %r14
+        adcq %rcx, %r15
+        movq %r8, %rax
+        movq %r8, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r8, %rdx
+        subq %rax, %r8
+        sbbq %rcx, %rdx
+        addq %rax, %r9
+        adcq %rcx, %r10
+        adcq %r8, %r11
+        adcq %rdx, %r12
+        movq $0, %r8
+        adcq $0, %r8
+        movq %r9, %rax
+        movq %r9, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r9, %rdx
+        subq %rax, %r9
+        sbbq %rcx, %rdx
+        addq %rax, %r10
+        adcq %rcx, %r11
+        adcq %r9, %r12
+        adcq %rdx, %r13
+        movq $0, %r9
+        adcq $0, %r9
+        addq %r8, %r13
+        adcq $0, %r9
+        movq %r10, %rax
+        movq %r10, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r10, %rdx
+        subq %rax, %r10
+        sbbq %rcx, %rdx
+        addq %rax, %r11
+        adcq %rcx, %r12
+        adcq %r10, %r13
+        adcq %rdx, %r14
+        movq $0, %r10
+        adcq $0, %r10
+        addq %r9, %r14
+        adcq $0, %r10
+        movq %r11, %rax
+        movq %r11, %rcx
+        shlq $32, %rax
+        shrq $32, %rcx
+        movq %r11, %rdx
+        subq %rax, %r11
+        sbbq %rcx, %rdx
+        addq %rax, %r12
+        adcq %rcx, %r13
+        adcq %r11, %r14
+        adcq %rdx, %r15
+        movq $0, %r11
+        adcq $0, %r11
+        addq %r10, %r15
+        adcq $0, %r11
+        movq %r12, %rax
+        movq %r13, %rcx
+        movq %r14, %r8
+        movq %r15, %r9
+        subq $-1, %rax
+        movl $0xffffffff, %edx
+        sbbq %rdx, %rcx
+        sbbq $0, %r8
+        movabsq $0xffffffff00000001, %rdx
+        sbbq %rdx, %r9
+        sbbq $0, %r11
+        cmovcq %r12, %rax
+        cmovcq %r13, %rcx
+        cmovcq %r14, %r8
+        cmovcq %r15, %r9
+        movq %rax, 0({out})
+        movq %rcx, 8({out})
+        movq %r8, 16({out})
+        movq %r9, 24({out})
+      `,
       {
         in: { out, a },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "cc", "memory"],
@@ -952,7 +1277,144 @@ function scMontReduce8(
 function scMontMulBmi2Asm(buf: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>): void {
   unsafe {
     asm(
-      "movq 0({a}), %rdx; mulxq 0({b}), %r8, %r9; mulxq 8({b}), %rax, %r10; mulxq 16({b}), %rcx, %r11; mulxq 24({b}), %r13, %r12; addq %rax, %r9; adcq %rcx, %r10; adcq %r13, %r11; adcq $0, %r12; movq %r8, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r8; mulxq 8({buf}), %rax, %r14; adcq %rax, %r9; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r10; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r11; adcq $0, %r12; movq $0, %r8; addq %r13, %r9; adcq %r14, %r10; adcq %rcx, %r11; adcq %rdx, %r12; adcq $0, %r8; movq 8({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r9; mulxq 8({b}), %rax, %r14; adcq %rax, %r10; mulxq 16({b}), %rax, %rcx; adcq %rax, %r11; mulxq 24({b}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; movq %r9, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r9; mulxq 8({buf}), %rax, %r14; adcq %rax, %r10; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r11; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r12; adcq $0, %r8; movq $0, %r9; addq %r13, %r10; adcq %r14, %r11; adcq %rcx, %r12; adcq %rdx, %r8; adcq $0, %r9; movq 16({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r10; mulxq 8({b}), %rax, %r14; adcq %rax, %r11; mulxq 16({b}), %rax, %rcx; adcq %rax, %r12; mulxq 24({b}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; movq %r10, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r10; mulxq 8({buf}), %rax, %r14; adcq %rax, %r11; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r12; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r8; adcq $0, %r9; movq $0, %r10; addq %r13, %r11; adcq %r14, %r12; adcq %rcx, %r8; adcq %rdx, %r9; adcq $0, %r10; movq 24({a}), %rdx; mulxq 0({b}), %rax, %r13; addq %rax, %r11; mulxq 8({b}), %rax, %r14; adcq %rax, %r12; mulxq 16({b}), %rax, %rcx; adcq %rax, %r8; mulxq 24({b}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; movq %r11, %rdx; imulq 32({buf}), %rdx; mulxq 0({buf}), %rax, %r13; addq %rax, %r11; mulxq 8({buf}), %rax, %r14; adcq %rax, %r12; mulxq 16({buf}), %rax, %rcx; adcq %rax, %r8; mulxq 24({buf}), %rax, %rdx; adcq %rax, %r9; adcq $0, %r10; movq $0, %r11; addq %r13, %r12; adcq %r14, %r8; adcq %rcx, %r9; adcq %rdx, %r10; adcq $0, %r11; movq %r12, %rax; movq %r8, %rcx; movq %r9, %r13; movq %r10, %r14; subq 0({buf}), %rax; sbbq 8({buf}), %rcx; sbbq 16({buf}), %r13; sbbq 24({buf}), %r14; sbbq $0, %r11; cmovcq %r12, %rax; cmovcq %r8, %rcx; cmovcq %r9, %r13; cmovcq %r10, %r14; movq %rax, 0({buf}); movq %rcx, 8({buf}); movq %r13, 16({buf}); movq %r14, 24({buf})",
+      `
+        movq 0({a}), %rdx
+        mulxq 0({b}), %r8, %r9
+        mulxq 8({b}), %rax, %r10
+        mulxq 16({b}), %rcx, %r11
+        mulxq 24({b}), %r13, %r12
+        addq %rax, %r9
+        adcq %rcx, %r10
+        adcq %r13, %r11
+        adcq $0, %r12
+        movq %r8, %rdx
+        imulq 32({buf}), %rdx
+        mulxq 0({buf}), %rax, %r13
+        addq %rax, %r8
+        mulxq 8({buf}), %rax, %r14
+        adcq %rax, %r9
+        mulxq 16({buf}), %rax, %rcx
+        adcq %rax, %r10
+        mulxq 24({buf}), %rax, %rdx
+        adcq %rax, %r11
+        adcq $0, %r12
+        movq $0, %r8
+        addq %r13, %r9
+        adcq %r14, %r10
+        adcq %rcx, %r11
+        adcq %rdx, %r12
+        adcq $0, %r8
+        movq 8({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r9
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r10
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r11
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r12
+        adcq $0, %r8
+        addq %r13, %r10
+        adcq %r14, %r11
+        adcq %rcx, %r12
+        adcq %rdx, %r8
+        movq %r9, %rdx
+        imulq 32({buf}), %rdx
+        mulxq 0({buf}), %rax, %r13
+        addq %rax, %r9
+        mulxq 8({buf}), %rax, %r14
+        adcq %rax, %r10
+        mulxq 16({buf}), %rax, %rcx
+        adcq %rax, %r11
+        mulxq 24({buf}), %rax, %rdx
+        adcq %rax, %r12
+        adcq $0, %r8
+        movq $0, %r9
+        addq %r13, %r10
+        adcq %r14, %r11
+        adcq %rcx, %r12
+        adcq %rdx, %r8
+        adcq $0, %r9
+        movq 16({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r10
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r11
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r12
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r8
+        adcq $0, %r9
+        addq %r13, %r11
+        adcq %r14, %r12
+        adcq %rcx, %r8
+        adcq %rdx, %r9
+        movq %r10, %rdx
+        imulq 32({buf}), %rdx
+        mulxq 0({buf}), %rax, %r13
+        addq %rax, %r10
+        mulxq 8({buf}), %rax, %r14
+        adcq %rax, %r11
+        mulxq 16({buf}), %rax, %rcx
+        adcq %rax, %r12
+        mulxq 24({buf}), %rax, %rdx
+        adcq %rax, %r8
+        adcq $0, %r9
+        movq $0, %r10
+        addq %r13, %r11
+        adcq %r14, %r12
+        adcq %rcx, %r8
+        adcq %rdx, %r9
+        adcq $0, %r10
+        movq 24({a}), %rdx
+        mulxq 0({b}), %rax, %r13
+        addq %rax, %r11
+        mulxq 8({b}), %rax, %r14
+        adcq %rax, %r12
+        mulxq 16({b}), %rax, %rcx
+        adcq %rax, %r8
+        mulxq 24({b}), %rax, %rdx
+        adcq %rax, %r9
+        adcq $0, %r10
+        addq %r13, %r12
+        adcq %r14, %r8
+        adcq %rcx, %r9
+        adcq %rdx, %r10
+        movq %r11, %rdx
+        imulq 32({buf}), %rdx
+        mulxq 0({buf}), %rax, %r13
+        addq %rax, %r11
+        mulxq 8({buf}), %rax, %r14
+        adcq %rax, %r12
+        mulxq 16({buf}), %rax, %rcx
+        adcq %rax, %r8
+        mulxq 24({buf}), %rax, %rdx
+        adcq %rax, %r9
+        adcq $0, %r10
+        movq $0, %r11
+        addq %r13, %r12
+        adcq %r14, %r8
+        adcq %rcx, %r9
+        adcq %rdx, %r10
+        adcq $0, %r11
+        movq %r12, %rax
+        movq %r8, %rcx
+        movq %r9, %r13
+        movq %r10, %r14
+        subq 0({buf}), %rax
+        sbbq 8({buf}), %rcx
+        sbbq 16({buf}), %r13
+        sbbq 24({buf}), %r14
+        sbbq $0, %r11
+        cmovcq %r12, %rax
+        cmovcq %r8, %rcx
+        cmovcq %r9, %r13
+        cmovcq %r10, %r14
+        movq %rax, 0({buf})
+        movq %rcx, 8({buf})
+        movq %r13, 16({buf})
+        movq %r14, 24({buf})
+      `,
       {
         in: { buf, a, b },
         clobbers: ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "cc", "memory"],
@@ -1748,7 +2210,29 @@ function ctGatherAffineAvx2(
 ): void {
   unsafe {
     asm(
-      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vmovq {targetIdx}, %xmm2; vpbroadcastq %xmm2, %ymm2; movq $1, %rax; movq {tbl}, %rcx; 1: vmovq %rax, %xmm3; vpbroadcastq %xmm3, %ymm3; vpcmpeqq %ymm2, %ymm3, %ymm3; vpand 0(%rcx), %ymm3, %ymm4; vpor %ymm4, %ymm0, %ymm0; vpand 32(%rcx), %ymm3, %ymm4; vpor %ymm4, %ymm1, %ymm1; addq $64, %rcx; incq %rax; cmpq {count}, %rax; jbe 1b; vmovdqu %ymm0, 0({qx}); vmovdqu %ymm1, 0({qy}); vzeroupper",
+      `
+        vpxor %ymm0, %ymm0, %ymm0
+        vpxor %ymm1, %ymm1, %ymm1
+        vmovq {targetIdx}, %xmm2
+        vpbroadcastq %xmm2, %ymm2
+        movq $1, %rax
+        movq {tbl}, %rcx
+      1:
+        vmovq %rax, %xmm3
+        vpbroadcastq %xmm3, %ymm3
+        vpcmpeqq %ymm2, %ymm3, %ymm3
+        vpand 0(%rcx), %ymm3, %ymm4
+        vpor %ymm4, %ymm0, %ymm0
+        vpand 32(%rcx), %ymm3, %ymm4
+        vpor %ymm4, %ymm1, %ymm1
+        addq $64, %rcx
+        incq %rax
+        cmpq {count}, %rax
+        jbe 1b
+        vmovdqu %ymm0, 0({qx})
+        vmovdqu %ymm1, 0({qy})
+        vzeroupper
+      `,
       {
         in: { qx, qy, tbl, count, targetIdx },
         clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "cc", "memory"],
@@ -1784,7 +2268,33 @@ function ctGatherJac15Avx2(
 ): void {
   unsafe {
     asm(
-      "vpxor %ymm0, %ymm0, %ymm0; vpxor %ymm1, %ymm1, %ymm1; vpxor %ymm2, %ymm2, %ymm2; vmovq {targetIdx}, %xmm3; vpbroadcastq %xmm3, %ymm3; movq $1, %rax; movq {tbl}, %rcx; 1: vmovq %rax, %xmm4; vpbroadcastq %xmm4, %ymm4; vpcmpeqq %ymm3, %ymm4, %ymm4; vpand 0(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm0, %ymm0; vpand 32(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm1, %ymm1; vpand 64(%rcx), %ymm4, %ymm5; vpor %ymm5, %ymm2, %ymm2; addq $96, %rcx; incq %rax; cmpq $15, %rax; jbe 1b; vmovdqu %ymm0, 0({wx}); vmovdqu %ymm1, 0({wy}); vmovdqu %ymm2, 0({wz}); vzeroupper",
+      `
+        vpxor %ymm0, %ymm0, %ymm0
+        vpxor %ymm1, %ymm1, %ymm1
+        vpxor %ymm2, %ymm2, %ymm2
+        vmovq {targetIdx}, %xmm3
+        vpbroadcastq %xmm3, %ymm3
+        movq $1, %rax
+        movq {tbl}, %rcx
+      1:
+        vmovq %rax, %xmm4
+        vpbroadcastq %xmm4, %ymm4
+        vpcmpeqq %ymm3, %ymm4, %ymm4
+        vpand 0(%rcx), %ymm4, %ymm5
+        vpor %ymm5, %ymm0, %ymm0
+        vpand 32(%rcx), %ymm4, %ymm5
+        vpor %ymm5, %ymm1, %ymm1
+        vpand 64(%rcx), %ymm4, %ymm5
+        vpor %ymm5, %ymm2, %ymm2
+        addq $96, %rcx
+        incq %rax
+        cmpq $15, %rax
+        jbe 1b
+        vmovdqu %ymm0, 0({wx})
+        vmovdqu %ymm1, 0({wy})
+        vmovdqu %ymm2, 0({wz})
+        vzeroupper
+      `,
       {
         in: { wx, wy, wz, tbl, targetIdx },
         clobbers: ["rax", "rcx", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "cc", "memory"],
