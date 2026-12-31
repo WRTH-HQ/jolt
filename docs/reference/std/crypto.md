@@ -61,20 +61,7 @@ import {
   X509,
   XChaCha20Poly1305,
 } from "std/crypto";
-import {
-  Tls,
-  TlsCipher,
-  TlsClientOptions,
-  TlsConn,
-  TlsGroup,
-  TlsQuicInitialSecrets,
-  TlsQuicKeys,
-  TlsQuicSecrets,
-  TlsServerIdentity,
-  TlsServerOptions,
-  TlsTicket,
-  TlsVersion,
-} from "std/crypto/tls";
+import { Tls } from "std/crypto/tls";
 ```
 
 ## Types & Errors
@@ -168,10 +155,11 @@ import {
 
 | Signature | Description |
 | --- | --- |
-| `Tls.client(options: TlsClientOptions)` | Creates a sans-I/O `TlsConn` client (TLS 1.3 + TLS 1.2, X25519MLKEM768/X25519/X448/P-256/P-384/P-521, ALPN, mTLS, `groups`, `ticket`, opt-in 0-RTT `earlyData`, `quicTransportParams`) |
-| `Tls.server(options: TlsServerOptions)` | Creates a sans-I/O `TlsConn` server (multi-domain `selectCert` SNI callback, TLS 1.3 & TLS 1.2 stateless `ticketKey`, opt-in 0-RTT `maxEarlyData`, `quicTransportParams`, mTLS) |
-| `TlsConn` | `.receive(bytes)`, `.takeOutbound()`, `.write(plain)`, `.read(max)`, `.isEstablished()`, `.version()`, `.cipher()`, `.group()`, `.alpn()`, `.serverName()`, `.isResumed()`, `.tickets()`, `.earlyDataAccepted()`, `.takeEarlyData()`, `.peerQuicTransportParams()`, `.exportQuicSecrets()`, `.exportKeyingMaterial(label, context, length)`, `.closeNotify()`, `.wipeSecrets()` |
+| `Tls.client(options: Tls.ClientOptions)` | Creates a sans-I/O `Tls.Conn` client (TLS 1.3 + TLS 1.2, X25519MLKEM768/X25519/X448/P-256/P-384/P-521, ALPN, mTLS, `groups`, `ticket`, opt-in 0-RTT `earlyData`, `quicTransportParams`) |
+| `Tls.server(options: Tls.ServerOptions)` | Creates a sans-I/O `Tls.Conn` server (multi-domain `selectCert` SNI callback returning `Tls.ServerIdentity?`, TLS 1.3 & TLS 1.2 stateless `ticketKey`, opt-in 0-RTT `maxEarlyData`, `quicTransportParams`, mTLS) |
+| `Tls.Conn` | `.receive(bytes)`, `.takeOutbound()`, `.write(plain)`, `.read(max)`, `.isEstablished()`, `.version()`, `.cipher()`, `.group()`, `.alpn()`, `.serverName()`, `.isResumed()`, `.tickets()`, `.earlyDataAccepted()`, `.takeEarlyData()`, `.peerQuicTransportParams()`, `.exportQuicSecrets()`, `.exportKeyingMaterial(label, context, length)`, `.closeNotify()`, `.wipeSecrets()` |
 | `Tls.deriveQuicInitialSecrets(dcid)` / `Tls.deriveQuicKeys(suite, secret)` / `Tls.quicHeaderMask(suite, hpKey, sample)` | RFC 9001 QUIC v1 Initial keys, packet protection key/IV/HP derivation, and 5-byte AES-ECB / ChaCha20 header protection masks |
+| `Tls.Version`, `Tls.Cipher`, `Tls.Group`, `Tls.Ticket`, `Tls.SessionState`, `Tls.QuicKeys`, `Tls.QuicInitialSecrets`, `Tls.QuicSecrets` | Protocol metadata, ticket, session handoff, and QUIC key types |
 
 ### `Hex` and `Base64`
 
@@ -211,8 +199,8 @@ function main(): Result<void, Error> {
   const edSig = try Ed25519.sign(kp.privateKey, opened);
   const edOk = try Ed25519.verify(kp.publicKey, opened, edSig);
 
-  const phc = try Argon2id.hashPassword("passphrase", { memoryKiB: 1024, iterations: 1 });
-  const pwOk = try Argon2id.verifyPassword("passphrase", phc);
+  const phc = try Argon2id.hash("passphrase", { memoryKiB: 1024, timeCost: 1 });
+  const pwOk = try Argon2id.verify("passphrase", phc);
 
   const encoded = Base64.encodeUrl(Crypto.randomBytes(24));
   const decoded = try Base64.decodeUrl(encoded);

@@ -3,7 +3,7 @@ import { randomBytes } from "std/crypto/random";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
-import { Tls, TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import { TcpConn, tcpReadNow, tcpWaitReadable, tcpWriteNow, tcpWritePtrNow } from "std/net/tcp";
 import {
   bytesAlloc,
@@ -241,7 +241,7 @@ type DecodedFrame = {
 
 export class WebSocket {
   private tcp: TcpConn?;
-  private tls: TlsStream?;
+  private tls: Tls.Stream?;
   private isClient: boolean;
   private buf: Bytes;
   private maskState: u64 = 0;
@@ -250,7 +250,7 @@ export class WebSocket {
 
   constructor(
     own tcp: TcpConn?,
-    own tls: TlsStream?,
+    own tls: Tls.Stream?,
     isClient: boolean,
     own initialBuf: Bytes,
   ) {
@@ -316,7 +316,7 @@ export class WebSocket {
     const reqBytes = stringToBytes(req);
 
     let tcp: TcpConn? = null;
-    let tls: TlsStream? = null;
+    let tls: Tls.Stream? = null;
     if (parsed.tls) {
       const s = await Tls.connect(parsed.host, parsed.port, { verify: !insecure }) catch (err) {
         return Err(new HttpError("network", err.message));

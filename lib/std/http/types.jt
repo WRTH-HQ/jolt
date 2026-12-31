@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
-import { TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import {
   NetError,
   TcpConn,
@@ -1209,7 +1209,7 @@ export async function readHttpRequestBytes(
 }
 
 export async function readTlsChunk(
-  stream: TlsStream,
+  stream: Tls.Stream,
   signal: AbortSignal?,
 ): Promise<Result<Bytes, HttpError>> {
   if (signal !== null) {
@@ -1236,7 +1236,7 @@ export async function readTlsChunk(
 }
 
 export async function readHttpMessageTlsBytes(
-  stream: TlsStream,
+  stream: Tls.Stream,
   initial: Bytes,
   signal: AbortSignal?,
 ): Promise<Result<RawHttpMessage, HttpError>> {
@@ -1303,7 +1303,7 @@ export async function readHttpMessageTlsBytes(
 }
 
 export async function readHttpRequestTlsBytes(
-  stream: TlsStream,
+  stream: Tls.Stream,
   initial: Bytes,
   signal: AbortSignal?,
 ): Promise<Result<ReadHttpRequest, HttpError>> {

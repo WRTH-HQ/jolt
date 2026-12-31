@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { Tls, TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import {
   NetError,
   TcpBind,
@@ -174,7 +174,7 @@ export class ResponseStream {
   public status: number;
   public headers: Map<string, string>;
   private tcp: TcpConn?;
-  private tls: TlsStream?;
+  private tls: Tls.Stream?;
   private buf: Bytes;
   private bufOffset: usize = 0;
   private chunked: boolean;
@@ -187,7 +187,7 @@ export class ResponseStream {
     status: number,
     own headers: Map<string, string>,
     own tcp: TcpConn?,
-    own tls: TlsStream?,
+    own tls: Tls.Stream?,
     own initialBuf: Bytes,
     chunked: boolean,
     remainingLen: i64,
@@ -504,7 +504,7 @@ async function openStreamSingle(
 ): Promise<Result<ResponseStream, HttpError>> {
   const reqBytes = buildRequestBytes(method, parsed, headers, bodyBytes, false);
   let tcp: TcpConn? = null;
-  let tls: TlsStream? = null;
+  let tls: Tls.Stream? = null;
 
   if (parsed.tls) {
     const s = await Tls.connect(parsed.host, parsed.port, { verify: verifyCert }) catch (err) {

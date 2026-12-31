@@ -1,7 +1,7 @@
 import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
-import { Tls, TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
 import { bytesAppendPtr, bytesAppendString, stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
@@ -506,7 +506,7 @@ async function readH2FrameTcp(
 }
 
 async function readH2FrameTls(
-  tls: TlsStream,
+  tls: Tls.Stream,
   mut buf: Bytes,
 ): Promise<Result<H2Frame?, HttpError>> {
   while (true) {
@@ -539,7 +539,7 @@ async function writeH2RawTcp(tcp: TcpConn, data: Bytes): Promise<Result<void, Ht
   return Ok();
 }
 
-async function writeH2RawTls(tls: TlsStream, data: Bytes): Promise<Result<void, HttpError>> {
+async function writeH2RawTls(tls: Tls.Stream, data: Bytes): Promise<Result<void, HttpError>> {
   if (data.length === 0) {
     return Ok();
   }
@@ -551,7 +551,7 @@ async function writeH2RawTls(tls: TlsStream, data: Bytes): Promise<Result<void, 
 }
 
 export async function h2FetchOverTls(
-  tls: TlsStream,
+  tls: Tls.Stream,
   parsed: ParsedUrl,
   method: string,
   headers: Map<string, string>?,
@@ -874,7 +874,7 @@ type Http1ClientReply = {
 
 async function readHttp1ClientResponse(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   mut buf: Bytes,
 ): Promise<Result<Http1ClientReply, HttpError>> {
   let sep = findHeaderEnd(buf);
@@ -1106,7 +1106,7 @@ async function httpClientDriver(
   const scheme = parsed.tls ? "https" : "http";
   const authority = parsed.hostHeader.clone();
   let tcp: TcpConn? = null;
-  let tls: TlsStream? = null;
+  let tls: Tls.Stream? = null;
   let useH2 = false;
 
   if (parsed.tls) {
@@ -1632,7 +1632,7 @@ class Http1ConnState {
   public authority: string;
   public insecure: boolean;
   public tcp: TcpConn?;
-  public tls: TlsStream?;
+  public tls: Tls.Stream?;
   public buf: Bytes = [];
   public connected: boolean = true;
 
@@ -1641,7 +1641,7 @@ class Http1ConnState {
     authority: string,
     insecure: boolean,
     own tcp: TcpConn?,
-    own tls: TlsStream?,
+    own tls: Tls.Stream?,
   ) {
     this.parsed = parsed;
     this.authority = authority;
@@ -1982,7 +1982,7 @@ async function runH2AsyncHandler(
 
 async function writeH2ServerRaw(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   data: Bytes,
 ): Promise<Result<void, HttpError>> {
   if (tls !== null) {
@@ -1996,7 +1996,7 @@ async function writeH2ServerRaw(
 
 export async function handleH2ServerConnection(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   initial: Bytes,
   signal: AbortSignal,
   stopHandle: usize,
@@ -2216,7 +2216,7 @@ export async function handleH2ServerConnection(
 
 export async function handleH2ServerConnectionAsync(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   initial: Bytes,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,

@@ -1,6 +1,6 @@
 import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Bytes } from "std/io/utf8";
-import { Tls, TlsListener, TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import { NetError, TcpBind, TcpConn, tcpAcceptConnAbortable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, Time } from "std/time";
@@ -330,7 +330,7 @@ async function handleConnectionAsync(
 }
 
 async function peekTlsConnectionStart(
-  conn: TlsStream,
+  conn: Tls.Stream,
   signal: AbortSignal,
 ): Promise<Bytes?> {
   const buf: Bytes = [];
@@ -348,7 +348,7 @@ async function peekTlsConnectionStart(
 }
 
 async function handleTlsConnection(
-  conn: TlsStream,
+  conn: Tls.Stream,
   signal: AbortSignal,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -385,7 +385,7 @@ async function handleTlsConnection(
 }
 
 async function handleTlsConnectionAsync(
-  conn: TlsStream,
+  conn: Tls.Stream,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
@@ -421,14 +421,14 @@ async function handleTlsConnectionAsync(
   conn.close();
 }
 
-async function waitTlsAccept(task: Promise<Result<TlsStream, NetError>>): Promise<TlsStream?> {
+async function waitTlsAccept(task: Promise<Result<Tls.Stream, NetError>>): Promise<Tls.Stream?> {
   const conn = await task catch (_) {
     return null;
   };
   return conn;
 }
 
-async function waitTlsStop(signal: AbortSignal): Promise<TlsStream?> {
+async function waitTlsStop(signal: AbortSignal): Promise<Tls.Stream?> {
   await signal.untilAborted();
   return null;
 }
@@ -472,7 +472,7 @@ async function runServerAsync(
 }
 
 async function runTlsServer(
-  listener: TlsListener,
+  listener: Tls.Listener,
   signal: AbortSignal,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -491,7 +491,7 @@ async function runTlsServer(
 }
 
 async function runTlsServerAsync(
-  listener: TlsListener,
+  listener: Tls.Listener,
   signal: AbortSignal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {

@@ -1,13 +1,1 @@
-export {
-  Tls,
-  TlsClientOptions,
-  TlsConn,
-  TlsQuicInitialSecrets,
-  TlsQuicKeys,
-  TlsQuicSecrets,
-  TlsServerIdentity,
-  TlsServerOptions,
-  TlsSessionState,
-  TlsTicket,
-} from "std/crypto/tls/handshake";
-export { TlsCipher, TlsGroup, TlsVersion } from "std/crypto/tls/wire";
+export { Tls } from "std/crypto/tls/handshake";

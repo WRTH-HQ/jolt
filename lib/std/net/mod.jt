@@ -1,16 +1,5 @@
 export { Dns } from "std/net/dns";
 export { NetError, TcpListener, TcpStream } from "std/net/tcp";
-export {
-  Tls,
-  TlsCipher,
-  TlsConnectOptions,
-  TlsGroup,
-  TlsListenOptions,
-  TlsListener,
-  TlsSniCert,
-  TlsStream,
-  TlsTicket,
-  TlsVersion,
-} from "std/net/tls";
+export { Tls } from "std/net/tls";
 export { Datagram, UdpSocket } from "std/net/udp";
 export { UnixListener, UnixStream } from "std/net/unix";

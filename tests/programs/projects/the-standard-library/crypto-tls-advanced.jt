@@ -2,10 +2,10 @@
 // prints: true true true true true
 
 import { Crypto, Hex, KeyKind, Pem, X509 } from "std/crypto";
-import { Tls, TlsConn, TlsServerIdentity } from "std/crypto/tls";
+import { Tls } from "std/crypto/tls";
 import { Utf8 } from "std/io";
 
-function pump(a: TlsConn, b: TlsConn): Result<void, Error> {
+function pump(a: Tls.Conn, b: Tls.Conn): Result<void, Error> {
   for (let i: usize = 0; i < 16; i += 1) {
     let moved = false;
     const outA = a.takeOutbound();
@@ -25,7 +25,7 @@ function pump(a: TlsConn, b: TlsConn): Result<void, Error> {
   return Ok();
 }
 
-function roundTrip(a: TlsConn, b: TlsConn, msg: string): Result<boolean, Error> {
+function roundTrip(a: Tls.Conn, b: Tls.Conn, msg: string): Result<boolean, Error> {
   const wire = try a.write(Utf8.encode(msg));
   try b.receive(wire);
   const got = try Utf8.decode(b.read(4096));
@@ -128,7 +128,7 @@ function main(): Result<void, Error> {
   const sSni = try Tls.server({
     certs: [alphaDer.clone()],
     key: alphaKey.clone(),
-    selectCert: (name: string): TlsServerIdentity? => {
+    selectCert: (name: string): Tls.ServerIdentity? => {
       if (name === "beta.test") {
         return { certs: [betaDer.clone()], key: betaKey.clone() };
       }

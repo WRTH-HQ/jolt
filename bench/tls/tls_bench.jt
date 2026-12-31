@@ -16,7 +16,7 @@ import {
   X25519,
   X509,
 } from "std/crypto";
-import { Tls, TlsConn, TlsTicket } from "std/crypto/tls";
+import { Tls } from "std/crypto/tls";
 import { Fs } from "std/fs";
 import { Os } from "std/os";
 import { bytesAlloc, bytesConsume, memcpy } from "std/sys/libc";
@@ -119,7 +119,7 @@ function emit(
   );
 }
 
-function driveHandshake(c: TlsConn, s: TlsConn): Result<void, CryptoError> {
+function driveHandshake(c: Tls.Conn, s: Tls.Conn): Result<void, CryptoError> {
   for (let round: i32 = 0; round < 12; round += 1) {
     const c2s = c.takeOutbound();
     if (c2s.length > 0) {
@@ -392,7 +392,7 @@ function benchTlsHandshake(certsDir: string, mode: string): Result<void, CryptoE
     if (tlist.length === 0) {
       return Err(new CryptoError("no session ticket received"));
     }
-    const ticket: TlsTicket = tlist[0].clone();
+    const ticket: Tls.Ticket = tlist[0].clone();
 
     const iters: i32 = 300;
     const t0 = Time.monotonicMs();
@@ -433,7 +433,7 @@ function benchTlsMemory(certsDir: string, countPairs: i32): Result<void, CryptoE
   const caCert = try X509.parseCert(try readPem(certsDir, "ca.pem"));
   const srvCert = try X509.parseCert(try readPem(certsDir, "srv_p256.pem"));
   const srvKey = try X509.parseKey(try readPem(certsDir, "srv_p256.key"));
-  const conns: TlsConn[] = [];
+  const conns: Tls.Conn[] = [];
   const ping = makeBuf(32, 3);
   let sink: usize = 0;
   for (let i: i32 = 0; i < countPairs; i += 1) {
