@@ -19,21 +19,8 @@ import {
 import { CryptoError } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
-import { Sha256 } from "std/crypto/sha256";
 import { Sha384 } from "std/crypto/sha512";
-import {
-  p256GeneratePrivateKey,
-  p256PublicKey,
-  p256SharedSecret,
-  p256SignDigest,
-  p256VerifyDigest,
-} from "std/crypto/ec/p256";
 import { bytesAlloc, memcpy } from "std/sys/libc";
-
-export type P256KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
 
 export type P384KeyPair = {
   publicKey: Bytes;
@@ -806,45 +793,6 @@ function ecVerifyDigest(
     const _b = bnSub(Pointer.of(v[0]), Pointer.of(v[0]), nP, k);
   }
   return bnCmp(Pointer.of(v[0]), rP, k) === 0;
-}
-
-export class P256 {
-  @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
-    return p256PublicKey(privateKey);
-  }
-
-  @mustUse
-  static generate(): Result<P256KeyPair, CryptoError> {
-    const priv = try p256GeneratePrivateKey();
-    const pub = try p256PublicKey(priv);
-    return Ok({ publicKey: pub, privateKey: priv });
-  }
-
-  @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
-    return p256SharedSecret(privateKey, peerPublicKey);
-  }
-
-  @mustUse
-  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
-    return p256SignDigest(privateKey, digest);
-  }
-
-  @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
-    return p256SignDigest(privateKey, Sha256.bytes(message));
-  }
-
-  @mustUse
-  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
-    return p256VerifyDigest(publicKey, digest, signature);
-  }
-
-  @mustUse
-  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
-    return p256VerifyDigest(publicKey, Sha256.bytes(message), signature);
-  }
 }
 
 export class P384 {

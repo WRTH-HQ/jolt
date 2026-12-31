@@ -1,6 +1,5 @@
 import { wrap } from "std/math";
 import { Pointer, asm } from "std/mem";
-import { Hex } from "std/crypto/encoding";
 import {
   CPU_ARM_SHA2,
   CPU_X86_AVX2_BMI2,

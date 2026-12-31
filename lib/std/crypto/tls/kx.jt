@@ -1,5 +1,6 @@
-import { P256, P384 } from "std/crypto/ec/weierstrass";
-import { Ed25519 } from "std/crypto/ed25519";
+import { Ed25519, X25519 } from "std/crypto/curve25519";
+import { P256 } from "std/crypto/ec/p256";
+import { P384 } from "std/crypto/ec/weierstrass";
 import { CryptoError } from "std/crypto/encoding";
 import { X25519MlKem768 } from "std/crypto/mlkem";
 import { Rsa, RsaHash } from "std/crypto/rsa";
@@ -18,7 +19,6 @@ import {
   SIG_RSA_PSS_RSAE_SHA384,
   SIG_RSA_PSS_RSAE_SHA512,
 } from "std/crypto/tls/wire";
-import { X25519 } from "std/crypto/x25519";
 import { Cert, KeyKind, PrivateKey } from "std/crypto/x509/x509";
 
 export type TlsClientKxShare = {

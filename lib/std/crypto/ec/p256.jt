@@ -1,8 +1,9 @@
 import { wrap } from "std/math";
 import { asm, Atomic, Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
-import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, wipePtr } from "std/crypto/hw";
+import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctEqU64, wipePtr } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
+import { Sha256 } from "std/crypto/sha256";
 import { bytesAlloc, calloc, free, memcpy } from "std/sys/libc";
 
 const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
@@ -67,11 +68,6 @@ function ctMask(bit: u64): u64 {
 
 function fastMask(bit: u64): u64 {
   return wrap.sub(0 as u64, bit);
-}
-
-function ctEqU64(a: u64, b: u64): u64 {
-  const x = ctBarrierU64(a ^ b);
-  return ((x | wrap.sub(0 as u64, x)) >> 63) ^ 1;
 }
 
 function feIsZeroBit(a: Pointer<u64>): u64 {
@@ -1554,14 +1550,6 @@ function scMontSqrSoft(out: Pointer<u64>, a: Pointer<u64>): void {
   }
 }
 
-function scMontSqr(out: Pointer<u64>, a: Pointer<u64>): void {
-  if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
-    scMontMulBmi2(out, a, a);
-    return;
-  }
-  scMontSqrSoft(out, a);
-}
-
 function scMontSqrN(out: Pointer<u64>, a: Pointer<u64>, n: i32): void {
   if ((cpuCryptoFeatures() & CPU_X86_AVX2_BMI2) !== 0) {
     scMontMulBmi2(out, a, a);
@@ -2868,7 +2856,7 @@ function decodeDerSig32(sig: Bytes, rOut: Pointer<u64>, sOut: Pointer<u64>): boo
   return true;
 }
 
-export function p256PublicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+function p256PublicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
   if ((privateKey.length as usize) !== 32) {
     return Err(new CryptoError("P-256 private key must be 32 bytes"));
   }
@@ -2902,7 +2890,7 @@ export function p256PublicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
   return Ok(pub);
 }
 
-export function p256GeneratePrivateKey(): Result<Bytes, CryptoError> {
+function p256GeneratePrivateKey(): Result<Bytes, CryptoError> {
   let d: Array<u64, 4> = [0, 0, 0, 0];
   const dP = Pointer.of(d[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
@@ -2917,7 +2905,7 @@ export function p256GeneratePrivateKey(): Result<Bytes, CryptoError> {
   return Err(new CryptoError("failed to generate P-256 private key"));
 }
 
-export function p256SharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+function p256SharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
   if ((privateKey.length as usize) !== 32) {
     return Err(new CryptoError("P-256 private key must be 32 bytes"));
   }
@@ -2949,7 +2937,7 @@ export function p256SharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Resul
   return Ok(out);
 }
 
-export function p256SignDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+function p256SignDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
   if ((privateKey.length as usize) !== 32) {
     return Err(new CryptoError("P-256 private key must be 32 bytes"));
   }
@@ -3043,7 +3031,7 @@ export function p256SignDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, 
   return Err(new CryptoError("P-256 signing failed"));
 }
 
-export function p256VerifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+function p256VerifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
   let qx: Array<u64, 4> = [0, 0, 0, 0];
   let qy: Array<u64, 4> = [0, 0, 0, 0];
   if (!decodeP256PublicKey(publicKey, Pointer.of(qx[0]), Pointer.of(qy[0]))) {
@@ -3150,4 +3138,48 @@ export function p256VerifyDigest(publicKey: Bytes, digest: Bytes, signature: Byt
     return feCmp(Pointer.of(p1x[0]), Pointer.of(rhs[0])) === 0;
   }
   return false;
+}
+
+export type P256KeyPair = {
+  publicKey: Bytes;
+  privateKey: Bytes;
+};
+
+export class P256 {
+  @mustUse
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    return p256PublicKey(privateKey);
+  }
+
+  @mustUse
+  static generate(): Result<P256KeyPair, CryptoError> {
+    const priv = try p256GeneratePrivateKey();
+    const pub = try p256PublicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  @mustUse
+  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+    return p256SharedSecret(privateKey, peerPublicKey);
+  }
+
+  @mustUse
+  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+    return p256SignDigest(privateKey, digest);
+  }
+
+  @mustUse
+  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+    return p256SignDigest(privateKey, Sha256.bytes(message));
+  }
+
+  @mustUse
+  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+    return p256VerifyDigest(publicKey, digest, signature);
+  }
+
+  @mustUse
+  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+    return p256VerifyDigest(publicKey, Sha256.bytes(message), signature);
+  }
 }

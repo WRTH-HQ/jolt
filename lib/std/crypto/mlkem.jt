@@ -9,7 +9,7 @@ import {
   keccakFinalize,
   keccakMultiPtr,
 } from "std/crypto/sha3";
-import { X25519 } from "std/crypto/x25519";
+import { X25519 } from "std/crypto/curve25519";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 
 const Q: u64 = 3329;

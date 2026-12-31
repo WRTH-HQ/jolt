@@ -1,6 +1,6 @@
 import { wrap } from "std/math";
 import { Pointer, asm } from "std/mem";
-import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64 } from "std/crypto/hw";
+import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctEqU64 } from "std/crypto/hw";
 
 export const BN_MAX_LIMBS: usize = 130;
 const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
@@ -89,12 +89,6 @@ export function bnSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: us
   return borrow;
 }
 
-function ctEqU64(a: u64, b: u64): u64 {
-  const x = ctBarrierU64(a ^ b);
-  const nz = (x | wrap.sub(0 as u64, x)) >> 63;
-  return nz ^ 1;
-}
-
 export function bnModAdd(
   out: Pointer<u64>,
   a: Pointer<u64>,
@@ -161,7 +155,7 @@ export function bnMontN0Inv(m0: u64): u64 {
   return wrap.sub(0 as u64, x);
 }
 
-export function bnMontR(outR: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+function bnMontR(outR: Pointer<u64>, m: Pointer<u64>, k: usize): void {
   const mBits = bnBitLen(m, k);
   const totalBits = k * 64;
   if (mBits === totalBits) {
@@ -1981,7 +1975,7 @@ export function bnMontMul(
   bnCmov(out, subPtr, k, useSub);
 }
 
-export function bnMontSqr(
+function bnMontSqr(
   out: Pointer<u64>,
   a: Pointer<u64>,
   m: Pointer<u64>,
@@ -2096,12 +2090,6 @@ export function bnMontSetup(
       bnMontMul(outR2, outR2, basePtr, m, n0Inv, k);
     }
   }
-}
-
-export function bnMontR2(outR2: Pointer<u64>, m: Pointer<u64>, k: usize): void {
-  const n0Inv = bnMontN0Inv(unsafe m.add(0).read());
-  let rOne: Array<u64, 130> = Array.fill(0);
-  bnMontSetup(Pointer.of(rOne[0]), outR2, m, n0Inv, k);
 }
 
 export function bnMontReduce(

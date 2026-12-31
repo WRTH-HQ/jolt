@@ -97,7 +97,7 @@ export function keccakFinalize(st: Pointer<u64>, rate: usize, pos: usize, domain
   keccakF1600(st);
 }
 
-export function keccakSqueeze(
+function keccakSqueeze(
   st: Pointer<u64>,
   rate: usize,
   out: Pointer<u8>,

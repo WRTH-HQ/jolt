@@ -1,6 +1,6 @@
-import { Pointer } from "std/mem";
-import { P256, P384 } from "std/crypto/ec/weierstrass";
-import { Ed25519 } from "std/crypto/ed25519";
+import { Ed25519 } from "std/crypto/curve25519";
+import { P256 } from "std/crypto/ec/p256";
+import { P384 } from "std/crypto/ec/weierstrass";
 import { CryptoError } from "std/crypto/encoding";
 import { Rsa, RsaHash } from "std/crypto/rsa";
 import {

@@ -2596,6 +2596,54 @@ export function sha512CompressBlocks(state: Pointer<u64>, src: Pointer<u8>, bloc
   sha512CompressBlocksScalar(state, src, blocks);
 }
 
+function sha512Finalize(
+  stPtr: Pointer<u64>,
+  bufPtr: Pointer<u8>,
+  bufLen: usize,
+  totalLen: usize,
+  outPtr: Pointer<u8>,
+  outWords: usize,
+): void {
+  unsafe {
+    for (let i: usize = bufLen; i < 256; i += 1) {
+      bufPtr.add(i).write(0);
+    }
+    bufPtr.add(bufLen).write(0x80);
+    const totalTail: usize = bufLen < 112 ? 128 : 256;
+    const bitLenHi: u64 = (totalLen as u64) >> 61;
+    const bitLenLo: u64 = (totalLen as u64) << 3;
+    bufPtr.add(totalTail - 16).write(((bitLenHi >> 56) & 0xff) as u8);
+    bufPtr.add(totalTail - 15).write(((bitLenHi >> 48) & 0xff) as u8);
+    bufPtr.add(totalTail - 14).write(((bitLenHi >> 40) & 0xff) as u8);
+    bufPtr.add(totalTail - 13).write(((bitLenHi >> 32) & 0xff) as u8);
+    bufPtr.add(totalTail - 12).write(((bitLenHi >> 24) & 0xff) as u8);
+    bufPtr.add(totalTail - 11).write(((bitLenHi >> 16) & 0xff) as u8);
+    bufPtr.add(totalTail - 10).write(((bitLenHi >> 8) & 0xff) as u8);
+    bufPtr.add(totalTail - 9).write((bitLenHi & 0xff) as u8);
+    bufPtr.add(totalTail - 8).write(((bitLenLo >> 56) & 0xff) as u8);
+    bufPtr.add(totalTail - 7).write(((bitLenLo >> 48) & 0xff) as u8);
+    bufPtr.add(totalTail - 6).write(((bitLenLo >> 40) & 0xff) as u8);
+    bufPtr.add(totalTail - 5).write(((bitLenLo >> 32) & 0xff) as u8);
+    bufPtr.add(totalTail - 4).write(((bitLenLo >> 24) & 0xff) as u8);
+    bufPtr.add(totalTail - 3).write(((bitLenLo >> 16) & 0xff) as u8);
+    bufPtr.add(totalTail - 2).write(((bitLenLo >> 8) & 0xff) as u8);
+    bufPtr.add(totalTail - 1).write((bitLenLo & 0xff) as u8);
+    sha512CompressBlocks(stPtr, bufPtr, totalTail >> 7);
+    for (let i: usize = 0; i < outWords; i += 1) {
+      const v = stPtr.add(i).read();
+      const p = i * 8;
+      outPtr.add(p).write(((v >> 56) & 0xff) as u8);
+      outPtr.add(p + 1).write(((v >> 48) & 0xff) as u8);
+      outPtr.add(p + 2).write(((v >> 40) & 0xff) as u8);
+      outPtr.add(p + 3).write(((v >> 32) & 0xff) as u8);
+      outPtr.add(p + 4).write(((v >> 24) & 0xff) as u8);
+      outPtr.add(p + 5).write(((v >> 16) & 0xff) as u8);
+      outPtr.add(p + 6).write(((v >> 8) & 0xff) as u8);
+      outPtr.add(p + 7).write((v & 0xff) as u8);
+    }
+  }
+}
+
 export function sha512IntoPtr(src: Pointer<u8>, len: usize, out64: Pointer<u8>): void {
   let state: Array<u64, 8> = [
     0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
@@ -2609,44 +2657,11 @@ export function sha512IntoPtr(src: Pointer<u8>, len: usize, out64: Pointer<u8>):
   const pos = fullBlocks << 7;
   const rem = len - pos;
   let tail: Array<u8, 256> = Array.fill(0);
+  const tailPtr = Pointer.of(tail[0]);
   if (rem > 0) {
-    const _c = unsafe memcpy(Pointer.of(tail[0]), src.add(pos), rem);
+    const _c = unsafe memcpy(tailPtr, src.add(pos), rem);
   }
-  tail[rem] = 0x80;
-  const totalTail: usize = rem < 112 ? 128 : 256;
-  const bitLenHi: u64 = (len as u64) >> 61;
-  const bitLenLo: u64 = (len as u64) << 3;
-  tail[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
-  tail[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
-  tail[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
-  tail[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
-  tail[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
-  tail[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
-  tail[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
-  tail[totalTail - 9] = (bitLenHi & 0xff) as u8;
-  tail[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
-  tail[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
-  tail[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
-  tail[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
-  tail[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
-  tail[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
-  tail[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
-  tail[totalTail - 1] = (bitLenLo & 0xff) as u8;
-  sha512CompressBlocks(stPtr, Pointer.of(tail[0]), totalTail >> 7);
-  unsafe {
-    for (let i: usize = 0; i < 8; i += 1) {
-      const v = state[i];
-      const p = i * 8;
-      out64.add(p).write(((v >> 56) & 0xff) as u8);
-      out64.add(p + 1).write(((v >> 48) & 0xff) as u8);
-      out64.add(p + 2).write(((v >> 40) & 0xff) as u8);
-      out64.add(p + 3).write(((v >> 32) & 0xff) as u8);
-      out64.add(p + 4).write(((v >> 24) & 0xff) as u8);
-      out64.add(p + 5).write(((v >> 16) & 0xff) as u8);
-      out64.add(p + 6).write(((v >> 8) & 0xff) as u8);
-      out64.add(p + 7).write((v & 0xff) as u8);
-    }
-  }
+  sha512Finalize(stPtr, tailPtr, rem, len, out64, 8);
 }
 
 function sha512FeedChunk(
@@ -2704,45 +2719,7 @@ export function sha512MultiPtr(
   if (l3 > 0) {
     bufLen = sha512FeedChunk(stPtr, bufPtr, bufLen, p3, l3);
   }
-  const totalLen = l1 + l2 + l3;
-  for (let i: usize = bufLen; i < 256; i += 1) {
-    buf[i] = 0;
-  }
-  buf[bufLen] = 0x80;
-  const totalTail: usize = bufLen < 112 ? 128 : 256;
-  const bitLenHi: u64 = (totalLen as u64) >> 61;
-  const bitLenLo: u64 = (totalLen as u64) << 3;
-  buf[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
-  buf[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
-  buf[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
-  buf[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
-  buf[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
-  buf[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
-  buf[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
-  buf[totalTail - 9] = (bitLenHi & 0xff) as u8;
-  buf[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
-  buf[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
-  buf[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
-  buf[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
-  buf[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
-  buf[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
-  buf[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
-  buf[totalTail - 1] = (bitLenLo & 0xff) as u8;
-  sha512CompressBlocks(stPtr, bufPtr, totalTail >> 7);
-  unsafe {
-    for (let i: usize = 0; i < 8; i += 1) {
-      const v = state[i];
-      const p = i * 8;
-      out64.add(p).write(((v >> 56) & 0xff) as u8);
-      out64.add(p + 1).write(((v >> 48) & 0xff) as u8);
-      out64.add(p + 2).write(((v >> 40) & 0xff) as u8);
-      out64.add(p + 3).write(((v >> 32) & 0xff) as u8);
-      out64.add(p + 4).write(((v >> 24) & 0xff) as u8);
-      out64.add(p + 5).write(((v >> 16) & 0xff) as u8);
-      out64.add(p + 6).write(((v >> 8) & 0xff) as u8);
-      out64.add(p + 7).write((v & 0xff) as u8);
-    }
-  }
+  sha512Finalize(stPtr, bufPtr, bufLen, l1 + l2 + l3, out64, 8);
 }
 
 export class Sha512 {
@@ -2807,7 +2784,7 @@ export class Sha512 {
   }
 }
 
-export function sha384MultiPtr(
+function sha384MultiPtr(
   p1: Pointer<u8>,
   l1: usize,
   p2: Pointer<u8>,
@@ -2833,45 +2810,7 @@ export function sha384MultiPtr(
   if (l3 > 0) {
     bufLen = sha512FeedChunk(stPtr, bufPtr, bufLen, p3, l3);
   }
-  const totalLen = l1 + l2 + l3;
-  for (let i: usize = bufLen; i < 256; i += 1) {
-    buf[i] = 0;
-  }
-  buf[bufLen] = 0x80;
-  const totalTail: usize = bufLen < 112 ? 128 : 256;
-  const bitLenHi: u64 = (totalLen as u64) >> 61;
-  const bitLenLo: u64 = (totalLen as u64) << 3;
-  buf[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
-  buf[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
-  buf[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
-  buf[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
-  buf[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
-  buf[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
-  buf[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
-  buf[totalTail - 9] = (bitLenHi & 0xff) as u8;
-  buf[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
-  buf[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
-  buf[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
-  buf[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
-  buf[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
-  buf[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
-  buf[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
-  buf[totalTail - 1] = (bitLenLo & 0xff) as u8;
-  sha512CompressBlocks(stPtr, bufPtr, totalTail >> 7);
-  unsafe {
-    for (let i: usize = 0; i < 6; i += 1) {
-      const v = state[i];
-      const p = i * 8;
-      out48.add(p).write(((v >> 56) & 0xff) as u8);
-      out48.add(p + 1).write(((v >> 48) & 0xff) as u8);
-      out48.add(p + 2).write(((v >> 40) & 0xff) as u8);
-      out48.add(p + 3).write(((v >> 32) & 0xff) as u8);
-      out48.add(p + 4).write(((v >> 24) & 0xff) as u8);
-      out48.add(p + 5).write(((v >> 16) & 0xff) as u8);
-      out48.add(p + 6).write(((v >> 8) & 0xff) as u8);
-      out48.add(p + 7).write((v & 0xff) as u8);
-    }
-  }
+  sha512Finalize(stPtr, bufPtr, bufLen, l1 + l2 + l3, out48, 6);
 }
 
 export class Sha384 {

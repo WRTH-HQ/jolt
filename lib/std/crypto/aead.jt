@@ -15,6 +15,93 @@ import {
 import { CryptoError } from "std/crypto/encoding";
 import { memcpy } from "std/sys/libc";
 
+function aesGcmEncrypt(
+  is256: boolean,
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const expectedKey: i64 = is256 ? 32 : 16;
+  const label = is256 ? "AES-256-GCM" : "AES-128-GCM";
+  if (key.length !== expectedKey) {
+    return Err(new CryptoError(`${label} key must be ${expectedKey} bytes`));
+  }
+  if (nonce.length !== 12) {
+    return Err(new CryptoError(`${label} nonce must be 12 bytes`));
+  }
+  if (hasAesGcmHw()) {
+    return is256
+      ? aes256GcmEncryptHw(key, nonce, plaintext, aad)
+      : aes128GcmEncryptHw(key, nonce, plaintext, aad);
+  }
+  return is256
+    ? aes256GcmEncryptSoft(key, nonce, plaintext, aad)
+    : aes128GcmEncryptSoft(key, nonce, plaintext, aad);
+}
+
+function aesGcmEncryptInto(
+  is256: boolean,
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+  out: Bytes,
+): Result<usize, CryptoError> {
+  const expectedKey: i64 = is256 ? 32 : 16;
+  const label = is256 ? "AES-256-GCM" : "AES-128-GCM";
+  if (key.length !== expectedKey) {
+    return Err(new CryptoError(`${label} key must be ${expectedKey} bytes`));
+  }
+  if (nonce.length !== 12) {
+    return Err(new CryptoError(`${label} nonce must be 12 bytes`));
+  }
+  if (hasAesGcmHw()) {
+    return aesGcmEncryptIntoHw(key, is256, nonce, plaintext, aad, out);
+  }
+  const ct = try (
+    is256
+      ? aes256GcmEncryptSoft(key, nonce, plaintext, aad)
+      : aes128GcmEncryptSoft(key, nonce, plaintext, aad)
+  );
+  const n = ct.length as usize;
+  if ((out.length as usize) < n) {
+    return Err(new CryptoError(`${label} output buffer too small`));
+  }
+  if (n > 0) {
+    const _c = unsafe memcpy(out.pointer(), ct.pointer(), n);
+  }
+  return Ok(n);
+}
+
+function aesGcmDecrypt(
+  is256: boolean,
+  key: Bytes,
+  nonce: Bytes,
+  ciphertextAndTag: Bytes,
+  aad: Bytes?,
+): Result<Bytes, CryptoError> {
+  const expectedKey: i64 = is256 ? 32 : 16;
+  const label = is256 ? "AES-256-GCM" : "AES-128-GCM";
+  if (key.length !== expectedKey) {
+    return Err(new CryptoError(`${label} key must be ${expectedKey} bytes`));
+  }
+  if (nonce.length !== 12) {
+    return Err(new CryptoError(`${label} nonce must be 12 bytes`));
+  }
+  if (ciphertextAndTag.length < 16) {
+    return Err(new CryptoError(`${label} ciphertext must include 16-byte authentication tag`));
+  }
+  if (hasAesGcmHw()) {
+    return is256
+      ? aes256GcmDecryptHw(key, nonce, ciphertextAndTag, aad)
+      : aes128GcmDecryptHw(key, nonce, ciphertextAndTag, aad);
+  }
+  return is256
+    ? aes256GcmDecryptSoft(key, nonce, ciphertextAndTag, aad)
+    : aes128GcmDecryptSoft(key, nonce, ciphertextAndTag, aad);
+}
+
 export class AesGcm {
   @mustUse
   static encrypt(
@@ -23,16 +110,7 @@ export class AesGcm {
     plaintext: Bytes,
     aad: Bytes? = null,
   ): Result<Bytes, CryptoError> {
-    if (key.length !== 32) {
-      return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
-    }
-    if (hasAesGcmHw()) {
-      return aes256GcmEncryptHw(key, nonce, plaintext, aad);
-    }
-    return aes256GcmEncryptSoft(key, nonce, plaintext, aad);
+    return aesGcmEncrypt(true, key, nonce, plaintext, aad);
   }
 
   @mustUse
@@ -43,24 +121,7 @@ export class AesGcm {
     aad: Bytes?,
     out: Bytes,
   ): Result<usize, CryptoError> {
-    if (key.length !== 32) {
-      return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
-    }
-    if (hasAesGcmHw()) {
-      return aesGcmEncryptIntoHw(key, true, nonce, plaintext, aad, out);
-    }
-    const ct = try aes256GcmEncryptSoft(key, nonce, plaintext, aad);
-    const n = ct.length as usize;
-    if ((out.length as usize) < n) {
-      return Err(new CryptoError("AES-256-GCM output buffer too small"));
-    }
-    if (n > 0) {
-      const _c = unsafe memcpy(out.pointer(), ct.pointer(), n);
-    }
-    return Ok(n);
+    return aesGcmEncryptInto(true, key, nonce, plaintext, aad, out);
   }
 
   @mustUse
@@ -70,19 +131,7 @@ export class AesGcm {
     ciphertextAndTag: Bytes,
     aad: Bytes? = null,
   ): Result<Bytes, CryptoError> {
-    if (key.length !== 32) {
-      return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
-    }
-    if (ciphertextAndTag.length < 16) {
-      return Err(new CryptoError("AES-256-GCM ciphertext must include 16-byte authentication tag"));
-    }
-    if (hasAesGcmHw()) {
-      return aes256GcmDecryptHw(key, nonce, ciphertextAndTag, aad);
-    }
-    return aes256GcmDecryptSoft(key, nonce, ciphertextAndTag, aad);
+    return aesGcmDecrypt(true, key, nonce, ciphertextAndTag, aad);
   }
 }
 
@@ -94,16 +143,7 @@ export class Aes128Gcm {
     plaintext: Bytes,
     aad: Bytes? = null,
   ): Result<Bytes, CryptoError> {
-    if (key.length !== 16) {
-      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
-    }
-    if (hasAesGcmHw()) {
-      return aes128GcmEncryptHw(key, nonce, plaintext, aad);
-    }
-    return aes128GcmEncryptSoft(key, nonce, plaintext, aad);
+    return aesGcmEncrypt(false, key, nonce, plaintext, aad);
   }
 
   @mustUse
@@ -114,24 +154,7 @@ export class Aes128Gcm {
     aad: Bytes?,
     out: Bytes,
   ): Result<usize, CryptoError> {
-    if (key.length !== 16) {
-      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
-    }
-    if (hasAesGcmHw()) {
-      return aesGcmEncryptIntoHw(key, false, nonce, plaintext, aad, out);
-    }
-    const ct = try aes128GcmEncryptSoft(key, nonce, plaintext, aad);
-    const n = ct.length as usize;
-    if ((out.length as usize) < n) {
-      return Err(new CryptoError("AES-128-GCM output buffer too small"));
-    }
-    if (n > 0) {
-      const _c = unsafe memcpy(out.pointer(), ct.pointer(), n);
-    }
-    return Ok(n);
+    return aesGcmEncryptInto(false, key, nonce, plaintext, aad, out);
   }
 
   @mustUse
@@ -141,18 +164,6 @@ export class Aes128Gcm {
     ciphertextAndTag: Bytes,
     aad: Bytes? = null,
   ): Result<Bytes, CryptoError> {
-    if (key.length !== 16) {
-      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
-    }
-    if (nonce.length !== 12) {
-      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
-    }
-    if (ciphertextAndTag.length < 16) {
-      return Err(new CryptoError("AES-128-GCM ciphertext must include 16-byte authentication tag"));
-    }
-    if (hasAesGcmHw()) {
-      return aes128GcmDecryptHw(key, nonce, ciphertextAndTag, aad);
-    }
-    return aes128GcmDecryptSoft(key, nonce, ciphertextAndTag, aad);
+    return aesGcmDecrypt(false, key, nonce, ciphertextAndTag, aad);
   }
 }

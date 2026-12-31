@@ -1,6 +1,8 @@
 import { wrap } from "std/math";
 import { asm, Atomic, Pointer, sizeOf } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
 import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { randomBytes } from "std/crypto/random";
 import { sha512MultiPtr } from "std/crypto/sha512";
 import { bytesAlloc, calloc } from "std/sys/libc";
 
@@ -2001,4 +2003,86 @@ export function ed25519VerifySoft(
     }
   }
   return ctBarrierU8(diff) === 0;
+}
+
+export type Ed25519KeyPair = {
+  publicKey: Bytes;
+  privateKey: Bytes;
+};
+
+export class Ed25519 {
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
+    }
+    return Ok(ed25519PublicKeySoft(privateKey));
+  }
+
+  static generate(): Result<Ed25519KeyPair, CryptoError> {
+    const priv = randomBytes(32);
+    const pub = try Ed25519.publicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
+    }
+    return Ok(ed25519SignSoft(privateKey, message));
+  }
+
+  static verify(
+    publicKey: Bytes,
+    message: Bytes,
+    signature: Bytes,
+  ): Result<boolean, CryptoError> {
+    if (publicKey.length !== 32) {
+      return Err(new CryptoError("Ed25519 public key must be 32 bytes"));
+    }
+    if (signature.length !== 64) {
+      return Err(new CryptoError("Ed25519 signature must be 64 bytes"));
+    }
+    return Ok(ed25519VerifySoft(publicKey, message, signature));
+  }
+}
+
+export type X25519KeyPair = {
+  publicKey: Bytes;
+  privateKey: Bytes;
+};
+
+export class X25519 {
+  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("X25519 private key must be 32 bytes"));
+    }
+    return Ok(x25519BaseSoft(privateKey));
+  }
+
+  static generate(): Result<X25519KeyPair, CryptoError> {
+    const priv = randomBytes(32);
+    const pub = try X25519.publicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 32) {
+      return Err(new CryptoError("X25519 private key must be 32 bytes"));
+    }
+    if (peerPublicKey.length !== 32) {
+      return Err(new CryptoError("X25519 peer public key must be 32 bytes"));
+    }
+    const secret = x25519Soft(privateKey, peerPublicKey);
+    let acc: u8 = 0;
+    unsafe {
+      const p = secret.pointer();
+      for (let i: usize = 0; i < 32; i += 1) {
+        acc |= p.add(i).read();
+      }
+    }
+    if (ctBarrierU8(acc) === 0) {
+      return Err(new CryptoError("X25519 shared secret derivation failed"));
+    }
+    return Ok(secret);
+  }
 }
