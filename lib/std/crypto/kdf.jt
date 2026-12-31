@@ -1,8 +1,8 @@
 import { Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
-import { getNativeCrypto } from "std/crypto/native";
-import { Sha256 } from "std/crypto/sha256";
-import { Sha384, Sha512 } from "std/crypto/sha512";
+import { wipePtr } from "std/crypto/hw";
+import { Sha256, sha256CompressBlocks, sha256IntoPtr } from "std/crypto/sha256";
+import { Sha384, Sha512, sha512CompressBlocks, sha512IntoPtr } from "std/crypto/sha512";
 import { bytesAlloc, bytesAppend, bytesZero, memcpy } from "std/sys/libc";
 
 function validatePositiveInt(value: number, label: string): Result<usize, CryptoError> {
@@ -12,98 +12,379 @@ function validatePositiveInt(value: number, label: string): Result<usize, Crypto
   return Ok(value as usize);
 }
 
-function tryNativePbkdf2(
-  password: Bytes,
-  salt: Bytes,
-  iterations: i32,
-  keyLen: usize,
-  useSha512: boolean,
-): Bytes? {
-  const ncPtr = getNativeCrypto();
-  if (ncPtr.isNull()) {
-    return null;
+function storeU32Be8(src: Pointer<u32>, dst: Pointer<u8>): void {
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      const w = src.add(i).read();
+      const p = i * 4;
+      dst.add(p).write(((w >> 24) & 0xff) as u8);
+      dst.add(p + 1).write(((w >> 16) & 0xff) as u8);
+      dst.add(p + 2).write(((w >> 8) & 0xff) as u8);
+      dst.add(p + 3).write((w & 0xff) as u8);
+    }
   }
-  const nc = unsafe ncPtr.read();
-  if (nc.ok === 0 || nc.pkcs5Pbkdf2Hmac.isNull()) {
-    return null;
-  }
-  const mdFn = useSha512 ? nc.evpSha512 : nc.evpSha256;
-  if (mdFn.isNull()) {
-    return null;
-  }
-  const md = unsafe mdFn.call<Pointer<u8>>();
-  if (md.isNull()) {
-    return null;
-  }
-  let emptyByte: u8 = 0;
-  const passPtr = password.length > 0 ? password.pointer() : Pointer.of(emptyByte);
-  const saltPtr = salt.length > 0 ? salt.pointer() : Pointer.of(emptyByte);
-  const out = bytesAlloc(keyLen);
-  const rc = unsafe nc.pkcs5Pbkdf2Hmac.call<i32>(
-    passPtr,
-    password.length as i32,
-    saltPtr,
-    salt.length as i32,
-    iterations,
-    md,
-    keyLen as i32,
-    out.pointer(),
-  );
-  if (rc !== 1) {
-    return null;
-  }
-  return out;
 }
 
-function pbkdf2Fallback(
+function storeU64Be8(src: Pointer<u64>, dst: Pointer<u8>): void {
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      const v = src.add(i).read();
+      const p = i * 8;
+      dst.add(p).write(((v >> 56) & 0xff) as u8);
+      dst.add(p + 1).write(((v >> 48) & 0xff) as u8);
+      dst.add(p + 2).write(((v >> 40) & 0xff) as u8);
+      dst.add(p + 3).write(((v >> 32) & 0xff) as u8);
+      dst.add(p + 4).write(((v >> 24) & 0xff) as u8);
+      dst.add(p + 5).write(((v >> 16) & 0xff) as u8);
+      dst.add(p + 6).write(((v >> 8) & 0xff) as u8);
+      dst.add(p + 7).write((v & 0xff) as u8);
+    }
+  }
+}
+
+function pbkdf2Sha256(
   password: Bytes,
   salt: Bytes,
   iterations: usize,
   keyLen: usize,
-  useSha512: boolean,
 ): Bytes {
-  const hashLen: usize = useSha512 ? 64 : 32;
-  const blocks: usize = Math.floor((keyLen + hashLen - 1) / hashLen) as usize;
+  let kBlock: Array<u8, 64> = Array.fill(0);
+  const passLen = password.length as usize;
+  if (passLen > 64) {
+    sha256IntoPtr(password.pointer(), passLen, Pointer.of(kBlock[0]));
+  } else if (passLen > 0) {
+    const _c = unsafe memcpy(Pointer.of(kBlock[0]), password.pointer(), passLen);
+  }
+
+  let padBlk: Array<u8, 64> = Array.fill(0);
+  let ipadState: Array<u32, 8> = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  for (let i: usize = 0; i < 64; i += 1) {
+    padBlk[i] = kBlock[i] ^ 0x36;
+  }
+  sha256CompressBlocks(Pointer.of(ipadState[0]), Pointer.of(padBlk[0]), 1);
+
+  let opadState: Array<u32, 8> = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  for (let i: usize = 0; i < 64; i += 1) {
+    padBlk[i] = kBlock[i] ^ 0x5c;
+  }
+  sha256CompressBlocks(Pointer.of(opadState[0]), Pointer.of(padBlk[0]), 1);
+  wipePtr(Pointer.of(kBlock[0]), 64);
+  wipePtr(Pointer.of(padBlk[0]), 64);
+
+  let workBlk: Array<u8, 64> = Array.fill(0);
+  workBlk[32] = 0x80;
+  workBlk[62] = 0x03;
+  const workPtr = Pointer.of(workBlk[0]);
+
+  let st: Array<u32, 8> = Array.fill(0);
+  const stPtr = Pointer.of(st[0]);
+  const ipadPtr = Pointer.of(ipadState[0]);
+  const opadPtr = Pointer.of(opadState[0]);
+
+  const saltLen = salt.length as usize;
+  const saltPtr = saltLen > 0 ? salt.pointer() : Pointer.null<u8>();
+  const saltFull = saltLen >> 6;
+  const saltPos = saltFull << 6;
+  const saltRem = saltLen - saltPos;
+  const initBitLen: u64 = ((64 + saltLen + 4) as u64) * 8;
+  let tail: Array<u8, 128> = Array.fill(0);
+  const tailPtr = Pointer.of(tail[0]);
+
+  const blocks = (keyLen + 31) >> 5;
   const out = bytesAlloc(keyLen);
   const outPtr = out.pointer();
-  const saltLen = salt.length as usize;
-  const saltBlock = bytesAlloc(saltLen + 4);
-  if (saltLen > 0) {
-    const _c = unsafe memcpy(saltBlock.pointer(), salt.pointer(), saltLen);
-  }
-
   let offset: usize = 0;
+
   for (let blockIdx: usize = 1; blockIdx <= blocks; blockIdx += 1) {
-    const b = blockIdx as u32;
-    saltBlock[saltLen] = ((b >> 24) & 0xff) as u8;
-    saltBlock[saltLen + 1] = ((b >> 16) & 0xff) as u8;
-    saltBlock[saltLen + 2] = ((b >> 8) & 0xff) as u8;
-    saltBlock[saltLen + 3] = (b & 0xff) as u8;
-
-    let u = useSha512
-      ? Sha512.hmacBytes(password, saltBlock)
-      : Sha256.hmacBytes(password, saltBlock);
-    const t = bytesAlloc(hashLen);
-    const _ct = unsafe memcpy(t.pointer(), u.pointer(), hashLen);
-
-    for (let iter: usize = 1; iter < iterations; iter += 1) {
-      u = useSha512
-        ? Sha512.hmacBytes(password, u)
-        : Sha256.hmacBytes(password, u);
-      const tPtr = t.pointer();
-      const uPtr = u.pointer();
-      unsafe {
-        for (let j: usize = 0; j < hashLen; j += 1) {
-          tPtr.add(j).write(tPtr.add(j).read() ^ uPtr.add(j).read());
-        }
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        stPtr.add(i).write(ipadPtr.add(i).read());
       }
     }
+    if (saltFull > 0) {
+      sha256CompressBlocks(stPtr, saltPtr, saltFull);
+    }
+    for (let i: usize = 0; i < 128; i += 1) {
+      tail[i] = 0;
+    }
+    if (saltRem > 0) {
+      const _cs = unsafe memcpy(tailPtr, saltPtr.add(saltPos), saltRem);
+    }
+    const b = blockIdx as u32;
+    tail[saltRem] = ((b >> 24) & 0xff) as u8;
+    tail[saltRem + 1] = ((b >> 16) & 0xff) as u8;
+    tail[saltRem + 2] = ((b >> 8) & 0xff) as u8;
+    tail[saltRem + 3] = (b & 0xff) as u8;
+    let tLen = saltRem + 4;
+    if (tLen >= 64) {
+      sha256CompressBlocks(stPtr, tailPtr, 1);
+      const rem2 = tLen - 64;
+      for (let i: usize = 0; i < rem2; i += 1) {
+        tail[i] = tail[64 + i];
+      }
+      for (let i: usize = rem2; i < 128; i += 1) {
+        tail[i] = 0;
+      }
+      tLen = rem2;
+    }
+    tail[tLen] = 0x80;
+    const totalTail: usize = tLen < 56 ? 64 : 128;
+    tail[totalTail - 8] = ((initBitLen >> 56) & 0xff) as u8;
+    tail[totalTail - 7] = ((initBitLen >> 48) & 0xff) as u8;
+    tail[totalTail - 6] = ((initBitLen >> 40) & 0xff) as u8;
+    tail[totalTail - 5] = ((initBitLen >> 32) & 0xff) as u8;
+    tail[totalTail - 4] = ((initBitLen >> 24) & 0xff) as u8;
+    tail[totalTail - 3] = ((initBitLen >> 16) & 0xff) as u8;
+    tail[totalTail - 2] = ((initBitLen >> 8) & 0xff) as u8;
+    tail[totalTail - 1] = (initBitLen & 0xff) as u8;
+    sha256CompressBlocks(stPtr, tailPtr, totalTail >> 6);
 
+    storeU32Be8(stPtr, workPtr);
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        stPtr.add(i).write(opadPtr.add(i).read());
+      }
+    }
+    sha256CompressBlocks(stPtr, workPtr, 1);
+
+    let a0 = st[0];
+    let a1 = st[1];
+    let a2 = st[2];
+    let a3 = st[3];
+    let a4 = st[4];
+    let a5 = st[5];
+    let a6 = st[6];
+    let a7 = st[7];
+
+    for (let iter: usize = 1; iter < iterations; iter += 1) {
+      storeU32Be8(stPtr, workPtr);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          stPtr.add(i).write(ipadPtr.add(i).read());
+        }
+      }
+      sha256CompressBlocks(stPtr, workPtr, 1);
+
+      storeU32Be8(stPtr, workPtr);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          stPtr.add(i).write(opadPtr.add(i).read());
+        }
+      }
+      sha256CompressBlocks(stPtr, workPtr, 1);
+
+      a0 ^= st[0];
+      a1 ^= st[1];
+      a2 ^= st[2];
+      a3 ^= st[3];
+      a4 ^= st[4];
+      a5 ^= st[5];
+      a6 ^= st[6];
+      a7 ^= st[7];
+    }
+
+    st[0] = a0;
+    st[1] = a1;
+    st[2] = a2;
+    st[3] = a3;
+    st[4] = a4;
+    st[5] = a5;
+    st[6] = a6;
+    st[7] = a7;
+    storeU32Be8(stPtr, workPtr);
     const rem = keyLen - offset;
-    const take = rem < hashLen ? rem : hashLen;
-    const _co = unsafe memcpy(unsafe outPtr.add(offset), t.pointer(), take);
+    const take = rem < 32 ? rem : 32;
+    const _co = unsafe memcpy(outPtr.add(offset), workPtr, take);
     offset += take;
   }
+
+  wipePtr(unsafe ipadPtr.cast<u8>(), 32);
+  wipePtr(unsafe opadPtr.cast<u8>(), 32);
+  wipePtr(workPtr, 64);
+  return out;
+}
+
+function pbkdf2Sha512(
+  password: Bytes,
+  salt: Bytes,
+  iterations: usize,
+  keyLen: usize,
+): Bytes {
+  let kBlock: Array<u8, 128> = Array.fill(0);
+  const passLen = password.length as usize;
+  if (passLen > 128) {
+    sha512IntoPtr(password.pointer(), passLen, Pointer.of(kBlock[0]));
+  } else if (passLen > 0) {
+    const _c = unsafe memcpy(Pointer.of(kBlock[0]), password.pointer(), passLen);
+  }
+
+  let padBlk: Array<u8, 128> = Array.fill(0);
+  let ipadState: Array<u64, 8> = [
+    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+  ];
+  for (let i: usize = 0; i < 128; i += 1) {
+    padBlk[i] = kBlock[i] ^ 0x36;
+  }
+  sha512CompressBlocks(Pointer.of(ipadState[0]), Pointer.of(padBlk[0]), 1);
+
+  let opadState: Array<u64, 8> = [
+    0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+    0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+  ];
+  for (let i: usize = 0; i < 128; i += 1) {
+    padBlk[i] = kBlock[i] ^ 0x5c;
+  }
+  sha512CompressBlocks(Pointer.of(opadState[0]), Pointer.of(padBlk[0]), 1);
+  wipePtr(Pointer.of(kBlock[0]), 128);
+  wipePtr(Pointer.of(padBlk[0]), 128);
+
+  let workBlk: Array<u8, 128> = Array.fill(0);
+  workBlk[64] = 0x80;
+  workBlk[126] = 0x06;
+  const workPtr = Pointer.of(workBlk[0]);
+
+  let st: Array<u64, 8> = Array.fill(0);
+  const stPtr = Pointer.of(st[0]);
+  const ipadPtr = Pointer.of(ipadState[0]);
+  const opadPtr = Pointer.of(opadState[0]);
+
+  const saltLen = salt.length as usize;
+  const saltPtr = saltLen > 0 ? salt.pointer() : Pointer.null<u8>();
+  const saltFull = saltLen >> 7;
+  const saltPos = saltFull << 7;
+  const saltRem = saltLen - saltPos;
+  const initTotalLen: u64 = (128 + saltLen + 4) as u64;
+  const bitLenHi: u64 = initTotalLen >> 61;
+  const bitLenLo: u64 = initTotalLen << 3;
+  let tail: Array<u8, 256> = Array.fill(0);
+  const tailPtr = Pointer.of(tail[0]);
+
+  const blocks = (keyLen + 63) >> 6;
+  const out = bytesAlloc(keyLen);
+  const outPtr = out.pointer();
+  let offset: usize = 0;
+
+  for (let blockIdx: usize = 1; blockIdx <= blocks; blockIdx += 1) {
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        stPtr.add(i).write(ipadPtr.add(i).read());
+      }
+    }
+    if (saltFull > 0) {
+      sha512CompressBlocks(stPtr, saltPtr, saltFull);
+    }
+    for (let i: usize = 0; i < 256; i += 1) {
+      tail[i] = 0;
+    }
+    if (saltRem > 0) {
+      const _cs = unsafe memcpy(tailPtr, saltPtr.add(saltPos), saltRem);
+    }
+    const b = blockIdx as u32;
+    tail[saltRem] = ((b >> 24) & 0xff) as u8;
+    tail[saltRem + 1] = ((b >> 16) & 0xff) as u8;
+    tail[saltRem + 2] = ((b >> 8) & 0xff) as u8;
+    tail[saltRem + 3] = (b & 0xff) as u8;
+    let tLen = saltRem + 4;
+    if (tLen >= 128) {
+      sha512CompressBlocks(stPtr, tailPtr, 1);
+      const rem2 = tLen - 128;
+      for (let i: usize = 0; i < rem2; i += 1) {
+        tail[i] = tail[128 + i];
+      }
+      for (let i: usize = rem2; i < 256; i += 1) {
+        tail[i] = 0;
+      }
+      tLen = rem2;
+    }
+    tail[tLen] = 0x80;
+    const totalTail: usize = tLen < 112 ? 128 : 256;
+    tail[totalTail - 16] = ((bitLenHi >> 56) & 0xff) as u8;
+    tail[totalTail - 15] = ((bitLenHi >> 48) & 0xff) as u8;
+    tail[totalTail - 14] = ((bitLenHi >> 40) & 0xff) as u8;
+    tail[totalTail - 13] = ((bitLenHi >> 32) & 0xff) as u8;
+    tail[totalTail - 12] = ((bitLenHi >> 24) & 0xff) as u8;
+    tail[totalTail - 11] = ((bitLenHi >> 16) & 0xff) as u8;
+    tail[totalTail - 10] = ((bitLenHi >> 8) & 0xff) as u8;
+    tail[totalTail - 9] = (bitLenHi & 0xff) as u8;
+    tail[totalTail - 8] = ((bitLenLo >> 56) & 0xff) as u8;
+    tail[totalTail - 7] = ((bitLenLo >> 48) & 0xff) as u8;
+    tail[totalTail - 6] = ((bitLenLo >> 40) & 0xff) as u8;
+    tail[totalTail - 5] = ((bitLenLo >> 32) & 0xff) as u8;
+    tail[totalTail - 4] = ((bitLenLo >> 24) & 0xff) as u8;
+    tail[totalTail - 3] = ((bitLenLo >> 16) & 0xff) as u8;
+    tail[totalTail - 2] = ((bitLenLo >> 8) & 0xff) as u8;
+    tail[totalTail - 1] = (bitLenLo & 0xff) as u8;
+    sha512CompressBlocks(stPtr, tailPtr, totalTail >> 7);
+
+    storeU64Be8(stPtr, workPtr);
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        stPtr.add(i).write(opadPtr.add(i).read());
+      }
+    }
+    sha512CompressBlocks(stPtr, workPtr, 1);
+
+    let a0 = st[0];
+    let a1 = st[1];
+    let a2 = st[2];
+    let a3 = st[3];
+    let a4 = st[4];
+    let a5 = st[5];
+    let a6 = st[6];
+    let a7 = st[7];
+
+    for (let iter: usize = 1; iter < iterations; iter += 1) {
+      storeU64Be8(stPtr, workPtr);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          stPtr.add(i).write(ipadPtr.add(i).read());
+        }
+      }
+      sha512CompressBlocks(stPtr, workPtr, 1);
+
+      storeU64Be8(stPtr, workPtr);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          stPtr.add(i).write(opadPtr.add(i).read());
+        }
+      }
+      sha512CompressBlocks(stPtr, workPtr, 1);
+
+      a0 ^= st[0];
+      a1 ^= st[1];
+      a2 ^= st[2];
+      a3 ^= st[3];
+      a4 ^= st[4];
+      a5 ^= st[5];
+      a6 ^= st[6];
+      a7 ^= st[7];
+    }
+
+    st[0] = a0;
+    st[1] = a1;
+    st[2] = a2;
+    st[3] = a3;
+    st[4] = a4;
+    st[5] = a5;
+    st[6] = a6;
+    st[7] = a7;
+    storeU64Be8(stPtr, workPtr);
+    const rem = keyLen - offset;
+    const take = rem < 64 ? rem : 64;
+    const _co = unsafe memcpy(outPtr.add(offset), workPtr, take);
+    offset += take;
+  }
+
+  wipePtr(unsafe ipadPtr.cast<u8>(), 64);
+  wipePtr(unsafe opadPtr.cast<u8>(), 64);
+  wipePtr(workPtr, 128);
   return out;
 }
 
@@ -116,13 +397,7 @@ export class Pbkdf2 {
   ): Result<Bytes, CryptoError> {
     const iters = try validatePositiveInt(iterations, "PBKDF2 iterations");
     const keyLen = try validatePositiveInt(length, "PBKDF2 output length");
-    if (iters <= 2147483647 && keyLen <= 2147483647) {
-      const native = tryNativePbkdf2(password, salt, iters as i32, keyLen, false);
-      if (native !== null) {
-        return Ok(native);
-      }
-    }
-    return Ok(pbkdf2Fallback(password, salt, iters, keyLen, false));
+    return Ok(pbkdf2Sha256(password, salt, iters, keyLen));
   }
 
   static sha512(
@@ -133,13 +408,7 @@ export class Pbkdf2 {
   ): Result<Bytes, CryptoError> {
     const iters = try validatePositiveInt(iterations, "PBKDF2 iterations");
     const keyLen = try validatePositiveInt(length, "PBKDF2 output length");
-    if (iters <= 2147483647 && keyLen <= 2147483647) {
-      const native = tryNativePbkdf2(password, salt, iters as i32, keyLen, true);
-      if (native !== null) {
-        return Ok(native);
-      }
-    }
-    return Ok(pbkdf2Fallback(password, salt, iters, keyLen, true));
+    return Ok(pbkdf2Sha512(password, salt, iters, keyLen));
   }
 }
 

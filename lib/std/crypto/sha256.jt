@@ -3,6 +3,7 @@ import { Pointer } from "std/mem";
 import { Hex } from "std/crypto/encoding";
 import {
   CPU_ARM_SHA2,
+  CPU_X86_AVX2_BMI2,
   CPU_X86_SHA,
   cpuCryptoFeatures,
   jolt_v128_add32,
@@ -11,6 +12,7 @@ import {
   jolt_v128_lane32,
   jolt_v128_load,
   jolt_v128_shuf32,
+  jolt_v128_store,
 } from "std/crypto/hw";
 @target("x86_64")
 import {
@@ -25,20 +27,7 @@ import {
   jolt_arm_sha256su0,
   jolt_arm_sha256su1,
 } from "std/crypto/hw";
-import { getNativeCrypto } from "std/crypto/native";
 import { bytesAlloc, memcpy, stringFromPtr, stringViewLen, stringViewPtr } from "std/sys/libc";
-
-function getNativeSha256Fn(): Pointer<u8> {
-  const ncPtr = getNativeCrypto();
-  if (ncPtr.isNull()) {
-    return Pointer.null<u8>();
-  }
-  const raw = unsafe ncPtr.cast<u8>();
-  if ((unsafe raw.read()) === 0) {
-    return Pointer.null<u8>();
-  }
-  return unsafe raw.add(8).cast<Pointer<u8>>().read();
-}
 
 const SHA256_K: Array<u32, 64> = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -53,15 +42,6 @@ const SHA256_K: Array<u32, 64> = [
 
 function rotr32(x: u32, n: u32): u32 {
   return (x >> n) | (x << (32 - n));
-}
-
-function loadBe32(p: Pointer<u8>, off: usize): u32 {
-  unsafe {
-    return ((p.add(off).read() as u32) << 24) |
-      ((p.add(off + 1).read() as u32) << 16) |
-      ((p.add(off + 2).read() as u32) << 8) |
-      (p.add(off + 3).read() as u32);
-  }
 }
 
 @target("x86_64")
@@ -354,18 +334,32 @@ function compressBlocksScalar(state: Pointer<u32>, src: Pointer<u8>, blocks: usi
   let h6 = unsafe state.add(6).read();
   let h7 = unsafe state.add(7).read();
   let w: Array<u32, 64> = Array.fill(0);
+  const wp = Pointer.of(w[0]);
+  const wBytes = unsafe wp.cast<u8>();
+  const kp = Pointer.of(SHA256_K[0]);
 
   for (let blkIdx: usize = 0; blkIdx < blocks; blkIdx += 1) {
     const blk = unsafe src.add(blkIdx * 64);
-    for (let i: usize = 0; i < 16; i += 1) {
-      w[i] = loadBe32(blk, i * 4);
-    }
-    for (let i: usize = 16; i < 64; i += 1) {
-      const w15 = w[i - 15];
-      const w2 = w[i - 2];
-      const s0 = rotr32(w15, 7) ^ rotr32(w15, 18) ^ (w15 >> 3);
-      const s1 = rotr32(w2, 17) ^ rotr32(w2, 19) ^ (w2 >> 10);
-      w[i] = wrap.add(wrap.add(w[i - 16], s0), wrap.add(w[i - 7], s1));
+    unsafe {
+      jolt_v128_store(wBytes, jolt_v128_bswap32(jolt_v128_load(blk)));
+      jolt_v128_store(wBytes.add(16), jolt_v128_bswap32(jolt_v128_load(blk.add(16))));
+      jolt_v128_store(wBytes.add(32), jolt_v128_bswap32(jolt_v128_load(blk.add(32))));
+      jolt_v128_store(wBytes.add(48), jolt_v128_bswap32(jolt_v128_load(blk.add(48))));
+      for (let i: usize = 16; i < 64; i += 2) {
+        const w15a = wp.add(i - 15).read();
+        const w2a = wp.add(i - 2).read();
+        const w15b = wp.add(i - 14).read();
+        const w2b = wp.add(i - 1).read();
+        const s0a = rotr32(w15a, 7) ^ rotr32(w15a, 18) ^ (w15a >> 3);
+        const s1a = rotr32(w2a, 17) ^ rotr32(w2a, 19) ^ (w2a >> 10);
+        const s0b = rotr32(w15b, 7) ^ rotr32(w15b, 18) ^ (w15b >> 3);
+        const s1b = rotr32(w2b, 17) ^ rotr32(w2b, 19) ^ (w2b >> 10);
+        wp.add(i).write(wrap.add(wrap.add(wp.add(i - 16).read(), s0a), wrap.add(wp.add(i - 7).read(), s1a)));
+        wp.add(i + 1).write(wrap.add(wrap.add(wp.add(i - 15).read(), s0b), wrap.add(wp.add(i - 6).read(), s1b)));
+      }
+      for (let i: usize = 0; i < 64; i += 1) {
+        wp.add(i).write(wrap.add(wp.add(i).read(), kp.add(i).read()));
+      }
     }
 
     let a = h0;
@@ -377,46 +371,48 @@ function compressBlocksScalar(state: Pointer<u32>, src: Pointer<u8>, blocks: usi
     let g = h6;
     let h = h7;
 
-    for (let i: usize = 0; i < 64; i += 8) {
-      let t1 = wrap.add(wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)), wrap.add((e & f) ^ (~e & g), wrap.add(SHA256_K[i], w[i])));
-      let t2 = wrap.add(rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22), (a & b) ^ (a & c) ^ (b & c));
-      d = wrap.add(d, t1);
-      h = wrap.add(t1, t2);
+    unsafe {
+      for (let i: usize = 0; i < 64; i += 8) {
+        let t1 = wrap.add(wrap.add(wrap.add(h, wp.add(i).read()), ((f ^ g) & e) ^ g), rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
+        let t2 = wrap.add(rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22), (a & b) | (c & (a | b)));
+        d = wrap.add(d, t1);
+        h = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25)), wrap.add((d & e) ^ (~d & f), wrap.add(SHA256_K[i + 1], w[i + 1])));
-      t2 = wrap.add(rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22), (h & a) ^ (h & b) ^ (a & b));
-      c = wrap.add(c, t1);
-      g = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(g, wp.add(i + 1).read()), ((e ^ f) & d) ^ f), rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
+        t2 = wrap.add(rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22), (h & a) | (b & (h | a)));
+        c = wrap.add(c, t1);
+        g = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25)), wrap.add((c & d) ^ (~c & e), wrap.add(SHA256_K[i + 2], w[i + 2])));
-      t2 = wrap.add(rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22), (g & h) ^ (g & a) ^ (h & a));
-      b = wrap.add(b, t1);
-      f = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(f, wp.add(i + 2).read()), ((d ^ e) & c) ^ e), rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
+        t2 = wrap.add(rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22), (g & h) | (a & (g | h)));
+        b = wrap.add(b, t1);
+        f = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25)), wrap.add((b & c) ^ (~b & d), wrap.add(SHA256_K[i + 3], w[i + 3])));
-      t2 = wrap.add(rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22), (f & g) ^ (f & h) ^ (g & h));
-      a = wrap.add(a, t1);
-      e = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(e, wp.add(i + 3).read()), ((c ^ d) & b) ^ d), rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
+        t2 = wrap.add(rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22), (f & g) | (h & (f | g)));
+        a = wrap.add(a, t1);
+        e = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25)), wrap.add((a & b) ^ (~a & c), wrap.add(SHA256_K[i + 4], w[i + 4])));
-      t2 = wrap.add(rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22), (e & f) ^ (e & g) ^ (f & g));
-      h = wrap.add(h, t1);
-      d = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(d, wp.add(i + 4).read()), ((b ^ c) & a) ^ c), rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
+        t2 = wrap.add(rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22), (e & f) | (g & (e | f)));
+        h = wrap.add(h, t1);
+        d = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25)), wrap.add((h & a) ^ (~h & b), wrap.add(SHA256_K[i + 5], w[i + 5])));
-      t2 = wrap.add(rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22), (d & e) ^ (d & f) ^ (e & f));
-      g = wrap.add(g, t1);
-      c = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(c, wp.add(i + 5).read()), ((a ^ b) & h) ^ b), rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
+        t2 = wrap.add(rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22), (d & e) | (f & (d | e)));
+        g = wrap.add(g, t1);
+        c = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25)), wrap.add((g & h) ^ (~g & a), wrap.add(SHA256_K[i + 6], w[i + 6])));
-      t2 = wrap.add(rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22), (c & d) ^ (c & e) ^ (d & e));
-      f = wrap.add(f, t1);
-      b = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(b, wp.add(i + 6).read()), ((h ^ a) & g) ^ a), rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
+        t2 = wrap.add(rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22), (c & d) | (e & (c | d)));
+        f = wrap.add(f, t1);
+        b = wrap.add(t1, t2);
 
-      t1 = wrap.add(wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25)), wrap.add((f & g) ^ (~f & h), wrap.add(SHA256_K[i + 7], w[i + 7])));
-      t2 = wrap.add(rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22), (b & c) ^ (b & d) ^ (c & d));
-      e = wrap.add(e, t1);
-      a = wrap.add(t1, t2);
+        t1 = wrap.add(wrap.add(wrap.add(a, wp.add(i + 7).read()), ((g ^ h) & f) ^ h), rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
+        t2 = wrap.add(rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22), (b & c) | (d & (b | c)));
+        e = wrap.add(e, t1);
+        a = wrap.add(t1, t2);
+      }
     }
 
     h0 = wrap.add(h0, a);
@@ -442,31 +438,278 @@ function compressBlocksScalar(state: Pointer<u32>, src: Pointer<u8>, blocks: usi
 }
 
 @target("x86_64")
-function hasSha256Hw(): boolean {
-  return (cpuCryptoFeatures() & CPU_X86_SHA) !== 0;
-}
+@targetFeature("+avx2,+bmi,+bmi2")
+function sha256CompressBlocksAvx2(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
+  let h0 = unsafe state.add(0).read();
+  let h1 = unsafe state.add(1).read();
+  let h2 = unsafe state.add(2).read();
+  let h3 = unsafe state.add(3).read();
+  let h4 = unsafe state.add(4).read();
+  let h5 = unsafe state.add(5).read();
+  let h6 = unsafe state.add(6).read();
+  let h7 = unsafe state.add(7).read();
+  let w: Array<u32, 64> = Array.fill(0);
+  const wp = Pointer.of(w[0]);
+  const wBytes = unsafe wp.cast<u8>();
+  const kp = Pointer.of(SHA256_K[0]);
 
-@target("aarch64")
-function hasSha256Hw(): boolean {
-  return (cpuCryptoFeatures() & CPU_ARM_SHA2) !== 0;
-}
+  for (let blkIdx: usize = 0; blkIdx < blocks; blkIdx += 1) {
+    const blk = unsafe src.add(blkIdx * 64);
+    unsafe {
+      jolt_v128_store(wBytes, jolt_v128_bswap32(jolt_v128_load(blk)));
+      jolt_v128_store(wBytes.add(16), jolt_v128_bswap32(jolt_v128_load(blk.add(16))));
+      jolt_v128_store(wBytes.add(32), jolt_v128_bswap32(jolt_v128_load(blk.add(32))));
+      jolt_v128_store(wBytes.add(48), jolt_v128_bswap32(jolt_v128_load(blk.add(48))));
+      for (let i: usize = 16; i < 64; i += 2) {
+        const w15a = wp.add(i - 15).read();
+        const w2a = wp.add(i - 2).read();
+        const w15b = wp.add(i - 14).read();
+        const w2b = wp.add(i - 1).read();
+        const s0a = rotr32(w15a, 7) ^ rotr32(w15a, 18) ^ (w15a >> 3);
+        const s1a = rotr32(w2a, 17) ^ rotr32(w2a, 19) ^ (w2a >> 10);
+        const s0b = rotr32(w15b, 7) ^ rotr32(w15b, 18) ^ (w15b >> 3);
+        const s1b = rotr32(w2b, 17) ^ rotr32(w2b, 19) ^ (w2b >> 10);
+        wp.add(i).write(wrap.add(wrap.add(wp.add(i - 16).read(), s0a), wrap.add(wp.add(i - 7).read(), s1a)));
+        wp.add(i + 1).write(wrap.add(wrap.add(wp.add(i - 15).read(), s0b), wrap.add(wp.add(i - 6).read(), s1b)));
+      }
+      for (let i: usize = 0; i < 64; i += 1) {
+        wp.add(i).write(wrap.add(wp.add(i).read(), kp.add(i).read()));
+      }
+    }
 
-@target("!x86_64", "!aarch64")
-function hasSha256Hw(): boolean {
-  return false;
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    unsafe {
+      for (let i: usize = 0; i < 64; i += 8) {
+        let t1 = wrap.add(wrap.add(wrap.add(h, wp.add(i).read()), ((f ^ g) & e) ^ g), rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
+        let t2 = wrap.add(rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22), (a & b) | (c & (a | b)));
+        d = wrap.add(d, t1);
+        h = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(g, wp.add(i + 1).read()), ((e ^ f) & d) ^ f), rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
+        t2 = wrap.add(rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22), (h & a) | (b & (h | a)));
+        c = wrap.add(c, t1);
+        g = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(f, wp.add(i + 2).read()), ((d ^ e) & c) ^ e), rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
+        t2 = wrap.add(rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22), (g & h) | (a & (g | h)));
+        b = wrap.add(b, t1);
+        f = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(e, wp.add(i + 3).read()), ((c ^ d) & b) ^ d), rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
+        t2 = wrap.add(rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22), (f & g) | (h & (f | g)));
+        a = wrap.add(a, t1);
+        e = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(d, wp.add(i + 4).read()), ((b ^ c) & a) ^ c), rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
+        t2 = wrap.add(rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22), (e & f) | (g & (e | f)));
+        h = wrap.add(h, t1);
+        d = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(c, wp.add(i + 5).read()), ((a ^ b) & h) ^ b), rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
+        t2 = wrap.add(rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22), (d & e) | (f & (d | e)));
+        g = wrap.add(g, t1);
+        c = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(b, wp.add(i + 6).read()), ((h ^ a) & g) ^ a), rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
+        t2 = wrap.add(rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22), (c & d) | (e & (c | d)));
+        f = wrap.add(f, t1);
+        b = wrap.add(t1, t2);
+
+        t1 = wrap.add(wrap.add(wrap.add(a, wp.add(i + 7).read()), ((g ^ h) & f) ^ h), rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
+        t2 = wrap.add(rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22), (b & c) | (d & (b | c)));
+        e = wrap.add(e, t1);
+        a = wrap.add(t1, t2);
+      }
+    }
+
+    h0 = wrap.add(h0, a);
+    h1 = wrap.add(h1, b);
+    h2 = wrap.add(h2, c);
+    h3 = wrap.add(h3, d);
+    h4 = wrap.add(h4, e);
+    h5 = wrap.add(h5, f);
+    h6 = wrap.add(h6, g);
+    h7 = wrap.add(h7, h);
+  }
+
+  unsafe {
+    state.add(0).write(h0);
+    state.add(1).write(h1);
+    state.add(2).write(h2);
+    state.add(3).write(h3);
+    state.add(4).write(h4);
+    state.add(5).write(h5);
+    state.add(6).write(h6);
+    state.add(7).write(h7);
+  }
 }
 
 @target("x86_64")
-function compressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
-  if ((cpuCryptoFeatures() & CPU_X86_SHA) !== 0) {
+@targetFeature("+avx2,+bmi,+bmi2")
+function sha256Compress8xAvx2(state: Pointer<u32>, src: Pointer<u8>, octs: usize): void {
+  let h0 = unsafe state.add(0).read();
+  let h1 = unsafe state.add(1).read();
+  let h2 = unsafe state.add(2).read();
+  let h3 = unsafe state.add(3).read();
+  let h4 = unsafe state.add(4).read();
+  let h5 = unsafe state.add(5).read();
+  let h6 = unsafe state.add(6).read();
+  let h7 = unsafe state.add(7).read();
+  let w8: Array<u32, 512> = Array.fill(0);
+  let tmp: Array<u32, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const wp = Pointer.of(w8[0]);
+  const tp = Pointer.of(tmp[0]);
+  const tBytes = unsafe tp.cast<u8>();
+  const kp = Pointer.of(SHA256_K[0]);
+
+  for (let o: usize = 0; o < octs; o += 1) {
+    const oBase = unsafe src.add(o * 512);
+    unsafe {
+      for (let k: usize = 0; k < 8; k += 1) {
+        const blk = oBase.add(k * 64);
+        jolt_v128_store(tBytes, jolt_v128_bswap32(jolt_v128_load(blk)));
+        jolt_v128_store(tBytes.add(16), jolt_v128_bswap32(jolt_v128_load(blk.add(16))));
+        jolt_v128_store(tBytes.add(32), jolt_v128_bswap32(jolt_v128_load(blk.add(32))));
+        jolt_v128_store(tBytes.add(48), jolt_v128_bswap32(jolt_v128_load(blk.add(48))));
+        for (let i: usize = 0; i < 16; i += 1) {
+          wp.add(i * 8 + k).write(tp.add(i).read());
+        }
+      }
+      for (let i: usize = 16; i < 64; i += 1) {
+        const row = i * 8;
+        const r16 = (i - 16) * 8;
+        const r15 = (i - 15) * 8;
+        const r7 = (i - 7) * 8;
+        const r2 = (i - 2) * 8;
+        for (let k: usize = 0; k < 8; k += 1) {
+          const w15 = wp.add(r15 + k).read();
+          const w2 = wp.add(r2 + k).read();
+          const s0 = rotr32(w15, 7) ^ rotr32(w15, 18) ^ (w15 >> 3);
+          const s1 = rotr32(w2, 17) ^ rotr32(w2, 19) ^ (w2 >> 10);
+          wp.add(row + k).write(wrap.add(wrap.add(wp.add(r16 + k).read(), s0), wrap.add(wp.add(r7 + k).read(), s1)));
+        }
+      }
+      for (let i: usize = 0; i < 64; i += 1) {
+        const ki = kp.add(i).read();
+        const row = i * 8;
+        for (let k: usize = 0; k < 8; k += 1) {
+          wp.add(row + k).write(wrap.add(wp.add(row + k).read(), ki));
+        }
+      }
+    }
+
+    for (let k: usize = 0; k < 8; k += 1) {
+      let a = h0;
+      let b = h1;
+      let c = h2;
+      let d = h3;
+      let e = h4;
+      let f = h5;
+      let g = h6;
+      let h = h7;
+
+      unsafe {
+        const col = wp.add(k);
+        for (let i: usize = 0; i < 64; i += 8) {
+          const row = i * 8;
+          let t1 = wrap.add(wrap.add(wrap.add(h, col.add(row).read()), ((f ^ g) & e) ^ g), rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
+          let t2 = wrap.add(rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22), (a & b) | (c & (a | b)));
+          d = wrap.add(d, t1);
+          h = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(g, col.add(row + 8).read()), ((e ^ f) & d) ^ f), rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
+          t2 = wrap.add(rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22), (h & a) | (b & (h | a)));
+          c = wrap.add(c, t1);
+          g = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(f, col.add(row + 16).read()), ((d ^ e) & c) ^ e), rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
+          t2 = wrap.add(rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22), (g & h) | (a & (g | h)));
+          b = wrap.add(b, t1);
+          f = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(e, col.add(row + 24).read()), ((c ^ d) & b) ^ d), rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
+          t2 = wrap.add(rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22), (f & g) | (h & (f | g)));
+          a = wrap.add(a, t1);
+          e = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(d, col.add(row + 32).read()), ((b ^ c) & a) ^ c), rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
+          t2 = wrap.add(rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22), (e & f) | (g & (e | f)));
+          h = wrap.add(h, t1);
+          d = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(c, col.add(row + 40).read()), ((a ^ b) & h) ^ b), rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
+          t2 = wrap.add(rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22), (d & e) | (f & (d | e)));
+          g = wrap.add(g, t1);
+          c = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(b, col.add(row + 48).read()), ((h ^ a) & g) ^ a), rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
+          t2 = wrap.add(rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22), (c & d) | (e & (c | d)));
+          f = wrap.add(f, t1);
+          b = wrap.add(t1, t2);
+
+          t1 = wrap.add(wrap.add(wrap.add(a, col.add(row + 56).read()), ((g ^ h) & f) ^ h), rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
+          t2 = wrap.add(rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22), (b & c) | (d & (b | c)));
+          e = wrap.add(e, t1);
+          a = wrap.add(t1, t2);
+        }
+      }
+
+      h0 = wrap.add(h0, a);
+      h1 = wrap.add(h1, b);
+      h2 = wrap.add(h2, c);
+      h3 = wrap.add(h3, d);
+      h4 = wrap.add(h4, e);
+      h5 = wrap.add(h5, f);
+      h6 = wrap.add(h6, g);
+      h7 = wrap.add(h7, h);
+    }
+  }
+
+  unsafe {
+    state.add(0).write(h0);
+    state.add(1).write(h1);
+    state.add(2).write(h2);
+    state.add(3).write(h3);
+    state.add(4).write(h4);
+    state.add(5).write(h5);
+    state.add(6).write(h6);
+    state.add(7).write(h7);
+  }
+}
+
+@target("x86_64")
+export function sha256CompressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
+  const feats = cpuCryptoFeatures();
+  if ((feats & CPU_X86_SHA) !== 0) {
     sha256CompressBlocksX86(state, src, blocks);
+    return;
+  }
+  if ((feats & CPU_X86_AVX2_BMI2) !== 0) {
+    const octs = blocks >> 3;
+    if (octs > 0) {
+      sha256Compress8xAvx2(state, src, octs);
+      const done = octs << 3;
+      if (done < blocks) {
+        sha256CompressBlocksAvx2(state, unsafe src.add(done * 64), blocks - done);
+      }
+      return;
+    }
+    sha256CompressBlocksAvx2(state, src, blocks);
     return;
   }
   compressBlocksScalar(state, src, blocks);
 }
 
 @target("aarch64")
-function compressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
+export function sha256CompressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
   if ((cpuCryptoFeatures() & CPU_ARM_SHA2) !== 0) {
     sha256CompressBlocksArm64(state, src, blocks);
     return;
@@ -475,11 +718,11 @@ function compressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): v
 }
 
 @target("!x86_64", "!aarch64")
-function compressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
+export function sha256CompressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
   compressBlocksScalar(state, src, blocks);
 }
 
-function sha256PurePtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
+export function sha256IntoPtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
   let state: Array<u32, 8> = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -487,7 +730,7 @@ function sha256PurePtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
   const stPtr = Pointer.of(state[0]);
   const fullBlocks = len >> 6;
   if (fullBlocks > 0) {
-    compressBlocks(stPtr, src, fullBlocks);
+    sha256CompressBlocks(stPtr, src, fullBlocks);
   }
   const pos = fullBlocks << 6;
   const rem = len - pos;
@@ -506,7 +749,7 @@ function sha256PurePtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
   tail[totalTail - 3] = ((bitLen >> 16) & 0xff) as u8;
   tail[totalTail - 2] = ((bitLen >> 8) & 0xff) as u8;
   tail[totalTail - 1] = (bitLen & 0xff) as u8;
-  compressBlocks(stPtr, Pointer.of(tail[0]), totalTail >> 6);
+  sha256CompressBlocks(stPtr, Pointer.of(tail[0]), totalTail >> 6);
   unsafe {
     for (let i: usize = 0; i < 8; i += 1) {
       const word = state[i];
@@ -517,21 +760,6 @@ function sha256PurePtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
       out32.add(p + 3).write((word & 0xff) as u8);
     }
   }
-}
-
-function sha256IntoPtr(src: Pointer<u8>, len: usize, out32: Pointer<u8>): void {
-  if (hasSha256Hw() || len <= 256) {
-    sha256PurePtr(src, len, out32);
-    return;
-  }
-  const nativeFn = getNativeSha256Fn();
-  if (!nativeFn.isNull()) {
-    let emptyByte: u8 = 0;
-    const inPtr = len > 0 ? src : Pointer.of(emptyByte);
-    const _ret = unsafe nativeFn.call<Pointer<u8>>(inPtr, len, out32);
-    return;
-  }
-  sha256PurePtr(src, len, out32);
 }
 
 function digestToHexString(digest: Pointer<u8>): string {
