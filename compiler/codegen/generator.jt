@@ -66,6 +66,7 @@ import {
   LlvmValue,
   RelocMode,
   VerifierFailureAction,
+  Visibility,
   llvmAddFunction,
   llvmAddFunctionAttribute,
   llvmAddGlobal,
@@ -105,6 +106,7 @@ import {
   llvmGetFirstFunction,
   llvmGetInsertBlock,
   llvmGetLastParam,
+  llvmGetLinkage,
   llvmGetNamedFunction,
   llvmGetNextFunction,
   llvmGetParam,
@@ -129,6 +131,7 @@ import {
   llvmSetModuleDataLayout,
   llvmSetPgoProfileFile,
   llvmSetTarget,
+  llvmSetVisibility,
   llvmVerifyModule,
   llvmVoidType,
 } from "./llvm.jt";
@@ -1836,6 +1839,28 @@ export function writeProgramObjects(
   }
 
   if (cguCount > 1) {
+    if (optimize) {
+      // Mark stdlib helpers LinkOnceOdr so parallel release CGUs can inline across splits without invalidating caches on user edits.
+      const libStart = prog.parts.libraryStart();
+      const fnKeys = g.functions.keys();
+      for (let i: usize = 0; i < (fnKeys.length as usize); i += 1) {
+        const fnId = fnKeys[i];
+        const fnNode = prog.tree.fnNode(fnId);
+        if (fnNode.hasName && fnNode.name.span.start >= libStart) {
+          const fnValOpt = g.functions.get(fnId);
+          if (fnValOpt !== null) {
+            const fnVal = fnValOpt;
+            if (
+              !llvmGetFirstBasicBlock(fnVal).isNull() &&
+              llvmGetLinkage(fnVal) === (Linkage.Internal as u32)
+            ) {
+              llvmSetLinkage(fnVal, Linkage.LinkOnceOdr);
+              llvmSetVisibility(fnVal, Visibility.Hidden);
+            }
+          }
+        }
+      }
+    }
     // Strip unused internal functions before promoteForCguSplit turns them External.
     const dceOpts = llvmCreatePassBuilderOptions();
     const dceErr = llvmRunPasses(mod, "globaldce", machine, dceOpts);

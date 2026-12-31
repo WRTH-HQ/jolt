@@ -275,30 +275,16 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
     fn = llvmGetNextFunction(fn);
   }
 
-  // Debug builds strip foreign bodies before hashing so 1-function edits rebuild only 1 CGU; release builds keep them AvailableExternally so -O3 inlines across CGUs.
-  if (job.optimize === 0) {
-    const stripOpts = llvmCreatePassBuilderOptions();
-    const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
-    llvmDisposePassBuilderOptions(stripOpts);
-    if (stripErr !== null) {
-      llvmModuleDispose(mod);
-      llvmDisposeTargetMachine(machine);
-      llvmContextDispose(ctx);
-      recordJobError(jobPtr, stripErr);
-      return Pointer.null<u8>();
-    }
-  } else {
-    let cfn = llvmGetFirstFunction(mod);
-    while (!cfn.isNull()) {
-      if (
-        !llvmGetFirstBasicBlock(cfn).isNull() &&
-        llvmGetLinkage(cfn) === (Linkage.LinkOnceOdr as u32)
-      ) {
-        llvmSetSubprogram(cfn, Pointer.null<u8>());
-        llvmSetLinkage(cfn, Linkage.AvailableExternally);
-      }
-      cfn = llvmGetNextFunction(cfn);
-    }
+  // Strip foreign user bodies before hashing so 1-function edits rebuild only 1 CGU; foreign LinkOnceOdr core and stdlib helpers stay reachable for release inlining.
+  const stripOpts = llvmCreatePassBuilderOptions();
+  const stripErr = llvmRunPasses(mod, "elim-avail-extern,globaldce", machine, stripOpts);
+  llvmDisposePassBuilderOptions(stripOpts);
+  if (stripErr !== null) {
+    llvmModuleDispose(mod);
+    llvmDisposeTargetMachine(machine);
+    llvmContextDispose(ctx);
+    recordJobError(jobPtr, stripErr);
+    return Pointer.null<u8>();
   }
 
   let cacheDir = "";
@@ -326,6 +312,21 @@ function jolt_cgu_worker_main(arg: Pointer<u8>): Pointer<u8> {
         jobPtr.write(done);
       }
       return Pointer.null<u8>();
+    }
+  }
+
+  // Foreign core and stdlib helpers inline at -O3, then LLVM drops un-inlined bodies instead of duplicating them in every CGU.
+  if (job.optimize !== 0) {
+    let cfn = llvmGetFirstFunction(mod);
+    while (!cfn.isNull()) {
+      if (
+        !llvmGetFirstBasicBlock(cfn).isNull() &&
+        llvmGetLinkage(cfn) === (Linkage.LinkOnceOdr as u32)
+      ) {
+        llvmSetSubprogram(cfn, Pointer.null<u8>());
+        llvmSetLinkage(cfn, Linkage.AvailableExternally);
+      }
+      cfn = llvmGetNextFunction(cfn);
     }
   }
 
