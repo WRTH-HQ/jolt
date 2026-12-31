@@ -28,7 +28,7 @@ Application code may import any safe `std/*` module directly. Third-party depend
 | [`std/cli`](cli.md) | None | `Cli`, `ParsedArgs`, `CliError`, `Ansi` |
 | [`std/collections`](collections.md) | None | `Deque<T>`, `Pool<T>`, `Handle<T>`, `PriorityQueue<T>`, `MultiArray<T>` |
 | [`std/compress`](compress.md) | None | `Deflate`, `Zlib`, `Gzip`, `Checksum`, `CompressError` |
-| [`std/crypto`](crypto.md) | None | `Crypto`, `Sha256`, `Sha512`, `Pbkdf2`, `Hkdf`, `AesGcm`, `Ed25519`, `X25519`, `Hex`, `Base64`, `CryptoError` |
+| [`std/crypto`](crypto.md) | None | `Crypto`, `Sha256`, `Sha384`, `Sha512`, `Sha3_256`, `Sha3_512`, `Blake2b`, `Blake3`, `Hmac`, `Pbkdf2`, `Hkdf`, `Argon2id`, `Scrypt`, `AesGcm`, `Aes128Gcm`, `AesCtr`, `AesCbc`, `ChaCha20Poly1305`, `XChaCha20Poly1305`, `Ed25519`, `X25519`, `Ed448`, `X448`, `P256`, `P384`, `P521`, `Secp256k1`, `Rsa`, `MlKem768`, `X25519MlKem768`, `Pem`, `X509`, `Hex`, `Base64`, `CryptoError` (plus `std/crypto/tls` for `Tls`, `TlsConn`, `Quic`) |
 | [`std/iter`](iter.md) | None | `Iterator<T>`, `Iter`, `RangeIter`, `ArrayIter<T>`, `RepeatIter<T>` |
 | [`std/json`](json.md) | None | `Json`, `JsonValue`, `JsonError` |
 | [`std/log`](log.md) | `io` | `Log`, `Logger`, `LogLevel`, `LogField` |
@@ -49,7 +49,7 @@ Application code may import any safe `std/*` module directly. Third-party depend
 | Module | Permission | Key exports |
 | --- | --- | --- |
 | [`std/http`](http.md) | `net` | `Http`, `HttpClient`, `HttpListener`, `Request`, `Response`, `Router`, `Cookie`, `Multipart`, `Static`, `WebSocket`, `HttpError` |
-| [`std/net`](net.md) | `net` | `Dns`, `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `TlsListener`, `TlsStream`, `NetError` |
+| [`std/net`](net.md) | `net` | `Dns`, `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener`, `UnixStream`, `Tls`, `TlsListener`, `TlsStream`, `NetError` |
 | [`std/time`](time.md) | None | `Time`, `DateTime`, `ZonedDateTime`, `TimeZone`, `AbortController`, `AbortSignal`, `TimeoutError`, `DateTimeError` |
 
 ### Math, memory, randomness, and testing

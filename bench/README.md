@@ -36,6 +36,10 @@ bench/
     pipeline/
     mem_churn/
     arena_burst/
+  tls/                    # Jolt pure-crypto/TLS vs OpenSSL 3 benchmark suite
+    run.py                # paired randomized runner (throughput, p50/p99, CPU, RSS, footprint)
+    tls_bench.jt          # pure-Jolt TLS 1.3 + crypto harness
+    tls_bench_openssl.c   # OpenSSL 3 TLS 1.3 + EVP harness
 ```
 
 Each workload folder contains four standalone implementations (`<name>.jt`, `<name>.go`, `<name>.rs`, `<name>.c`) that run the same workload and print a single JSON line with throughput, elapsed time, error count, and latency percentiles (for network workloads).
@@ -62,4 +66,19 @@ python3 bench/run.py --workload http1,json,cpu_compute --lang jolt,c,rust,go --r
 
 # Build every binary without running
 python3 bench/run.py --build-only
+```
+
+## Pure-Jolt Crypto & TLS vs OpenSSL (`bench/tls/`)
+
+Measures throughput (`MiB/s`, `ops/s`, `hs/s`), latency (`avg`, `p50`, `p95`, `p99`), CPU time per op, Peak RSS (per workload and `KiB/conn` across 1,000 live TLS 1.3 connections), page faults, and total binary + `libssl`/`libcrypto` footprint.
+
+```bash
+# Run the full 36-workload suite + 1,000-conn memory + footprint (3-run paired median)
+python3 bench/tls/run.py --runs 3
+
+# Include 1-2 GiB streaming and 1 GiB single-buffer workloads (verifies digests/tags byte-for-byte)
+python3 bench/tls/run.py --huge --runs 3
+
+# Run only the 1-2 GiB huge workloads
+python3 bench/tls/run.py --only-huge --runs 3
 ```

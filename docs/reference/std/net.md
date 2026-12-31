@@ -78,7 +78,7 @@ All listener, socket, and stream types implement `[Symbol.dispose]()` for automa
 | --- | --- |
 | `Tls` | `Tls.connect(host, port, options?: TlsConnectOptions?)`, `Tls.listen(host, port, options: TlsListenOptions)` (pure-Jolt TLS 1.3 + TLS 1.2 with post-quantum X25519MLKEM768, multi-domain SNI `sniCerts`, ALPN, mTLS, and stateless session tickets) |
 | `TlsListener` | `accept(): Promise<Result<TlsStream, NetError>>`, `localPort(): number`, `close()`, `TlsListener.close(own l)` |
-| `TlsStream` | `alpn(): string`, `version(): TlsVersion`, `cipher(): TlsCipher`, `group(): TlsGroup`, `read`, `readBytes`, `write`, `writeBytes`, `close()`, `TlsStream.close(own s)`, one-shot `TlsStream.exchange(host, port, req, verifyCert)` and `TlsStream.exchangeBytes(host, port, req, verifyCert)` |
+| `TlsStream` | `alpn(): string`, `version(): TlsVersion`, `cipher(): TlsCipher`, `group(): TlsGroup`, `read`, `readBytes`, `write`, `writeBytes`, `close()`, `TlsStream.close(own s)` |
 
 ## Example
 
