@@ -6,6 +6,7 @@ import {
   TlsClientConfig,
   TlsServerConfig,
   defaultTlsClientConfig,
+  defaultTlsServerConfig,
 } from "std/crypto/tls";
 import {
   tls13DeriveTrafficKeys,
@@ -16,7 +17,14 @@ import {
   tls13DecryptRecord,
   tls13EncryptAlert,
   tls13EncryptRecords,
+  tlsAlertPayload,
+  tlsPlainRecord,
 } from "std/crypto/tls/record";
+import {
+  tls12DecryptRecord,
+  tls12EncryptChunk,
+  tls12EncryptRecords,
+} from "std/crypto/tls/tls12";
 import {
   ALERT_CLOSE_NOTIFY,
   ALERT_FATAL,
@@ -26,6 +34,7 @@ import {
   CONTENT_HANDSHAKE,
   HS_KEY_UPDATE,
   HS_NEW_SESSION_TICKET,
+  TLS_VERSION_1_2,
   readU16Be,
   readU24Be,
   suiteHashLen,
@@ -68,7 +77,12 @@ import {
 
 declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promise<i32>;
 
-export { TlsClientConfig, TlsServerConfig, defaultTlsClientConfig } from "std/crypto/tls";
+export {
+  TlsClientConfig,
+  TlsServerConfig,
+  defaultTlsClientConfig,
+  defaultTlsServerConfig,
+} from "std/crypto/tls";
 
 @layout("C")
 type RawBuf = {
@@ -81,12 +95,15 @@ type RawBuf = {
 type TlsSession = {
   lock: u32;
   fd: i32;
+  version: u16;
   suite: u16;
   closed: u8;
   flushing: u8;
   keyLen: u8;
+  ivLen: u8;
   secretLen: u8;
-  pad0: u16;
+  pad0: u8;
+  pad1: u16;
   readSeq: u64;
   writeSeq: u64;
   readKey: Array<u8, 32>;
@@ -192,8 +209,9 @@ function allocTlsSession(fd: i32, st: Tls13SessionState): usize {
     return 0;
   }
   const sess = unsafe raw.cast<TlsSession>();
-  const kLen = suiteKeyLen(st.suite);
-  const sLen = suiteHashLen(st.suite);
+  const kLen = st.readKey.length as usize;
+  const iLen = st.readIv.length as usize;
+  const sLen = st.readSecret.length as usize;
 
   let rk: Array<u8, 32> = Array.fill(0);
   let riv: Array<u8, 12> = Array.fill(0);
@@ -211,12 +229,15 @@ function allocTlsSession(fd: i32, st: Tls13SessionState): usize {
   unsafe sess.write({
     lock: 0,
     fd,
+    version: st.version,
     suite: st.suite,
     closed: 0,
     flushing: 0,
     keyLen: kLen as u8,
+    ivLen: iLen as u8,
     secretLen: sLen as u8,
     pad0: 0,
+    pad1: 0,
     readSeq: st.readSeq,
     writeSeq: st.writeSeq,
     readKey: rk,
@@ -250,15 +271,15 @@ function allocTlsSession(fd: i32, st: Tls13SessionState): usize {
 
 function makeReadTraffic(sv: TlsSession): TlsTrafficState {
   const rk = bytesFromPtr(Pointer.of(sv.readKey[0]), sv.keyLen as usize);
-  const riv = bytesFromPtr(Pointer.of(sv.readIv[0]), 12);
-  const rs = bytesFromPtr(Pointer.of(sv.readSecret[0]), sv.secretLen as usize);
+  const riv = bytesFromPtr(Pointer.of(sv.readIv[0]), sv.ivLen as usize);
+  const rs: Bytes = sv.secretLen > 0 ? bytesFromPtr(Pointer.of(sv.readSecret[0]), sv.secretLen as usize) : [];
   return new TlsTrafficState(true, sv.suite, rk, riv, rs, sv.readSeq);
 }
 
 function makeWriteTraffic(sv: TlsSession): TlsTrafficState {
   const wk = bytesFromPtr(Pointer.of(sv.writeKey[0]), sv.keyLen as usize);
-  const wiv = bytesFromPtr(Pointer.of(sv.writeIv[0]), 12);
-  const ws = bytesFromPtr(Pointer.of(sv.writeSecret[0]), sv.secretLen as usize);
+  const wiv = bytesFromPtr(Pointer.of(sv.writeIv[0]), sv.ivLen as usize);
+  const ws: Bytes = sv.secretLen > 0 ? bytesFromPtr(Pointer.of(sv.writeSecret[0]), sv.secretLen as usize) : [];
   return new TlsTrafficState(true, sv.suite, wk, wiv, ws, sv.writeSeq);
 }
 
@@ -397,6 +418,34 @@ function processSessionRecvLocked(sess: Pointer<TlsSession>): Result<boolean, st
     const header5 = bytesFromPtr(sv.recv.ptr, 5);
     const body = bytesFromPtr(unsafe sv.recv.ptr.add(5), recLen);
     rawBufConsume(Pointer.of(sv.recv), 5 + recLen);
+
+    if (sv.version === TLS_VERSION_1_2) {
+      const rState = makeReadTraffic(sv);
+      const decRes = tls12DecryptRecord(rState, recType, body);
+      if (!decRes.ok) {
+        unsafe sess.write(sv);
+        return Err(decRes.error.message);
+      }
+      sv.readSeq = rState.seq;
+      if (recType === CONTENT_APPLICATION_DATA) {
+        if (decRes.value.length > 0) {
+          const _ok = rawBufAppend(Pointer.of(sv.app), decRes.value.pointer(), decRes.value.length as usize);
+        }
+      } else if (recType === CONTENT_ALERT && decRes.value.length >= 2) {
+        const level = unsafe decRes.value.pointer().read();
+        const desc = unsafe decRes.value.pointer().add(1).read();
+        if (desc === ALERT_CLOSE_NOTIFY) {
+          sv.closed = 1;
+          break;
+        }
+        if (level === ALERT_FATAL) {
+          sv.closed = 1;
+          unsafe sess.write(sv);
+          return Err(`TLS fatal alert received: ${desc}`);
+        }
+      }
+      continue;
+    }
 
     if (recType !== CONTENT_APPLICATION_DATA) {
       if (recType === CONTENT_ALERT && body.length >= 2) {
@@ -612,7 +661,10 @@ async function tlsWriteSession(
     return Err(new NetError("other", "TLS stream is closed"));
   }
   const wState = makeWriteTraffic(sv);
-  const encRes = tls13EncryptRecords(wState, CONTENT_APPLICATION_DATA, data);
+  const encRes =
+    sv.version === TLS_VERSION_1_2
+      ? tls12EncryptRecords(wState, CONTENT_APPLICATION_DATA, data)
+      : tls13EncryptRecords(wState, CONTENT_APPLICATION_DATA, data);
   if (!encRes.ok) {
     sessUnlock(sess);
     return Err(new NetError("other", encRes.error.message));
@@ -642,12 +694,20 @@ function appendBytesLocal(dst: Bytes, src: Bytes): void {
 export class TlsStream {
   private sessAddr: usize;
   private alpnProto: string;
+  private versionId: u16;
   private suiteId: u16;
   private groupId: u16;
 
-  private constructor(sessAddr: usize, alpnProto: string, suiteId: u16, groupId: u16) {
+  private constructor(
+    sessAddr: usize,
+    alpnProto: string,
+    versionId: u16,
+    suiteId: u16,
+    groupId: u16,
+  ) {
     this.sessAddr = sessAddr;
     this.alpnProto = alpnProto;
+    this.versionId = versionId;
     this.suiteId = suiteId;
     this.groupId = groupId;
   }
@@ -677,7 +737,7 @@ export class TlsStream {
       const _c = platformCloseSocket(fd);
       return Err(new NetError("other", "out of memory"));
     }
-    return Ok(new TlsStream(sessAddr, st.alpn.clone(), st.suite, st.group));
+    return Ok(new TlsStream(sessAddr, st.alpn.clone(), st.version, st.suite, st.group));
   }
 
   static connect(
@@ -720,11 +780,15 @@ export class TlsStream {
       const _c = platformCloseSocket(fd);
       return Err(new NetError("other", "out of memory"));
     }
-    return Ok(new TlsStream(sessAddr, st.alpn.clone(), st.suite, st.group));
+    return Ok(new TlsStream(sessAddr, st.alpn.clone(), st.version, st.suite, st.group));
   }
 
   protocol(): string {
     return this.alpnProto.clone();
+  }
+
+  protocolVersion(): u16 {
+    return this.versionId;
   }
 
   cipherSuite(): u16 {
@@ -768,7 +832,13 @@ export class TlsStream {
     let cn: Bytes = [];
     if (fd >= 0 && sv.closed === 0) {
       const wState = makeWriteTraffic(sv);
-      cn = tls13EncryptAlert(wState, ALERT_WARNING, ALERT_CLOSE_NOTIFY);
+      if (sv.version === TLS_VERSION_1_2) {
+        const p = tlsAlertPayload(ALERT_WARNING, ALERT_CLOSE_NOTIFY);
+        const r = tls12EncryptChunk(wState, CONTENT_ALERT, p, 0, 2);
+        cn = r.ok ? r.value : tlsPlainRecord(CONTENT_ALERT, TLS_VERSION_1_2, p);
+      } else {
+        cn = tls13EncryptAlert(wState, ALERT_WARNING, ALERT_CLOSE_NOTIFY);
+      }
     }
     sv.fd = -1;
     sv.closed = 1;
@@ -928,13 +998,10 @@ async function tlsAcceptSession(
   for (let i: usize = 0; i < (certsRes.value.length as usize); i += 1) {
     certDers.push(certsRes.value[i].der.clone());
   }
-  return await TlsStream.acceptWithConfig(fd, {
-    certChain: certDers,
-    privateKey: keyRes.value,
-    alpnProtos,
-    clientCaRoots: [],
-    requireClientCert: false,
-  });
+  return await TlsStream.acceptWithConfig(
+    fd,
+    defaultTlsServerConfig(certDers, keyRes.value, alpnProtos),
+  );
 }
 
 export class TlsListener {

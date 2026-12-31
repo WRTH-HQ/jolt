@@ -14,6 +14,7 @@ import { bytesAlloc, memcpy } from "std/sys/libc";
 
 const Q: u64 = 3329;
 const BARRETT_M: u64 = 10321340;
+const BARRETT_M_FLOOR: u64 = 10321339;
 
 const ZETAS: Array<u16, 128> = [
   1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919, 193, 797, 2786, 3260, 569, 1746,
@@ -59,8 +60,10 @@ export type X25519MlKem768Encapsulation = {
 };
 
 function modQ(x: u64): u16 {
-  const q = (x * BARRETT_M) >> 35;
-  return (x - q * Q) as u16;
+  const q = (x * BARRETT_M_FLOOR) >> 35;
+  const r = x - q * Q;
+  const diff = wrap.sub(r, Q);
+  return (r - (((diff >> 63) ^ 1) * Q)) as u16;
 }
 
 function addQ(a: u16, b: u16): u16 {

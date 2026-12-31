@@ -1,0 +1,307 @@
+import { Aes128Gcm, AesGcm } from "std/crypto/aead";
+import { ChaCha20Poly1305 } from "std/crypto/chacha20";
+import { CryptoError } from "std/crypto/encoding";
+import { tlsHmac } from "std/crypto/tls/keyschedule";
+import { TLS_MAX_PLAINTEXT, TlsTrafficState } from "std/crypto/tls/record";
+import {
+  SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+  SUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+  SUITE_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+  SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+  SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+  SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+  TLS_VERSION_1_2,
+  appendBytes,
+  suiteUsesSha384,
+} from "std/crypto/tls/wire";
+import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
+
+export function isSupportedTls12Suite(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+  );
+}
+
+export function tls12SuiteIsRsa(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+  );
+}
+
+export function tls12SuiteIsChaCha(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+  );
+}
+
+export function tls12SuiteIsAes128(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+  );
+}
+
+export function tls12KeyLen(suite: u16): usize {
+  return tls12SuiteIsAes128(suite) ? 16 : 32;
+}
+
+export function tls12IvLen(suite: u16): usize {
+  return tls12SuiteIsChaCha(suite) ? 12 : 4;
+}
+
+// RFC 5246 §5 P_hash PRF (P_SHA256 or P_SHA384).
+export function tls12Prf(
+  isSha384: boolean,
+  secret: Bytes,
+  label: string,
+  seed: Bytes,
+  outLen: usize,
+): Bytes {
+  const labelBytes = stringToBytes(label);
+  const fullSeed = bytesAlloc((labelBytes.length as usize) + (seed.length as usize));
+  unsafe {
+    if (labelBytes.length > 0) {
+      const _c1 = memcpy(fullSeed.pointer(), labelBytes.pointer(), labelBytes.length as usize);
+    }
+    if (seed.length > 0) {
+      const _c2 = memcpy(
+        fullSeed.pointer().add(labelBytes.length as usize),
+        seed.pointer(),
+        seed.length as usize,
+      );
+    }
+  }
+
+  const out = bytesAlloc(outLen);
+  let a = tlsHmac(isSha384, secret, fullSeed);
+  let pos: usize = 0;
+  while (pos < outLen) {
+    const aSeed = bytesAlloc((a.length as usize) + (fullSeed.length as usize));
+    unsafe {
+      const _c1 = memcpy(aSeed.pointer(), a.pointer(), a.length as usize);
+      const _c2 = memcpy(aSeed.pointer().add(a.length as usize), fullSeed.pointer(), fullSeed.length as usize);
+    }
+    const block = tlsHmac(isSha384, secret, aSeed);
+    const rem = outLen - pos;
+    const take = (block.length as usize) < rem ? (block.length as usize) : rem;
+    const _c3 = unsafe memcpy(out.pointer().add(pos), block.pointer(), take);
+    pos += take;
+    if (pos < outLen) {
+      a = tlsHmac(isSha384, secret, a);
+    }
+  }
+  return out;
+}
+
+export type Tls12KeyBlock = {
+  clientKey: Bytes;
+  serverKey: Bytes;
+  clientIv: Bytes;
+  serverIv: Bytes;
+};
+
+export function tls12DeriveKeys(
+  suite: u16,
+  masterSecret: Bytes,
+  clientRandom: Bytes,
+  serverRandom: Bytes,
+): Tls12KeyBlock {
+  const isSha384 = suiteUsesSha384(suite);
+  const kLen = tls12KeyLen(suite);
+  const ivLen = tls12IvLen(suite);
+  const seed = bytesAlloc(64);
+  unsafe {
+    const _c1 = memcpy(seed.pointer(), serverRandom.pointer(), 32);
+    const _c2 = memcpy(seed.pointer().add(32), clientRandom.pointer(), 32);
+  }
+  const kb = tls12Prf(isSha384, masterSecret, "key expansion", seed, 2 * kLen + 2 * ivLen);
+  const clientKey = bytesAlloc(kLen);
+  const serverKey = bytesAlloc(kLen);
+  const clientIv = bytesAlloc(ivLen);
+  const serverIv = bytesAlloc(ivLen);
+  unsafe {
+    const p = kb.pointer();
+    const _c1 = memcpy(clientKey.pointer(), p, kLen);
+    const _c2 = memcpy(serverKey.pointer(), p.add(kLen), kLen);
+    const _c3 = memcpy(clientIv.pointer(), p.add(2 * kLen), ivLen);
+    const _c4 = memcpy(serverIv.pointer(), p.add(2 * kLen + ivLen), ivLen);
+  }
+  return { clientKey, serverKey, clientIv, serverIv };
+}
+
+function buildTls12Aad(seq: u64, contentType: u8, plainLen: usize): Bytes {
+  const aad = bytesAlloc(13);
+  unsafe {
+    const p = aad.pointer();
+    for (let i: usize = 0; i < 8; i += 1) {
+      const shift = ((7 - i) * 8) as u64;
+      p.add(i).write(((seq >> shift) & 0xff) as u8);
+    }
+    p.add(8).write(contentType);
+    p.add(9).write((TLS_VERSION_1_2 >> 8) as u8);
+    p.add(10).write((TLS_VERSION_1_2 & 0xff) as u8);
+    p.add(11).write(((plainLen >> 8) & 0xff) as u8);
+    p.add(12).write((plainLen & 0xff) as u8);
+  }
+  return aad;
+}
+
+function tls12AeadEncrypt(
+  suite: u16,
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes,
+): Result<Bytes, CryptoError> {
+  if (tls12SuiteIsAes128(suite)) {
+    return Aes128Gcm.encrypt(key, nonce, plaintext, aad);
+  }
+  if (tls12SuiteIsChaCha(suite)) {
+    return ChaCha20Poly1305.encrypt(key, nonce, plaintext, aad);
+  }
+  return AesGcm.encrypt(key, nonce, plaintext, aad);
+}
+
+function tls12AeadDecrypt(
+  suite: u16,
+  key: Bytes,
+  nonce: Bytes,
+  ciphertext: Bytes,
+  aad: Bytes,
+): Result<Bytes, CryptoError> {
+  if (tls12SuiteIsAes128(suite)) {
+    return Aes128Gcm.decrypt(key, nonce, ciphertext, aad);
+  }
+  if (tls12SuiteIsChaCha(suite)) {
+    return ChaCha20Poly1305.decrypt(key, nonce, ciphertext, aad);
+  }
+  return AesGcm.decrypt(key, nonce, ciphertext, aad);
+}
+
+export function tls12EncryptChunk(
+  state: TlsTrafficState,
+  contentType: u8,
+  payload: Bytes,
+  start: usize,
+  chunkLen: usize,
+): Result<Bytes, CryptoError> {
+  const plain = bytesAlloc(chunkLen);
+  if (chunkLen > 0) {
+    const _c = unsafe memcpy(plain.pointer(), payload.pointer().add(start), chunkLen);
+  }
+  const aad = buildTls12Aad(state.seq, contentType, chunkLen);
+  const isChaCha = tls12SuiteIsChaCha(state.suite);
+
+  const nonce = bytesAlloc(12);
+  if (isChaCha) {
+    unsafe {
+      const _c = memcpy(nonce.pointer(), state.iv.pointer(), 12);
+      const np = nonce.pointer();
+      for (let i: usize = 0; i < 8; i += 1) {
+        const shift = ((7 - i) * 8) as u64;
+        np.add(4 + i).write(np.add(4 + i).read() ^ (((state.seq >> shift) & 0xff) as u8));
+      }
+    }
+  } else {
+    unsafe {
+      const _c = memcpy(nonce.pointer(), state.iv.pointer(), 4);
+      const np = nonce.pointer();
+      for (let i: usize = 0; i < 8; i += 1) {
+        const shift = ((7 - i) * 8) as u64;
+        np.add(4 + i).write(((state.seq >> shift) & 0xff) as u8);
+      }
+    }
+  }
+
+  const ct = try tls12AeadEncrypt(state.suite, state.key, nonce, plain, aad);
+  state.seq += 1;
+
+  const explicitLen: usize = isChaCha ? 0 : 8;
+  const bodyLen = explicitLen + (ct.length as usize);
+  const rec = bytesAlloc(5 + bodyLen);
+  unsafe {
+    const rp = rec.pointer();
+    rp.write(contentType);
+    rp.add(1).write((TLS_VERSION_1_2 >> 8) as u8);
+    rp.add(2).write((TLS_VERSION_1_2 & 0xff) as u8);
+    rp.add(3).write(((bodyLen >> 8) & 0xff) as u8);
+    rp.add(4).write((bodyLen & 0xff) as u8);
+    if (explicitLen === 8) {
+      const _c1 = memcpy(rp.add(5), nonce.pointer().add(4), 8);
+    }
+    const _c2 = memcpy(rp.add(5 + explicitLen), ct.pointer(), ct.length as usize);
+  }
+  return Ok(rec);
+}
+
+export function tls12EncryptRecords(
+  state: TlsTrafficState,
+  contentType: u8,
+  payload: Bytes,
+): Result<Bytes, CryptoError> {
+  const total = payload.length as usize;
+  if (total === 0) {
+    return tls12EncryptChunk(state, contentType, payload, 0, 0);
+  }
+  if (total <= TLS_MAX_PLAINTEXT) {
+    return tls12EncryptChunk(state, contentType, payload, 0, total);
+  }
+  const out: Bytes = [];
+  let off: usize = 0;
+  while (off < total) {
+    const rem = total - off;
+    const n = rem < TLS_MAX_PLAINTEXT ? rem : TLS_MAX_PLAINTEXT;
+    const rec = try tls12EncryptChunk(state, contentType, payload, off, n);
+    appendBytes(out, rec);
+    off += n;
+  }
+  return Ok(out);
+}
+
+export function tls12DecryptRecord(
+  state: TlsTrafficState,
+  contentType: u8,
+  body: Bytes,
+): Result<Bytes, CryptoError> {
+  const isChaCha = tls12SuiteIsChaCha(state.suite);
+  const explicitLen: usize = isChaCha ? 0 : 8;
+  const bodyLen = body.length as usize;
+  if (bodyLen < explicitLen + 16) {
+    return Err(new CryptoError("TLS 1.2 AEAD record truncated"));
+  }
+  const plainLen = bodyLen - explicitLen - 16;
+  if (plainLen > TLS_MAX_PLAINTEXT) {
+    return Err(new CryptoError("TLS 1.2 record exceeds maximum plaintext length"));
+  }
+  const nonce = bytesAlloc(12);
+  if (isChaCha) {
+    unsafe {
+      const _c = memcpy(nonce.pointer(), state.iv.pointer(), 12);
+      const np = nonce.pointer();
+      for (let i: usize = 0; i < 8; i += 1) {
+        const shift = ((7 - i) * 8) as u64;
+        np.add(4 + i).write(np.add(4 + i).read() ^ (((state.seq >> shift) & 0xff) as u8));
+      }
+    }
+  } else {
+    unsafe {
+      const _c1 = memcpy(nonce.pointer(), state.iv.pointer(), 4);
+      const _c2 = memcpy(nonce.pointer().add(4), body.pointer(), 8);
+    }
+  }
+  const ctLen = bodyLen - explicitLen;
+  const ct = bytesAlloc(ctLen);
+  const _c = unsafe memcpy(ct.pointer(), body.pointer().add(explicitLen), ctLen);
+  const aad = buildTls12Aad(state.seq, contentType, plainLen);
+  const plain = try tls12AeadDecrypt(state.suite, state.key, nonce, ct, aad);
+  state.seq += 1;
+  return Ok(plain);
+}

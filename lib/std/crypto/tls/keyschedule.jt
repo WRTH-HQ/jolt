@@ -27,9 +27,19 @@ export function tlsHmac(isSha384: boolean, key: Bytes, data: Bytes): Bytes {
 
 export function tlsHkdfExtract(isSha384: boolean, salt: Bytes, ikm: Bytes): Bytes {
   const hLen: usize = isSha384 ? 48 : 32;
-  const actualSalt = salt.length === 0 ? bytesZero(hLen) : salt;
-  const actualIkm = ikm.length === 0 ? bytesZero(hLen) : ikm;
-  return tlsHmac(isSha384, actualSalt, actualIkm);
+  if (salt.length === 0 && ikm.length === 0) {
+    const z = bytesZero(hLen);
+    return tlsHmac(isSha384, z, z);
+  }
+  if (salt.length === 0) {
+    const z = bytesZero(hLen);
+    return tlsHmac(isSha384, z, ikm);
+  }
+  if (ikm.length === 0) {
+    const z = bytesZero(hLen);
+    return tlsHmac(isSha384, salt, z);
+  }
+  return tlsHmac(isSha384, salt, ikm);
 }
 
 // RFC 8446 §7.1 HKDF-Expand-Label.
