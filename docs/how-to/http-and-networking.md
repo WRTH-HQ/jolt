@@ -201,7 +201,7 @@ async function serveHttps(certPath: string, keyPath: string): Promise<Result<voi
 
 On the client side, `Http.fetch("https://...")`, `HttpClient.connect("https://...")`, and `WebSocket.connect("wss://...")` verify certificates against system trust roots by default. Only pass `{ insecure: true }` when testing against a local self-signed certificate.
 
-For raw encrypted sockets without HTTP, use `TlsListener.bind(host, port, certPath, keyPath, ["h2", "http/1.1"])` and `TlsStream.connect(host, port)` from `std/net`.
+For raw encrypted sockets without HTTP, use `Tls.listen(host, port, { cert: certPath, key: keyPath, alpn: ["h2", "http/1.1"] })` and `Tls.connect(host, port)` from `std/net`.
 
 ## Build a TCP server and client
 

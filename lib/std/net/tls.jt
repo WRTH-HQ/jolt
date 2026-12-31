@@ -830,31 +830,7 @@ export class TlsStream {
     return new TlsStream(sessAddr, alpnProto, versionId, suiteId, groupId);
   }
 
-  @deprecated("use Tls.connect(host, port, options?) instead")
-  static connect(
-    host: string,
-    port: number,
-    verifyCert: boolean = true,
-  ): Promise<Result<TlsStream, NetError>> {
-    return tlsConnectImpl(host, port, { verify: verifyCert });
-  }
-
-  @deprecated("use Tls.connect(host, port, { alpn, verify }) instead")
-  static connectAlpn(
-    host: string,
-    port: number,
-    protos: string[],
-    verifyCert: boolean = true,
-  ): Promise<Result<TlsStream, NetError>> {
-    return tlsConnectImpl(host, port, { alpn: protos, verify: verifyCert });
-  }
-
   alpn(): string {
-    return this.alpnProto.clone();
-  }
-
-  @deprecated("use stream.alpn() instead")
-  protocol(): string {
     return this.alpnProto.clone();
   }
 
@@ -1281,17 +1257,6 @@ export class TlsListener {
 
   static fromRaw(fd: i32, ctxAddr: usize): TlsListener {
     return new TlsListener(fd, ctxAddr);
-  }
-
-  @deprecated("use Tls.listen(host, port, { cert, key, alpn }) instead")
-  static bind(
-    host: string,
-    port: number,
-    certPath: string,
-    keyPath: string,
-    alpnProtos: string[]? = null,
-  ): Promise<Result<TlsListener, NetError>> {
-    return tlsListenImpl(host, port, { cert: certPath, key: keyPath, alpn: alpnProtos });
   }
 
   localPort(): number {
