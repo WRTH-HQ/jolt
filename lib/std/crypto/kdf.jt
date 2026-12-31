@@ -1,9 +1,9 @@
 import { Pointer } from "std/mem";
-import { CryptoError } from "std/crypto/encoding";
+import { CryptoError, Hex, secureEqual } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
-import { Sha256, sha256CompressBlocks, sha256IntoPtr } from "std/crypto/sha256";
-import { Sha384, Sha512, sha512CompressBlocks, sha512IntoPtr } from "std/crypto/sha512";
-import { bytesAlloc, bytesAppend, bytesZero, memcpy } from "std/sys/libc";
+import { Sha256, Sha256Hasher, sha256CompressBlocks, sha256IntoPtr } from "std/crypto/sha256";
+import { Sha384, Sha512, Sha512Hasher, sha512CompressBlocks, sha512IntoPtr } from "std/crypto/sha512";
+import { bytesAlloc, bytesAppend, bytesZero, memcpy, stringToBytes } from "std/sys/libc";
 
 function validatePositiveInt(value: number, label: string): Result<usize, CryptoError> {
   if (value - value !== 0.0 || value < 1.0 || Math.floor(value) !== value) {
@@ -521,5 +521,125 @@ export class Hkdf {
   ): Result<Bytes, CryptoError> {
     const prk = Hkdf.extractSha512(salt, ikm);
     return Hkdf.expandSha512(prk, info, length);
+  }
+}
+
+export class Hmac {
+  private kind: u8;
+  private opad: Array<u8, 128>;
+  private blockSize: usize;
+  private inner256: Sha256Hasher;
+  private inner512: Sha512Hasher;
+
+  private constructor(kind: u8, key: Bytes) {
+    this.kind = kind;
+    this.opad = Array.fill(0);
+    this.blockSize = kind === 0 ? 64 : 128;
+    this.inner256 = Sha256.hasher();
+    this.inner512 = kind === 1 ? Sha384.hasher() : Sha512.hasher();
+
+    let kBlock: Array<u8, 128> = Array.fill(0);
+    const keyLen = key.length as usize;
+    if (keyLen > this.blockSize) {
+      if (kind === 0) {
+        sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+      } else if (kind === 1) {
+        const d = Sha384.bytes(key);
+        const _c = unsafe memcpy(Pointer.of(kBlock[0]), d.pointer(), 48);
+      } else {
+        sha512IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+      }
+    } else if (keyLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+    }
+
+    let ipad: Array<u8, 128> = Array.fill(0);
+    for (let i: usize = 0; i < this.blockSize; i += 1) {
+      ipad[i] = kBlock[i] ^ 0x36;
+      this.opad[i] = kBlock[i] ^ 0x5c;
+    }
+    if (kind === 0) {
+      this.inner256.updatePtr(Pointer.of(ipad[0]), 64);
+    } else {
+      this.inner512.updatePtr(Pointer.of(ipad[0]), 128);
+    }
+    wipePtr(Pointer.of(kBlock[0]), 128);
+    wipePtr(Pointer.of(ipad[0]), 128);
+  }
+
+  @mustUse
+  static sha256(key: Bytes): Hmac {
+    return new Hmac(0, key);
+  }
+
+  @mustUse
+  static sha384(key: Bytes): Hmac {
+    return new Hmac(1, key);
+  }
+
+  @mustUse
+  static sha512(key: Bytes): Hmac {
+    return new Hmac(2, key);
+  }
+
+  update(data: Bytes): void {
+    if (this.kind === 0) {
+      this.inner256.update(data);
+    } else {
+      this.inner512.update(data);
+    }
+  }
+
+  updateText(text: string): void {
+    if (this.kind === 0) {
+      this.inner256.updateText(text);
+    } else {
+      this.inner512.updateText(text);
+    }
+  }
+
+  reset(): void {
+    let ipad: Array<u8, 128> = Array.fill(0);
+    for (let i: usize = 0; i < this.blockSize; i += 1) {
+      ipad[i] = this.opad[i] ^ 0x6a;
+    }
+    if (this.kind === 0) {
+      this.inner256.reset();
+      this.inner256.updatePtr(Pointer.of(ipad[0]), 64);
+    } else {
+      this.inner512.reset();
+      this.inner512.updatePtr(Pointer.of(ipad[0]), 128);
+    }
+    wipePtr(Pointer.of(ipad[0]), 128);
+  }
+
+  @mustUse
+  digest(): Bytes {
+    if (this.kind === 0) {
+      const inner = this.inner256.digest();
+      const outer = Sha256.hasher();
+      outer.updatePtr(Pointer.of(this.opad[0]), 64);
+      outer.update(inner);
+      return outer.digest();
+    }
+    const inner = this.inner512.digest();
+    const outer = this.kind === 1 ? Sha384.hasher() : Sha512.hasher();
+    outer.updatePtr(Pointer.of(this.opad[0]), 128);
+    outer.update(inner);
+    return outer.digest();
+  }
+
+  @mustUse
+  digestHex(): string {
+    return Hex.encode(this.digest());
+  }
+
+  @mustUse
+  verify(tag: Bytes): boolean {
+    return secureEqual(this.digest(), tag);
+  }
+
+  [Symbol.dispose](): void {
+    wipePtr(Pointer.of(this.opad[0]), 128);
   }
 }

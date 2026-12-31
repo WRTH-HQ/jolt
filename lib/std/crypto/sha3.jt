@@ -150,7 +150,83 @@ function validateOutLen(length: number): Result<usize, CryptoError> {
   return Ok(length as usize);
 }
 
+export class KeccakHasher {
+  private state: Array<u64, 25>;
+  private rate: usize;
+  private pos: usize;
+  private domainSep: u8;
+  private defaultOutLen: usize;
+
+  constructor(rate: usize, domainSep: u8, defaultOutLen: usize) {
+    this.state = Array.fill(0);
+    this.rate = rate;
+    this.pos = 0;
+    this.domainSep = domainSep;
+    this.defaultOutLen = defaultOutLen;
+  }
+
+  reset(): void {
+    this.state = Array.fill(0);
+    this.pos = 0;
+  }
+
+  update(data: Bytes): void {
+    const len = data.length as usize;
+    if (len > 0) {
+      this.pos = keccakAbsorbChunk(Pointer.of(this.state[0]), this.rate, this.pos, data.pointer(), len);
+    }
+  }
+
+  updateText(text: string): void {
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    if (len > 0) {
+      this.pos = keccakAbsorbChunk(Pointer.of(this.state[0]), this.rate, this.pos, raw.pointer(), len);
+    }
+  }
+
+  @mustUse
+  squeeze(length: number): Result<Bytes, CryptoError> {
+    const outLen = try validateOutLen(length);
+    const out = bytesAlloc(outLen);
+    if (outLen === 0) {
+      return Ok(out);
+    }
+    let st: Array<u64, 25> = Array.fill(0);
+    for (let i: usize = 0; i < 25; i += 1) {
+      st[i] = this.state[i];
+    }
+    const stPtr = Pointer.of(st[0]);
+    keccakFinalize(stPtr, this.rate, this.pos, this.domainSep);
+    keccakSqueeze(stPtr, this.rate, out.pointer(), outLen);
+    return Ok(out);
+  }
+
+  @mustUse
+  digest(): Bytes {
+    const out = bytesAlloc(this.defaultOutLen);
+    let st: Array<u64, 25> = Array.fill(0);
+    for (let i: usize = 0; i < 25; i += 1) {
+      st[i] = this.state[i];
+    }
+    const stPtr = Pointer.of(st[0]);
+    keccakFinalize(stPtr, this.rate, this.pos, this.domainSep);
+    keccakSqueeze(stPtr, this.rate, out.pointer(), this.defaultOutLen);
+    return out;
+  }
+
+  @mustUse
+  digestHex(): string {
+    return Hex.encode(this.digest());
+  }
+}
+
 export class Sha3_256 {
+  @mustUse
+  static hasher(): KeccakHasher {
+    return new KeccakHasher(136, 0x06, 32);
+  }
+
   @mustUse
   static bytes(data: Bytes): Bytes {
     const out = bytesAlloc(32);
@@ -168,6 +244,11 @@ export class Sha3_256 {
 
 export class Sha3_512 {
   @mustUse
+  static hasher(): KeccakHasher {
+    return new KeccakHasher(72, 0x06, 64);
+  }
+
+  @mustUse
   static bytes(data: Bytes): Bytes {
     const out = bytesAlloc(64);
     const len = data.length as usize;
@@ -183,6 +264,11 @@ export class Sha3_512 {
 }
 
 export class Shake128 {
+  @mustUse
+  static hasher(): KeccakHasher {
+    return new KeccakHasher(168, 0x1f, 32);
+  }
+
   @mustUse
   static bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
     const outLen = try validateOutLen(length);
@@ -204,6 +290,11 @@ export class Shake128 {
 }
 
 export class Shake256 {
+  @mustUse
+  static hasher(): KeccakHasher {
+    return new KeccakHasher(136, 0x1f, 64);
+  }
+
   @mustUse
   static bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
     const outLen = try validateOutLen(length);

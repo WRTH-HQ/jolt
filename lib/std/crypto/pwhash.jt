@@ -1,0 +1,784 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { blake2bRawPtr } from "std/crypto/blake";
+import { Base64, CryptoError, secureEqual } from "std/crypto/encoding";
+import { wipePtr } from "std/crypto/hw";
+import { Pbkdf2 } from "std/crypto/kdf";
+import { randomBytes } from "std/crypto/random";
+import { bytesAlloc, calloc, free, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export type Argon2Options = {
+  memoryKiB: number?;
+  timeCost: number?;
+  parallelism: number?;
+  hashLength: number?;
+  secret: Bytes?;
+  associatedData: Bytes?;
+};
+
+export type ScryptOptions = {
+  cost: number?;
+  blockSize: number?;
+  parallelism: number?;
+  length: number?;
+};
+
+function rotr64(x: u64, n: u64): u64 {
+  return (x >> n) | (x << (64 - n));
+}
+
+function rotl32(x: u32, n: u32): u32 {
+  return (x << n) | (x >> (32 - n));
+}
+
+function loadLe32(p: Pointer<u8>): u32 {
+  unsafe {
+    return (p.read() as u32) |
+      ((p.add(1).read() as u32) << 8) |
+      ((p.add(2).read() as u32) << 16) |
+      ((p.add(3).read() as u32) << 24);
+  }
+}
+
+function storeLe32(p: Pointer<u8>, v: u32): void {
+  unsafe {
+    p.write((v & 0xff) as u8);
+    p.add(1).write(((v >> 8) & 0xff) as u8);
+    p.add(2).write(((v >> 16) & 0xff) as u8);
+    p.add(3).write(((v >> 24) & 0xff) as u8);
+  }
+}
+
+function loadLe64(p: Pointer<u8>): u64 {
+  unsafe {
+    return (p.read() as u64) |
+      ((p.add(1).read() as u64) << 8) |
+      ((p.add(2).read() as u64) << 16) |
+      ((p.add(3).read() as u64) << 24) |
+      ((p.add(4).read() as u64) << 32) |
+      ((p.add(5).read() as u64) << 40) |
+      ((p.add(6).read() as u64) << 48) |
+      ((p.add(7).read() as u64) << 56);
+  }
+}
+
+function storeLe64(p: Pointer<u8>, v: u64): void {
+  unsafe {
+    p.write((v & 0xff) as u8);
+    p.add(1).write(((v >> 8) & 0xff) as u8);
+    p.add(2).write(((v >> 16) & 0xff) as u8);
+    p.add(3).write(((v >> 24) & 0xff) as u8);
+    p.add(4).write(((v >> 32) & 0xff) as u8);
+    p.add(5).write(((v >> 40) & 0xff) as u8);
+    p.add(6).write(((v >> 48) & 0xff) as u8);
+    p.add(7).write(((v >> 56) & 0xff) as u8);
+  }
+}
+
+function appendLe32(mut out: Bytes, v: u32): void {
+  out.push((v & 0xff) as u8);
+  out.push(((v >> 8) & 0xff) as u8);
+  out.push(((v >> 16) & 0xff) as u8);
+  out.push(((v >> 24) & 0xff) as u8);
+}
+
+function appendBytesRaw(mut out: Bytes, src: Bytes): void {
+  const n = src.length as usize;
+  for (let i: usize = 0; i < n; i += 1) {
+    out.push(src[i]);
+  }
+}
+
+function argon2Blake2bLong(outPtr: Pointer<u8>, outLen: usize, inPtr: Pointer<u8>, inLen: usize): void {
+  const msg = bytesAlloc(4 + inLen);
+  const mp = msg.pointer();
+  storeLe32(mp, outLen as u32);
+  if (inLen > 0) {
+    const _c = unsafe memcpy(mp.add(4), inPtr, inLen);
+  }
+  if (outLen <= 64) {
+    blake2bRawPtr(outPtr, outLen, mp, 4 + inLen);
+    wipePtr(mp, 4 + inLen);
+    return;
+  }
+  let v: Array<u8, 64> = Array.fill(0);
+  const vp = Pointer.of(v[0]);
+  blake2bRawPtr(vp, 64, mp, 4 + inLen);
+  wipePtr(mp, 4 + inLen);
+
+  // RFC 9106 Section 3.3: r = ceil(outLen / 32) - 2; emit V_1[0..32]..V_r[0..32], then H_{outLen-32r}(V_r).
+  const r: usize = ((outLen + 31) >> 5) - 2;
+  let offset: usize = 0;
+  for (let i: usize = 0; i < r; i += 1) {
+    const _c = unsafe memcpy(outPtr.add(offset), vp, 32);
+    offset += 32;
+    if (i + 1 < r) {
+      let nextV: Array<u8, 64> = Array.fill(0);
+      blake2bRawPtr(Pointer.of(nextV[0]), 64, vp, 64);
+      const _c2 = unsafe memcpy(vp, Pointer.of(nextV[0]), 64);
+    }
+  }
+  blake2bRawPtr(unsafe outPtr.add(offset), outLen - offset, vp, 64);
+  wipePtr(vp, 64);
+}
+
+function blamkaP(v: Pointer<u64>, s0: usize, s1: usize, s2: usize, s3: usize, s4: usize, s5: usize, s6: usize, s7: usize, s8: usize, s9: usize, s10: usize, s11: usize, s12: usize, s13: usize, s14: usize, s15: usize): void {
+  unsafe {
+    let v0 = v.add(s0).read(); let v1 = v.add(s1).read(); let v2 = v.add(s2).read(); let v3 = v.add(s3).read();
+    let v4 = v.add(s4).read(); let v5 = v.add(s5).read(); let v6 = v.add(s6).read(); let v7 = v.add(s7).read();
+    let v8 = v.add(s8).read(); let v9 = v.add(s9).read(); let v10 = v.add(s10).read(); let v11 = v.add(s11).read();
+    let v12 = v.add(s12).read(); let v13 = v.add(s13).read(); let v14 = v.add(s14).read(); let v15 = v.add(s15).read();
+
+    // Columns: (0,4,8,12), (1,5,9,13), (2,6,10,14), (3,7,11,15)
+    v0 = wrap.add(wrap.add(v0, v4), wrap.mul(2 as u64, wrap.mul(v0 & 0xffff_ffff, v4 & 0xffff_ffff)));
+    v12 = rotr64(v12 ^ v0, 32);
+    v8 = wrap.add(wrap.add(v8, v12), wrap.mul(2 as u64, wrap.mul(v8 & 0xffff_ffff, v12 & 0xffff_ffff)));
+    v4 = rotr64(v4 ^ v8, 24);
+    v0 = wrap.add(wrap.add(v0, v4), wrap.mul(2 as u64, wrap.mul(v0 & 0xffff_ffff, v4 & 0xffff_ffff)));
+    v12 = rotr64(v12 ^ v0, 16);
+    v8 = wrap.add(wrap.add(v8, v12), wrap.mul(2 as u64, wrap.mul(v8 & 0xffff_ffff, v12 & 0xffff_ffff)));
+    v4 = rotr64(v4 ^ v8, 63);
+
+    v1 = wrap.add(wrap.add(v1, v5), wrap.mul(2 as u64, wrap.mul(v1 & 0xffff_ffff, v5 & 0xffff_ffff)));
+    v13 = rotr64(v13 ^ v1, 32);
+    v9 = wrap.add(wrap.add(v9, v13), wrap.mul(2 as u64, wrap.mul(v9 & 0xffff_ffff, v13 & 0xffff_ffff)));
+    v5 = rotr64(v5 ^ v9, 24);
+    v1 = wrap.add(wrap.add(v1, v5), wrap.mul(2 as u64, wrap.mul(v1 & 0xffff_ffff, v5 & 0xffff_ffff)));
+    v13 = rotr64(v13 ^ v1, 16);
+    v9 = wrap.add(wrap.add(v9, v13), wrap.mul(2 as u64, wrap.mul(v9 & 0xffff_ffff, v13 & 0xffff_ffff)));
+    v5 = rotr64(v5 ^ v9, 63);
+
+    v2 = wrap.add(wrap.add(v2, v6), wrap.mul(2 as u64, wrap.mul(v2 & 0xffff_ffff, v6 & 0xffff_ffff)));
+    v14 = rotr64(v14 ^ v2, 32);
+    v10 = wrap.add(wrap.add(v10, v14), wrap.mul(2 as u64, wrap.mul(v10 & 0xffff_ffff, v14 & 0xffff_ffff)));
+    v6 = rotr64(v6 ^ v10, 24);
+    v2 = wrap.add(wrap.add(v2, v6), wrap.mul(2 as u64, wrap.mul(v2 & 0xffff_ffff, v6 & 0xffff_ffff)));
+    v14 = rotr64(v14 ^ v2, 16);
+    v10 = wrap.add(wrap.add(v10, v14), wrap.mul(2 as u64, wrap.mul(v10 & 0xffff_ffff, v14 & 0xffff_ffff)));
+    v6 = rotr64(v6 ^ v10, 63);
+
+    v3 = wrap.add(wrap.add(v3, v7), wrap.mul(2 as u64, wrap.mul(v3 & 0xffff_ffff, v7 & 0xffff_ffff)));
+    v15 = rotr64(v15 ^ v3, 32);
+    v11 = wrap.add(wrap.add(v11, v15), wrap.mul(2 as u64, wrap.mul(v11 & 0xffff_ffff, v15 & 0xffff_ffff)));
+    v7 = rotr64(v7 ^ v11, 24);
+    v3 = wrap.add(wrap.add(v3, v7), wrap.mul(2 as u64, wrap.mul(v3 & 0xffff_ffff, v7 & 0xffff_ffff)));
+    v15 = rotr64(v15 ^ v3, 16);
+    v11 = wrap.add(wrap.add(v11, v15), wrap.mul(2 as u64, wrap.mul(v11 & 0xffff_ffff, v15 & 0xffff_ffff)));
+    v7 = rotr64(v7 ^ v11, 63);
+
+    // Diagonals: (0,5,10,15), (1,6,11,12), (2,7,8,13), (3,4,9,14)
+    v0 = wrap.add(wrap.add(v0, v5), wrap.mul(2 as u64, wrap.mul(v0 & 0xffff_ffff, v5 & 0xffff_ffff)));
+    v15 = rotr64(v15 ^ v0, 32);
+    v10 = wrap.add(wrap.add(v10, v15), wrap.mul(2 as u64, wrap.mul(v10 & 0xffff_ffff, v15 & 0xffff_ffff)));
+    v5 = rotr64(v5 ^ v10, 24);
+    v0 = wrap.add(wrap.add(v0, v5), wrap.mul(2 as u64, wrap.mul(v0 & 0xffff_ffff, v5 & 0xffff_ffff)));
+    v15 = rotr64(v15 ^ v0, 16);
+    v10 = wrap.add(wrap.add(v10, v15), wrap.mul(2 as u64, wrap.mul(v10 & 0xffff_ffff, v15 & 0xffff_ffff)));
+    v5 = rotr64(v5 ^ v10, 63);
+
+    v1 = wrap.add(wrap.add(v1, v6), wrap.mul(2 as u64, wrap.mul(v1 & 0xffff_ffff, v6 & 0xffff_ffff)));
+    v12 = rotr64(v12 ^ v1, 32);
+    v11 = wrap.add(wrap.add(v11, v12), wrap.mul(2 as u64, wrap.mul(v11 & 0xffff_ffff, v12 & 0xffff_ffff)));
+    v6 = rotr64(v6 ^ v11, 24);
+    v1 = wrap.add(wrap.add(v1, v6), wrap.mul(2 as u64, wrap.mul(v1 & 0xffff_ffff, v6 & 0xffff_ffff)));
+    v12 = rotr64(v12 ^ v1, 16);
+    v11 = wrap.add(wrap.add(v11, v12), wrap.mul(2 as u64, wrap.mul(v11 & 0xffff_ffff, v12 & 0xffff_ffff)));
+    v6 = rotr64(v6 ^ v11, 63);
+
+    v2 = wrap.add(wrap.add(v2, v7), wrap.mul(2 as u64, wrap.mul(v2 & 0xffff_ffff, v7 & 0xffff_ffff)));
+    v13 = rotr64(v13 ^ v2, 32);
+    v8 = wrap.add(wrap.add(v8, v13), wrap.mul(2 as u64, wrap.mul(v8 & 0xffff_ffff, v13 & 0xffff_ffff)));
+    v7 = rotr64(v7 ^ v8, 24);
+    v2 = wrap.add(wrap.add(v2, v7), wrap.mul(2 as u64, wrap.mul(v2 & 0xffff_ffff, v7 & 0xffff_ffff)));
+    v13 = rotr64(v13 ^ v2, 16);
+    v8 = wrap.add(wrap.add(v8, v13), wrap.mul(2 as u64, wrap.mul(v8 & 0xffff_ffff, v13 & 0xffff_ffff)));
+    v7 = rotr64(v7 ^ v8, 63);
+
+    v3 = wrap.add(wrap.add(v3, v4), wrap.mul(2 as u64, wrap.mul(v3 & 0xffff_ffff, v4 & 0xffff_ffff)));
+    v14 = rotr64(v14 ^ v3, 32);
+    v9 = wrap.add(wrap.add(v9, v14), wrap.mul(2 as u64, wrap.mul(v9 & 0xffff_ffff, v14 & 0xffff_ffff)));
+    v4 = rotr64(v4 ^ v9, 24);
+    v3 = wrap.add(wrap.add(v3, v4), wrap.mul(2 as u64, wrap.mul(v3 & 0xffff_ffff, v4 & 0xffff_ffff)));
+    v14 = rotr64(v14 ^ v3, 16);
+    v9 = wrap.add(wrap.add(v9, v14), wrap.mul(2 as u64, wrap.mul(v9 & 0xffff_ffff, v14 & 0xffff_ffff)));
+    v4 = rotr64(v4 ^ v9, 63);
+
+    v.add(s0).write(v0); v.add(s1).write(v1); v.add(s2).write(v2); v.add(s3).write(v3);
+    v.add(s4).write(v4); v.add(s5).write(v5); v.add(s6).write(v6); v.add(s7).write(v7);
+    v.add(s8).write(v8); v.add(s9).write(v9); v.add(s10).write(v10); v.add(s11).write(v11);
+    v.add(s12).write(v12); v.add(s13).write(v13); v.add(s14).write(v14); v.add(s15).write(v15);
+  }
+}
+
+function argon2FillBlock(
+  prev: Pointer<u64>,
+  ref: Pointer<u64>,
+  next: Pointer<u64>,
+  withXor: boolean,
+): void {
+  let r: Array<u64, 128> = Array.fill(0);
+  let z: Array<u64, 128> = Array.fill(0);
+  const zp = Pointer.of(z[0]);
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const x = prev.add(i).read() ^ ref.add(i).read();
+      r[i] = x;
+      z[i] = x;
+    }
+  }
+  for (let row: usize = 0; row < 8; row += 1) {
+    const b = row * 16;
+    blamkaP(
+      zp,
+      b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6, b + 7,
+      b + 8, b + 9, b + 10, b + 11, b + 12, b + 13, b + 14, b + 15,
+    );
+  }
+  for (let col: usize = 0; col < 8; col += 1) {
+    const c = col * 2;
+    blamkaP(
+      zp,
+      c, c + 1, 16 + c, 17 + c, 32 + c, 33 + c, 48 + c, 49 + c,
+      64 + c, 65 + c, 80 + c, 81 + c, 96 + c, 97 + c, 112 + c, 113 + c,
+    );
+  }
+  unsafe {
+    if (withXor) {
+      for (let i: usize = 0; i < 128; i += 1) {
+        next.add(i).write(next.add(i).read() ^ r[i] ^ z[i]);
+      }
+    } else {
+      for (let i: usize = 0; i < 128; i += 1) {
+        next.add(i).write(r[i] ^ z[i]);
+      }
+    }
+  }
+}
+
+function argon2NextAddresses(
+  addrBlock: Pointer<u64>,
+  inputBlock: Pointer<u64>,
+  zeroBlock: Pointer<u64>,
+): void {
+  unsafe {
+    inputBlock.add(6).write(inputBlock.add(6).read() + 1);
+  }
+  argon2FillBlock(zeroBlock, inputBlock, addrBlock, false);
+  argon2FillBlock(zeroBlock, addrBlock, addrBlock, false);
+}
+
+function validateIntRange(
+  val: number,
+  min: number,
+  max: number,
+  label: string,
+): Result<usize, CryptoError> {
+  if (val - val !== 0.0 || val < min || val > max || Math.floor(val) !== val) {
+    return Err(new CryptoError(`${label} must be an integer between ${min} and ${max}`));
+  }
+  return Ok(val as usize);
+}
+
+function b64EncodeNoPad(data: Bytes): string {
+  const padded = Base64.encode(data);
+  const raw = stringToBytes(padded);
+  let end = raw.length as usize;
+  while (end > 0 && raw[end - 1] === 61) {
+    end -= 1;
+  }
+  const trimmed = bytesAlloc(end);
+  if (end > 0) {
+    const _c = unsafe memcpy(trimmed.pointer(), raw.pointer(), end);
+  }
+  return stringFromBytes(trimmed);
+}
+
+function b64DecodeNoPad(text: string): Result<Bytes, CryptoError> {
+  const raw = stringToBytes(text);
+  const len = raw.length as usize;
+  const mod = len % 4;
+  if (mod === 1) {
+    return Err(new CryptoError("invalid base64 length in Argon2 hash"));
+  }
+  if (mod === 0) {
+    return Base64.decode(text);
+  }
+  const pad = 4 - mod;
+  const padded = bytesAlloc(len + pad);
+  const pp = padded.pointer();
+  if (len > 0) {
+    const _c = unsafe memcpy(pp, raw.pointer(), len);
+  }
+  unsafe {
+    for (let i: usize = 0; i < pad; i += 1) {
+      pp.add(len + i).write(61);
+    }
+  }
+  return Base64.decode(stringFromBytes(padded));
+}
+
+function parseUintAscii(s: string): Result<usize, CryptoError> {
+  const raw = stringToBytes(s);
+  const len = raw.length as usize;
+  if (len === 0) {
+    return Err(new CryptoError("empty integer in Argon2 PHC string"));
+  }
+  let acc: usize = 0;
+  for (let i: usize = 0; i < len; i += 1) {
+    const b = raw[i];
+    if (b < 48 || b > 57) {
+      return Err(new CryptoError("invalid integer in Argon2 PHC string"));
+    }
+    acc = acc * 10 + ((b - 48) as usize);
+  }
+  return Ok(acc);
+}
+
+function splitAscii(text: string, sep: u8): string[] {
+  const raw = stringToBytes(text);
+  const len = raw.length as usize;
+  const parts: string[] = [];
+  let start: usize = 0;
+  for (let i: usize = 0; i <= len; i += 1) {
+    if (i === len || raw[i] === sep) {
+      const partLen = i - start;
+      const buf = bytesAlloc(partLen);
+      if (partLen > 0) {
+        const _c = unsafe memcpy(buf.pointer(), raw.pointer().add(start), partLen);
+      }
+      parts.push(stringFromBytes(buf));
+      start = i + 1;
+    }
+  }
+  return parts;
+}
+
+export class Argon2id {
+  @mustUse
+  static derive(
+    password: Bytes,
+    salt: Bytes,
+    options: Argon2Options? = null,
+  ): Result<Bytes, CryptoError> {
+    const mNum = options !== null && options.memoryKiB !== null ? options.memoryKiB : 19456;
+    const tNum = options !== null && options.timeCost !== null ? options.timeCost : 2;
+    const pNum = options !== null && options.parallelism !== null ? options.parallelism : 1;
+    const lenNum = options !== null && options.hashLength !== null ? options.hashLength : 32;
+    const secret: Bytes = options !== null && options.secret !== null ? options.secret.clone() : [];
+    const ad: Bytes =
+      options !== null && options.associatedData !== null ? options.associatedData.clone() : [];
+
+    const p = try validateIntRange(pNum, 1, 16777215, "Argon2id parallelism");
+    const t = try validateIntRange(tNum, 1, 16777215, "Argon2id timeCost");
+    const m = try validateIntRange(mNum, (8 * p) as number, 4194304, "Argon2id memoryKiB");
+    const tagLen = try validateIntRange(lenNum, 4, 1024, "Argon2id hashLength");
+    if ((salt.length as usize) < 8) {
+      return Err(new CryptoError("Argon2id salt must be at least 8 bytes"));
+    }
+
+    const segLen: usize = Math.floor((m as number) / ((4 * p) as number)) as usize;
+    const q: usize = segLen * 4;
+    const mPrime: usize = q * p;
+
+    const h0Input: Bytes = [];
+    appendLe32(h0Input, p as u32);
+    appendLe32(h0Input, tagLen as u32);
+    appendLe32(h0Input, m as u32);
+    appendLe32(h0Input, t as u32);
+    appendLe32(h0Input, 0x13);
+    appendLe32(h0Input, 2); // Argon2id
+    appendLe32(h0Input, password.length as u32);
+    appendBytesRaw(h0Input, password);
+    appendLe32(h0Input, salt.length as u32);
+    appendBytesRaw(h0Input, salt);
+    appendLe32(h0Input, secret.length as u32);
+    appendBytesRaw(h0Input, secret);
+    appendLe32(h0Input, ad.length as u32);
+    appendBytesRaw(h0Input, ad);
+
+    let h0: Array<u8, 64> = Array.fill(0);
+    blake2bRawPtr(Pointer.of(h0[0]), 64, h0Input.pointer(), h0Input.length as usize);
+    wipePtr(h0Input.pointer(), h0Input.length as usize);
+
+    const totalWords = mPrime * 128;
+    const rawMem = unsafe calloc(totalWords, 8);
+    if (rawMem === null) {
+      wipePtr(Pointer.of(h0[0]), 64);
+      return Err(new CryptoError("Argon2id memory allocation failed"));
+    }
+    const mem = unsafe rawMem.cast<u64>();
+
+    let seedBuf: Array<u8, 72> = Array.fill(0);
+    let blockBytes: Array<u8, 1024> = Array.fill(0);
+    const _ch0 = unsafe memcpy(Pointer.of(seedBuf[0]), Pointer.of(h0[0]), 64);
+    for (let lane: usize = 0; lane < p; lane += 1) {
+      storeLe32(unsafe Pointer.of(seedBuf[0]).add(68), lane as u32);
+      for (let idx: usize = 0; idx < 2; idx += 1) {
+        storeLe32(unsafe Pointer.of(seedBuf[0]).add(64), idx as u32);
+        argon2Blake2bLong(Pointer.of(blockBytes[0]), 1024, Pointer.of(seedBuf[0]), 72);
+        const dst = unsafe mem.add((lane * q + idx) * 128);
+        unsafe {
+          for (let w: usize = 0; w < 128; w += 1) {
+            dst.add(w).write(loadLe64(Pointer.of(blockBytes[0]).add(w * 8)));
+          }
+        }
+      }
+    }
+    wipePtr(Pointer.of(h0[0]), 64);
+    wipePtr(Pointer.of(seedBuf[0]), 72);
+    wipePtr(Pointer.of(blockBytes[0]), 1024);
+
+    let zeroBlock: Array<u64, 128> = Array.fill(0);
+    let inputBlock: Array<u64, 128> = Array.fill(0);
+    let addrBlock: Array<u64, 128> = Array.fill(0);
+    const zeroPtr = Pointer.of(zeroBlock[0]);
+    const inputPtr = Pointer.of(inputBlock[0]);
+    const addrPtr = Pointer.of(addrBlock[0]);
+
+    for (let pass: usize = 0; pass < t; pass += 1) {
+      for (let slice: usize = 0; slice < 4; slice += 1) {
+        for (let lane: usize = 0; lane < p; lane += 1) {
+          const dataIndep = pass === 0 && slice < 2;
+          if (dataIndep) {
+            for (let k: usize = 0; k < 128; k += 1) {
+              inputBlock[k] = 0;
+            }
+            inputBlock[0] = pass as u64;
+            inputBlock[1] = lane as u64;
+            inputBlock[2] = slice as u64;
+            inputBlock[3] = mPrime as u64;
+            inputBlock[4] = t as u64;
+            inputBlock[5] = 2; // Argon2id
+            inputBlock[6] = 0;
+          }
+
+          let startIdx: usize = 0;
+          if (pass === 0 && slice === 0) {
+            startIdx = 2;
+            if (dataIndep) {
+              argon2NextAddresses(addrPtr, inputPtr, zeroPtr);
+            }
+          }
+
+          let currOff = lane * q + slice * segLen + startIdx;
+          let prevOff = currOff === lane * q ? lane * q + q - 1 : currOff - 1;
+
+          for (let i: usize = startIdx; i < segLen; i += 1) {
+            if (currOff % q === 0) {
+              prevOff = lane * q + q - 1;
+            }
+            let pseudoRand: u64 = 0;
+            if (dataIndep) {
+              if ((i % 128) === 0) {
+                argon2NextAddresses(addrPtr, inputPtr, zeroPtr);
+              }
+              pseudoRand = addrBlock[i % 128];
+            } else {
+              pseudoRand = unsafe mem.add(prevOff * 128).read();
+            }
+
+            const j1 = pseudoRand & 0xffff_ffff;
+            const j2 = pseudoRand >> 32;
+            let refLane: usize = (j2 % (p as u64)) as usize;
+            if (pass === 0 && slice === 0) {
+              refLane = lane;
+            }
+
+            let refAreaSize: usize = 0;
+            if (pass === 0) {
+              if (slice === 0) {
+                refAreaSize = i - 1;
+              } else if (refLane === lane) {
+                refAreaSize = slice * segLen + i - 1;
+              } else {
+                refAreaSize = slice * segLen - (i === 0 ? 1 : 0);
+              }
+            } else if (refLane === lane) {
+              refAreaSize = q - segLen + i - 1;
+            } else {
+              refAreaSize = q - segLen - (i === 0 ? 1 : 0);
+            }
+
+            let relPos = (j1 * j1) >> 32;
+            relPos = ((refAreaSize as u64) - 1) - (((refAreaSize as u64) * relPos) >> 32);
+
+            const startPos: usize = pass === 0 ? 0 : (slice === 3 ? 0 : (slice + 1) * segLen);
+            const refIdx = (startPos + (relPos as usize)) % q;
+            const refOff = refLane * q + refIdx;
+
+            argon2FillBlock(
+              unsafe mem.add(prevOff * 128),
+              unsafe mem.add(refOff * 128),
+              unsafe mem.add(currOff * 128),
+              pass > 0,
+            );
+            prevOff = currOff;
+            currOff += 1;
+          }
+        }
+      }
+    }
+
+    let finalBlock: Array<u64, 128> = Array.fill(0);
+    unsafe {
+      for (let w: usize = 0; w < 128; w += 1) {
+        finalBlock[w] = mem.add((q - 1) * 128 + w).read();
+      }
+      for (let lane: usize = 1; lane < p; lane += 1) {
+        const base = (lane * q + q - 1) * 128;
+        for (let w: usize = 0; w < 128; w += 1) {
+          finalBlock[w] ^= mem.add(base + w).read();
+        }
+      }
+    }
+    wipePtr(rawMem, totalWords * 8);
+    unsafe free(rawMem);
+
+    let finalBytes: Array<u8, 1024> = Array.fill(0);
+    for (let w: usize = 0; w < 128; w += 1) {
+      storeLe64(unsafe Pointer.of(finalBytes[0]).add(w * 8), finalBlock[w]);
+    }
+    const out = bytesAlloc(tagLen);
+    argon2Blake2bLong(out.pointer(), tagLen, Pointer.of(finalBytes[0]), 1024);
+    wipePtr(Pointer.of(finalBytes[0]), 1024);
+    wipePtr(unsafe Pointer.of(finalBlock[0]).cast<u8>(), 1024);
+    return Ok(out);
+  }
+
+  @mustUse
+  static hash(password: string, options: Argon2Options? = null): Result<string, CryptoError> {
+    const m = options !== null && options.memoryKiB !== null ? options.memoryKiB : 19456;
+    const t = options !== null && options.timeCost !== null ? options.timeCost : 2;
+    const p = options !== null && options.parallelism !== null ? options.parallelism : 1;
+    const hashLength = options !== null && options.hashLength !== null ? options.hashLength : 32;
+    const salt = randomBytes(16);
+    const sec: Bytes? = options !== null && options.secret !== null ? options.secret.clone() : null;
+    const ad: Bytes? =
+      options !== null && options.associatedData !== null ? options.associatedData.clone() : null;
+    const derived = try Argon2id.derive(stringToBytes(password), salt, {
+      memoryKiB: m,
+      timeCost: t,
+      parallelism: p,
+      hashLength,
+      secret: sec,
+      associatedData: ad,
+    });
+    const mInt = m as usize;
+    const tInt = t as usize;
+    const pInt = p as usize;
+    return Ok(`$argon2id$v=19$m=${mInt},t=${tInt},p=${pInt}$${b64EncodeNoPad(salt)}$${b64EncodeNoPad(derived)}`);
+  }
+
+  @mustUse
+  static verify(password: string, encoded: string): Result<boolean, CryptoError> {
+    const parts = splitAscii(encoded, 36); // '$'
+    if (parts.length !== 6 || parts[0] !== "" || parts[1] !== "argon2id" || parts[2] !== "v=19") {
+      return Err(new CryptoError("invalid Argon2id PHC string"));
+    }
+    const params = splitAscii(parts[3], 44); // ','
+    if (params.length !== 3) {
+      return Err(new CryptoError("invalid Argon2id parameter section"));
+    }
+    const mKv = splitAscii(params[0], 61);
+    const tKv = splitAscii(params[1], 61);
+    const pKv = splitAscii(params[2], 61);
+    if (
+      mKv.length !== 2 || mKv[0] !== "m" ||
+      tKv.length !== 2 || tKv[0] !== "t" ||
+      pKv.length !== 2 || pKv[0] !== "p"
+    ) {
+      return Err(new CryptoError("invalid Argon2id parameters"));
+    }
+    const m = try parseUintAscii(mKv[1]);
+    const t = try parseUintAscii(tKv[1]);
+    const p = try parseUintAscii(pKv[1]);
+    const salt = try b64DecodeNoPad(parts[4]);
+    const expected = try b64DecodeNoPad(parts[5]);
+    const actual = try Argon2id.derive(stringToBytes(password), salt, {
+      memoryKiB: m as number,
+      timeCost: t as number,
+      parallelism: p as number,
+      hashLength: expected.length as number,
+    });
+    return Ok(secureEqual(actual, expected));
+  }
+}
+
+// Scrypt (RFC 7914)
+function salsa20_8(b: Pointer<u32>): void {
+  let x: Array<u32, 16> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      x[i] = b.add(i).read();
+    }
+  }
+  for (let i: usize = 0; i < 8; i += 2) {
+    x[4] ^= rotl32(wrap.add(x[0], x[12]), 7);
+    x[8] ^= rotl32(wrap.add(x[4], x[0]), 9);
+    x[12] ^= rotl32(wrap.add(x[8], x[4]), 13);
+    x[0] ^= rotl32(wrap.add(x[12], x[8]), 18);
+
+    x[9] ^= rotl32(wrap.add(x[5], x[1]), 7);
+    x[13] ^= rotl32(wrap.add(x[9], x[5]), 9);
+    x[1] ^= rotl32(wrap.add(x[13], x[9]), 13);
+    x[5] ^= rotl32(wrap.add(x[1], x[13]), 18);
+
+    x[14] ^= rotl32(wrap.add(x[10], x[6]), 7);
+    x[2] ^= rotl32(wrap.add(x[14], x[10]), 9);
+    x[6] ^= rotl32(wrap.add(x[2], x[14]), 13);
+    x[10] ^= rotl32(wrap.add(x[6], x[2]), 18);
+
+    x[3] ^= rotl32(wrap.add(x[15], x[11]), 7);
+    x[7] ^= rotl32(wrap.add(x[3], x[15]), 9);
+    x[11] ^= rotl32(wrap.add(x[7], x[3]), 13);
+    x[15] ^= rotl32(wrap.add(x[11], x[7]), 18);
+
+    x[1] ^= rotl32(wrap.add(x[0], x[3]), 7);
+    x[2] ^= rotl32(wrap.add(x[1], x[0]), 9);
+    x[3] ^= rotl32(wrap.add(x[2], x[1]), 13);
+    x[0] ^= rotl32(wrap.add(x[3], x[2]), 18);
+
+    x[6] ^= rotl32(wrap.add(x[5], x[4]), 7);
+    x[7] ^= rotl32(wrap.add(x[6], x[5]), 9);
+    x[4] ^= rotl32(wrap.add(x[7], x[6]), 13);
+    x[5] ^= rotl32(wrap.add(x[4], x[7]), 18);
+
+    x[11] ^= rotl32(wrap.add(x[10], x[9]), 7);
+    x[8] ^= rotl32(wrap.add(x[11], x[10]), 9);
+    x[9] ^= rotl32(wrap.add(x[8], x[11]), 13);
+    x[10] ^= rotl32(wrap.add(x[9], x[8]), 18);
+
+    x[12] ^= rotl32(wrap.add(x[15], x[14]), 7);
+    x[13] ^= rotl32(wrap.add(x[12], x[15]), 9);
+    x[14] ^= rotl32(wrap.add(x[13], x[12]), 13);
+    x[15] ^= rotl32(wrap.add(x[14], x[13]), 18);
+  }
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      b.add(i).write(wrap.add(b.add(i).read(), x[i]));
+    }
+  }
+}
+
+function scryptBlockMix(src: Pointer<u32>, dst: Pointer<u32>, r: usize): void {
+  let x: Array<u32, 16> = Array.fill(0);
+  const xp = Pointer.of(x[0]);
+  const lastOff = (2 * r - 1) * 16;
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      x[i] = src.add(lastOff + i).read();
+    }
+    for (let i: usize = 0; i < 2 * r; i += 1) {
+      const inOff = i * 16;
+      for (let j: usize = 0; j < 16; j += 1) {
+        x[j] ^= src.add(inOff + j).read();
+      }
+      salsa20_8(xp);
+      const outOff = ((i & 1) === 0 ? (i >> 1) : (r + (i >> 1))) * 16;
+      for (let j: usize = 0; j < 16; j += 1) {
+        dst.add(outOff + j).write(x[j]);
+      }
+    }
+  }
+}
+
+function scryptRoMix(
+  blockBytes: Pointer<u8>,
+  n: usize,
+  r: usize,
+  vBuf: Pointer<u32>,
+  xBuf: Pointer<u32>,
+  yBuf: Pointer<u32>,
+): void {
+  const words = 32 * r;
+  unsafe {
+    for (let i: usize = 0; i < words; i += 1) {
+      xBuf.add(i).write(loadLe32(blockBytes.add(i * 4)));
+    }
+    for (let i: usize = 0; i < n; i += 1) {
+      const slot = vBuf.add(i * words);
+      for (let w: usize = 0; w < words; w += 1) {
+        slot.add(w).write(xBuf.add(w).read());
+      }
+      scryptBlockMix(xBuf, yBuf, r);
+      for (let w: usize = 0; w < words; w += 1) {
+        xBuf.add(w).write(yBuf.add(w).read());
+      }
+    }
+    const mask = (n - 1) as u32;
+    const idxWord = (2 * r - 1) * 16;
+    for (let i: usize = 0; i < n; i += 1) {
+      const j = (xBuf.add(idxWord).read() & mask) as usize;
+      const slot = vBuf.add(j * words);
+      for (let w: usize = 0; w < words; w += 1) {
+        xBuf.add(w).write(xBuf.add(w).read() ^ slot.add(w).read());
+      }
+      scryptBlockMix(xBuf, yBuf, r);
+      for (let w: usize = 0; w < words; w += 1) {
+        xBuf.add(w).write(yBuf.add(w).read());
+      }
+    }
+    for (let i: usize = 0; i < words; i += 1) {
+      storeLe32(blockBytes.add(i * 4), xBuf.add(i).read());
+    }
+  }
+}
+
+export class Scrypt {
+  @mustUse
+  static derive(
+    password: Bytes,
+    salt: Bytes,
+    options: ScryptOptions? = null,
+  ): Result<Bytes, CryptoError> {
+    const nNum = options !== null && options.cost !== null ? options.cost : 16384;
+    const rNum = options !== null && options.blockSize !== null ? options.blockSize : 8;
+    const pNum = options !== null && options.parallelism !== null ? options.parallelism : 1;
+    const dkNum = options !== null && options.length !== null ? options.length : 32;
+
+    const n = try validateIntRange(nNum, 2, 1048576, "Scrypt cost (N)");
+    if ((n & (n - 1)) !== 0) {
+      return Err(new CryptoError("Scrypt cost (N) must be a power of 2 greater than 1"));
+    }
+    const r = try validateIntRange(rNum, 1, 65535, "Scrypt blockSize (r)");
+    const p = try validateIntRange(pNum, 1, 65535, "Scrypt parallelism (p)");
+    const dkLen = try validateIntRange(dkNum, 1, 1048576, "Scrypt output length");
+    if (r * p >= 1073741824) {
+      return Err(new CryptoError("Scrypt r * p exceeds maximum"));
+    }
+
+    const blockByteLen = 128 * r;
+    const b = try Pbkdf2.sha256(password, salt, 1, (p * blockByteLen) as number);
+
+    const words = 32 * r;
+    const vRaw = unsafe calloc(n * words, 4);
+    const xyRaw = unsafe calloc(2 * words, 4);
+    if (vRaw === null || xyRaw === null) {
+      if (vRaw !== null) {
+        unsafe free(vRaw);
+      }
+      if (xyRaw !== null) {
+        unsafe free(xyRaw);
+      }
+      wipePtr(b.pointer(), b.length as usize);
+      return Err(new CryptoError("Scrypt memory allocation failed"));
+    }
+
+    const vBuf = unsafe vRaw.cast<u32>();
+    const xBuf = unsafe xyRaw.cast<u32>();
+    const yBuf = unsafe xBuf.add(words);
+    const bPtr = b.pointer();
+    for (let i: usize = 0; i < p; i += 1) {
+      scryptRoMix(unsafe bPtr.add(i * blockByteLen), n, r, vBuf, xBuf, yBuf);
+    }
+
+    wipePtr(vRaw, n * words * 4);
+    wipePtr(xyRaw, 2 * words * 4);
+    unsafe free(vRaw);
+    unsafe free(xyRaw);
+
+    const dk = try Pbkdf2.sha256(password, b, 1, dkLen as number);
+    wipePtr(bPtr, b.length as usize);
+    return Ok(dk);
+  }
+}

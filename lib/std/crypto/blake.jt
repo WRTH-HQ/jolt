@@ -1,0 +1,900 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { CryptoError, Hex } from "std/crypto/encoding";
+import { wipePtr } from "std/crypto/hw";
+import { bytesAlloc, memcpy, stringToBytes } from "std/sys/libc";
+
+const BLAKE2B_IV: Array<u64, 8> = [
+  0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+  0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179,
+];
+
+const BLAKE2B_SIGMA: Array<u8, 192> = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+  11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+  7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+  9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+  2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+  12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+  13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+  6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+  10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+];
+
+function rotr64(x: u64, n: u64): u64 {
+  return (x >> n) | (x << (64 - n));
+}
+
+function rotr32(x: u32, n: u32): u32 {
+  return (x >> n) | (x << (32 - n));
+}
+
+function loadLe64(p: Pointer<u8>): u64 {
+  unsafe {
+    return (p.read() as u64) |
+      ((p.add(1).read() as u64) << 8) |
+      ((p.add(2).read() as u64) << 16) |
+      ((p.add(3).read() as u64) << 24) |
+      ((p.add(4).read() as u64) << 32) |
+      ((p.add(5).read() as u64) << 40) |
+      ((p.add(6).read() as u64) << 48) |
+      ((p.add(7).read() as u64) << 56);
+  }
+}
+
+function loadLe32(p: Pointer<u8>): u32 {
+  unsafe {
+    return (p.read() as u32) |
+      ((p.add(1).read() as u32) << 8) |
+      ((p.add(2).read() as u32) << 16) |
+      ((p.add(3).read() as u32) << 24);
+  }
+}
+
+function storeLe32(p: Pointer<u8>, v: u32): void {
+  unsafe {
+    p.write((v & 0xff) as u8);
+    p.add(1).write(((v >> 8) & 0xff) as u8);
+    p.add(2).write(((v >> 16) & 0xff) as u8);
+    p.add(3).write(((v >> 24) & 0xff) as u8);
+  }
+}
+
+function blake2bCompress(
+  h: Pointer<u64>,
+  block: Pointer<u8>,
+  t0: u64,
+  t1: u64,
+  last: boolean,
+): void {
+  let m: Array<u64, 16> = Array.fill(0);
+  for (let i: usize = 0; i < 16; i += 1) {
+    m[i] = loadLe64(unsafe block.add(i * 8));
+  }
+
+  let v: Array<u64, 16> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      v[i] = h.add(i).read();
+      v[i + 8] = BLAKE2B_IV[i];
+    }
+  }
+  v[12] ^= t0;
+  v[13] ^= t1;
+  if (last) {
+    v[14] = ~v[14];
+  }
+
+  for (let r: usize = 0; r < 12; r += 1) {
+    const s = r * 16;
+
+    // Column rounds
+    let a = v[0]; let b = v[4]; let c = v[8]; let d = v[12];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 1] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[0] = a; v[4] = b; v[8] = c; v[12] = d;
+
+    a = v[1]; b = v[5]; c = v[9]; d = v[13];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 2] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 3] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[1] = a; v[5] = b; v[9] = c; v[13] = d;
+
+    a = v[2]; b = v[6]; c = v[10]; d = v[14];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 4] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 5] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[2] = a; v[6] = b; v[10] = c; v[14] = d;
+
+    a = v[3]; b = v[7]; c = v[11]; d = v[15];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 6] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 7] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[3] = a; v[7] = b; v[11] = c; v[15] = d;
+
+    // Diagonal rounds
+    a = v[0]; b = v[5]; c = v[10]; d = v[15];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 8] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 9] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[0] = a; v[5] = b; v[10] = c; v[15] = d;
+
+    a = v[1]; b = v[6]; c = v[11]; d = v[12];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 10] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 11] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[1] = a; v[6] = b; v[11] = c; v[12] = d;
+
+    a = v[2]; b = v[7]; c = v[8]; d = v[13];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 12] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 13] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[2] = a; v[7] = b; v[8] = c; v[13] = d;
+
+    a = v[3]; b = v[4]; c = v[9]; d = v[14];
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 14] as usize]);
+    d = rotr64(d ^ a, 32);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 24);
+    a = wrap.add(wrap.add(a, b), m[BLAKE2B_SIGMA[s + 15] as usize]);
+    d = rotr64(d ^ a, 16);
+    c = wrap.add(c, d);
+    b = rotr64(b ^ c, 63);
+    v[3] = a; v[4] = b; v[9] = c; v[14] = d;
+  }
+
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      h.add(i).write(h.add(i).read() ^ v[i] ^ v[i + 8]);
+    }
+  }
+}
+
+function validateBlake2bLen(length: number): Result<usize, CryptoError> {
+  if (length - length !== 0.0 || length < 1.0 || length > 64.0 || Math.floor(length) !== length) {
+    return Err(new CryptoError("BLAKE2b output length must be an integer between 1 and 64"));
+  }
+  return Ok(length as usize);
+}
+
+export class Blake2bHasher {
+  private h: Array<u64, 8>;
+  private buf: Array<u8, 128>;
+  private bufLen: usize;
+  private t0: u64;
+  private t1: u64;
+  private outLen: usize;
+  private keyBlock: Array<u8, 128>;
+  private keyLen: usize;
+
+  private constructor(outLen: usize, key: Bytes?) {
+    this.h = Array.fill(0);
+    this.buf = Array.fill(0);
+    this.bufLen = 0;
+    this.t0 = 0;
+    this.t1 = 0;
+    this.outLen = outLen;
+    this.keyBlock = Array.fill(0);
+    const kLen = key !== null ? (key.length as usize) : 0;
+    this.keyLen = kLen;
+    if (key !== null && kLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(this.keyBlock[0]), key.pointer(), kLen);
+    }
+    this.reset();
+  }
+
+  static create(outLen: usize, key: Bytes?): Result<Blake2bHasher, CryptoError> {
+    if (outLen < 1 || outLen > 64) {
+      return Err(new CryptoError("BLAKE2b output length must be between 1 and 64 bytes"));
+    }
+    if (key !== null && (key.length as usize) > 64) {
+      return Err(new CryptoError("BLAKE2b key must be at most 64 bytes"));
+    }
+    return Ok(new Blake2bHasher(outLen, key));
+  }
+
+  reset(): void {
+    for (let i: usize = 0; i < 8; i += 1) {
+      this.h[i] = BLAKE2B_IV[i];
+    }
+    this.h[0] ^= 0x0101_0000 ^ ((this.keyLen as u64) << 8) ^ (this.outLen as u64);
+    this.t0 = 0;
+    this.t1 = 0;
+    this.buf = Array.fill(0);
+    if (this.keyLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(this.buf[0]), Pointer.of(this.keyBlock[0]), 128);
+      this.bufLen = 128;
+    } else {
+      this.bufLen = 0;
+    }
+  }
+
+  private addCounter(inc: u64): void {
+    const next = wrap.add(this.t0, inc);
+    if (next < this.t0) {
+      this.t1 = wrap.add(this.t1, 1);
+    }
+    this.t0 = next;
+  }
+
+  updatePtr(src: Pointer<u8>, len: usize): void {
+    if (len === 0) {
+      return;
+    }
+    let pos: usize = 0;
+    // Keep at least 1 byte buffered so finalize() always sets the last-block flag.
+    if (this.bufLen === 128) {
+      this.addCounter(128);
+      blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
+      this.bufLen = 0;
+    }
+    if (this.bufLen > 0 && this.bufLen + len > 128) {
+      const need = 128 - this.bufLen;
+      const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src, need);
+      this.addCounter(128);
+      blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
+      pos = need;
+      this.bufLen = 0;
+    }
+    while (len - pos > 128) {
+      this.addCounter(128);
+      blake2bCompress(Pointer.of(this.h[0]), unsafe src.add(pos), this.t0, this.t1, false);
+      pos += 128;
+    }
+    const rem = len - pos;
+    if (rem > 0) {
+      const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src.add(pos), rem);
+      this.bufLen += rem;
+    }
+  }
+
+  update(data: Bytes): void {
+    const len = data.length as usize;
+    if (len > 0) {
+      this.updatePtr(data.pointer(), len);
+    }
+  }
+
+  updateText(text: string): void {
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    if (len > 0) {
+      this.updatePtr(raw.pointer(), len);
+    }
+  }
+
+  digestInto(outPtr: Pointer<u8>): void {
+    let hCopy: Array<u64, 8> = [
+      this.h[0], this.h[1], this.h[2], this.h[3],
+      this.h[4], this.h[5], this.h[6], this.h[7],
+    ];
+    let tail: Array<u8, 128> = Array.fill(0);
+    if (this.bufLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(tail[0]), Pointer.of(this.buf[0]), this.bufLen);
+    }
+    let t0 = wrap.add(this.t0, this.bufLen as u64);
+    let t1 = this.t1;
+    if (t0 < this.t0) {
+      t1 = wrap.add(t1, 1);
+    }
+    blake2bCompress(Pointer.of(hCopy[0]), Pointer.of(tail[0]), t0, t1, true);
+    unsafe {
+      for (let i: usize = 0; i < this.outLen; i += 1) {
+        const w = hCopy[i >> 3];
+        outPtr.add(i).write(((w >> (((i & 7) * 8) as u64)) & 0xff) as u8);
+      }
+    }
+  }
+
+  @mustUse
+  digest(): Bytes {
+    const out = bytesAlloc(this.outLen);
+    this.digestInto(out.pointer());
+    return out;
+  }
+
+  @mustUse
+  digestHex(): string {
+    return Hex.encode(this.digest());
+  }
+
+  [Symbol.dispose](): void {
+    wipePtr(Pointer.of(this.keyBlock[0]), 128);
+    wipePtr(Pointer.of(this.buf[0]), 128);
+  }
+}
+
+export function blake2bRawPtr(
+  outPtr: Pointer<u8>,
+  outLen: usize,
+  inPtr: Pointer<u8>,
+  inLen: usize,
+): void {
+  let h: Array<u64, 8> = [
+    BLAKE2B_IV[0] ^ 0x0101_0000 ^ (outLen as u64),
+    BLAKE2B_IV[1], BLAKE2B_IV[2], BLAKE2B_IV[3],
+    BLAKE2B_IV[4], BLAKE2B_IV[5], BLAKE2B_IV[6], BLAKE2B_IV[7],
+  ];
+  const hPtr = Pointer.of(h[0]);
+  let pos: usize = 0;
+  let t0: u64 = 0;
+  let t1: u64 = 0;
+  while (inLen - pos > 128) {
+    const next = wrap.add(t0, 128);
+    if (next < t0) {
+      t1 = wrap.add(t1, 1);
+    }
+    t0 = next;
+    blake2bCompress(hPtr, unsafe inPtr.add(pos), t0, t1, false);
+    pos += 128;
+  }
+  const rem = inLen - pos;
+  let tail: Array<u8, 128> = Array.fill(0);
+  if (rem > 0) {
+    const _c = unsafe memcpy(Pointer.of(tail[0]), inPtr.add(pos), rem);
+  }
+  const next = wrap.add(t0, rem as u64);
+  if (next < t0) {
+    t1 = wrap.add(t1, 1);
+  }
+  t0 = next;
+  blake2bCompress(hPtr, Pointer.of(tail[0]), t0, t1, true);
+  unsafe {
+    for (let i: usize = 0; i < outLen; i += 1) {
+      const w = h[i >> 3];
+      outPtr.add(i).write(((w >> (((i & 7) * 8) as u64)) & 0xff) as u8);
+    }
+  }
+}
+
+export class Blake2b {
+  @mustUse
+  static hasher(length: number = 64, key: Bytes? = null): Result<Blake2bHasher, CryptoError> {
+    const outLen = try validateBlake2bLen(length);
+    return Blake2bHasher.create(outLen, key);
+  }
+
+  @mustUse
+  static bytes(data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
+    const outLen = try validateBlake2bLen(length);
+    const out = bytesAlloc(outLen);
+    const len = data.length as usize;
+    blake2bRawPtr(out.pointer(), outLen, len > 0 ? data.pointer() : Pointer.null<u8>(), len);
+    return Ok(out);
+  }
+
+  @mustUse
+  static hash(text: string, length: number = 64): Result<string, CryptoError> {
+    const b = try Blake2b.bytes(stringToBytes(text), length);
+    return Ok(Hex.encode(b));
+  }
+
+  @mustUse
+  static keyed(key: Bytes, data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
+    const h = try Blake2b.hasher(length, key);
+    h.update(data);
+    return Ok(h.digest());
+  }
+}
+
+// BLAKE3 (https://github.com/BLAKE3-team/BLAKE3-specs)
+const BLAKE3_IV: Array<u32, 8> = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+const BLAKE3_MSG_PERM: Array<usize, 16> = [
+  2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8,
+];
+
+const B3_CHUNK_START: u32 = 1;
+const B3_CHUNK_END: u32 = 2;
+const B3_PARENT: u32 = 4;
+const B3_ROOT: u32 = 8;
+const B3_KEYED_HASH: u32 = 16;
+const B3_DERIVE_KEY_CONTEXT: u32 = 32;
+const B3_DERIVE_KEY_MATERIAL: u32 = 64;
+
+function blake3Compress(
+  cv: Pointer<u32>,
+  blockWords: Pointer<u32>,
+  counter: u64,
+  blockLen: u32,
+  flags: u32,
+  out16: Pointer<u32>,
+): void {
+  let st: Array<u32, 16> = [
+    unsafe cv.add(0).read(), unsafe cv.add(1).read(), unsafe cv.add(2).read(), unsafe cv.add(3).read(),
+    unsafe cv.add(4).read(), unsafe cv.add(5).read(), unsafe cv.add(6).read(), unsafe cv.add(7).read(),
+    BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
+    (counter & 0xffff_ffff) as u32,
+    (counter >> 32) as u32,
+    blockLen,
+    flags,
+  ];
+  let m: Array<u32, 16> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      m[i] = blockWords.add(i).read();
+    }
+  }
+
+  for (let round: usize = 0; round < 7; round += 1) {
+    // Columns
+    let a = st[0]; let b = st[4]; let c = st[8]; let d = st[12];
+    a = wrap.add(wrap.add(a, b), m[0]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[1]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[0] = a; st[4] = b; st[8] = c; st[12] = d;
+
+    a = st[1]; b = st[5]; c = st[9]; d = st[13];
+    a = wrap.add(wrap.add(a, b), m[2]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[3]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[1] = a; st[5] = b; st[9] = c; st[13] = d;
+
+    a = st[2]; b = st[6]; c = st[10]; d = st[14];
+    a = wrap.add(wrap.add(a, b), m[4]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[5]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[2] = a; st[6] = b; st[10] = c; st[14] = d;
+
+    a = st[3]; b = st[7]; c = st[11]; d = st[15];
+    a = wrap.add(wrap.add(a, b), m[6]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[7]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[3] = a; st[7] = b; st[11] = c; st[15] = d;
+
+    // Diagonals
+    a = st[0]; b = st[5]; c = st[10]; d = st[15];
+    a = wrap.add(wrap.add(a, b), m[8]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[9]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[0] = a; st[5] = b; st[10] = c; st[15] = d;
+
+    a = st[1]; b = st[6]; c = st[11]; d = st[12];
+    a = wrap.add(wrap.add(a, b), m[10]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[11]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[1] = a; st[6] = b; st[11] = c; st[12] = d;
+
+    a = st[2]; b = st[7]; c = st[8]; d = st[13];
+    a = wrap.add(wrap.add(a, b), m[12]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[13]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[2] = a; st[7] = b; st[8] = c; st[13] = d;
+
+    a = st[3]; b = st[4]; c = st[9]; d = st[14];
+    a = wrap.add(wrap.add(a, b), m[14]); d = rotr32(d ^ a, 16); c = wrap.add(c, d); b = rotr32(b ^ c, 12);
+    a = wrap.add(wrap.add(a, b), m[15]); d = rotr32(d ^ a, 8); c = wrap.add(c, d); b = rotr32(b ^ c, 7);
+    st[3] = a; st[4] = b; st[9] = c; st[14] = d;
+
+    if (round < 6) {
+      let nextM: Array<u32, 16> = Array.fill(0);
+      for (let i: usize = 0; i < 16; i += 1) {
+        nextM[i] = m[BLAKE3_MSG_PERM[i]];
+      }
+      for (let i: usize = 0; i < 16; i += 1) {
+        m[i] = nextM[i];
+      }
+    }
+  }
+
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      out16.add(i).write(st[i] ^ st[i + 8]);
+      out16.add(i + 8).write(st[i + 8] ^ cv.add(i).read());
+    }
+  }
+}
+
+function blake3WordsFromBlock(block: Pointer<u8>, outWords: Pointer<u32>): void {
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      outWords.add(i).write(loadLe32(block.add(i * 4)));
+    }
+  }
+}
+
+function blake3ParentCv(
+  leftCv: Pointer<u32>,
+  rightCv: Pointer<u32>,
+  keyWords: Pointer<u32>,
+  flags: u32,
+  outCv: Pointer<u32>,
+): void {
+  let block: Array<u32, 16> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      block[i] = leftCv.add(i).read();
+      block[i + 8] = rightCv.add(i).read();
+    }
+  }
+  let out16: Array<u32, 16> = Array.fill(0);
+  blake3Compress(keyWords, Pointer.of(block[0]), 0, 64, flags | B3_PARENT, Pointer.of(out16[0]));
+  unsafe {
+    for (let i: usize = 0; i < 8; i += 1) {
+      outCv.add(i).write(out16[i]);
+    }
+  }
+}
+
+function validateBlake3OutLen(length: number): Result<usize, CryptoError> {
+  if (length - length !== 0.0 || length < 0.0 || Math.floor(length) !== length) {
+    return Err(new CryptoError("BLAKE3 output length must be a non-negative integer"));
+  }
+  return Ok(length as usize);
+}
+
+export class Blake3Hasher {
+  private keyWords: Array<u32, 8>;
+  private flags: u32;
+  private chunkCv: Array<u32, 8>;
+  private chunkCounter: u64;
+  private buf: Array<u8, 64>;
+  private bufLen: usize;
+  private blocksCompressed: usize;
+  private cvStack: Array<u32, 432>;
+  private cvStackLen: usize;
+
+  private constructor(keyWords: Array<u32, 8>, flags: u32) {
+    this.keyWords = keyWords;
+    this.flags = flags;
+    this.chunkCv = Array.fill(0);
+    this.chunkCounter = 0;
+    this.buf = Array.fill(0);
+    this.bufLen = 0;
+    this.blocksCompressed = 0;
+    this.cvStack = Array.fill(0);
+    this.cvStackLen = 0;
+    this.reset();
+  }
+
+  static newDefault(): Blake3Hasher {
+    let iv: Array<u32, 8> = [
+      BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
+      BLAKE3_IV[4], BLAKE3_IV[5], BLAKE3_IV[6], BLAKE3_IV[7],
+    ];
+    return new Blake3Hasher(iv, 0);
+  }
+
+  static newKeyed(key: Bytes): Result<Blake3Hasher, CryptoError> {
+    if ((key.length as usize) !== 32) {
+      return Err(new CryptoError("BLAKE3 key must be 32 bytes"));
+    }
+    let kw: Array<u32, 8> = Array.fill(0);
+    const kp = key.pointer();
+    for (let i: usize = 0; i < 8; i += 1) {
+      kw[i] = loadLe32(unsafe kp.add(i * 4));
+    }
+    return Ok(new Blake3Hasher(kw, B3_KEYED_HASH));
+  }
+
+  static newDeriveKey(context: string): Blake3Hasher {
+    let iv: Array<u32, 8> = [
+      BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
+      BLAKE3_IV[4], BLAKE3_IV[5], BLAKE3_IV[6], BLAKE3_IV[7],
+    ];
+    const ctxHasher = new Blake3Hasher(iv, B3_DERIVE_KEY_CONTEXT);
+    ctxHasher.updateText(context);
+    const ctxKey = ctxHasher.digest();
+    let kw: Array<u32, 8> = Array.fill(0);
+    const kp = ctxKey.pointer();
+    for (let i: usize = 0; i < 8; i += 1) {
+      kw[i] = loadLe32(unsafe kp.add(i * 4));
+    }
+    return new Blake3Hasher(kw, B3_DERIVE_KEY_MATERIAL);
+  }
+
+  reset(): void {
+    for (let i: usize = 0; i < 8; i += 1) {
+      this.chunkCv[i] = this.keyWords[i];
+    }
+    this.chunkCounter = 0;
+    this.buf = Array.fill(0);
+    this.bufLen = 0;
+    this.blocksCompressed = 0;
+    this.cvStackLen = 0;
+  }
+
+  private chunkLen(): usize {
+    return this.blocksCompressed * 64 + this.bufLen;
+  }
+
+  private chunkStartFlag(): u32 {
+    return this.blocksCompressed === 0 ? B3_CHUNK_START : 0;
+  }
+
+  private addChunkCv(newCv: Pointer<u32>, totalChunksIn: u64): void {
+    let cv: Array<u32, 8> = Array.fill(0);
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        cv[i] = newCv.add(i).read();
+      }
+    }
+    let totalChunks = totalChunksIn;
+    while ((totalChunks & 1) === 0) {
+      this.cvStackLen -= 1;
+      const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
+      blake3ParentCv(
+        leftPtr,
+        Pointer.of(cv[0]),
+        Pointer.of(this.keyWords[0]),
+        this.flags,
+        Pointer.of(cv[0]),
+      );
+      totalChunks >>= 1;
+    }
+    const dst = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        dst.add(i).write(cv[i]);
+      }
+    }
+    this.cvStackLen += 1;
+  }
+
+  private finalizeCurrentChunkCv(outCv: Pointer<u32>): void {
+    let padded: Array<u8, 64> = Array.fill(0);
+    if (this.bufLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
+    }
+    let blockWords: Array<u32, 16> = Array.fill(0);
+    blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(blockWords[0]));
+    let out16: Array<u32, 16> = Array.fill(0);
+    blake3Compress(
+      Pointer.of(this.chunkCv[0]),
+      Pointer.of(blockWords[0]),
+      this.chunkCounter,
+      this.bufLen as u32,
+      this.flags | this.chunkStartFlag() | B3_CHUNK_END,
+      Pointer.of(out16[0]),
+    );
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        outCv.add(i).write(out16[i]);
+      }
+    }
+  }
+
+  updatePtr(src: Pointer<u8>, len: usize): void {
+    let pos: usize = 0;
+    while (pos < len) {
+      if (this.chunkLen() === 1024) {
+        let cv: Array<u32, 8> = Array.fill(0);
+        this.finalizeCurrentChunkCv(Pointer.of(cv[0]));
+        const totalChunks = this.chunkCounter + 1;
+        this.addChunkCv(Pointer.of(cv[0]), totalChunks);
+        for (let i: usize = 0; i < 8; i += 1) {
+          this.chunkCv[i] = this.keyWords[i];
+        }
+        this.chunkCounter = totalChunks;
+        this.bufLen = 0;
+        this.blocksCompressed = 0;
+      }
+
+      const want = 1024 - this.chunkLen();
+      const rem = len - pos;
+      const take = rem < want ? rem : want;
+      let chunkPos: usize = 0;
+      while (chunkPos < take) {
+        if (this.bufLen === 64) {
+          let blockWords: Array<u32, 16> = Array.fill(0);
+          blake3WordsFromBlock(Pointer.of(this.buf[0]), Pointer.of(blockWords[0]));
+          let out16: Array<u32, 16> = Array.fill(0);
+          blake3Compress(
+            Pointer.of(this.chunkCv[0]),
+            Pointer.of(blockWords[0]),
+            this.chunkCounter,
+            64,
+            this.flags | this.chunkStartFlag(),
+            Pointer.of(out16[0]),
+          );
+          for (let i: usize = 0; i < 8; i += 1) {
+            this.chunkCv[i] = out16[i];
+          }
+          this.blocksCompressed += 1;
+          this.bufLen = 0;
+        }
+        const need = 64 - this.bufLen;
+        const left = take - chunkPos;
+        const step = left < need ? left : need;
+        const _c = unsafe memcpy(
+          Pointer.of(this.buf[0]).add(this.bufLen),
+          src.add(pos + chunkPos),
+          step,
+        );
+        this.bufLen += step;
+        chunkPos += step;
+      }
+      pos += take;
+    }
+  }
+
+  update(data: Bytes): void {
+    const len = data.length as usize;
+    if (len > 0) {
+      this.updatePtr(data.pointer(), len);
+    }
+  }
+
+  updateText(text: string): void {
+    const raw = stringToBytes(text);
+    const len = raw.length as usize;
+    if (len > 0) {
+      this.updatePtr(raw.pointer(), len);
+    }
+  }
+
+  private squeezeInto(outPtr: Pointer<u8>, outLen: usize): void {
+    let outInputCv: Array<u32, 8> = [
+      this.chunkCv[0], this.chunkCv[1], this.chunkCv[2], this.chunkCv[3],
+      this.chunkCv[4], this.chunkCv[5], this.chunkCv[6], this.chunkCv[7],
+    ];
+    let padded: Array<u8, 64> = Array.fill(0);
+    if (this.bufLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
+    }
+    let outBlockWords: Array<u32, 16> = Array.fill(0);
+    blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(outBlockWords[0]));
+    let outCounter: u64 = this.chunkCounter;
+    let outBlockLen: u32 = this.bufLen as u32;
+    let outFlags: u32 = this.flags | this.chunkStartFlag() | B3_CHUNK_END;
+
+    let parentsRemaining = this.cvStackLen;
+    while (parentsRemaining > 0) {
+      parentsRemaining -= 1;
+      let rightOut: Array<u32, 16> = Array.fill(0);
+      blake3Compress(
+        Pointer.of(outInputCv[0]),
+        Pointer.of(outBlockWords[0]),
+        outCounter,
+        outBlockLen,
+        outFlags,
+        Pointer.of(rightOut[0]),
+      );
+      const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(parentsRemaining * 8);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          outInputCv[i] = this.keyWords[i];
+          outBlockWords[i] = leftPtr.add(i).read();
+          outBlockWords[i + 8] = rightOut[i];
+        }
+      }
+      outCounter = 0;
+      outBlockLen = 64;
+      outFlags = this.flags | B3_PARENT;
+    }
+
+    let written: usize = 0;
+    let blockIdx: u64 = 0;
+    let out16: Array<u32, 16> = Array.fill(0);
+    let outBlockBytes: Array<u8, 64> = Array.fill(0);
+    while (written < outLen) {
+      blake3Compress(
+        Pointer.of(outInputCv[0]),
+        Pointer.of(outBlockWords[0]),
+        blockIdx,
+        outBlockLen,
+        outFlags | B3_ROOT,
+        Pointer.of(out16[0]),
+      );
+      for (let i: usize = 0; i < 16; i += 1) {
+        storeLe32(unsafe Pointer.of(outBlockBytes[0]).add(i * 4), out16[i]);
+      }
+      const rem = outLen - written;
+      const take = rem < 64 ? rem : 64;
+      const _c = unsafe memcpy(outPtr.add(written), Pointer.of(outBlockBytes[0]), take);
+      written += take;
+      blockIdx += 1;
+    }
+  }
+
+  @mustUse
+  squeeze(length: number): Result<Bytes, CryptoError> {
+    const outLen = try validateBlake3OutLen(length);
+    const out = bytesAlloc(outLen);
+    if (outLen > 0) {
+      this.squeezeInto(out.pointer(), outLen);
+    }
+    return Ok(out);
+  }
+
+  @mustUse
+  digest(): Bytes {
+    const out = bytesAlloc(32);
+    this.squeezeInto(out.pointer(), 32);
+    return out;
+  }
+
+  @mustUse
+  digestHex(): string {
+    return Hex.encode(this.digest());
+  }
+
+  [Symbol.dispose](): void {
+    wipePtr(unsafe Pointer.of(this.keyWords[0]).cast<u8>(), 32);
+    wipePtr(Pointer.of(this.buf[0]), 64);
+  }
+}
+
+export class Blake3 {
+  @mustUse
+  static hasher(): Blake3Hasher {
+    return Blake3Hasher.newDefault();
+  }
+
+  @mustUse
+  static keyedHasher(key: Bytes): Result<Blake3Hasher, CryptoError> {
+    return Blake3Hasher.newKeyed(key);
+  }
+
+  @mustUse
+  static deriveKeyHasher(context: string): Blake3Hasher {
+    return Blake3Hasher.newDeriveKey(context);
+  }
+
+  @mustUse
+  static bytes(data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
+    const h = Blake3.hasher();
+    h.update(data);
+    return h.squeeze(length);
+  }
+
+  @mustUse
+  static hash(text: string): string {
+    const h = Blake3.hasher();
+    h.updateText(text);
+    return h.digestHex();
+  }
+
+  @mustUse
+  static keyed(key: Bytes, data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
+    const h = try Blake3.keyedHasher(key);
+    h.update(data);
+    return h.squeeze(length);
+  }
+
+  @mustUse
+  static deriveKey(
+    context: string,
+    keyMaterial: Bytes,
+    length: number = 32,
+  ): Result<Bytes, CryptoError> {
+    const h = Blake3.deriveKeyHasher(context);
+    h.update(keyMaterial);
+    return h.squeeze(length);
+  }
+}

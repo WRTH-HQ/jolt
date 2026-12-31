@@ -3031,7 +3031,123 @@ function hmacIntoPtr(
   sha256IntoPtr(Pointer.of(outerBuf[0]), 96, outDigest);
 }
 
+export class Sha256Hasher {
+  private state: Array<u32, 8>;
+  private buf: Array<u8, 64>;
+  private bufLen: usize;
+  private totalLen: usize;
+
+  constructor() {
+    this.state = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    this.buf = Array.fill(0);
+    this.bufLen = 0;
+    this.totalLen = 0;
+  }
+
+  reset(): void {
+    this.state = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    this.bufLen = 0;
+    this.totalLen = 0;
+  }
+
+  updatePtr(src: Pointer<u8>, len: usize): void {
+    if (len === 0) {
+      return;
+    }
+    this.totalLen += len;
+    const stPtr = Pointer.of(this.state[0]);
+    const bufPtr = Pointer.of(this.buf[0]);
+    let pos: usize = 0;
+    if (this.bufLen > 0 && this.bufLen + len >= 64) {
+      const need = 64 - this.bufLen;
+      const _c = unsafe memcpy(bufPtr.add(this.bufLen), src, need);
+      sha256CompressBlocks(stPtr, bufPtr, 1);
+      pos = need;
+      this.bufLen = 0;
+    }
+    const fullBlocks = (len - pos) >> 6;
+    if (fullBlocks > 0) {
+      sha256CompressBlocks(stPtr, unsafe src.add(pos), fullBlocks);
+      pos += fullBlocks << 6;
+    }
+    if (pos < len) {
+      const rem = len - pos;
+      const _c = unsafe memcpy(bufPtr.add(this.bufLen), src.add(pos), rem);
+      this.bufLen += rem;
+    }
+  }
+
+  update(data: Bytes): void {
+    const len = data.length as usize;
+    if (len > 0) {
+      this.updatePtr(data.pointer(), len);
+    }
+  }
+
+  updateText(text: string): void {
+    const slot = unsafe Pointer.of(text).cast<u8>();
+    const len = stringViewLen(slot);
+    if (len > 0) {
+      this.updatePtr(stringViewPtr(slot), len);
+    }
+  }
+
+  @mustUse
+  digest(): Bytes {
+    let st: Array<u32, 8> = [
+      this.state[0], this.state[1], this.state[2], this.state[3],
+      this.state[4], this.state[5], this.state[6], this.state[7],
+    ];
+    let tail: Array<u8, 128> = Array.fill(0);
+    if (this.bufLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(tail[0]), Pointer.of(this.buf[0]), this.bufLen);
+    }
+    tail[this.bufLen] = 0x80;
+    const totalTail: usize = this.bufLen < 56 ? 64 : 128;
+    const bitLen: u64 = (this.totalLen as u64) * 8;
+    tail[totalTail - 8] = ((bitLen >> 56) & 0xff) as u8;
+    tail[totalTail - 7] = ((bitLen >> 48) & 0xff) as u8;
+    tail[totalTail - 6] = ((bitLen >> 40) & 0xff) as u8;
+    tail[totalTail - 5] = ((bitLen >> 32) & 0xff) as u8;
+    tail[totalTail - 4] = ((bitLen >> 24) & 0xff) as u8;
+    tail[totalTail - 3] = ((bitLen >> 16) & 0xff) as u8;
+    tail[totalTail - 2] = ((bitLen >> 8) & 0xff) as u8;
+    tail[totalTail - 1] = (bitLen & 0xff) as u8;
+    sha256CompressBlocks(Pointer.of(st[0]), Pointer.of(tail[0]), totalTail >> 6);
+    const out = bytesAlloc(32);
+    const outPtr = out.pointer();
+    unsafe {
+      for (let i: usize = 0; i < 8; i += 1) {
+        const word = st[i];
+        const p = i * 4;
+        outPtr.add(p).write(((word >> 24) & 0xff) as u8);
+        outPtr.add(p + 1).write(((word >> 16) & 0xff) as u8);
+        outPtr.add(p + 2).write(((word >> 8) & 0xff) as u8);
+        outPtr.add(p + 3).write((word & 0xff) as u8);
+      }
+    }
+    return out;
+  }
+
+  @mustUse
+  digestHex(): string {
+    const out = this.digest();
+    return digestToHexString(out.pointer());
+  }
+}
+
 export class Sha256 {
+  @mustUse
+  static hasher(): Sha256Hasher {
+    return new Sha256Hasher();
+  }
+
   @mustUse
   static bytes(data: Bytes): Bytes {
     const digest = bytesAlloc(32);
