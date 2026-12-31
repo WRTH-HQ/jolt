@@ -188,24 +188,61 @@ export function tlsSignMessage(
     return P384.sign(priv.rawKey, message);
   }
   if (priv.kind === KeyKind.Rsa) {
-    const rk = { n: priv.rsaN.clone(), e: priv.rsaE.clone(), d: priv.rsaD.clone() };
-    if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
-      return Rsa.signPss(rk, RsaHash.Sha256, message);
-    }
-    if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
-      return Rsa.signPss(rk, RsaHash.Sha384, message);
-    }
-    if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
-      return Rsa.signPss(rk, RsaHash.Sha512, message);
-    }
-    if (scheme === SIG_RSA_PKCS1_SHA256) {
-      return Rsa.signPkcs1(rk, RsaHash.Sha256, message);
-    }
-    if (scheme === SIG_RSA_PKCS1_SHA384) {
-      return Rsa.signPkcs1(rk, RsaHash.Sha384, message);
-    }
-    if (scheme === SIG_RSA_PKCS1_SHA512) {
-      return Rsa.signPkcs1(rk, RsaHash.Sha512, message);
+    if (
+      priv.rsaP.length > 0 &&
+      priv.rsaQ.length > 0 &&
+      priv.rsaDp.length > 0 &&
+      priv.rsaDq.length > 0 &&
+      priv.rsaQinv.length > 0
+    ) {
+      const rkc = {
+        n: priv.rsaN.clone(),
+        e: priv.rsaE.clone(),
+        d: priv.rsaD.clone(),
+        p: priv.rsaP.clone(),
+        q: priv.rsaQ.clone(),
+        dp: priv.rsaDp.clone(),
+        dq: priv.rsaDq.clone(),
+        qinv: priv.rsaQinv.clone(),
+      };
+      if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
+        return Rsa.signPssCrt(rkc, RsaHash.Sha256, message);
+      }
+      if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
+        return Rsa.signPssCrt(rkc, RsaHash.Sha384, message);
+      }
+      if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
+        return Rsa.signPssCrt(rkc, RsaHash.Sha512, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA256) {
+        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha256, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA384) {
+        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha384, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA512) {
+        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha512, message);
+      }
+    } else {
+      const rk = { n: priv.rsaN.clone(), e: priv.rsaE.clone(), d: priv.rsaD.clone() };
+      if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
+        return Rsa.signPss(rk, RsaHash.Sha256, message);
+      }
+      if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
+        return Rsa.signPss(rk, RsaHash.Sha384, message);
+      }
+      if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
+        return Rsa.signPss(rk, RsaHash.Sha512, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA256) {
+        return Rsa.signPkcs1(rk, RsaHash.Sha256, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA384) {
+        return Rsa.signPkcs1(rk, RsaHash.Sha384, message);
+      }
+      if (scheme === SIG_RSA_PKCS1_SHA512) {
+        return Rsa.signPkcs1(rk, RsaHash.Sha512, message);
+      }
     }
   }
   return Err(new CryptoError("incompatible TLS signature scheme and private key"));

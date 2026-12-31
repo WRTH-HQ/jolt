@@ -3,13 +3,15 @@ import {
   BN_MAX_LIMBS,
   bnBitLen,
   bnCmp,
+  bnCopy,
   bnFromBeBytes,
+  bnModAdd,
+  bnModSub,
   bnMontExp,
   bnMontMul,
   bnMontN0Inv,
-  bnMontR,
-  bnMontR2,
   bnMontReduce,
+  bnMontSetup,
   bnToBeBytes,
 } from "std/crypto/bigint";
 import { CryptoError } from "std/crypto/encoding";
@@ -18,6 +20,8 @@ import { randomBytes } from "std/crypto/random";
 import { Sha256 } from "std/crypto/sha256";
 import { Sha384, Sha512 } from "std/crypto/sha512";
 import { bytesAlloc, bytesZero, memcpy } from "std/sys/libc";
+
+const U64_MASK: u128 = 0xffff_ffff_ffff_ffff;
 
 export enum RsaHash {
   Sha256,
@@ -34,6 +38,17 @@ export type RsaPrivateKey = {
   n: Bytes;
   e: Bytes;
   d: Bytes;
+};
+
+export type RsaCrtPrivateKey = {
+  n: Bytes;
+  e: Bytes;
+  d: Bytes;
+  p: Bytes;
+  q: Bytes;
+  dp: Bytes;
+  dq: Bytes;
+  qinv: Bytes;
 };
 
 const DIGEST_INFO_SHA256: Array<u8, 19> = [
@@ -147,8 +162,7 @@ function rsaModExpRaw(
   const outMontP = Pointer.of(outMont[0]);
   const outRawP = Pointer.of(outRaw[0]);
 
-  bnMontR(rOneP, mP, k);
-  bnMontR2(r2P, mP, k);
+  bnMontSetup(rOneP, r2P, mP, n0Inv, k);
   bnMontMul(xMontP, xP, r2P, mP, n0Inv, k);
   bnMontExp(outMontP, xMontP, eP, expBits, mP, rOneP, n0Inv, k, constantTime);
   bnMontReduce(outRawP, outMontP, mP, n0Inv, k);
@@ -160,6 +174,245 @@ function rsaModExpRaw(
     wipePtr(unsafe outRawP.cast<u8>(), k * 8);
   }
   return Ok(out);
+}
+
+// Reduce a k-limb integer x (k <= 2*kp) into Montgomery form x * R_p mod p.
+function bnToMontModHalf(
+  outMont: Pointer<u64>,
+  x: Pointer<u64>,
+  k: usize,
+  p: Pointer<u64>,
+  r2P: Pointer<u64>,
+  n0P: u64,
+  kp: usize,
+): void {
+  let lo: Array<u64, 66> = Array.fill(0);
+  let hi: Array<u64, 66> = Array.fill(0);
+  let tLo: Array<u64, 66> = Array.fill(0);
+  let tHi: Array<u64, 66> = Array.fill(0);
+  const loP = Pointer.of(lo[0]);
+  const hiP = Pointer.of(hi[0]);
+  const tLoP = Pointer.of(tLo[0]);
+  const tHiP = Pointer.of(tHi[0]);
+
+  const loCount = k < kp ? k : kp;
+  bnCopy(loP, x, loCount);
+  bnMontMul(tLoP, loP, r2P, p, n0P, kp);
+  if (k > kp) {
+    bnCopy(hiP, unsafe x.add(kp), k - kp);
+    bnMontMul(tHiP, hiP, r2P, p, n0P, kp);
+    bnMontMul(tHiP, tHiP, r2P, p, n0P, kp);
+    bnModAdd(outMont, tLoP, tHiP, p, kp);
+  } else {
+    bnCopy(outMont, tLoP, kp);
+  }
+}
+
+function rsaSignRawCrt(
+  input: Bytes,
+  priv: RsaCrtPrivateKey,
+): Bytes? {
+  const pBytes = priv.p;
+  const qBytes = priv.q;
+  const dpBytes = priv.dp;
+  const dqBytes = priv.dq;
+  const qinvBytes = priv.qinv;
+  const modOff = stripLeadingZeros(priv.n);
+  const modLen = (priv.n.length as usize) - modOff;
+  if (modLen < 64 || modLen > 1024) {
+    return null;
+  }
+  const k: usize = (modLen + 7) >> 3;
+
+  const pOff = stripLeadingZeros(pBytes);
+  const pLen = (pBytes.length as usize) - pOff;
+  const qOff = stripLeadingZeros(qBytes);
+  const qLen = (qBytes.length as usize) - qOff;
+  const dpOff = stripLeadingZeros(dpBytes);
+  const dpLen = (dpBytes.length as usize) - dpOff;
+  const dqOff = stripLeadingZeros(dqBytes);
+  const dqLen = (dqBytes.length as usize) - dqOff;
+  const qiOff = stripLeadingZeros(qinvBytes);
+  const qiLen = (qinvBytes.length as usize) - qiOff;
+
+  if (pLen === 0 || qLen === 0 || dpLen === 0 || dqLen === 0 || qiLen === 0) {
+    return null;
+  }
+  const kp: usize = (pLen + 7) >> 3;
+  const kq: usize = (qLen + 7) >> 3;
+  if (kp > 64 || kq > 64 || k > 2 * kp || k > 2 * kq || kp + kq > 128) {
+    return null;
+  }
+  if (dpLen > pLen || dqLen > qLen || qiLen > pLen) {
+    return null;
+  }
+
+  let nArr: Array<u64, 130> = Array.fill(0);
+  let xArr: Array<u64, 130> = Array.fill(0);
+  const nP = Pointer.of(nArr[0]);
+  const xP = Pointer.of(xArr[0]);
+  bnFromBeBytes(nP, k, unsafe priv.n.pointer().add(modOff), modLen);
+  const inOff = stripLeadingZeros(input);
+  const inLen = (input.length as usize) - inOff;
+  if (inLen > modLen) {
+    return null;
+  }
+  if (inLen > 0) {
+    bnFromBeBytes(xP, k, unsafe input.pointer().add(inOff), inLen);
+  }
+  if (bnCmp(xP, nP, k) >= 0) {
+    return null;
+  }
+
+  let pArr: Array<u64, 66> = Array.fill(0);
+  let qArr: Array<u64, 66> = Array.fill(0);
+  let dpArr: Array<u64, 66> = Array.fill(0);
+  let dqArr: Array<u64, 66> = Array.fill(0);
+  let qiArr: Array<u64, 66> = Array.fill(0);
+  const pP = Pointer.of(pArr[0]);
+  const qP = Pointer.of(qArr[0]);
+  const dpP = Pointer.of(dpArr[0]);
+  const dqP = Pointer.of(dqArr[0]);
+  const qiP = Pointer.of(qiArr[0]);
+
+  bnFromBeBytes(pP, kp, unsafe pBytes.pointer().add(pOff), pLen);
+  bnFromBeBytes(qP, kq, unsafe qBytes.pointer().add(qOff), qLen);
+  bnFromBeBytes(dpP, kp, unsafe dpBytes.pointer().add(dpOff), dpLen);
+  bnFromBeBytes(dqP, kq, unsafe dqBytes.pointer().add(dqOff), dqLen);
+  bnFromBeBytes(qiP, kp, unsafe qinvBytes.pointer().add(qiOff), qiLen);
+
+  if ((pArr[0] & 1) === 0 || (qArr[0] & 1) === 0 || bnCmp(qiP, pP, kp) >= 0) {
+    return null;
+  }
+  const dpBits = bnBitLen(dpP, kp);
+  const dqBits = bnBitLen(dqP, kq);
+  if (dpBits === 0 || dqBits === 0) {
+    return null;
+  }
+
+  let rOneP: Array<u64, 66> = Array.fill(0);
+  let r2P: Array<u64, 66> = Array.fill(0);
+  let xpMont: Array<u64, 66> = Array.fill(0);
+  let m1Mont: Array<u64, 66> = Array.fill(0);
+  const n0P = bnMontN0Inv(pArr[0]);
+  bnMontSetup(Pointer.of(rOneP[0]), Pointer.of(r2P[0]), pP, n0P, kp);
+  bnToMontModHalf(Pointer.of(xpMont[0]), xP, k, pP, Pointer.of(r2P[0]), n0P, kp);
+  bnMontExp(
+    Pointer.of(m1Mont[0]),
+    Pointer.of(xpMont[0]),
+    dpP,
+    dpBits,
+    pP,
+    Pointer.of(rOneP[0]),
+    n0P,
+    kp,
+    true,
+  );
+
+  let rOneQ: Array<u64, 66> = Array.fill(0);
+  let r2Q: Array<u64, 66> = Array.fill(0);
+  let xqMont: Array<u64, 66> = Array.fill(0);
+  let m2Mont: Array<u64, 66> = Array.fill(0);
+  let m2: Array<u64, 66> = Array.fill(0);
+  const n0Q = bnMontN0Inv(qArr[0]);
+  bnMontSetup(Pointer.of(rOneQ[0]), Pointer.of(r2Q[0]), qP, n0Q, kq);
+  bnToMontModHalf(Pointer.of(xqMont[0]), xP, k, qP, Pointer.of(r2Q[0]), n0Q, kq);
+  bnMontExp(
+    Pointer.of(m2Mont[0]),
+    Pointer.of(xqMont[0]),
+    dqP,
+    dqBits,
+    qP,
+    Pointer.of(rOneQ[0]),
+    n0Q,
+    kq,
+    true,
+  );
+  bnMontReduce(Pointer.of(m2[0]), Pointer.of(m2Mont[0]), qP, n0Q, kq);
+
+  // Garner recombination: h = (m1 - m2) * qinv mod p, s = m2 + h * q.
+  let m2MontP: Array<u64, 66> = Array.fill(0);
+  let diffMontP: Array<u64, 66> = Array.fill(0);
+  let hArr: Array<u64, 66> = Array.fill(0);
+  bnToMontModHalf(Pointer.of(m2MontP[0]), Pointer.of(m2[0]), kq, pP, Pointer.of(r2P[0]), n0P, kp);
+  bnModSub(Pointer.of(diffMontP[0]), Pointer.of(m1Mont[0]), Pointer.of(m2MontP[0]), pP, kp);
+  // diffMontP is (m1 - m2) * R_p mod p; multiplying by non-Montgomery qinv cancels R_p directly.
+  bnMontMul(Pointer.of(hArr[0]), Pointer.of(diffMontP[0]), qiP, pP, n0P, kp);
+
+  let sArr: Array<u64, 130> = Array.fill(0);
+  for (let j: usize = 0; j < kq; j += 1) {
+    sArr[j] = m2[j];
+  }
+  for (let i: usize = 0; i < kp; i += 1) {
+    const hi = hArr[i] as u128;
+    let carry: u128 = 0;
+    for (let j: usize = 0; j < kq; j += 1) {
+      const prod = (sArr[i + j] as u128) + hi * (qArr[j] as u128) + carry;
+      sArr[i + j] = (prod & U64_MASK) as u64;
+      carry = prod >> 64;
+    }
+    let idx = i + kq;
+    while (carry !== 0 && idx < 130) {
+      const sum = (sArr[idx] as u128) + carry;
+      sArr[idx] = (sum & U64_MASK) as u64;
+      carry = sum >> 64;
+      idx += 1;
+    }
+  }
+
+  let ok = bnCmp(Pointer.of(sArr[0]), nP, k) < 0;
+  for (let i: usize = k; i < kp + kq; i += 1) {
+    if (sArr[i] !== 0) {
+      ok = false;
+    }
+  }
+
+  const out = bytesAlloc(modLen);
+  if (ok) {
+    bnToBeBytes(Pointer.of(sArr[0]), k, out.pointer(), modLen);
+  }
+
+  wipePtr(unsafe pP.cast<u8>(), kp * 8);
+  wipePtr(unsafe qP.cast<u8>(), kq * 8);
+  wipePtr(unsafe dpP.cast<u8>(), kp * 8);
+  wipePtr(unsafe dqP.cast<u8>(), kq * 8);
+  wipePtr(unsafe qiP.cast<u8>(), kp * 8);
+  wipePtr(unsafe Pointer.of(m1Mont[0]).cast<u8>(), kp * 8);
+  wipePtr(unsafe Pointer.of(m2[0]).cast<u8>(), kq * 8);
+  wipePtr(unsafe Pointer.of(hArr[0]).cast<u8>(), kp * 8);
+  wipePtr(unsafe Pointer.of(sArr[0]).cast<u8>(), k * 8);
+
+  if (!ok) {
+    return null;
+  }
+
+  // Verify s^e == x mod n to guard against Bellcore CRT faults or corrupt CRT parameters.
+  const checkRes = rsaModExpRaw(out, priv.e, priv.n, false);
+  if (!checkRes.ok || (checkRes.value.length as usize) !== modLen) {
+    return null;
+  }
+  let xBytes = bytesAlloc(modLen);
+  bnToBeBytes(xP, k, xBytes.pointer(), modLen);
+  let diff: u8 = 0;
+  unsafe {
+    const cp = checkRes.value.pointer();
+    const xp = xBytes.pointer();
+    for (let i: usize = 0; i < modLen; i += 1) {
+      diff |= cp.add(i).read() ^ xp.add(i).read();
+    }
+  }
+  if (ctBarrierU8(diff) !== 0) {
+    return null;
+  }
+  return out;
+}
+
+function rsaSignCrtOrFallback(input: Bytes, priv: RsaCrtPrivateKey): Result<Bytes, CryptoError> {
+  const crt = rsaSignRawCrt(input, priv);
+  if (crt !== null) {
+    return Ok(crt);
+  }
+  return rsaModExpRaw(input, priv.d, priv.n, true);
 }
 
 function mgf1(hash: RsaHash, seed: Pointer<u8>, seedLen: usize, out: Pointer<u8>, outLen: usize): void {
@@ -300,6 +553,27 @@ export class Rsa {
   }
 
   @mustUse
+  static signPkcs1DigestCrt(
+    priv: RsaCrtPrivateKey,
+    hash: RsaHash,
+    digest: Bytes,
+  ): Result<Bytes, CryptoError> {
+    const modOff = stripLeadingZeros(priv.n);
+    const kLen = (priv.n.length as usize) - modOff;
+    const em = try buildPkcs1v15Em(hash, digest, kLen);
+    return rsaSignCrtOrFallback(em, priv);
+  }
+
+  @mustUse
+  static signPkcs1Crt(
+    priv: RsaCrtPrivateKey,
+    hash: RsaHash,
+    message: Bytes,
+  ): Result<Bytes, CryptoError> {
+    return Rsa.signPkcs1DigestCrt(priv, hash, hashBytes(hash, message));
+  }
+
+  @mustUse
   static verifyPssDigest(
     pub: RsaPublicKey,
     hash: RsaHash,
@@ -408,52 +682,7 @@ export class Rsa {
     hash: RsaHash,
     digest: Bytes,
   ): Result<Bytes, CryptoError> {
-    const hLen = hashLen(hash);
-    if ((digest.length as usize) !== hLen) {
-      return Err(new CryptoError("digest length does not match RSA hash"));
-    }
-    const modBits = modulusBitLen(priv.n);
-    const emBits = modBits - 1;
-    const emLen = (emBits + 7) >> 3;
-    const sLen = hLen;
-    if (emLen < hLen + sLen + 2) {
-      return Err(new CryptoError("RSA modulus too short for PSS"));
-    }
-
-    const salt = randomBytes(sLen as number);
-    const mPrime = bytesZero(8 + hLen + sLen);
-    unsafe {
-      const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
-      const _c2 = memcpy(mPrime.pointer().add(8 + hLen), salt.pointer(), sLen);
-    }
-    const h = hashBytes(hash, mPrime);
-
-    const dbLen = emLen - hLen - 1;
-    const db = bytesZero(dbLen);
-    const psLen = dbLen - sLen - 1;
-    unsafe {
-      db.pointer().add(psLen).write(0x01);
-      const _cs = memcpy(db.pointer().add(psLen + 1), salt.pointer(), sLen);
-    }
-
-    const mask = bytesAlloc(dbLen);
-    mgf1(hash, h.pointer(), hLen, mask.pointer(), dbLen);
-
-    const em = bytesAlloc(emLen);
-    const unusedBits = (8 * emLen - emBits) as u8;
-    const topMask: u8 = ((0xff as u8) >> unusedBits);
-    unsafe {
-      const emP = em.pointer();
-      const dbP = db.pointer();
-      const mP = mask.pointer();
-      for (let i: usize = 0; i < dbLen; i += 1) {
-        emP.add(i).write(dbP.add(i).read() ^ mP.add(i).read());
-      }
-      emP.write(emP.read() & topMask);
-      const _ch = memcpy(emP.add(dbLen), h.pointer(), hLen);
-      emP.add(emLen - 1).write(0xbc);
-    }
-    wipePtr(salt.pointer(), sLen);
+    const em = try buildPssEm(priv.n, hash, digest);
     return rsaModExpRaw(em, priv.d, priv.n, true);
   }
 
@@ -465,4 +694,73 @@ export class Rsa {
   ): Result<Bytes, CryptoError> {
     return Rsa.signPssDigest(priv, hash, hashBytes(hash, message));
   }
+
+  @mustUse
+  static signPssDigestCrt(
+    priv: RsaCrtPrivateKey,
+    hash: RsaHash,
+    digest: Bytes,
+  ): Result<Bytes, CryptoError> {
+    const em = try buildPssEm(priv.n, hash, digest);
+    return rsaSignCrtOrFallback(em, priv);
+  }
+
+  @mustUse
+  static signPssCrt(
+    priv: RsaCrtPrivateKey,
+    hash: RsaHash,
+    message: Bytes,
+  ): Result<Bytes, CryptoError> {
+    return Rsa.signPssDigestCrt(priv, hash, hashBytes(hash, message));
+  }
+}
+
+function buildPssEm(modBytes: Bytes, hash: RsaHash, digest: Bytes): Result<Bytes, CryptoError> {
+  const hLen = hashLen(hash);
+  if ((digest.length as usize) !== hLen) {
+    return Err(new CryptoError("digest length does not match RSA hash"));
+  }
+  const modBits = modulusBitLen(modBytes);
+  const emBits = modBits - 1;
+  const emLen = (emBits + 7) >> 3;
+  const sLen = hLen;
+  if (emLen < hLen + sLen + 2) {
+    return Err(new CryptoError("RSA modulus too short for PSS"));
+  }
+
+  const salt = randomBytes(sLen as number);
+  const mPrime = bytesZero(8 + hLen + sLen);
+  unsafe {
+    const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
+    const _c2 = memcpy(mPrime.pointer().add(8 + hLen), salt.pointer(), sLen);
+  }
+  const h = hashBytes(hash, mPrime);
+
+  const dbLen = emLen - hLen - 1;
+  const db = bytesZero(dbLen);
+  const psLen = dbLen - sLen - 1;
+  unsafe {
+    db.pointer().add(psLen).write(0x01);
+    const _cs = memcpy(db.pointer().add(psLen + 1), salt.pointer(), sLen);
+  }
+
+  const mask = bytesAlloc(dbLen);
+  mgf1(hash, h.pointer(), hLen, mask.pointer(), dbLen);
+
+  const em = bytesAlloc(emLen);
+  const unusedBits = (8 * emLen - emBits) as u8;
+  const topMask: u8 = ((0xff as u8) >> unusedBits);
+  unsafe {
+    const emP = em.pointer();
+    const dbP = db.pointer();
+    const mP = mask.pointer();
+    for (let i: usize = 0; i < dbLen; i += 1) {
+      emP.add(i).write(dbP.add(i).read() ^ mP.add(i).read());
+    }
+    emP.write(emP.read() & topMask);
+    const _ch = memcpy(emP.add(dbLen), h.pointer(), hLen);
+    emP.add(emLen - 1).write(0xbc);
+  }
+  wipePtr(salt.pointer(), sLen);
+  return Ok(em);
 }

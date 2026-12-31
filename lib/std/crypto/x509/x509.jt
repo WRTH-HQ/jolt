@@ -64,6 +64,11 @@ export type PrivateKey = {
   rsaN: Bytes;
   rsaE: Bytes;
   rsaD: Bytes;
+  rsaP: Bytes;
+  rsaQ: Bytes;
+  rsaDp: Bytes;
+  rsaDq: Bytes;
+  rsaQinv: Bytes;
 };
 
 const OID_RSA_ENCRYPTION: u8[] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
@@ -290,12 +295,55 @@ function parseRsaPrivateDer(der: Bytes): Result<PrivateKey, CryptoError> {
   if (nBytes === null || eBytes === null || dBytes === null) {
     return Err(new CryptoError("invalid RSA private key integer"));
   }
+  let rsaP: Bytes = [];
+  let rsaQ: Bytes = [];
+  let rsaDp: Bytes = [];
+  let rsaDq: Bytes = [];
+  let rsaQinv: Bytes = [];
+  const pEl = derNext(der, dEl.next, seq.bodyEnd);
+  if (pEl.ok && pEl.tag === 0x02) {
+    const qEl = derNext(der, pEl.next, seq.bodyEnd);
+    if (qEl.ok && qEl.tag === 0x02) {
+      const dpEl = derNext(der, qEl.next, seq.bodyEnd);
+      if (dpEl.ok && dpEl.tag === 0x02) {
+        const dqEl = derNext(der, dpEl.next, seq.bodyEnd);
+        if (dqEl.ok && dqEl.tag === 0x02) {
+          const qinvEl = derNext(der, dqEl.next, seq.bodyEnd);
+          if (qinvEl.ok && qinvEl.tag === 0x02) {
+            const pBytes = derUnsignedInt(der, pEl.bodyStart, pEl.bodyEnd);
+            const qBytes = derUnsignedInt(der, qEl.bodyStart, qEl.bodyEnd);
+            const dpBytes = derUnsignedInt(der, dpEl.bodyStart, dpEl.bodyEnd);
+            const dqBytes = derUnsignedInt(der, dqEl.bodyStart, dqEl.bodyEnd);
+            const qinvBytes = derUnsignedInt(der, qinvEl.bodyStart, qinvEl.bodyEnd);
+            if (
+              pBytes !== null &&
+              qBytes !== null &&
+              dpBytes !== null &&
+              dqBytes !== null &&
+              qinvBytes !== null
+            ) {
+              rsaP = pBytes;
+              rsaQ = qBytes;
+              rsaDp = dpBytes;
+              rsaDq = dqBytes;
+              rsaQinv = qinvBytes;
+            }
+          }
+        }
+      }
+    }
+  }
   return Ok({
     kind: KeyKind.Rsa,
     rawKey: [],
     rsaN: nBytes,
     rsaE: eBytes,
     rsaD: dBytes,
+    rsaP,
+    rsaQ,
+    rsaDp,
+    rsaDq,
+    rsaQinv,
   });
 }
 
@@ -351,7 +399,18 @@ function parseSec1EcPrivateDer(
   if (padded === null) {
     return Err(new CryptoError("EC private key exceeds curve size"));
   }
-  return Ok({ kind, rawKey: padded, rsaN: [], rsaE: [], rsaD: [] });
+  return Ok({
+    kind,
+    rawKey: padded,
+    rsaN: [],
+    rsaE: [],
+    rsaD: [],
+    rsaP: [],
+    rsaQ: [],
+    rsaDp: [],
+    rsaDq: [],
+    rsaQinv: [],
+  });
 }
 
 function parsePkcs8PrivateDer(der: Bytes): Result<PrivateKey, CryptoError> {
@@ -403,6 +462,11 @@ function parsePkcs8PrivateDer(der: Bytes): Result<PrivateKey, CryptoError> {
       rsaN: [],
       rsaE: [],
       rsaD: [],
+      rsaP: [],
+      rsaQ: [],
+      rsaDp: [],
+      rsaDq: [],
+      rsaQinv: [],
     });
   }
   return Err(new CryptoError("unsupported PKCS#8 private key algorithm"));

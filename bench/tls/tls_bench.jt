@@ -7,8 +7,8 @@ import {
   Ed25519,
   P256,
   Rsa,
+  RsaCrtPrivateKey,
   RsaHash,
-  RsaPrivateKey,
   RsaPublicKey,
   Sha256,
   Sha512,
@@ -485,15 +485,24 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
 
   if (mode === "rsa2048_sign" || mode === "rsa2048_verify") {
     const pk = try X509.parseKey(try readPem(certsDir, "srv_rsa2048.key"));
-    const priv: RsaPrivateKey = { n: pk.rsaN.clone(), e: pk.rsaE.clone(), d: pk.rsaD.clone() };
+    const priv: RsaCrtPrivateKey = {
+      n: pk.rsaN.clone(),
+      e: pk.rsaE.clone(),
+      d: pk.rsaD.clone(),
+      p: pk.rsaP.clone(),
+      q: pk.rsaQ.clone(),
+      dp: pk.rsaDp.clone(),
+      dq: pk.rsaDq.clone(),
+      qinv: pk.rsaQinv.clone(),
+    };
     const pub: RsaPublicKey = { n: pk.rsaN.clone(), e: pk.rsaE.clone() };
-    const sig = try Rsa.signPss(priv, RsaHash.Sha256, msg);
+    const sig = try Rsa.signPssCrt(priv, RsaHash.Sha256, msg);
     if (mode === "rsa2048_sign") {
       const iters: i32 = 40;
       let okCount: i32 = 0;
       const t0 = Time.monotonicMs();
       for (let i: i32 = 0; i < iters; i += 1) {
-        const s = try Rsa.signPss(priv, RsaHash.Sha256, msg);
+        const s = try Rsa.signPssCrt(priv, RsaHash.Sha256, msg);
         if (s.length === 256) {
           okCount += 1;
         }

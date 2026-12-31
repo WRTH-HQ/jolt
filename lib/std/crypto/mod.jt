@@ -15,7 +15,7 @@ export {
   X25519MlKem768Encapsulation,
   X25519MlKem768KeyPair,
 } from "std/crypto/mlkem";
-export { Rsa, RsaHash, RsaPrivateKey, RsaPublicKey } from "std/crypto/rsa";
+export { Rsa, RsaCrtPrivateKey, RsaHash, RsaPrivateKey, RsaPublicKey } from "std/crypto/rsa";
 export { Sha256 } from "std/crypto/sha256";
 export { Sha3_256, Sha3_512, Shake128, Shake256 } from "std/crypto/sha3";
 export { Sha384, Sha512 } from "std/crypto/sha512";

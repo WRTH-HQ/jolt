@@ -89,6 +89,12 @@ export function bnSub(out: Pointer<u64>, a: Pointer<u64>, b: Pointer<u64>, k: us
   return borrow;
 }
 
+function ctEqU64(a: u64, b: u64): u64 {
+  const x = ctBarrierU64(a ^ b);
+  const nz = (x | wrap.sub(0 as u64, x)) >> 63;
+  return nz ^ 1;
+}
+
 export function bnModAdd(
   out: Pointer<u64>,
   a: Pointer<u64>,
@@ -96,6 +102,18 @@ export function bnModAdd(
   m: Pointer<u64>,
   k: usize,
 ): void {
+  if (k <= 32) {
+    let sum: Array<u64, 32> = Array.fill(0);
+    let diff: Array<u64, 32> = Array.fill(0);
+    const sumPtr = Pointer.of(sum[0]);
+    const diffPtr = Pointer.of(diff[0]);
+    const carry = bnAdd(sumPtr, a, b, k);
+    const borrow = bnSub(diffPtr, sumPtr, m, k);
+    const useDiff: u64 = (carry | (borrow ^ 1)) & 1;
+    bnCopy(out, sumPtr, k);
+    bnCmov(out, diffPtr, k, useDiff);
+    return;
+  }
   let sum: Array<u64, 130> = Array.fill(0);
   let diff: Array<u64, 130> = Array.fill(0);
   const sumPtr = Pointer.of(sum[0]);
@@ -114,6 +132,17 @@ export function bnModSub(
   m: Pointer<u64>,
   k: usize,
 ): void {
+  if (k <= 32) {
+    let diff: Array<u64, 32> = Array.fill(0);
+    let added: Array<u64, 32> = Array.fill(0);
+    const diffPtr = Pointer.of(diff[0]);
+    const addedPtr = Pointer.of(added[0]);
+    const borrow = bnSub(diffPtr, a, b, k);
+    const _c = bnAdd(addedPtr, diffPtr, m, k);
+    bnCopy(out, diffPtr, k);
+    bnCmov(out, addedPtr, k, borrow);
+    return;
+  }
   let diff: Array<u64, 130> = Array.fill(0);
   let added: Array<u64, 130> = Array.fill(0);
   const diffPtr = Pointer.of(diff[0]);
@@ -133,20 +162,387 @@ export function bnMontN0Inv(m0: u64): u64 {
 }
 
 export function bnMontR(outR: Pointer<u64>, m: Pointer<u64>, k: usize): void {
-  // R mod m = 2^(64*k) mod m: start at 1 and double 64*k times mod m.
+  const mBits = bnBitLen(m, k);
+  const totalBits = k * 64;
+  if (mBits === totalBits) {
+    // 2^(64k) mod m = 2^(64k) - m when MSB of m is set (two's complement negation).
+    let borrow: u64 = 0;
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        const mv = m.add(i).read();
+        const d1 = wrap.sub(0 as u64, mv);
+        const b1: u64 = mv !== 0 ? 1 : 0;
+        const d2 = wrap.sub(d1, borrow);
+        const b2: u64 = d1 < borrow ? 1 : 0;
+        outR.add(i).write(d2);
+        borrow = b1 | b2;
+      }
+    }
+    return;
+  }
   bnZero(outR, k);
-  unsafe outR.add(0).write(1);
-  const bits = k * 64;
-  for (let i: usize = 0; i < bits; i += 1) {
+  if (mBits <= 1) {
+    unsafe outR.add(0).write(1);
+    for (let i: usize = 0; i < totalBits; i += 1) {
+      bnModAdd(outR, outR, outR, m, k);
+    }
+    return;
+  }
+  const startBit = mBits - 1;
+  unsafe outR.add(startBit >> 6).write((1 as u64) << ((startBit & 63) as u64));
+  const rem = totalBits - startBit;
+  for (let i: usize = 0; i < rem; i += 1) {
     bnModAdd(outR, outR, outR, m, k);
   }
 }
 
-export function bnMontR2(outR2: Pointer<u64>, m: Pointer<u64>, k: usize): void {
-  bnMontR(outR2, m, k);
-  const bits = k * 64;
-  for (let i: usize = 0; i < bits; i += 1) {
-    bnModAdd(outR2, outR2, outR2, m, k);
+function bnMontMul16(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 18> = Array.fill(0);
+  let bv: Array<u64, 16> = Array.fill(0);
+  let mv: Array<u64, 16> = Array.fill(0);
+  unsafe {
+    for (let j: usize = 0; j < 16; j += 1) {
+      bv[j] = b.add(j).read();
+      mv[j] = m.add(j).read();
+    }
+    for (let i: usize = 0; i < 16; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < 16; j += 4) {
+        const p0 = (t[j] as u128) + ai * (bv[j] as u128) + carry;
+        t[j] = (p0 & U64_MASK) as u64;
+        const p1 = (t[j + 1] as u128) + ai * (bv[j + 1] as u128) + (p0 >> 64);
+        t[j + 1] = (p1 & U64_MASK) as u64;
+        const p2 = (t[j + 2] as u128) + ai * (bv[j + 2] as u128) + (p1 >> 64);
+        t[j + 2] = (p2 & U64_MASK) as u64;
+        const p3 = (t[j + 3] as u128) + ai * (bv[j + 3] as u128) + (p2 >> 64);
+        t[j + 3] = (p3 & U64_MASK) as u64;
+        carry = p3 >> 64;
+      }
+      const s1 = (t[16] as u128) + carry;
+      t[16] = (s1 & U64_MASK) as u64;
+      t[17] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (mv[0] as u128)) >> 64;
+      {
+        const r1 = (t[1] as u128) + q * (mv[1] as u128) + rCarry;
+        t[0] = (r1 & U64_MASK) as u64;
+        const r2 = (t[2] as u128) + q * (mv[2] as u128) + (r1 >> 64);
+        t[1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[3] as u128) + q * (mv[3] as u128) + (r2 >> 64);
+        t[2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      for (let j: usize = 4; j < 16; j += 4) {
+        const r0 = (t[j] as u128) + q * (mv[j] as u128) + rCarry;
+        t[j - 1] = (r0 & U64_MASK) as u64;
+        const r1 = (t[j + 1] as u128) + q * (mv[j + 1] as u128) + (r0 >> 64);
+        t[j] = (r1 & U64_MASK) as u64;
+        const r2 = (t[j + 2] as u128) + q * (mv[j + 2] as u128) + (r1 >> 64);
+        t[j + 1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[j + 3] as u128) + q * (mv[j + 3] as u128) + (r2 >> 64);
+        t[j + 2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      const s2 = (t[16] as u128) + rCarry;
+      t[15] = (s2 & U64_MASK) as u64;
+      t[16] = wrap.add(t[17], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 16> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const tv = t[i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(tv, mvi);
+    const b1: u64 = tv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[16] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontMul32(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  b: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let t: Array<u64, 34> = Array.fill(0);
+  let bv: Array<u64, 32> = Array.fill(0);
+  let mv: Array<u64, 32> = Array.fill(0);
+  unsafe {
+    for (let j: usize = 0; j < 32; j += 1) {
+      bv[j] = b.add(j).read();
+      mv[j] = m.add(j).read();
+    }
+    for (let i: usize = 0; i < 32; i += 1) {
+      const ai = a.add(i).read() as u128;
+      let carry: u128 = 0;
+      for (let j: usize = 0; j < 32; j += 4) {
+        const p0 = (t[j] as u128) + ai * (bv[j] as u128) + carry;
+        t[j] = (p0 & U64_MASK) as u64;
+        const p1 = (t[j + 1] as u128) + ai * (bv[j + 1] as u128) + (p0 >> 64);
+        t[j + 1] = (p1 & U64_MASK) as u64;
+        const p2 = (t[j + 2] as u128) + ai * (bv[j + 2] as u128) + (p1 >> 64);
+        t[j + 2] = (p2 & U64_MASK) as u64;
+        const p3 = (t[j + 3] as u128) + ai * (bv[j + 3] as u128) + (p2 >> 64);
+        t[j + 3] = (p3 & U64_MASK) as u64;
+        carry = p3 >> 64;
+      }
+      const s1 = (t[32] as u128) + carry;
+      t[32] = (s1 & U64_MASK) as u64;
+      t[33] = (s1 >> 64) as u64;
+
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let rCarry: u128 = ((t[0] as u128) + q * (mv[0] as u128)) >> 64;
+      {
+        const r1 = (t[1] as u128) + q * (mv[1] as u128) + rCarry;
+        t[0] = (r1 & U64_MASK) as u64;
+        const r2 = (t[2] as u128) + q * (mv[2] as u128) + (r1 >> 64);
+        t[1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[3] as u128) + q * (mv[3] as u128) + (r2 >> 64);
+        t[2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      for (let j: usize = 4; j < 32; j += 4) {
+        const r0 = (t[j] as u128) + q * (mv[j] as u128) + rCarry;
+        t[j - 1] = (r0 & U64_MASK) as u64;
+        const r1 = (t[j + 1] as u128) + q * (mv[j + 1] as u128) + (r0 >> 64);
+        t[j] = (r1 & U64_MASK) as u64;
+        const r2 = (t[j + 2] as u128) + q * (mv[j + 2] as u128) + (r1 >> 64);
+        t[j + 1] = (r2 & U64_MASK) as u64;
+        const r3 = (t[j + 3] as u128) + q * (mv[j + 3] as u128) + (r2 >> 64);
+        t[j + 2] = (r3 & U64_MASK) as u64;
+        rCarry = r3 >> 64;
+      }
+      const s2 = (t[32] as u128) + rCarry;
+      t[31] = (s2 & U64_MASK) as u64;
+      t[32] = wrap.add(t[33], (s2 >> 64) as u64);
+    }
+  }
+
+  let sub: Array<u64, 32> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const tv = t[i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(tv, mvi);
+    const b1: u64 = tv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (t[32] | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      out.add(i).write(t[i] ^ (mask & (t[i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontSqr16(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let av: Array<u64, 16> = Array.fill(0);
+  let mv: Array<u64, 16> = Array.fill(0);
+  let u: Array<u64, 32> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      av[i] = a.add(i).read();
+      mv[i] = m.add(i).read();
+    }
+  }
+
+  for (let i: usize = 0; i < 15; i += 1) {
+    const ai = av[i] as u128;
+    let carry: u128 = 0;
+    for (let j: usize = i + 1; j < 16; j += 1) {
+      const prod = (u[i + j] as u128) + ai * (av[j] as u128) + carry;
+      u[i + j] = (prod & U64_MASK) as u64;
+      carry = prod >> 64;
+    }
+    u[i + 16] = carry as u64;
+  }
+
+  let shiftCarry: u64 = 0;
+  for (let i: usize = 1; i < 32; i += 1) {
+    const v = u[i];
+    u[i] = (v << 1) | shiftCarry;
+    shiftCarry = v >> 63;
+  }
+
+  let diagCarry: u128 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const ai = av[i] as u128;
+    const sq = ai * ai;
+    const lo = (u[2 * i] as u128) + (sq & U64_MASK) + diagCarry;
+    u[2 * i] = (lo & U64_MASK) as u64;
+    const hi = (u[2 * i + 1] as u128) + (sq >> 64) + (lo >> 64);
+    u[2 * i + 1] = (hi & U64_MASK) as u64;
+    diagCarry = hi >> 64;
+  }
+
+  let extraCarry: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const q = wrap.mul(u[i], n0Inv) as u128;
+    let rCarry: u128 = ((u[i] as u128) + q * (mv[0] as u128)) >> 64;
+    {
+      const p1 = (u[i + 1] as u128) + q * (mv[1] as u128) + rCarry;
+      u[i + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + 2] as u128) + q * (mv[2] as u128) + (p1 >> 64);
+      u[i + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + 3] as u128) + q * (mv[3] as u128) + (p2 >> 64);
+      u[i + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    for (let j: usize = 4; j < 16; j += 4) {
+      const p0 = (u[i + j] as u128) + q * (mv[j] as u128) + rCarry;
+      u[i + j] = (p0 & U64_MASK) as u64;
+      const p1 = (u[i + j + 1] as u128) + q * (mv[j + 1] as u128) + (p0 >> 64);
+      u[i + j + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + j + 2] as u128) + q * (mv[j + 2] as u128) + (p1 >> 64);
+      u[i + j + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + j + 3] as u128) + q * (mv[j + 3] as u128) + (p2 >> 64);
+      u[i + j + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    const s = (u[i + 16] as u128) + rCarry + (extraCarry as u128);
+    u[i + 16] = (s & U64_MASK) as u64;
+    extraCarry = (s >> 64) as u64;
+  }
+
+  let sub: Array<u64, 16> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 16; i += 1) {
+    const uv = u[16 + i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(uv, mvi);
+    const b1: u64 = uv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (extraCarry | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      out.add(i).write(u[16 + i] ^ (mask & (u[16 + i] ^ sub[i])));
+    }
+  }
+}
+
+function bnMontSqr32(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+): void {
+  let av: Array<u64, 32> = Array.fill(0);
+  let mv: Array<u64, 32> = Array.fill(0);
+  let u: Array<u64, 64> = Array.fill(0);
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      av[i] = a.add(i).read();
+      mv[i] = m.add(i).read();
+    }
+  }
+
+  for (let i: usize = 0; i < 31; i += 1) {
+    const ai = av[i] as u128;
+    let carry: u128 = 0;
+    for (let j: usize = i + 1; j < 32; j += 1) {
+      const prod = (u[i + j] as u128) + ai * (av[j] as u128) + carry;
+      u[i + j] = (prod & U64_MASK) as u64;
+      carry = prod >> 64;
+    }
+    u[i + 32] = carry as u64;
+  }
+
+  let shiftCarry: u64 = 0;
+  for (let i: usize = 1; i < 64; i += 1) {
+    const v = u[i];
+    u[i] = (v << 1) | shiftCarry;
+    shiftCarry = v >> 63;
+  }
+
+  let diagCarry: u128 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const ai = av[i] as u128;
+    const sq = ai * ai;
+    const lo = (u[2 * i] as u128) + (sq & U64_MASK) + diagCarry;
+    u[2 * i] = (lo & U64_MASK) as u64;
+    const hi = (u[2 * i + 1] as u128) + (sq >> 64) + (lo >> 64);
+    u[2 * i + 1] = (hi & U64_MASK) as u64;
+    diagCarry = hi >> 64;
+  }
+
+  let extraCarry: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const q = wrap.mul(u[i], n0Inv) as u128;
+    let rCarry: u128 = ((u[i] as u128) + q * (mv[0] as u128)) >> 64;
+    {
+      const p1 = (u[i + 1] as u128) + q * (mv[1] as u128) + rCarry;
+      u[i + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + 2] as u128) + q * (mv[2] as u128) + (p1 >> 64);
+      u[i + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + 3] as u128) + q * (mv[3] as u128) + (p2 >> 64);
+      u[i + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    for (let j: usize = 4; j < 32; j += 4) {
+      const p0 = (u[i + j] as u128) + q * (mv[j] as u128) + rCarry;
+      u[i + j] = (p0 & U64_MASK) as u64;
+      const p1 = (u[i + j + 1] as u128) + q * (mv[j + 1] as u128) + (p0 >> 64);
+      u[i + j + 1] = (p1 & U64_MASK) as u64;
+      const p2 = (u[i + j + 2] as u128) + q * (mv[j + 2] as u128) + (p1 >> 64);
+      u[i + j + 2] = (p2 & U64_MASK) as u64;
+      const p3 = (u[i + j + 3] as u128) + q * (mv[j + 3] as u128) + (p2 >> 64);
+      u[i + j + 3] = (p3 & U64_MASK) as u64;
+      rCarry = p3 >> 64;
+    }
+    const s = (u[i + 32] as u128) + rCarry + (extraCarry as u128);
+    u[i + 32] = (s & U64_MASK) as u64;
+    extraCarry = (s >> 64) as u64;
+  }
+
+  let sub: Array<u64, 32> = Array.fill(0);
+  let borrow: u64 = 0;
+  for (let i: usize = 0; i < 32; i += 1) {
+    const uv = u[32 + i];
+    const mvi = mv[i];
+    const d1 = wrap.sub(uv, mvi);
+    const b1: u64 = uv < mvi ? 1 : 0;
+    const d2 = wrap.sub(d1, borrow);
+    const b2: u64 = d1 < borrow ? 1 : 0;
+    sub[i] = d2;
+    borrow = b1 | b2;
+  }
+  const mask = ctBarrierU64(wrap.sub(0 as u64, (extraCarry | (borrow ^ 1)) & 1));
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      out.add(i).write(u[32 + i] ^ (mask & (u[32 + i] ^ sub[i])));
+    }
   }
 }
 
@@ -158,6 +554,51 @@ export function bnMontMul(
   n0Inv: u64,
   k: usize,
 ): void {
+  if (k === 16) {
+    bnMontMul16(out, a, b, m, n0Inv);
+    return;
+  }
+  if (k === 32) {
+    bnMontMul32(out, a, b, m, n0Inv);
+    return;
+  }
+  if (k <= 32) {
+    let t: Array<u64, 34> = Array.fill(0);
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        const ai = a.add(i).read() as u128;
+        let carry: u128 = 0;
+        for (let j: usize = 0; j < k; j += 1) {
+          const prod = (t[j] as u128) + ai * (b.add(j).read() as u128) + carry;
+          t[j] = (prod & U64_MASK) as u64;
+          carry = prod >> 64;
+        }
+        const s1 = (t[k] as u128) + carry;
+        t[k] = (s1 & U64_MASK) as u64;
+        t[k + 1] = (s1 >> 64) as u64;
+
+        const q = wrap.mul(t[0], n0Inv) as u128;
+        let rCarry: u128 = ((t[0] as u128) + q * (m.add(0).read() as u128)) >> 64;
+        for (let j: usize = 1; j < k; j += 1) {
+          const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + rCarry;
+          t[j - 1] = (prod & U64_MASK) as u64;
+          rCarry = prod >> 64;
+        }
+        const s2 = (t[k] as u128) + rCarry;
+        t[k - 1] = (s2 & U64_MASK) as u64;
+        t[k] = wrap.add(t[k + 1], (s2 >> 64) as u64);
+      }
+    }
+    let sub: Array<u64, 32> = Array.fill(0);
+    const tPtr = Pointer.of(t[0]);
+    const subPtr = Pointer.of(sub[0]);
+    const borrow = bnSub(subPtr, tPtr, m, k);
+    const useSub: u64 = (t[k] | (borrow ^ 1)) & 1;
+    bnCopy(out, tPtr, k);
+    bnCmov(out, subPtr, k, useSub);
+    return;
+  }
+
   let t: Array<u64, 132> = Array.fill(0);
   unsafe {
     for (let i: usize = 0; i < k; i += 1) {
@@ -194,6 +635,121 @@ export function bnMontMul(
   bnCmov(out, subPtr, k, useSub);
 }
 
+export function bnMontSqr(
+  out: Pointer<u64>,
+  a: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  if (k === 16) {
+    bnMontSqr16(out, a, m, n0Inv);
+    return;
+  }
+  if (k === 32) {
+    bnMontSqr32(out, a, m, n0Inv);
+    return;
+  }
+  bnMontMul(out, a, a, m, n0Inv, k);
+}
+
+export function bnMontSetup(
+  outR: Pointer<u64>,
+  outR2: Pointer<u64>,
+  m: Pointer<u64>,
+  n0Inv: u64,
+  k: usize,
+): void {
+  bnMontR(outR, m, k);
+  // Compute 2^64 * R mod m in 64 linear doublings, then raise to the k-th power in Montgomery form.
+  bnCopy(outR2, outR, k);
+  if (k <= 32) {
+    let diff: Array<u64, 32> = Array.fill(0);
+    let mv: Array<u64, 32> = Array.fill(0);
+    let cur: Array<u64, 32> = Array.fill(0);
+    unsafe {
+      for (let i: usize = 0; i < k; i += 1) {
+        mv[i] = m.add(i).read();
+        cur[i] = outR.add(i).read();
+      }
+    }
+    for (let step: usize = 0; step < 64; step += 1) {
+      let carry: u64 = 0;
+      for (let i: usize = 0; i < k; i += 1) {
+        const v = cur[i];
+        cur[i] = (v << 1) | carry;
+        carry = v >> 63;
+      }
+      let borrow: u64 = 0;
+      for (let i: usize = 0; i < k; i += 1) {
+        const av = cur[i];
+        const bv = mv[i];
+        const d1 = wrap.sub(av, bv);
+        const b1: u64 = av < bv ? 1 : 0;
+        const d2 = wrap.sub(d1, borrow);
+        const b2: u64 = d1 < borrow ? 1 : 0;
+        diff[i] = d2;
+        borrow = b1 | b2;
+      }
+      const mask = ctBarrierU64(wrap.sub(0 as u64, (carry | (borrow ^ 1)) & 1));
+      for (let i: usize = 0; i < k; i += 1) {
+        cur[i] = cur[i] ^ (mask & (cur[i] ^ diff[i]));
+      }
+    }
+    bnCopy(outR2, Pointer.of(cur[0]), k);
+    if (k <= 1) {
+      return;
+    }
+    let topBit: usize = 0;
+    let tmp = k;
+    while (tmp > 1) {
+      tmp >>= 1;
+      topBit += 1;
+    }
+    const basePtr = Pointer.of(cur[0]);
+    let b = topBit;
+    while (b > 0) {
+      b -= 1;
+      bnMontSqr(outR2, outR2, m, n0Inv, k);
+      if (((k >> b) & 1) !== 0) {
+        bnMontMul(outR2, outR2, basePtr, m, n0Inv, k);
+      }
+    }
+    return;
+  }
+
+  for (let i: usize = 0; i < 64; i += 1) {
+    bnModAdd(outR2, outR2, outR2, m, k);
+  }
+  if (k <= 1) {
+    return;
+  }
+  let base: Array<u64, 130> = Array.fill(0);
+  const basePtr = Pointer.of(base[0]);
+  bnCopy(basePtr, outR2, k);
+
+  let topBit: usize = 0;
+  let tmp = k;
+  while (tmp > 1) {
+    tmp >>= 1;
+    topBit += 1;
+  }
+  let b = topBit;
+  while (b > 0) {
+    b -= 1;
+    bnMontSqr(outR2, outR2, m, n0Inv, k);
+    if (((k >> b) & 1) !== 0) {
+      bnMontMul(outR2, outR2, basePtr, m, n0Inv, k);
+    }
+  }
+}
+
+export function bnMontR2(outR2: Pointer<u64>, m: Pointer<u64>, k: usize): void {
+  const n0Inv = bnMontN0Inv(unsafe m.add(0).read());
+  let rOne: Array<u64, 130> = Array.fill(0);
+  bnMontSetup(Pointer.of(rOne[0]), outR2, m, n0Inv, k);
+}
+
 export function bnMontReduce(
   out: Pointer<u64>,
   a: Pointer<u64>,
@@ -201,15 +757,86 @@ export function bnMontReduce(
   n0Inv: u64,
   k: usize,
 ): void {
-  let one: Array<u64, 130> = Array.fill(0);
-  one[0] = 1;
-  bnMontMul(out, a, Pointer.of(one[0]), m, n0Inv, k);
+  if (k <= 32) {
+    let t: Array<u64, 32> = Array.fill(0);
+    const tPtr = Pointer.of(t[0]);
+    bnCopy(tPtr, a, k);
+    unsafe {
+      const m0 = m.add(0).read() as u128;
+      for (let i: usize = 0; i < k; i += 1) {
+        const q = wrap.mul(t[0], n0Inv) as u128;
+        let carry: u128 = ((t[0] as u128) + q * m0) >> 64;
+        for (let j: usize = 1; j < k; j += 1) {
+          const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + carry;
+          t[j - 1] = (prod & U64_MASK) as u64;
+          carry = prod >> 64;
+        }
+        t[k - 1] = carry as u64;
+      }
+    }
+    let sub: Array<u64, 32> = Array.fill(0);
+    const subPtr = Pointer.of(sub[0]);
+    const borrow = bnSub(subPtr, tPtr, m, k);
+    const useSub: u64 = (borrow ^ 1) & 1;
+    bnCopy(out, tPtr, k);
+    bnCmov(out, subPtr, k, useSub);
+    return;
+  }
+
+  let t: Array<u64, 130> = Array.fill(0);
+  const tPtr = Pointer.of(t[0]);
+  bnCopy(tPtr, a, k);
+  unsafe {
+    const m0 = m.add(0).read() as u128;
+    for (let i: usize = 0; i < k; i += 1) {
+      const q = wrap.mul(t[0], n0Inv) as u128;
+      let carry: u128 = ((t[0] as u128) + q * m0) >> 64;
+      for (let j: usize = 1; j < k; j += 1) {
+        const prod = (t[j] as u128) + q * (m.add(j).read() as u128) + carry;
+        t[j - 1] = (prod & U64_MASK) as u64;
+        carry = prod >> 64;
+      }
+      t[k - 1] = carry as u64;
+    }
+  }
+  let sub: Array<u64, 130> = Array.fill(0);
+  const subPtr = Pointer.of(sub[0]);
+  const borrow = bnSub(subPtr, tPtr, m, k);
+  const useSub: u64 = (borrow ^ 1) & 1;
+  bnCopy(out, tPtr, k);
+  bnCmov(out, subPtr, k, useSub);
 }
 
 export function bnGetBit(a: Pointer<u64>, bitIdx: usize): u64 {
   const limb = bitIdx >> 6;
   const shift = (bitIdx & 63) as u64;
   return ((unsafe a.add(limb).read()) >> shift) & 1;
+}
+
+function bnGetNibble(a: Pointer<u64>, bitPos: usize, expBits: usize): u64 {
+  const limb = bitPos >> 6;
+  const shift = (bitPos & 63) as u64;
+  let nib: u64 = ((unsafe a.add(limb).read()) >> shift) & 0x0f;
+  if (bitPos + 4 > expBits) {
+    const rem = expBits - bitPos;
+    nib &= ((1 as u64) << (rem as u64)) - 1;
+  }
+  return nib;
+}
+
+function bnGetBits5(a: Pointer<u64>, bitPos: usize, expBits: usize, k: usize): u64 {
+  const limb = bitPos >> 6;
+  const shift = (bitPos & 63) as u64;
+  let val: u64 = (unsafe a.add(limb).read()) >> shift;
+  if (shift > 59 && limb + 1 < k) {
+    val |= (unsafe a.add(limb + 1).read()) << ((64 as u64) - shift);
+  }
+  val &= 0x1f;
+  if (bitPos + 5 > expBits) {
+    const rem = expBits - bitPos;
+    val &= ((1 as u64) << (rem as u64)) - 1;
+  }
+  return val;
 }
 
 export function bnMontExp(
@@ -223,23 +850,174 @@ export function bnMontExp(
   k: usize,
   constantTime: boolean,
 ): void {
+  if (expBits === 0) {
+    bnCopy(out, rOne, k);
+    return;
+  }
+
+  if (constantTime && k <= 16 && expBits >= 64) {
+    // 5-bit fixed window with constant-time 32-entry scan (fits in 512 u64s).
+    let table: Array<u64, 512> = Array.fill(0);
+    const tblPtr = Pointer.of(table[0]);
+    bnCopy(tblPtr, rOne, k);
+    bnCopy(unsafe tblPtr.add(k), baseMont, k);
+    for (let w: usize = 2; w < 32; w += 1) {
+      bnMontMul(
+        unsafe tblPtr.add(w * k),
+        unsafe tblPtr.add((w - 1) * k),
+        baseMont,
+        m,
+        n0Inv,
+        k,
+      );
+    }
+
+    let acc: Array<u64, 16> = Array.fill(0);
+    let win: Array<u64, 16> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    const winPtr = Pointer.of(win[0]);
+
+    let topPos: usize = 0;
+    while (topPos + 5 < expBits) {
+      topPos += 5;
+    }
+    let first = true;
+    let bitPos = topPos;
+    while (true) {
+      const wIdx = bnGetBits5(exp, bitPos, expBits, k);
+      bnCopy(winPtr, tblPtr, k);
+      for (let w: usize = 1; w < 32; w += 1) {
+        bnCmov(winPtr, unsafe tblPtr.add(w * k), k, ctEqU64(wIdx, w as u64));
+      }
+      if (first) {
+        bnCopy(accPtr, winPtr, k);
+        first = false;
+      } else {
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontMul(accPtr, accPtr, winPtr, m, n0Inv, k);
+      }
+      if (bitPos === 0) {
+        break;
+      }
+      bitPos -= 5;
+    }
+    bnCopy(out, accPtr, k);
+    bnZero(tblPtr, 32 * k);
+    bnZero(winPtr, k);
+    bnZero(accPtr, k);
+    return;
+  }
+
+  if (constantTime && k <= 32 && expBits >= 32) {
+    // 4-bit fixed window with constant-time 16-entry scan.
+    let table: Array<u64, 512> = Array.fill(0);
+    const tblPtr = Pointer.of(table[0]);
+    bnCopy(tblPtr, rOne, k);
+    bnCopy(unsafe tblPtr.add(k), baseMont, k);
+    for (let w: usize = 2; w < 16; w += 1) {
+      bnMontMul(
+        unsafe tblPtr.add(w * k),
+        unsafe tblPtr.add((w - 1) * k),
+        baseMont,
+        m,
+        n0Inv,
+        k,
+      );
+    }
+
+    let acc: Array<u64, 32> = Array.fill(0);
+    let win: Array<u64, 32> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    const winPtr = Pointer.of(win[0]);
+
+    const numNibbles = (expBits + 3) >> 2;
+    let n = numNibbles;
+    while (n > 0) {
+      n -= 1;
+      const nib = bnGetNibble(exp, n * 4, expBits);
+      bnCopy(winPtr, tblPtr, k);
+      for (let w: usize = 1; w < 16; w += 1) {
+        bnCmov(winPtr, unsafe tblPtr.add(w * k), k, ctEqU64(nib, w as u64));
+      }
+      if (n === numNibbles - 1) {
+        bnCopy(accPtr, winPtr, k);
+      } else {
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+        bnMontMul(accPtr, accPtr, winPtr, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    bnZero(tblPtr, 16 * k);
+    bnZero(winPtr, k);
+    bnZero(accPtr, k);
+    return;
+  }
+
+  if (!constantTime && k <= 32) {
+    let acc: Array<u64, 32> = Array.fill(0);
+    const accPtr = Pointer.of(acc[0]);
+    let bit = expBits;
+    while (bit > 0 && bnGetBit(exp, bit - 1) === 0) {
+      bit -= 1;
+    }
+    if (bit === 0) {
+      bnCopy(out, rOne, k);
+      return;
+    }
+    bit -= 1;
+    bnCopy(accPtr, baseMont, k);
+    while (bit > 0) {
+      bit -= 1;
+      bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+      if (bnGetBit(exp, bit) !== 0) {
+        bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    return;
+  }
+
   let acc: Array<u64, 130> = Array.fill(0);
-  let prod: Array<u64, 130> = Array.fill(0);
   const accPtr = Pointer.of(acc[0]);
+  if (!constantTime) {
+    let bit = expBits;
+    while (bit > 0 && bnGetBit(exp, bit - 1) === 0) {
+      bit -= 1;
+    }
+    if (bit === 0) {
+      bnCopy(out, rOne, k);
+      return;
+    }
+    bit -= 1;
+    bnCopy(accPtr, baseMont, k);
+    while (bit > 0) {
+      bit -= 1;
+      bnMontSqr(accPtr, accPtr, m, n0Inv, k);
+      if (bnGetBit(exp, bit) !== 0) {
+        bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
+      }
+    }
+    bnCopy(out, accPtr, k);
+    return;
+  }
+
+  let prod: Array<u64, 130> = Array.fill(0);
   const prodPtr = Pointer.of(prod[0]);
   bnCopy(accPtr, rOne, k);
-
   let bit = expBits;
   while (bit > 0) {
     bit -= 1;
-    bnMontMul(accPtr, accPtr, accPtr, m, n0Inv, k);
+    bnMontSqr(accPtr, accPtr, m, n0Inv, k);
     const b = bnGetBit(exp, bit);
-    if (constantTime) {
-      bnMontMul(prodPtr, accPtr, baseMont, m, n0Inv, k);
-      bnCmov(accPtr, prodPtr, k, b);
-    } else if (b !== 0) {
-      bnMontMul(accPtr, accPtr, baseMont, m, n0Inv, k);
-    }
+    bnMontMul(prodPtr, accPtr, baseMont, m, n0Inv, k);
+    bnCmov(accPtr, prodPtr, k, b);
   }
   bnCopy(out, accPtr, k);
 }
