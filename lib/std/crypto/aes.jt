@@ -359,3 +359,16 @@ export class AesCbc {
     return Ok(out);
   }
 }
+
+export function aesEncryptBlockBytes(key: Bytes, block16: Bytes): Result<Bytes, CryptoError> {
+  if (block16.length !== 16) {
+    return Err(new CryptoError("AES block must be 16 bytes"));
+  }
+  let rk: Array<u8, 240> = Array.fill(0);
+  const rkPtr = Pointer.of(rk[0]);
+  const nr = try aesExpandKey(key, rkPtr);
+  const out = bytesAlloc(16);
+  aesEncryptBlock(rkPtr, nr, block16.pointer(), out.pointer());
+  wipePtr(rkPtr, 240);
+  return Ok(out);
+}

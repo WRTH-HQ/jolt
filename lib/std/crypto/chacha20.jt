@@ -1768,3 +1768,31 @@ export class XChaCha20Poly1305 {
     return res;
   }
 }
+
+export function chacha20BlockBytes(key: Bytes, counter: u32, nonce12: Bytes): Result<Bytes, CryptoError> {
+  if (key.length !== 32) {
+    return Err(new CryptoError("ChaCha20 key must be 32 bytes"));
+  }
+  if (nonce12.length !== 12) {
+    return Err(new CryptoError("ChaCha20 nonce must be 12 bytes"));
+  }
+  const kp = key.pointer();
+  const np = nonce12.pointer();
+  const out = bytesAlloc(64);
+  chacha20Block(
+    readU32Le(kp, 0),
+    readU32Le(kp, 4),
+    readU32Le(kp, 8),
+    readU32Le(kp, 12),
+    readU32Le(kp, 16),
+    readU32Le(kp, 20),
+    readU32Le(kp, 24),
+    readU32Le(kp, 28),
+    counter,
+    readU32Le(np, 0),
+    readU32Le(np, 4),
+    readU32Le(np, 8),
+    out.pointer(),
+  );
+  return Ok(out);
+}

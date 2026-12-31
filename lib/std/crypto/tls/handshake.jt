@@ -1,4 +1,6 @@
 import { AesGcm } from "std/crypto/aead";
+import { aesEncryptBlockBytes } from "std/crypto/aes";
+import { chacha20BlockBytes } from "std/crypto/chacha20";
 import { CryptoError, secureEqual } from "std/crypto/encoding";
 import { randomBytes } from "std/crypto/random";
 import {
@@ -50,19 +52,24 @@ import {
   CONTENT_CHANGE_CIPHER_SPEC,
   CONTENT_HANDSHAKE,
   EXT_ALPN,
+  EXT_EARLY_DATA,
   EXT_EC_POINT_FORMATS,
   EXT_EXTENDED_MASTER_SECRET,
   EXT_KEY_SHARE,
   EXT_PRE_SHARED_KEY,
   EXT_PSK_KEY_EXCHANGE_MODES,
+  EXT_QUIC_TRANSPORT_PARAMS,
   EXT_RENEGOTIATION_INFO,
   EXT_SERVER_NAME,
+  EXT_SESSION_TICKET,
   EXT_SIGNATURE_ALGORITHMS,
   EXT_SUPPORTED_GROUPS,
   EXT_SUPPORTED_VERSIONS,
   GROUP_SECP256R1,
   GROUP_SECP384R1,
+  GROUP_SECP521R1,
   GROUP_X25519,
+  GROUP_X448,
   GROUP_X25519MLKEM768,
   HRR_RANDOM,
   HS_CERTIFICATE,
@@ -71,6 +78,7 @@ import {
   HS_CLIENT_HELLO,
   HS_CLIENT_KEY_EXCHANGE,
   HS_ENCRYPTED_EXTENSIONS,
+  HS_END_OF_EARLY_DATA,
   HS_FINISHED,
   HS_KEY_UPDATE,
   HS_MESSAGE_HASH,
@@ -80,7 +88,9 @@ import {
   HS_SERVER_KEY_EXCHANGE,
   SIG_ECDSA_SECP256R1_SHA256,
   SIG_ECDSA_SECP384R1_SHA384,
+  SIG_ECDSA_SECP521R1_SHA512,
   SIG_ED25519,
+  SIG_ED448,
   SIG_RSA_PKCS1_SHA256,
   SIG_RSA_PKCS1_SHA384,
   SIG_RSA_PKCS1_SHA512,
@@ -103,6 +113,7 @@ import {
   TlsGroup,
   TlsVersion,
   tlsCipherName,
+  tlsGroupFromName,
   tlsGroupName,
   tlsVersionName,
   tlsVersionToWire,
@@ -123,9 +134,11 @@ import {
   readU32Be,
   sliceBytes,
   suiteHashLen,
+  suiteKeyLen,
   suiteUsesSha384,
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
+import { wipePtr } from "std/crypto/hw";
 import { Cert, KeyKind, PrivateKey, X509 } from "std/crypto/x509/x509";
 import {
   bytesAlloc,
@@ -144,6 +157,12 @@ const EXT_COOKIE: u16 = 0x002c;
 
 const TLS12_DOWNGRADE_CANARY: Array<u8, 8> = [0x44, 0x4f, 0x57, 0x4e, 0x47, 0x52, 0x44, 0x01];
 
+// RFC 9001 §5.2 QUIC v1 initial salt.
+const QUIC_V1_INITIAL_SALT: Array<u8, 20> = [
+  0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17,
+  0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a,
+];
+
 const STATE_CLIENT_WAIT_SH: i32 = 1;
 const STATE_CLIENT_WAIT_EE: i32 = 2;
 const STATE_CLIENT_WAIT_CERT_CR: i32 = 3;
@@ -161,6 +180,7 @@ const STATE_SERVER_WAIT_CH: i32 = 10;
 const STATE_SERVER_WAIT_CLIENT_CERT: i32 = 11;
 const STATE_SERVER_WAIT_CLIENT_CV: i32 = 12;
 const STATE_SERVER_WAIT_FINISHED: i32 = 13;
+const STATE_SERVER_WAIT_EOED: i32 = 14;
 
 const STATE_TLS12_SERVER_WAIT_CKE: i32 = 50;
 const STATE_TLS12_SERVER_WAIT_CCS: i32 = 51;
@@ -168,13 +188,42 @@ const STATE_TLS12_SERVER_WAIT_FINISHED: i32 = 52;
 
 const STATE_ESTABLISHED: i32 = 20;
 
+export type TlsServerIdentity = {
+  certs: Bytes[];
+  key: PrivateKey;
+};
+
+export type TlsQuicKeys = {
+  key: Bytes;
+  iv: Bytes;
+  hp: Bytes;
+};
+
+export type TlsQuicInitialSecrets = {
+  clientSecret: Bytes;
+  serverSecret: Bytes;
+  clientKeys: TlsQuicKeys;
+  serverKeys: TlsQuicKeys;
+};
+
+export type TlsQuicSecrets = {
+  cipherSuite: u16;
+  clientEarlySecret: Bytes;
+  clientHandshakeSecret: Bytes;
+  serverHandshakeSecret: Bytes;
+  clientAppSecret: Bytes;
+  serverAppSecret: Bytes;
+};
+
 export type TlsTicket = {
+  version: TlsVersion;
   ticket: Bytes;
   nonce: Bytes;
   resumptionMasterSecret: Bytes;
   cipherSuite: u16;
   lifetime: u32;
   ageAdd: u32;
+  maxEarlyData: u32;
 };
 
 export type TlsClientOptions = {
@@ -185,20 +234,26 @@ export type TlsClientOptions = {
   clientCerts: Bytes[]?;
   clientKey: PrivateKey?;
   postQuantum: boolean?;
+  groups: TlsGroup[]?;
   minVersion: TlsVersion?;
   maxVersion: TlsVersion?;
   ticket: TlsTicket?;
+  earlyData: Bytes?;
+  quicTransportParams: Bytes?;
 };
 
 export type TlsServerOptions = {
   certs: Bytes[];
   key: PrivateKey;
+  selectCert: ((serverName: string) => TlsServerIdentity?)?;
   alpn: string[]?;
   clientRoots: Cert[]?;
   requireClientCert: boolean?;
   minVersion: TlsVersion?;
   maxVersion: TlsVersion?;
   ticketKey: Bytes?;
+  maxEarlyData: u32?;
+  quicTransportParams: Bytes?;
 };
 
 type ResolvedClientConfig = {
@@ -209,9 +264,12 @@ type ResolvedClientConfig = {
   clientCertChain: Bytes[];
   clientKey: PrivateKey?;
   enablePostQuantum: boolean;
+  groups: u16[];
   minVersion: u16;
   maxVersion: u16;
   sessionTicket: TlsTicket?;
+  earlyData: Bytes;
+  quicTransportParams: Bytes;
 };
 
 type ResolvedServerConfig = {
@@ -223,6 +281,8 @@ type ResolvedServerConfig = {
   minVersion: u16;
   maxVersion: u16;
   ticketKey: Bytes;
+  maxEarlyData: u32;
+  quicTransportParams: Bytes;
 };
 
 export type TlsSessionState = {
@@ -245,6 +305,15 @@ export type TlsSessionState = {
 };
 
 function resolveClientOptions(opts: TlsClientOptions): ResolvedClientConfig {
+  const groups: u16[] = [];
+  if (opts.groups !== null) {
+    for (let i: usize = 0; i < (opts.groups.length as usize); i += 1) {
+      const g = tlsGroupFromName(opts.groups[i]);
+      if (g !== 0) {
+        groups.push(g);
+      }
+    }
+  }
   return {
     serverName: opts.host.clone(),
     verifyCert: opts.verify ?? true,
@@ -253,9 +322,12 @@ function resolveClientOptions(opts: TlsClientOptions): ResolvedClientConfig {
     clientCertChain: opts.clientCerts !== null ? opts.clientCerts.clone() : [],
     clientKey: opts.clientKey !== null ? opts.clientKey.clone() : null,
     enablePostQuantum: opts.postQuantum ?? true,
+    groups,
     minVersion: tlsVersionToWire(opts.minVersion ?? "1.2"),
     maxVersion: tlsVersionToWire(opts.maxVersion ?? "1.3"),
     sessionTicket: opts.ticket !== null ? opts.ticket.clone() : null,
+    earlyData: opts.earlyData !== null ? opts.earlyData.clone() : [],
+    quicTransportParams: opts.quicTransportParams !== null ? opts.quicTransportParams.clone() : [],
   };
 }
 
@@ -269,6 +341,8 @@ function resolveServerOptions(opts: TlsServerOptions): ResolvedServerConfig {
     minVersion: tlsVersionToWire(opts.minVersion ?? "1.2"),
     maxVersion: tlsVersionToWire(opts.maxVersion ?? "1.3"),
     ticketKey: opts.ticketKey !== null ? opts.ticketKey.clone() : [],
+    maxEarlyData: opts.maxEarlyData ?? 0,
+    quicTransportParams: opts.quicTransportParams !== null ? opts.quicTransportParams.clone() : [],
   };
 }
 
@@ -463,6 +537,47 @@ function openStatelessTicket(ticketKey: Bytes, blob: Bytes): Result<OpenedTicket
   return Ok({ suite, psk: sliceBytes(plain, 3, 3 + pskLen) });
 }
 
+type OpenedTicket12 = {
+  suite: u16;
+  ems: boolean;
+  masterSecret: Bytes;
+};
+
+function sealStatelessTicket12(
+  ticketKey: Bytes,
+  suite: u16,
+  ems: boolean,
+  masterSecret: Bytes,
+): Result<Bytes, CryptoError> {
+  const nonce = randomBytes(12);
+  const plain: Bytes = [];
+  appendU16(plain, suite);
+  appendU8(plain, ems ? 1 : 0);
+  appendBytes(plain, masterSecret);
+  const aad = stringToBytes("jolt-tls12-tkt");
+  const ct = try AesGcm.encrypt(ticketKey, nonce, plain, aad);
+  const out: Bytes = [];
+  appendBytes(out, nonce);
+  appendBytes(out, ct);
+  return Ok(out);
+}
+
+function openStatelessTicket12(ticketKey: Bytes, blob: Bytes): Result<OpenedTicket12, CryptoError> {
+  if (ticketKey.length !== 32 || blob.length < 12 + 51 + 16) {
+    return Err(new CryptoError("invalid TLS 1.2 session ticket"));
+  }
+  const nonce = sliceBytes(blob, 0, 12);
+  const ct = sliceBytes(blob, 12, blob.length as usize);
+  const aad = stringToBytes("jolt-tls12-tkt");
+  const plain = try AesGcm.decrypt(ticketKey, nonce, ct, aad);
+  if (plain.length !== 51) {
+    return Err(new CryptoError("corrupt TLS 1.2 session ticket"));
+  }
+  const suite = readU16Be(plain, 0);
+  const ems = (unsafe plain.pointer().add(2).read()) !== 0;
+  return Ok({ suite, ems, masterSecret: sliceBytes(plain, 3, 51) });
+}
+
 type SplitBytes = {
   head: Bytes;
   tail: Bytes;
@@ -476,12 +591,21 @@ function splitPrefix(buf: Bytes, count: usize): SplitBytes {
   return { head, tail };
 }
 
+function wipeBytes(b: Bytes): void {
+  if (b.length > 0) {
+    wipePtr(b.pointer(), b.length as usize);
+  }
+}
+
 export class TlsConn {
   private isServer: boolean;
   private state: i32;
   private versionId: u16;
   private clientCfg: ResolvedClientConfig?;
   private serverCfg: ResolvedServerConfig?;
+  private selectCertCb: ((serverName: string) => TlsServerIdentity?)?;
+  private activeCertChain: Bytes[];
+  private activePrivateKey: PrivateKey?;
 
   private clientRandom: Bytes;
   private serverRandom: Bytes;
@@ -499,16 +623,31 @@ export class TlsConn {
   private handshakeSecret: Bytes;
   private clientHsSecret: Bytes;
   private serverHsSecret: Bytes;
+  private clientAppSecret: Bytes;
+  private serverAppSecret: Bytes;
+  private exporterMasterSecret: Bytes;
   private masterSecret: Bytes;
   private resumptionMasterSecret: Bytes;
 
-  // TLS 1.3 PSK resumption state.
+  // TLS 1.3 PSK & 0-RTT state.
   private offeredPsk: Bytes;
   private offeredPskSuite: u16;
   private resumed: boolean;
+  private offeredEarlyData: boolean;
+  private earlyDataAcceptedFlag: boolean;
+  private skipEarlyDataCount: usize;
+  private clientEarlySecret: Bytes;
+  private clientEarlyWriteState: TlsTrafficState;
+  private earlyDataBuf: Bytes;
 
-  // TLS 1.2 handshake state.
+  // QUIC transport parameters.
+  private peerQuicParams: Bytes;
+
+  // TLS 1.2 handshake & resumption state.
   private tls12UseEms: boolean;
+  private tls12ExpectTicket: boolean;
+  private tls12IssueTicket: boolean;
+  private tls12Resumed: boolean;
   private tls12ServerGroup: u16;
   private tls12ServerPub: Bytes;
   private tls12ServerShare: TlsClientKxShare?;
@@ -539,6 +678,9 @@ export class TlsConn {
     this.versionId = TLS_VERSION_1_3;
     this.clientCfg = null;
     this.serverCfg = null;
+    this.selectCertCb = null;
+    this.activeCertChain = [];
+    this.activePrivateKey = null;
     this.clientRandom = [];
     this.serverRandom = [];
     this.sessionId = [];
@@ -553,12 +695,25 @@ export class TlsConn {
     this.handshakeSecret = [];
     this.clientHsSecret = [];
     this.serverHsSecret = [];
+    this.clientAppSecret = [];
+    this.serverAppSecret = [];
+    this.exporterMasterSecret = [];
     this.masterSecret = [];
     this.resumptionMasterSecret = [];
     this.offeredPsk = [];
     this.offeredPskSuite = 0;
     this.resumed = false;
+    this.offeredEarlyData = false;
+    this.earlyDataAcceptedFlag = false;
+    this.skipEarlyDataCount = 0;
+    this.clientEarlySecret = [];
+    this.clientEarlyWriteState = emptyTrafficState();
+    this.earlyDataBuf = [];
+    this.peerQuicParams = [];
     this.tls12UseEms = false;
+    this.tls12ExpectTicket = false;
+    this.tls12IssueTicket = false;
+    this.tls12Resumed = false;
     this.tls12ServerGroup = 0;
     this.tls12ServerPub = [];
     this.tls12ServerShare = null;
@@ -592,17 +747,40 @@ export class TlsConn {
     conn.sessionId = randomBytes(32);
 
     if (enable13) {
-      if (enablePq) {
-        const pq = try kxClientGenerate(GROUP_X25519MLKEM768);
-        conn.clientShares.push(pq);
+      if (conn.clientCfg!.groups.length > 0) {
+        const g0 = conn.clientCfg!.groups[0];
+        const share0 = try kxClientGenerate(g0);
+        conn.clientShares.push(share0);
+      } else {
+        if (enablePq) {
+          const pq = try kxClientGenerate(GROUP_X25519MLKEM768);
+          conn.clientShares.push(pq);
+        }
+        const x25519 = try kxClientGenerate(GROUP_X25519);
+        conn.clientShares.push(x25519);
       }
-      const x25519 = try kxClientGenerate(GROUP_X25519);
-      conn.clientShares.push(x25519);
     }
 
     const ch = try conn.buildClientHello();
     appendBytes(conn.transcript, ch);
     appendBytes(conn.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_0, ch));
+
+    if (conn.offeredEarlyData) {
+      const earlyPayload = conn.clientCfg!.earlyData.clone();
+      const isSha384 = suiteUsesSha384(conn.offeredPskSuite);
+      const earlySecret = tlsHkdfExtract(isSha384, [], conn.offeredPsk);
+      const chHash = tlsHash(isSha384, conn.transcript);
+      conn.clientEarlySecret = try tls13DeriveSecret(isSha384, earlySecret, "c e traffic", chHash);
+      conn.clientEarlyWriteState = try makeTrafficState13(conn.offeredPskSuite, conn.clientEarlySecret);
+      appendBytes(conn.outBuf, dummyCcsRecord());
+      const encEarly = try tls13EncryptRecords(
+        conn.clientEarlyWriteState,
+        CONTENT_APPLICATION_DATA,
+        earlyPayload,
+      );
+      appendBytes(conn.outBuf, encEarly);
+    }
+
     return Ok(conn);
   }
 
@@ -613,7 +791,10 @@ export class TlsConn {
       return Err(new CryptoError("TLS server config requires at least one certificate"));
     }
     const conn = new TlsConn(true);
+    conn.activeCertChain = cfg.certChain.clone();
+    conn.activePrivateKey = cfg.privateKey.clone();
     conn.serverCfg = cfg;
+    conn.selectCertCb = options.selectCert;
     return Ok(conn);
   }
 
@@ -631,6 +812,23 @@ export class TlsConn {
 
   isResumed(): boolean {
     return this.resumed;
+  }
+
+  earlyDataAccepted(): boolean {
+    return this.earlyDataAcceptedFlag;
+  }
+
+  takeEarlyData(): Bytes {
+    if (this.earlyDataBuf.length === 0) {
+      return [];
+    }
+    const out = this.earlyDataBuf.clone();
+    this.earlyDataBuf = [];
+    return out;
+  }
+
+  peerQuicTransportParams(): Bytes {
+    return this.peerQuicParams.clone();
   }
 
   alpn(): string {
@@ -695,6 +893,42 @@ export class TlsConn {
   }
 
   @mustUse
+  exportQuicSecrets(): Result<TlsQuicSecrets, CryptoError> {
+    if (this.versionId !== TLS_VERSION_1_3 || this.suite === 0) {
+      return Err(new CryptoError("QUIC secrets require a TLS 1.3 connection"));
+    }
+    return Ok({
+      cipherSuite: this.suite,
+      clientEarlySecret: this.clientEarlySecret.clone(),
+      clientHandshakeSecret: this.clientHsSecret.clone(),
+      serverHandshakeSecret: this.serverHsSecret.clone(),
+      clientAppSecret: this.clientAppSecret.clone(),
+      serverAppSecret: this.serverAppSecret.clone(),
+    });
+  }
+
+  @mustUse
+  exportKeyingMaterial(label: string, context: Bytes, length: usize): Result<Bytes, CryptoError> {
+    if (this.state !== STATE_ESTABLISHED) {
+      return Err(new CryptoError("TLS connection is not established"));
+    }
+    const isSha384 = suiteUsesSha384(this.suite);
+    if (this.versionId === TLS_VERSION_1_3) {
+      const emptyHash = tls13EmptyHash(isSha384);
+      const derived = try tls13DeriveSecret(isSha384, this.exporterMasterSecret, label, emptyHash);
+      const ctxHash = tlsHash(isSha384, context);
+      return tls13ExpandLabel(isSha384, derived, "exporter", ctxHash, length);
+    }
+    // RFC 5705 §4 TLS 1.2 exporter.
+    const seed: Bytes = [];
+    appendBytes(seed, this.clientRandom);
+    appendBytes(seed, this.serverRandom);
+    appendU16(seed, context.length as u16);
+    appendBytes(seed, context);
+    return Ok(tls12Prf(isSha384, this.masterSecret, label, seed, length));
+  }
+
+  @mustUse
   write(plaintext: Bytes): Result<Bytes, CryptoError> {
     if (this.state !== STATE_ESTABLISHED || !this.writeState.active) {
       return Err(new CryptoError("TLS connection is not established"));
@@ -740,7 +974,13 @@ export class TlsConn {
     appendU32(body, ageAdd);
     appendVec8(body, nonce);
     appendVec16(body, ticketBlob);
-    appendU16(body, 0);
+    const tktExts: Bytes = [];
+    if (cfg.maxEarlyData > 0) {
+      const edData: Bytes = [];
+      appendU32(edData, cfg.maxEarlyData);
+      appendExt(tktExts, EXT_EARLY_DATA, edData);
+    }
+    appendVec16(body, tktExts);
 
     const nstMsg = wrapHandshakeMsg(HS_NEW_SESSION_TICKET, body);
     return tls13EncryptRecords(this.writeState, CONTENT_HANDSHAKE, nstMsg);
@@ -756,14 +996,22 @@ export class TlsConn {
     } else {
       rec = tls13EncryptAlert(this.writeState, ALERT_WARNING, ALERT_CLOSE_NOTIFY);
     }
-    wipeTrafficState(this.readState);
-    wipeTrafficState(this.writeState);
+    this.wipeSecrets();
     return rec;
   }
 
   wipeSecrets(): void {
     wipeTrafficState(this.readState);
     wipeTrafficState(this.writeState);
+    wipeTrafficState(this.clientEarlyWriteState);
+    wipeBytes(this.clientEarlySecret);
+    wipeBytes(this.clientHsSecret);
+    wipeBytes(this.serverHsSecret);
+    wipeBytes(this.clientAppSecret);
+    wipeBytes(this.serverAppSecret);
+    wipeBytes(this.exporterMasterSecret);
+    wipeBytes(this.masterSecret);
+    wipeBytes(this.resumptionMasterSecret);
   }
 
   exportSession(): TlsSessionState {
@@ -842,17 +1090,27 @@ export class TlsConn {
 
     // supported_groups
     const groups: Bytes = [];
-    if (offer13 && cfg.enablePostQuantum) {
-      appendU16(groups, GROUP_X25519MLKEM768);
+    if (cfg.groups.length > 0) {
+      for (let i: usize = 0; i < (cfg.groups.length as usize); i += 1) {
+        appendU16(groups, cfg.groups[i]);
+      }
+    } else {
+      if (offer13 && cfg.enablePostQuantum) {
+        appendU16(groups, GROUP_X25519MLKEM768);
+      }
+      appendU16(groups, GROUP_X25519);
+      appendU16(groups, GROUP_SECP256R1);
+      appendU16(groups, GROUP_SECP384R1);
+      appendU16(groups, GROUP_X448);
+      appendU16(groups, GROUP_SECP521R1);
     }
-    appendU16(groups, GROUP_X25519);
-    appendU16(groups, GROUP_SECP256R1);
-    appendU16(groups, GROUP_SECP384R1);
     const groupsExt: Bytes = [];
     appendVec16(groupsExt, groups);
     appendExt(exts, EXT_SUPPORTED_GROUPS, groupsExt);
 
-    // TLS 1.2 ECDHE extensions (ec_point_formats, extended_master_secret, renegotiation_info).
+    const tkt = cfg.sessionTicket;
+
+    // TLS 1.2 ECDHE and RFC 5077 session ticket extensions.
     if (offer12) {
       const epf: Bytes = [];
       appendU8(epf, 1);
@@ -862,13 +1120,20 @@ export class TlsConn {
       const ri: Bytes = [];
       appendU8(ri, 0);
       appendExt(exts, EXT_RENEGOTIATION_INFO, ri);
+      if (tkt !== null && tkt.version === "1.2" && tkt.ticket.length > 0) {
+        appendExt(exts, EXT_SESSION_TICKET, tkt.ticket);
+      } else {
+        appendExt(exts, EXT_SESSION_TICKET, []);
+      }
     }
 
     // signature_algorithms
     const sigs: Bytes = [];
     appendU16(sigs, SIG_ECDSA_SECP256R1_SHA256);
     appendU16(sigs, SIG_ECDSA_SECP384R1_SHA384);
+    appendU16(sigs, SIG_ECDSA_SECP521R1_SHA512);
     appendU16(sigs, SIG_ED25519);
+    appendU16(sigs, SIG_ED448);
     appendU16(sigs, SIG_RSA_PSS_RSAE_SHA256);
     appendU16(sigs, SIG_RSA_PSS_RSAE_SHA384);
     appendU16(sigs, SIG_RSA_PSS_RSAE_SHA512);
@@ -888,6 +1153,10 @@ export class TlsConn {
 
     if (cfg.alpnProtos.length > 0) {
       appendExt(exts, EXT_ALPN, encodeAlpnList(cfg.alpnProtos));
+    }
+
+    if (cfg.quicTransportParams.length > 0) {
+      appendExt(exts, EXT_QUIC_TRANSPORT_PARAMS, cfg.quicTransportParams);
     }
 
     if (this.cookie.length > 0) {
@@ -912,8 +1181,17 @@ export class TlsConn {
     let pskIsSha384 = false;
     let binderKey: Bytes = [];
     let binderLen: usize = 0;
-    const tkt = cfg.sessionTicket;
-    if (offer13 && tkt !== null && isSupportedTls13Suite(tkt.cipherSuite)) {
+    if (offer13 && tkt !== null && tkt.version === "1.3" && isSupportedTls13Suite(tkt.cipherSuite)) {
+      if (
+        !this.hrrReceived &&
+        tkt.maxEarlyData > 0 &&
+        cfg.earlyData.length > 0 &&
+        (cfg.earlyData.length as u32) <= tkt.maxEarlyData
+      ) {
+        appendExt(exts, EXT_EARLY_DATA, []);
+        this.offeredEarlyData = true;
+      }
+
       pskIsSha384 = suiteUsesSha384(tkt.cipherSuite);
       binderLen = suiteHashLen(tkt.cipherSuite);
       const psk = try tls13ExpandLabel(
@@ -1005,16 +1283,27 @@ export class TlsConn {
           }
           return Err(new CryptoError("received encrypted record before handshake keys active"));
         }
-        const decRes = tls13DecryptRecordInto(this.readState, recPtr, bodyPtr, recLen, this.appBuf);
+        const decRes =
+          this.state === STATE_SERVER_WAIT_EOED
+            ? tls13DecryptRecordInto(this.readState, recPtr, bodyPtr, recLen, this.earlyDataBuf)
+            : tls13DecryptRecordInto(this.readState, recPtr, bodyPtr, recLen, this.appBuf);
         if (!decRes.ok) {
+          // RFC 8446 §4.2.10: skip rejected 0-RTT records until a handshake-encrypted record arrives.
+          if (this.isServer && this.skipEarlyDataCount > 0 && this.state !== STATE_ESTABLISHED) {
+            this.skipEarlyDataCount -= 1;
+            continue;
+          }
           if (!useDirect && off > 0) {
             bytesConsume(this.recvBuf, off);
           }
           return Err(decRes.error);
         }
+        if (this.skipEarlyDataCount > 0) {
+          this.skipEarlyDataCount = 0;
+        }
         const dec = decRes.value;
         if (dec.contentType === CONTENT_APPLICATION_DATA) {
-          if (this.state !== STATE_ESTABLISHED) {
+          if (this.state !== STATE_ESTABLISHED && this.state !== STATE_SERVER_WAIT_EOED) {
             if (!useDirect && off > 0) {
               bytesConsume(this.recvBuf, off);
             }
@@ -1227,6 +1516,7 @@ export class TlsConn {
       if (
         (prevState === STATE_CLIENT_WAIT_SH && this.state === STATE_CLIENT_WAIT_EE) ||
         (prevState === STATE_CLIENT_WAIT_FINISHED && this.state === STATE_ESTABLISHED) ||
+        (prevState === STATE_SERVER_WAIT_EOED && this.state === STATE_SERVER_WAIT_FINISHED) ||
         (prevState === STATE_SERVER_WAIT_FINISHED && this.state === STATE_ESTABLISHED)
       ) {
         if (this.hsBuf.length > 0) {
@@ -1289,6 +1579,33 @@ export class TlsConn {
       return this.tls12ClientFinishFlight();
     }
 
+    if (this.state === STATE_TLS12_CLIENT_WAIT_CCS) {
+      if (this.tls12ExpectTicket && msgType === HS_NEW_SESSION_TICKET) {
+        if (body.length < 6) {
+          return Err(new CryptoError("truncated TLS 1.2 NewSessionTicket"));
+        }
+        const lifetime = readU32Be(body, 0);
+        const tLen = readU16Be(body, 4) as usize;
+        if (6 + tLen !== (body.length as usize)) {
+          return Err(new CryptoError("invalid TLS 1.2 NewSessionTicket length"));
+        }
+        appendBytes(this.transcript, rawMsg);
+        this.tls12ExpectTicket = false;
+        this.ticketList.push({
+          version: "1.2",
+          ticket: sliceBytes(body, 6, 6 + tLen),
+          nonce: [],
+          resumptionMasterSecret: this.masterSecret.clone(),
+          cipherSuite: this.suite,
+          lifetime,
+          ageAdd: 0,
+          maxEarlyData: 0,
+        });
+        return Ok();
+      }
+      return Err(new CryptoError("expected TLS 1.2 ChangeCipherSpec"));
+    }
+
     if (this.state === STATE_TLS12_CLIENT_WAIT_FINISHED) {
       if (msgType !== HS_FINISHED || body.length !== 12) {
         return Err(new CryptoError("expected TLS 1.2 server Finished"));
@@ -1300,6 +1617,23 @@ export class TlsConn {
         return Err(new CryptoError("TLS 1.2 server Finished verification failed"));
       }
       appendBytes(this.transcript, rawMsg);
+      if (this.tls12Resumed) {
+        appendBytes(this.outBuf, dummyCcsRecord());
+        this.writeState = new TlsTrafficState(
+          true,
+          this.suite,
+          this.tls12PendingClientKey.clone(),
+          this.tls12PendingClientIv.clone(),
+          [],
+          0,
+        );
+        const cfHash = tlsHash(isSha384, this.transcript);
+        const cfVerify = tls12Prf(isSha384, this.masterSecret, "client finished", cfHash, 12);
+        const cfMsg = wrapHandshakeMsg(HS_FINISHED, cfVerify);
+        appendBytes(this.transcript, cfMsg);
+        const encFin = try tls12EncryptRecords(this.writeState, CONTENT_HANDSHAKE, cfMsg);
+        appendBytes(this.outBuf, encFin);
+      }
       this.state = STATE_ESTABLISHED;
       return Ok();
     }
@@ -1411,6 +1745,7 @@ export class TlsConn {
     let hrrCookie: Bytes = [];
     let pskSelected = false;
     let shEms = false;
+    let shSessionTicket = false;
     let shAlpn = "";
 
     if (pos + 2 <= len) {
@@ -1456,6 +1791,8 @@ export class TlsConn {
           }
         } else if (etype === EXT_EXTENDED_MASTER_SECRET && elen === 0) {
           shEms = true;
+        } else if (etype === EXT_SESSION_TICKET && elen === 0) {
+          shSessionTicket = true;
         } else if (etype === EXT_ALPN) {
           const al = try parseAlpnList(edata);
           if (al.length === 1) {
@@ -1480,8 +1817,30 @@ export class TlsConn {
       this.suite = suite;
       this.serverRandom = rnd;
       this.tls12UseEms = shEms;
+      this.tls12ExpectTicket = shSessionTicket;
       this.selectedAlpn = shAlpn;
       appendBytes(this.transcript, rawMsg);
+
+      const tkt = cfg.sessionTicket;
+      if (
+        tkt !== null &&
+        tkt.version === "1.2" &&
+        sid.length > 0 &&
+        bytesEqual(sid, this.sessionId) &&
+        suite === tkt.cipherSuite
+      ) {
+        this.resumed = true;
+        this.tls12Resumed = true;
+        this.masterSecret = tkt.resumptionMasterSecret.clone();
+        const kb = tls12DeriveKeys(this.suite, this.masterSecret, this.clientRandom, this.serverRandom);
+        this.tls12PendingClientKey = kb.clientKey.clone();
+        this.tls12PendingClientIv = kb.clientIv.clone();
+        this.tls12PendingServerKey = kb.serverKey.clone();
+        this.tls12PendingServerIv = kb.serverIv.clone();
+        this.state = STATE_TLS12_CLIENT_WAIT_CCS;
+        return Ok();
+      }
+
       this.state = STATE_TLS12_CLIENT_WAIT_CERT;
       return Ok();
     }
@@ -1502,6 +1861,9 @@ export class TlsConn {
         return Err(new CryptoError("received second HelloRetryRequest"));
       }
       this.hrrReceived = true;
+      this.offeredEarlyData = false;
+      wipeTrafficState(this.clientEarlyWriteState);
+      this.clientEarlyWriteState = emptyTrafficState();
       this.suite = suite;
       this.cookie = hrrCookie;
       const ch1Hash = tlsHash(isSha384, this.transcript);
@@ -1574,7 +1936,13 @@ export class TlsConn {
       return Err(new CryptoError("unsupported TLS 1.2 ECDHE curve type"));
     }
     const grp = readU16Be(body, 1);
-    if (grp !== GROUP_X25519 && grp !== GROUP_SECP256R1 && grp !== GROUP_SECP384R1) {
+    if (
+      grp !== GROUP_X25519 &&
+      grp !== GROUP_X448 &&
+      grp !== GROUP_SECP256R1 &&
+      grp !== GROUP_SECP384R1 &&
+      grp !== GROUP_SECP521R1
+    ) {
       return Err(new CryptoError("unsupported TLS 1.2 ECDHE named group"));
     }
     const pubLen = (unsafe body.pointer().add(3).read()) as usize;
@@ -1685,6 +2053,10 @@ export class TlsConn {
           return Err(new CryptoError("server ALPN must select exactly one protocol"));
         }
         this.selectedAlpn = protos[0].clone();
+      } else if (etype === EXT_EARLY_DATA && elen === 0 && this.offeredEarlyData) {
+        this.earlyDataAcceptedFlag = true;
+      } else if (etype === EXT_QUIC_TRANSPORT_PARAMS) {
+        this.peerQuicParams = sliceBytes(body, pos, pos + elen);
       }
       pos += elen;
     }
@@ -1773,9 +2145,23 @@ export class TlsConn {
     const sfHash = tlsHash(isSha384, this.transcript);
     const clientAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "c ap traffic", sfHash);
     const serverAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "s ap traffic", sfHash);
+    this.clientAppSecret = clientAppSecret.clone();
+    this.serverAppSecret = serverAppSecret.clone();
+    this.exporterMasterSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "exp master", sfHash);
 
-    if (!this.hrrReceived) {
+    if (!this.hrrReceived && !this.offeredEarlyData) {
       appendBytes(this.outBuf, dummyCcsRecord());
+    }
+
+    if (this.offeredEarlyData && this.earlyDataAcceptedFlag) {
+      const eoedMsg = wrapHandshakeMsg(HS_END_OF_EARLY_DATA, []);
+      const encEoed = try tls13EncryptRecords(this.clientEarlyWriteState, CONTENT_HANDSHAKE, eoedMsg);
+      appendBytes(this.outBuf, encEoed);
+      appendBytes(this.transcript, eoedMsg);
+    }
+    if (this.offeredEarlyData) {
+      wipeTrafficState(this.clientEarlyWriteState);
+      this.clientEarlyWriteState = emptyTrafficState();
     }
 
     const flight: Bytes = [];
@@ -1896,6 +2282,27 @@ export class TlsConn {
       }
       appendBytes(this.transcript, rawMsg);
 
+      if (this.tls12Resumed) {
+        this.state = STATE_ESTABLISHED;
+        return Ok();
+      }
+
+      const cfg = this.serverCfg!;
+      if (this.tls12IssueTicket && cfg.ticketKey.length === 32) {
+        const blob = try sealStatelessTicket12(
+          cfg.ticketKey,
+          this.suite,
+          this.tls12UseEms,
+          this.masterSecret,
+        );
+        const nstBody: Bytes = [];
+        appendU32(nstBody, 3600);
+        appendVec16(nstBody, blob);
+        const nstMsg = wrapHandshakeMsg(HS_NEW_SESSION_TICKET, nstBody);
+        appendBytes(this.transcript, nstMsg);
+        appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, nstMsg));
+      }
+
       appendBytes(this.outBuf, dummyCcsRecord());
       this.writeState = new TlsTrafficState(
         true,
@@ -1916,6 +2323,17 @@ export class TlsConn {
     }
 
     // TLS 1.3 server states.
+    if (this.state === STATE_SERVER_WAIT_EOED) {
+      if (msgType !== HS_END_OF_EARLY_DATA || body.length !== 0) {
+        return Err(new CryptoError("expected EndOfEarlyData"));
+      }
+      appendBytes(this.transcript, rawMsg);
+      wipeTrafficState(this.readState);
+      this.readState = try makeTrafficState13(this.suite, this.clientHsSecret);
+      this.state = STATE_SERVER_WAIT_FINISHED;
+      return Ok();
+    }
+
     if (this.state === STATE_SERVER_WAIT_CLIENT_CERT) {
       if (msgType !== HS_CERTIFICATE) {
         return Err(new CryptoError("expected client Certificate"));
@@ -2035,6 +2453,9 @@ export class TlsConn {
     let supportsTls12 = clientLegacyVer >= TLS_VERSION_1_2;
     let hasSupportedVersions = false;
     let clientEms = false;
+    let clientOfferedTicketExt = false;
+    let clientTls12Ticket: Bytes = [];
+    let clientOfferedEarlyData = false;
     let sigAlgs: u16[] = [];
     let offeredAlpn: string[] = [];
     const offeredGroups: u16[] = [];
@@ -2120,6 +2541,13 @@ export class TlsConn {
           }
         } else if (etype === EXT_EXTENDED_MASTER_SECRET && elen === 0) {
           clientEms = true;
+        } else if (etype === EXT_SESSION_TICKET) {
+          clientOfferedTicketExt = true;
+          clientTls12Ticket = edata;
+        } else if (etype === EXT_EARLY_DATA && elen === 0) {
+          clientOfferedEarlyData = true;
+        } else if (etype === EXT_QUIC_TRANSPORT_PARAMS) {
+          this.peerQuicParams = edata;
         } else if (etype === EXT_PRE_SHARED_KEY && pos === end) {
           pskExtData = edata;
           pskExtTotalLen = elen;
@@ -2127,6 +2555,16 @@ export class TlsConn {
       }
     }
     const _hsv = hasSupportedVersions;
+
+    // Resolve SNI-selected certificate identity before choosing cipher suite / signature scheme.
+    const cb = this.selectCertCb;
+    if (cb !== null) {
+      const selected = cb(this.peerSni.clone());
+      if (selected !== null && selected.certs.length > 0) {
+        this.activeCertChain = selected.certs.clone();
+        this.activePrivateKey = selected.key.clone();
+      }
+    }
 
     // Select ALPN (server preference order).
     if (cfg.alpnProtos.length > 0 && offeredAlpn.length > 0) {
@@ -2145,7 +2583,16 @@ export class TlsConn {
 
     // Negotiate TLS 1.2 if client does not support TLS 1.3 or server maxVersion is TLS 1.2.
     if ((!supportsTls13 || cfg.maxVersion < TLS_VERSION_1_3) && supportsTls12 && cfg.minVersion <= TLS_VERSION_1_2) {
-      return this.tls12ServerHandleCh(rawMsg, offeredSuites, offeredGroups, sigAlgs, clientEms);
+      return this.tls12ServerHandleCh(
+        rawMsg,
+        clientSid,
+        offeredSuites,
+        offeredGroups,
+        sigAlgs,
+        clientEms,
+        clientOfferedTicketExt,
+        clientTls12Ticket,
+      );
     }
 
     if (!supportsTls13 || cfg.maxVersion < TLS_VERSION_1_3) {
@@ -2181,6 +2628,8 @@ export class TlsConn {
       GROUP_X25519,
       GROUP_SECP256R1,
       GROUP_SECP384R1,
+      GROUP_X448,
+      GROUP_SECP521R1,
     ];
     let chosenGroup: u16 = 0;
     let clientShareData: Bytes = [];
@@ -2216,6 +2665,9 @@ export class TlsConn {
         return Err(new CryptoError("no common TLS 1.3 key exchange group"));
       }
       this.hrrReceived = true;
+      if (clientOfferedEarlyData) {
+        this.skipEarlyDataCount = 16;
+      }
       const isSha384 = suiteUsesSha384(chosenSuite);
       const ch1Hash = tlsHash(isSha384, rawMsg);
       const synth = wrapHandshakeMsg(HS_MESSAGE_HASH, ch1Hash);
@@ -2286,9 +2738,10 @@ export class TlsConn {
       }
     }
 
+    const activeKey = this.activePrivateKey!;
     let sigScheme: u16 = 0;
     if (!this.resumed) {
-      sigScheme = selectSigScheme(cfg.privateKey, sigAlgs, false);
+      sigScheme = selectSigScheme(activeKey, sigAlgs, false);
       if (sigScheme === 0) {
         return Err(new CryptoError("no compatible TLS 1.3 signature algorithm"));
       }
@@ -2296,6 +2749,20 @@ export class TlsConn {
 
     const kx = try kxServerAgree(chosenGroup, clientShareData);
     appendBytes(this.transcript, rawMsg);
+
+    const isSha384 = suiteUsesSha384(chosenSuite);
+    const emptyHash = tls13EmptyHash(isSha384);
+    const earlySecret = this.resumed
+      ? tlsHkdfExtract(isSha384, [], acceptedPsk)
+      : tlsHkdfExtract(isSha384, [], []);
+
+    if (this.resumed && clientOfferedEarlyData && cfg.maxEarlyData > 0 && !this.hrrReceived) {
+      this.earlyDataAcceptedFlag = true;
+      const chHash = tlsHash(isSha384, this.transcript);
+      this.clientEarlySecret = try tls13DeriveSecret(isSha384, earlySecret, "c e traffic", chHash);
+    } else if (clientOfferedEarlyData) {
+      this.skipEarlyDataCount = 16;
+    }
 
     const shBody: Bytes = [];
     appendU16(shBody, TLS_VERSION_1_2);
@@ -2327,11 +2794,6 @@ export class TlsConn {
     appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, shMsg));
     appendBytes(this.outBuf, dummyCcsRecord());
 
-    const isSha384 = suiteUsesSha384(chosenSuite);
-    const emptyHash = tls13EmptyHash(isSha384);
-    const earlySecret = this.resumed
-      ? tlsHkdfExtract(isSha384, [], acceptedPsk)
-      : tlsHkdfExtract(isSha384, [], []);
     const derived1 = try tls13DeriveSecret(isSha384, earlySecret, "derived", emptyHash);
     this.handshakeSecret = tlsHkdfExtract(isSha384, derived1, kx.sharedSecret);
 
@@ -2339,7 +2801,9 @@ export class TlsConn {
     this.clientHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "c hs traffic", shHash);
     this.serverHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "s hs traffic", shHash);
 
-    this.readState = try makeTrafficState13(chosenSuite, this.clientHsSecret);
+    this.readState = this.earlyDataAcceptedFlag
+      ? try makeTrafficState13(chosenSuite, this.clientEarlySecret)
+      : try makeTrafficState13(chosenSuite, this.clientHsSecret);
     this.writeState = try makeTrafficState13(chosenSuite, this.serverHsSecret);
 
     const flight: Bytes = [];
@@ -2347,6 +2811,12 @@ export class TlsConn {
     const eeExts: Bytes = [];
     if (this.selectedAlpn.byteLength > 0) {
       appendExt(eeExts, EXT_ALPN, encodeAlpnList([this.selectedAlpn.clone()]));
+    }
+    if (this.earlyDataAcceptedFlag) {
+      appendExt(eeExts, EXT_EARLY_DATA, []);
+    }
+    if (cfg.quicTransportParams.length > 0) {
+      appendExt(eeExts, EXT_QUIC_TRANSPORT_PARAMS, cfg.quicTransportParams);
     }
     const eeBody: Bytes = [];
     appendVec16(eeBody, eeExts);
@@ -2364,7 +2834,9 @@ export class TlsConn {
         const crSigs: Bytes = [];
         appendU16(crSigs, SIG_ECDSA_SECP256R1_SHA256);
         appendU16(crSigs, SIG_ECDSA_SECP384R1_SHA384);
+        appendU16(crSigs, SIG_ECDSA_SECP521R1_SHA512);
         appendU16(crSigs, SIG_ED25519);
+        appendU16(crSigs, SIG_ED448);
         appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA256);
         appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA384);
         appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA512);
@@ -2377,13 +2849,13 @@ export class TlsConn {
         appendBytes(flight, crMsg);
       }
 
-      const certMsg = buildCertificateMsg13([], cfg.certChain);
+      const certMsg = buildCertificateMsg13([], this.activeCertChain);
       appendBytes(this.transcript, certMsg);
       appendBytes(flight, certMsg);
 
       const cvHash = tlsHash(isSha384, this.transcript);
       const cvInput = tls13BuildCertVerifyInput(true, cvHash);
-      const cvSig = try tlsSignMessage(cfg.privateKey, sigScheme, cvInput);
+      const cvSig = try tlsSignMessage(activeKey, sigScheme, cvInput);
       const cvBody: Bytes = [];
       appendU16(cvBody, sigScheme);
       appendVec16(cvBody, cvSig);
@@ -2406,24 +2878,116 @@ export class TlsConn {
     const sfHash = tlsHash(isSha384, this.transcript);
     const clientAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "c ap traffic", sfHash);
     const serverAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "s ap traffic", sfHash);
+    this.clientAppSecret = clientAppSecret.clone();
+    this.serverAppSecret = serverAppSecret.clone();
+    this.exporterMasterSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "exp master", sfHash);
 
     this.clientCertReqCtx = clientAppSecret;
     wipeTrafficState(this.writeState);
     this.writeState = try makeTrafficState13(chosenSuite, serverAppSecret);
 
-    this.state = askClientCert ? STATE_SERVER_WAIT_CLIENT_CERT : STATE_SERVER_WAIT_FINISHED;
+    if (this.earlyDataAcceptedFlag) {
+      this.state = STATE_SERVER_WAIT_EOED;
+    } else {
+      this.state = askClientCert ? STATE_SERVER_WAIT_CLIENT_CERT : STATE_SERVER_WAIT_FINISHED;
+    }
     return Ok();
   }
 
   private tls12ServerHandleCh(
     rawMsg: Bytes,
+    clientSid: Bytes,
     offeredSuites: u16[],
     offeredGroups: u16[],
     sigAlgs: u16[],
     clientEms: boolean,
+    clientOfferedTicketExt: boolean,
+    clientTls12Ticket: Bytes,
   ): Result<void, CryptoError> {
     const cfg = this.serverCfg!;
-    const keyIsRsa = cfg.privateKey.kind === KeyKind.Rsa;
+
+    // RFC 5077 stateless TLS 1.2 session ticket resumption.
+    if (cfg.ticketKey.length === 32 && clientTls12Ticket.length > 0 && clientSid.length > 0) {
+      const opened = openStatelessTicket12(cfg.ticketKey, clientTls12Ticket);
+      if (opened.ok && opened.value.ems === clientEms) {
+        let suiteOffered = false;
+        for (let i: usize = 0; i < (offeredSuites.length as usize); i += 1) {
+          if (offeredSuites[i] === opened.value.suite) {
+            suiteOffered = true;
+            break;
+          }
+        }
+        if (suiteOffered) {
+          this.versionId = TLS_VERSION_1_2;
+          this.suite = opened.value.suite;
+          this.tls12UseEms = opened.value.ems;
+          this.resumed = true;
+          this.tls12Resumed = true;
+          this.masterSecret = opened.value.masterSecret.clone();
+          this.serverRandom = randomBytes(32);
+          if (cfg.maxVersion >= TLS_VERSION_1_3) {
+            unsafe {
+              const p = this.serverRandom.pointer().add(24);
+              for (let i: usize = 0; i < 8; i += 1) {
+                p.add(i).write(TLS12_DOWNGRADE_CANARY[i]);
+              }
+            }
+          }
+
+          appendBytes(this.transcript, rawMsg);
+
+          const shBody: Bytes = [];
+          appendU16(shBody, TLS_VERSION_1_2);
+          appendBytes(shBody, this.serverRandom);
+          appendVec8(shBody, clientSid);
+          appendU16(shBody, this.suite);
+          appendU8(shBody, 0);
+
+          const shExts: Bytes = [];
+          const ri: Bytes = [];
+          appendU8(ri, 0);
+          appendExt(shExts, EXT_RENEGOTIATION_INFO, ri);
+          if (clientEms) {
+            appendExt(shExts, EXT_EXTENDED_MASTER_SECRET, []);
+          }
+          if (this.selectedAlpn.byteLength > 0) {
+            appendExt(shExts, EXT_ALPN, encodeAlpnList([this.selectedAlpn.clone()]));
+          }
+          appendVec16(shBody, shExts);
+          const shMsg = wrapHandshakeMsg(HS_SERVER_HELLO, shBody);
+          appendBytes(this.transcript, shMsg);
+          appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, shMsg));
+
+          const kb = tls12DeriveKeys(this.suite, this.masterSecret, this.clientRandom, this.serverRandom);
+          this.tls12PendingClientKey = kb.clientKey.clone();
+          this.tls12PendingClientIv = kb.clientIv.clone();
+          this.tls12PendingServerKey = kb.serverKey.clone();
+          this.tls12PendingServerIv = kb.serverIv.clone();
+
+          appendBytes(this.outBuf, dummyCcsRecord());
+          this.writeState = new TlsTrafficState(
+            true,
+            this.suite,
+            this.tls12PendingServerKey.clone(),
+            this.tls12PendingServerIv.clone(),
+            [],
+            0,
+          );
+          const isSha384 = suiteUsesSha384(this.suite);
+          const sfHash = tlsHash(isSha384, this.transcript);
+          const sfVerify = tls12Prf(isSha384, this.masterSecret, "server finished", sfHash, 12);
+          const sfMsg = wrapHandshakeMsg(HS_FINISHED, sfVerify);
+          appendBytes(this.transcript, sfMsg);
+          const encFin = try tls12EncryptRecords(this.writeState, CONTENT_HANDSHAKE, sfMsg);
+          appendBytes(this.outBuf, encFin);
+          this.state = STATE_TLS12_SERVER_WAIT_CCS;
+          return Ok();
+        }
+      }
+    }
+
+    const activeKey = this.activePrivateKey!;
+    const keyIsRsa = activeKey.kind === KeyKind.Rsa;
     const prefSuites: u16[] = keyIsRsa
       ? [
           SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -2452,7 +3016,13 @@ export class TlsConn {
       return Err(new CryptoError("no common AEAD TLS 1.2 cipher suite"));
     }
 
-    const prefGroups: u16[] = [GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1];
+    const prefGroups: u16[] = [
+      GROUP_X25519,
+      GROUP_SECP256R1,
+      GROUP_SECP384R1,
+      GROUP_X448,
+      GROUP_SECP521R1,
+    ];
     let chosenGroup: u16 = 0;
     for (let i: usize = 0; i < (prefGroups.length as usize); i += 1) {
       for (let j: usize = 0; j < (offeredGroups.length as usize); j += 1) {
@@ -2469,14 +3039,16 @@ export class TlsConn {
       chosenGroup = GROUP_SECP256R1;
     }
 
-    let sigScheme = selectSigScheme(cfg.privateKey, sigAlgs, true);
+    let sigScheme = selectSigScheme(activeKey, sigAlgs, true);
     if (sigScheme === 0) {
       if (keyIsRsa) {
         sigScheme = SIG_RSA_PKCS1_SHA256;
-      } else if (cfg.privateKey.kind === KeyKind.P256) {
+      } else if (activeKey.kind === KeyKind.P256) {
         sigScheme = SIG_ECDSA_SECP256R1_SHA256;
-      } else if (cfg.privateKey.kind === KeyKind.P384) {
+      } else if (activeKey.kind === KeyKind.P384) {
         sigScheme = SIG_ECDSA_SECP384R1_SHA384;
+      } else if (activeKey.kind === KeyKind.P521) {
+        sigScheme = SIG_ECDSA_SECP521R1_SHA512;
       } else {
         return Err(new CryptoError("no compatible TLS 1.2 signature algorithm"));
       }
@@ -2487,6 +3059,7 @@ export class TlsConn {
     this.suite = chosenSuite;
     this.groupId = chosenGroup;
     this.tls12UseEms = clientEms;
+    this.tls12IssueTicket = clientOfferedTicketExt && cfg.ticketKey.length === 32;
     this.serverRandom = randomBytes(32);
     // RFC 8446 §4.1.3 downgrade canary when TLS 1.3 server negotiates TLS 1.2.
     if (cfg.maxVersion >= TLS_VERSION_1_3) {
@@ -2514,6 +3087,9 @@ export class TlsConn {
     if (clientEms) {
       appendExt(shExts, EXT_EXTENDED_MASTER_SECRET, []);
     }
+    if (this.tls12IssueTicket) {
+      appendExt(shExts, EXT_SESSION_TICKET, []);
+    }
     if (this.selectedAlpn.byteLength > 0) {
       appendExt(shExts, EXT_ALPN, encodeAlpnList([this.selectedAlpn.clone()]));
     }
@@ -2521,7 +3097,7 @@ export class TlsConn {
     const shMsg = wrapHandshakeMsg(HS_SERVER_HELLO, shBody);
     appendBytes(this.transcript, shMsg);
 
-    const certMsg = buildCertificateMsg12(cfg.certChain);
+    const certMsg = buildCertificateMsg12(this.activeCertChain);
     appendBytes(this.transcript, certMsg);
 
     const share = try kxClientGenerate(chosenGroup);
@@ -2535,7 +3111,7 @@ export class TlsConn {
     appendBytes(signInput, this.clientRandom);
     appendBytes(signInput, this.serverRandom);
     appendBytes(signInput, params);
-    const skeSig = try tlsSignMessage(cfg.privateKey, sigScheme, signInput);
+    const skeSig = try tlsSignMessage(activeKey, sigScheme, signInput);
 
     const skeBody: Bytes = [];
     appendBytes(skeBody, params);
@@ -2577,13 +3153,38 @@ export class TlsConn {
         return Err(new CryptoError("invalid NewSessionTicket length"));
       }
       const ticket = sliceBytes(body, pos, pos + tLen);
+      pos += tLen;
+
+      let maxEarlyData: u32 = 0;
+      if (pos + 2 <= (body.length as usize)) {
+        const extLen = readU16Be(body, pos) as usize;
+        pos += 2;
+        if (pos + extLen <= (body.length as usize)) {
+          const end = pos + extLen;
+          while (pos + 4 <= end) {
+            const etype = readU16Be(body, pos);
+            const elen = readU16Be(body, pos + 2) as usize;
+            pos += 4;
+            if (pos + elen > end) {
+              break;
+            }
+            if (etype === EXT_EARLY_DATA && elen === 4) {
+              maxEarlyData = readU32Be(body, pos);
+            }
+            pos += elen;
+          }
+        }
+      }
+
       this.ticketList.push({
+        version: "1.3",
         ticket,
         nonce,
         resumptionMasterSecret: this.resumptionMasterSecret.clone(),
         cipherSuite: this.suite,
         lifetime,
         ageAdd,
+        maxEarlyData,
       });
       return Ok();
     }
@@ -2626,5 +3227,64 @@ export class Tls {
   @mustUse
   static server(options: TlsServerOptions): Result<TlsConn, CryptoError> {
     return TlsConn.server(options);
+  }
+
+  // RFC 9001 §5.1 QUIC packet protection key, IV, and header protection key derivation.
+  @mustUse
+  static deriveQuicKeys(cipherSuite: u16, secret: Bytes): Result<TlsQuicKeys, CryptoError> {
+    if (!isSupportedTls13Suite(cipherSuite)) {
+      return Err(new CryptoError("unsupported QUIC TLS 1.3 cipher suite"));
+    }
+    const isSha384 = suiteUsesSha384(cipherSuite);
+    const kLen = suiteKeyLen(cipherSuite);
+    const key = try tls13ExpandLabel(isSha384, secret, "quic key", [], kLen);
+    const iv = try tls13ExpandLabel(isSha384, secret, "quic iv", [], 12);
+    const hp = try tls13ExpandLabel(isSha384, secret, "quic hp", [], kLen);
+    return Ok({ key, iv, hp });
+  }
+
+  // RFC 9001 §5.2 QUIC v1 Initial secrets and keys from Destination Connection ID.
+  @mustUse
+  static deriveQuicInitialSecrets(dcid: Bytes): Result<TlsQuicInitialSecrets, CryptoError> {
+    const salt = bytesAlloc(20);
+    unsafe {
+      for (let i: usize = 0; i < 20; i += 1) {
+        salt.pointer().add(i).write(QUIC_V1_INITIAL_SALT[i]);
+      }
+    }
+    const initialSecret = tlsHkdfExtract(false, salt, dcid);
+    const clientSecret = try tls13ExpandLabel(false, initialSecret, "client in", [], 32);
+    const serverSecret = try tls13ExpandLabel(false, initialSecret, "server in", [], 32);
+    const clientKeys = try Tls.deriveQuicKeys(SUITE_TLS_AES_128_GCM_SHA256, clientSecret);
+    const serverKeys = try Tls.deriveQuicKeys(SUITE_TLS_AES_128_GCM_SHA256, serverSecret);
+    return Ok({ clientSecret, serverSecret, clientKeys, serverKeys });
+  }
+
+  // RFC 9001 §5.4 5-byte QUIC header protection mask (AES-ECB or ChaCha20).
+  @mustUse
+  static quicHeaderMask(cipherSuite: u16, hpKey: Bytes, sample: Bytes): Result<Bytes, CryptoError> {
+    if (sample.length !== 16) {
+      return Err(new CryptoError("QUIC header protection sample must be 16 bytes"));
+    }
+    if (cipherSuite === SUITE_TLS_CHACHA20_POLY1305_SHA256) {
+      const sp = sample.pointer();
+      const counter = unsafe (
+        (sp.read() as u32) |
+        ((sp.add(1).read() as u32) << 8) |
+        ((sp.add(2).read() as u32) << 16) |
+        ((sp.add(3).read() as u32) << 24)
+      );
+      const nonce = sliceBytes(sample, 4, 16);
+      const block = try chacha20BlockBytes(hpKey, counter, nonce);
+      return Ok(sliceBytes(block, 0, 5));
+    }
+    if (
+      cipherSuite === SUITE_TLS_AES_128_GCM_SHA256 ||
+      cipherSuite === SUITE_TLS_AES_256_GCM_SHA384
+    ) {
+      const block = try aesEncryptBlockBytes(hpKey, sample);
+      return Ok(sliceBytes(block, 0, 5));
+    }
+    return Err(new CryptoError("unsupported QUIC header protection cipher suite"));
   }
 }

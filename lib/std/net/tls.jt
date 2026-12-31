@@ -6,6 +6,7 @@ import {
   TlsClientOptions,
   TlsConn,
   TlsGroup,
+  TlsServerIdentity,
   TlsServerOptions,
   TlsSessionState,
   TlsTicket,
@@ -45,6 +46,7 @@ import {
   tlsVersionName,
   tlsVersionToWire,
   readU24Be,
+  readU32Be,
   suiteHashLen,
   suiteKeyLen,
   wrapHandshakeMsg,
@@ -87,6 +89,12 @@ declare function jolt_reactor_wait(fd: i32, events: i16, timeoutMs: i64): Promis
 
 export { TlsCipher, TlsGroup, TlsTicket, TlsVersion } from "std/crypto/tls";
 
+export type TlsSniCert = {
+  host: string;
+  cert: string;
+  key: string;
+};
+
 export type TlsConnectOptions = {
   verify: boolean?;
   serverName: string?;
@@ -95,6 +103,7 @@ export type TlsConnectOptions = {
   clientCerts: Bytes[]?;
   clientKey: PrivateKey?;
   postQuantum: boolean?;
+  groups: TlsGroup[]?;
   minVersion: TlsVersion?;
   maxVersion: TlsVersion?;
   ticket: TlsTicket?;
@@ -103,6 +112,7 @@ export type TlsConnectOptions = {
 export type TlsListenOptions = {
   cert: string;
   key: string;
+  sniCerts: TlsSniCert[]?;
   alpn: string[]?;
   minVersion: TlsVersion?;
   maxVersion: TlsVersion?;
@@ -153,6 +163,8 @@ type TlsServerCtx = {
   alpnLen: usize;
   ticketKeyPtr: Pointer<u8>;
   ticketKeyLen: usize;
+  sniPtr: Pointer<u8>;
+  sniLen: usize;
   minVersion: u16;
   maxVersion: u16;
   pad0: u32;
@@ -736,6 +748,8 @@ async function tlsConnectImpl(
     options !== null && options.clientKey !== null ? options.clientKey.clone() : null;
   const ticket: TlsTicket? =
     options !== null && options.ticket !== null ? options.ticket.clone() : null;
+  const groups: TlsGroup[]? =
+    options !== null && options.groups !== null ? options.groups.clone() : null;
   const connRes = TlsEngine.client({
     host: sni,
     verify: options !== null ? options.verify : true,
@@ -744,6 +758,7 @@ async function tlsConnectImpl(
     clientCerts,
     clientKey,
     postQuantum: options !== null ? options.postQuantum : true,
+    groups,
     minVersion: options !== null ? options.minVersion : "1.2",
     maxVersion: options !== null ? options.maxVersion : "1.3",
     ticket,
@@ -1015,6 +1030,101 @@ function decodeAlpnListNullSep(buf: Bytes): string[] {
   return out;
 }
 
+function pushU32Be(dst: Bytes, v: usize): void {
+  dst.push(((v >> 24) & 0xff) as u8);
+  dst.push(((v >> 16) & 0xff) as u8);
+  dst.push(((v >> 8) & 0xff) as u8);
+  dst.push((v & 0xff) as u8);
+}
+
+function appendSniEntry(dst: Bytes, host: string, certPem: string, keyPem: string): void {
+  const hb = stringToBytes(host.toLowerCase());
+  const cb = stringToBytes(certPem);
+  const kb = stringToBytes(keyPem);
+  pushU32Be(dst, hb.length as usize);
+  appendBytesLocal(dst, hb);
+  pushU32Be(dst, cb.length as usize);
+  appendBytesLocal(dst, cb);
+  pushU32Be(dst, kb.length as usize);
+  appendBytesLocal(dst, kb);
+}
+
+function matchSniHost(pattern: string, host: string): boolean {
+  const p = pattern.toLowerCase();
+  const h = host.toLowerCase();
+  if (p === h) {
+    return true;
+  }
+  const pb = stringToBytes(p);
+  const hb = stringToBytes(h);
+  const pLen = pb.length as usize;
+  const hLen = hb.length as usize;
+  if (pLen > 2 && pb[0] === 42 && pb[1] === 46 && hLen > pLen - 1) {
+    const suffixLen = pLen - 1;
+    const prefixLen = hLen - suffixLen;
+    if (prefixLen === 0) {
+      return false;
+    }
+    for (let i: usize = 0; i < prefixLen; i += 1) {
+      if (hb[i] === 46) {
+        return false;
+      }
+    }
+    for (let i: usize = 0; i < suffixLen; i += 1) {
+      if (hb[prefixLen + i] !== pb[1 + i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function selectSniIdentity(sniBlob: Bytes, serverName: string): TlsServerIdentity? {
+  if (sniBlob.length === 0 || serverName.byteLength === 0) {
+    return null;
+  }
+  let pos: usize = 0;
+  const total = sniBlob.length as usize;
+  while (pos + 4 <= total) {
+    const hLen = readU32Be(sniBlob, pos) as usize;
+    pos += 4;
+    if (pos + hLen + 4 > total) {
+      break;
+    }
+    const hostStr = stringFromBytes(bytesFromPtr(unsafe sniBlob.pointer().add(pos), hLen));
+    pos += hLen;
+    const cLen = readU32Be(sniBlob, pos) as usize;
+    pos += 4;
+    if (pos + cLen + 4 > total) {
+      break;
+    }
+    const certPos = pos;
+    pos += cLen;
+    const kLen = readU32Be(sniBlob, pos) as usize;
+    pos += 4;
+    if (pos + kLen > total) {
+      break;
+    }
+    const keyPos = pos;
+    pos += kLen;
+    if (matchSniHost(hostStr, serverName)) {
+      const certPem = stringFromBytes(bytesFromPtr(unsafe sniBlob.pointer().add(certPos), cLen));
+      const keyPem = stringFromBytes(bytesFromPtr(unsafe sniBlob.pointer().add(keyPos), kLen));
+      const certsRes = X509.parseCerts(certPem);
+      const keyRes = X509.parseKey(keyPem);
+      if (certsRes.ok && certsRes.value.length > 0 && keyRes.ok) {
+        const ders: Bytes[] = [];
+        for (let i: usize = 0; i < (certsRes.value.length as usize); i += 1) {
+          ders.push(certsRes.value[i].der.clone());
+        }
+        return { certs: ders, key: keyRes.value };
+      }
+    }
+  }
+  return null;
+}
+
 function freeServerCtx(ctxAddr: usize): void {
   if (ctxAddr === 0) {
     return;
@@ -1034,6 +1144,10 @@ function freeServerCtx(ctxAddr: usize): void {
   if (!c.ticketKeyPtr.isNull()) {
     wipePtr(c.ticketKeyPtr, c.ticketKeyLen);
     unsafe free(c.ticketKeyPtr);
+  }
+  if (!c.sniPtr.isNull()) {
+    wipePtr(c.sniPtr, c.sniLen);
+    unsafe free(c.sniPtr);
   }
   unsafe free(p.cast<u8>());
 }
@@ -1058,6 +1172,10 @@ async function tlsAcceptSession(
     !ctx.ticketKeyPtr.isNull() && ctx.ticketKeyLen > 0
       ? bytesFromPtr(ctx.ticketKeyPtr, ctx.ticketKeyLen)
       : null;
+  const sniBlob: Bytes =
+    !ctx.sniPtr.isNull() && ctx.sniLen > 0
+      ? bytesFromPtr(ctx.sniPtr, ctx.sniLen)
+      : [];
 
   const certsRes = X509.parseCerts(certPem);
   if (!certsRes.ok || certsRes.value.length === 0) {
@@ -1073,9 +1191,14 @@ async function tlsAcceptSession(
   for (let i: usize = 0; i < (certsRes.value.length as usize); i += 1) {
     certDers.push(certsRes.value[i].der.clone());
   }
+  const selectCert: ((serverName: string) => TlsServerIdentity?)? =
+    sniBlob.length > 0
+      ? (name: string) => selectSniIdentity(sniBlob, name)
+      : null;
   return await tlsAcceptWithOptions(fd, {
     certs: certDers,
     key: keyRes.value,
+    selectCert,
     alpn: alpnProtos,
     minVersion: tlsVersionName(ctx.minVersion),
     maxVersion: tlsVersionName(ctx.maxVersion),
@@ -1107,6 +1230,32 @@ async function tlsListenImpl(
     return Err(new NetError("other", "TLS private key does not match certificate"));
   }
 
+  const sniBytes: Bytes = [];
+  if (options.sniCerts !== null) {
+    for (let i: usize = 0; i < (options.sniCerts.length as usize); i += 1) {
+      const entry = options.sniCerts[i];
+      const scText = Fs.readText(entry.cert) catch (_e) {
+        return Err(new NetError("other", `failed to load SNI certificate file: ${entry.cert}`));
+      };
+      const skText = Fs.readText(entry.key) catch (_e) {
+        return Err(new NetError("other", `failed to load SNI private key file: ${entry.key}`));
+      };
+      const sCerts = X509.parseCerts(scText) catch (err) {
+        return Err(new NetError("other", `invalid SNI certificate file: ${err.message}`));
+      };
+      if (sCerts.length === 0) {
+        return Err(new NetError("other", `no certificates found in: ${entry.cert}`));
+      }
+      const sKey = X509.parseKey(skText) catch (err) {
+        return Err(new NetError("other", `invalid SNI private key file: ${err.message}`));
+      };
+      if (!X509.matchesKey(sCerts[0], sKey)) {
+        return Err(new NetError("other", `SNI private key does not match certificate for ${entry.host}`));
+      }
+      appendSniEntry(sniBytes, entry.host, scText, skText);
+    }
+  }
+
   const rawCtx = unsafe calloc(1, sizeOf<TlsServerCtx>());
   if (rawCtx === null) {
     return Err(new NetError("other", "out of memory"));
@@ -1125,6 +1274,8 @@ async function tlsListenImpl(
     alpnLen: alpnBytes.length as usize,
     ticketKeyPtr: allocRawCopy(tktBytes),
     ticketKeyLen: tktBytes.length as usize,
+    sniPtr: allocRawCopy(sniBytes),
+    sniLen: sniBytes.length as usize,
     minVersion: tlsVersionToWire(options.minVersion ?? "1.2"),
     maxVersion: tlsVersionToWire(options.maxVersion ?? "1.3"),
     pad0: 0,

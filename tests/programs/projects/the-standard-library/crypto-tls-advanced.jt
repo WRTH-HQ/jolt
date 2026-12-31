@@ -1,0 +1,313 @@
+// test: std/crypto TLS P-521/X448/Ed448, SNI selector, TLS 1.2 resumption, 0-RTT, and QUIC hooks
+// prints: true true true true true
+
+import { Crypto, Hex, KeyKind, Pem, X509 } from "std/crypto";
+import { Tls, TlsConn, TlsServerIdentity } from "std/crypto/tls";
+import { Utf8 } from "std/io";
+
+function pump(a: TlsConn, b: TlsConn): Result<void, Error> {
+  for (let i: usize = 0; i < 16; i += 1) {
+    let moved = false;
+    const outA = a.takeOutbound();
+    if (outA.length > 0) {
+      try b.receive(outA);
+      moved = true;
+    }
+    const outB = b.takeOutbound();
+    if (outB.length > 0) {
+      try a.receive(outB);
+      moved = true;
+    }
+    if (!moved) {
+      break;
+    }
+  }
+  return Ok();
+}
+
+function roundTrip(a: TlsConn, b: TlsConn, msg: string): Result<boolean, Error> {
+  const wire = try a.write(Utf8.encode(msg));
+  try b.receive(wire);
+  const got = try Utf8.decode(b.read(4096));
+  return Ok(got === msg);
+}
+
+function main(): Result<void, Error> {
+  // 1. Ed448 cert + X448 key exchange, and P-521 cert + P-521 key exchange over TLS 1.3.
+  const ed448Gen = try X509.createSelfSigned({
+    commonName: "ed448.test",
+    dnsNames: ["ed448.test"],
+    keyKind: KeyKind.Ed448,
+    validDays: 30,
+  });
+  const ed448Root = try X509.parseCert(ed448Gen.certPem);
+  const ed448Blk = try Pem.decode(ed448Gen.certPem);
+  const ed448Key = try X509.parseKey(ed448Gen.keyPem);
+
+  const cX448 = try Tls.client({
+    host: "ed448.test",
+    roots: [ed448Root],
+    groups: ["X448"],
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  const sX448 = try Tls.server({
+    certs: [ed448Blk.der],
+    key: ed448Key,
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  try pump(cX448, sX448);
+  const okX448 =
+    cX448.isEstablished() &&
+    sX448.isEstablished() &&
+    cX448.group() === "X448" &&
+    sX448.group() === "X448" &&
+    (try roundTrip(cX448, sX448, "hello-x448-ed448"));
+
+  const p521Gen = try X509.createSelfSigned({
+    commonName: "p521.test",
+    dnsNames: ["p521.test"],
+    keyKind: KeyKind.P521,
+    validDays: 30,
+  });
+  const p521Root = try X509.parseCert(p521Gen.certPem);
+  const p521Blk = try Pem.decode(p521Gen.certPem);
+  const p521Key = try X509.parseKey(p521Gen.keyPem);
+
+  const cP521 = try Tls.client({
+    host: "p521.test",
+    roots: [p521Root],
+    groups: ["P-521"],
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  const sP521 = try Tls.server({
+    certs: [p521Blk.der],
+    key: p521Key,
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  try pump(cP521, sP521);
+  const okCurves =
+    okX448 &&
+    cP521.isEstablished() &&
+    sP521.isEstablished() &&
+    cP521.group() === "P-521" &&
+    sP521.group() === "P-521" &&
+    (try roundTrip(sP521, cP521, "hello-p521"));
+
+  // 2. Multi-domain SNI cert selector.
+  const alphaGen = try X509.createSelfSigned({
+    commonName: "alpha.test",
+    dnsNames: ["alpha.test"],
+    keyKind: KeyKind.P256,
+    validDays: 30,
+  });
+  const betaGen = try X509.createSelfSigned({
+    commonName: "beta.test",
+    dnsNames: ["beta.test"],
+    keyKind: KeyKind.Ed25519,
+    validDays: 30,
+  });
+  const alphaRoot = try X509.parseCert(alphaGen.certPem);
+  const betaRoot = try X509.parseCert(betaGen.certPem);
+  const alphaBlk = try Pem.decode(alphaGen.certPem);
+  const betaBlk = try Pem.decode(betaGen.certPem);
+  const alphaDer = alphaBlk.der.clone();
+  const betaDer = betaBlk.der.clone();
+  const alphaKey = try X509.parseKey(alphaGen.keyPem);
+  const betaKey = try X509.parseKey(betaGen.keyPem);
+
+  const cSni = try Tls.client({
+    host: "beta.test",
+    roots: [betaRoot],
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  const sSni = try Tls.server({
+    certs: [alphaDer.clone()],
+    key: alphaKey.clone(),
+    selectCert: (name: string): TlsServerIdentity? => {
+      if (name === "beta.test") {
+        return { certs: [betaDer.clone()], key: betaKey.clone() };
+      }
+      return null;
+    },
+  });
+  try pump(cSni, sSni);
+  const okSni =
+    cSni.isEstablished() &&
+    sSni.isEstablished() &&
+    sSni.serverName() === "beta.test" &&
+    (try roundTrip(cSni, sSni, "sni-beta"));
+
+  // 3. TLS 1.2 RFC 5077 stateless ticket resumption + RFC 5705 keying material export.
+  const tktKey = Crypto.randomBytes(32);
+  const c12a = try Tls.client({
+    host: "alpha.test",
+    roots: [alphaRoot.clone()],
+    minVersion: "1.2",
+    maxVersion: "1.2",
+  });
+  const s12a = try Tls.server({
+    certs: [alphaDer.clone()],
+    key: alphaKey.clone(),
+    minVersion: "1.2",
+    maxVersion: "1.2",
+    ticketKey: tktKey.clone(),
+  });
+  try pump(c12a, s12a);
+  const tkts12 = c12a.tickets();
+  let okTls12Resume = false;
+  if (c12a.isEstablished() && s12a.isEstablished() && tkts12.length === 1 && tkts12[0].version === "1.2") {
+    const c12b = try Tls.client({
+      host: "alpha.test",
+      roots: [alphaRoot.clone()],
+      minVersion: "1.2",
+      maxVersion: "1.2",
+      ticket: tkts12[0],
+    });
+    const s12b = try Tls.server({
+      certs: [alphaDer.clone()],
+      key: alphaKey.clone(),
+      minVersion: "1.2",
+      maxVersion: "1.2",
+      ticketKey: tktKey.clone(),
+    });
+    try pump(c12b, s12b);
+    const ekmC = try c12b.exportKeyingMaterial("EXPORTER-jolt12", Utf8.encode("ctx"), 32);
+    const ekmS = try s12b.exportKeyingMaterial("EXPORTER-jolt12", Utf8.encode("ctx"), 32);
+    okTls12Resume =
+      c12b.isEstablished() &&
+      s12b.isEstablished() &&
+      c12b.version() === "1.2" &&
+      c12b.isResumed() &&
+      s12b.isResumed() &&
+      Hex.encode(ekmC) === Hex.encode(ekmS) &&
+      (try roundTrip(c12b, s12b, "resumed-12"));
+  }
+
+  // 4. TLS 1.3 0-RTT early data (both accept and server-side rejection).
+  const c0a = try Tls.client({
+    host: "alpha.test",
+    roots: [alphaRoot.clone()],
+    minVersion: "1.3",
+    maxVersion: "1.3",
+  });
+  const s0a = try Tls.server({
+    certs: [alphaDer.clone()],
+    key: alphaKey.clone(),
+    minVersion: "1.3",
+    maxVersion: "1.3",
+    ticketKey: tktKey.clone(),
+    maxEarlyData: 4096,
+  });
+  try pump(c0a, s0a);
+  const tkts13 = c0a.tickets();
+  let okEarly = false;
+  if (tkts13.length >= 1 && tkts13[0].maxEarlyData === 4096) {
+    // Accepted 0-RTT
+    const c0b = try Tls.client({
+      host: "alpha.test",
+      roots: [alphaRoot.clone()],
+      minVersion: "1.3",
+      maxVersion: "1.3",
+      ticket: tkts13[0].clone(),
+      earlyData: Utf8.encode("GET /fast HTTP/1.1"),
+    });
+    const s0b = try Tls.server({
+      certs: [alphaDer.clone()],
+      key: alphaKey.clone(),
+      minVersion: "1.3",
+      maxVersion: "1.3",
+      ticketKey: tktKey.clone(),
+      maxEarlyData: 4096,
+    });
+    try pump(c0b, s0b);
+    const earlyGot = try Utf8.decode(s0b.takeEarlyData());
+    const acceptOk =
+      c0b.isEstablished() &&
+      s0b.isEstablished() &&
+      c0b.earlyDataAccepted() &&
+      s0b.earlyDataAccepted() &&
+      earlyGot === "GET /fast HTTP/1.1" &&
+      (try roundTrip(c0b, s0b, "post-0rtt"));
+
+    // Rejected 0-RTT (server disables maxEarlyData)
+    const c0c = try Tls.client({
+      host: "alpha.test",
+      roots: [alphaRoot.clone()],
+      minVersion: "1.3",
+      maxVersion: "1.3",
+      ticket: tkts13[0],
+      earlyData: Utf8.encode("discarded-early"),
+    });
+    const s0c = try Tls.server({
+      certs: [alphaDer.clone()],
+      key: alphaKey.clone(),
+      minVersion: "1.3",
+      maxVersion: "1.3",
+      ticketKey: tktKey.clone(),
+      maxEarlyData: 0,
+    });
+    try pump(c0c, s0c);
+    const rejectOk =
+      c0c.isEstablished() &&
+      s0c.isEstablished() &&
+      !c0c.earlyDataAccepted() &&
+      !s0c.earlyDataAccepted() &&
+      s0c.takeEarlyData().length === 0 &&
+      (try roundTrip(c0c, s0c, "after-reject"));
+
+    okEarly = acceptOk && rejectOk;
+  }
+
+  // 5. QUIC RFC 9001 hooks + exact RFC 9001 Appendix A.1/A.2 test vectors + RFC 8446 §7.5 exporter.
+  const cParams = try Hex.decode("01048000ea60");
+  const sParams = try Hex.decode("01048001d4c0");
+  const cQ = try Tls.client({
+    host: "alpha.test",
+    roots: [alphaRoot],
+    minVersion: "1.3",
+    maxVersion: "1.3",
+    quicTransportParams: cParams.clone(),
+  });
+  const sQ = try Tls.server({
+    certs: [alphaDer],
+    key: alphaKey,
+    minVersion: "1.3",
+    maxVersion: "1.3",
+    quicTransportParams: sParams.clone(),
+  });
+  try pump(cQ, sQ);
+  const qSecC = try cQ.exportQuicSecrets();
+  const qSecS = try sQ.exportQuicSecrets();
+  const ekm13C = try cQ.exportKeyingMaterial("EXPORTER-jolt13", Utf8.encode("quic"), 32);
+  const ekm13S = try sQ.exportKeyingMaterial("EXPORTER-jolt13", Utf8.encode("quic"), 32);
+
+  // RFC 9001 Appendix A.1 & A.2 official vectors.
+  const dcid = try Hex.decode("8394c8f03e515708");
+  const qInit = try Tls.deriveQuicInitialSecrets(dcid);
+  const sample = try Hex.decode("d1b1c98dd7689fb8ec11d242b123dc9b");
+  const mask = try Tls.quicHeaderMask(0x1301, qInit.clientKeys.hp, sample);
+  const chachaMask = try Tls.quicHeaderMask(0x1303, Crypto.randomBytes(32), sample);
+
+  const okQuic =
+    Hex.encode(cQ.peerQuicTransportParams()) === Hex.encode(sParams) &&
+    Hex.encode(sQ.peerQuicTransportParams()) === Hex.encode(cParams) &&
+    Hex.encode(qSecC.clientHandshakeSecret) === Hex.encode(qSecS.clientHandshakeSecret) &&
+    Hex.encode(qSecC.serverHandshakeSecret) === Hex.encode(qSecS.serverHandshakeSecret) &&
+    Hex.encode(qSecC.clientAppSecret) === Hex.encode(qSecS.clientAppSecret) &&
+    Hex.encode(qSecC.serverAppSecret) === Hex.encode(qSecS.serverAppSecret) &&
+    Hex.encode(ekm13C) === Hex.encode(ekm13S) &&
+    Hex.encode(qInit.clientSecret) === "c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea" &&
+    Hex.encode(qInit.clientKeys.key) === "1f369613dd76d5467730efcbe3b1a22d" &&
+    Hex.encode(qInit.clientKeys.iv) === "fa044b2f42a3fd3b46fb255c" &&
+    Hex.encode(qInit.clientKeys.hp) === "9f50449e04a0e810283a1e9933adedd2" &&
+    Hex.encode(mask) === "437b9aec36" &&
+    chachaMask.length === 5;
+
+  console.log(`${okCurves} ${okSni} ${okTls12Resume} ${okEarly} ${okQuic}`);
+  return Ok();
+}
