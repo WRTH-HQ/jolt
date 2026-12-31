@@ -1328,6 +1328,513 @@ function poly1305AeadTag(
 }
 
 @target("x86_64")
+function chacha20Poly1305StitchedAvx2Asm(ctx: Pointer<u8>): void {
+  // ctx layout (32-byte aligned):
+  //   0..191: masks (rot16, rot8, ctrVec, ctrInc8, scratch12, scratch14)
+  // 192..255: ChaCha20 16x u32 state
+  // 256: r0, 264: r1, 272: s1 = r1 + (r1 >> 2)
+  // 280: h0, 288: h1, 296: h2 (radix-2^64 Poly1305 accumulator, h2 <= 4)
+  // 304: inPtr, 312: outPtr, 320: polyPtr, 328: blocks8
+  unsafe {
+    asm(
+      `
+        movq 280({ctx}), %r8
+        movq 288({ctx}), %r9
+        movq 296({ctx}), %r10
+        movq 304({ctx}), %r14
+        movq 312({ctx}), %r15
+        movq 320({ctx}), %rsi
+      1:
+        vpbroadcastd 192({ctx}), %ymm0
+        vpbroadcastd 196({ctx}), %ymm1
+        vpbroadcastd 200({ctx}), %ymm2
+        vpbroadcastd 204({ctx}), %ymm3
+        vpbroadcastd 208({ctx}), %ymm4
+        vpbroadcastd 212({ctx}), %ymm5
+        vpbroadcastd 216({ctx}), %ymm6
+        vpbroadcastd 220({ctx}), %ymm7
+        vpbroadcastd 224({ctx}), %ymm8
+        vpbroadcastd 228({ctx}), %ymm9
+        vpbroadcastd 232({ctx}), %ymm10
+        vpbroadcastd 236({ctx}), %ymm11
+        vmovdqu 64({ctx}), %ymm12
+        vpbroadcastd 244({ctx}), %ymm13
+        vpbroadcastd 248({ctx}), %ymm14
+        vpbroadcastd 252({ctx}), %ymm15
+        vmovdqu %ymm15, 128({ctx})
+        movq $10, %rcx
+      2:
+        vpaddd %ymm4, %ymm0, %ymm0
+        vpaddd %ymm5, %ymm1, %ymm1
+        vpaddd %ymm6, %ymm2, %ymm2
+        addq 0(%rsi), %r8
+        adcq 8(%rsi), %r9
+        adcq $1, %r10
+        vpxor %ymm0, %ymm12, %ymm12
+        vpxor %ymm1, %ymm13, %ymm13
+        vpxor %ymm2, %ymm14, %ymm14
+        movq %r8, %rdx
+        mulxq 256({ctx}), %r11, %r12
+        mulxq 264({ctx}), %rax, %r13
+        vpshufb 0({ctx}), %ymm12, %ymm12
+        vpshufb 0({ctx}), %ymm13, %ymm13
+        vpshufb 0({ctx}), %ymm14, %ymm14
+        addq %rax, %r12
+        adcq $0, %r13
+        movq %r9, %rdx
+        vpaddd %ymm12, %ymm8, %ymm8
+        vpaddd %ymm13, %ymm9, %ymm9
+        vpaddd %ymm14, %ymm10, %ymm10
+        mulxq 272({ctx}), %rax, %r8
+        addq %rax, %r11
+        adcq %r8, %r12
+        adcq $0, %r13
+        vpxor %ymm8, %ymm4, %ymm4
+        vpxor %ymm9, %ymm5, %ymm5
+        vpxor %ymm10, %ymm6, %ymm6
+        mulxq 256({ctx}), %rax, %r8
+        addq %rax, %r12
+        adcq %r8, %r13
+        vpslld $12, %ymm4, %ymm15
+        vpsrld $20, %ymm4, %ymm4
+        vpxor %ymm15, %ymm4, %ymm4
+        movq %r10, %rax
+        imulq 272({ctx}), %rax
+        imulq 256({ctx}), %r10
+        vpslld $12, %ymm5, %ymm15
+        vpsrld $20, %ymm5, %ymm5
+        vpxor %ymm15, %ymm5, %ymm5
+        addq %rax, %r12
+        adcq %r10, %r13
+        movq %r13, %rax
+        vpslld $12, %ymm6, %ymm15
+        vpsrld $20, %ymm6, %ymm6
+        vpxor %ymm15, %ymm6, %ymm6
+        andq $-4, %rax
+        movq %r13, %r10
+        shrq $2, %r13
+        vpaddd %ymm4, %ymm0, %ymm0
+        vpaddd %ymm5, %ymm1, %ymm1
+        vpaddd %ymm6, %ymm2, %ymm2
+        andq $3, %r10
+        addq %r13, %rax
+        addq %rax, %r11
+        vpxor %ymm0, %ymm12, %ymm12
+        vpxor %ymm1, %ymm13, %ymm13
+        vpxor %ymm2, %ymm14, %ymm14
+        adcq $0, %r12
+        adcq $0, %r10
+        movq %r11, %r8
+        movq %r12, %r9
+        vpshufb 32({ctx}), %ymm12, %ymm12
+        vpshufb 32({ctx}), %ymm13, %ymm13
+        vpshufb 32({ctx}), %ymm14, %ymm14
+        vpaddd %ymm12, %ymm8, %ymm8
+        vpaddd %ymm13, %ymm9, %ymm9
+        vpaddd %ymm14, %ymm10, %ymm10
+        vpxor %ymm8, %ymm4, %ymm4
+        vpxor %ymm9, %ymm5, %ymm5
+        vpxor %ymm10, %ymm6, %ymm6
+        vpslld $7, %ymm4, %ymm15
+        vpsrld $25, %ymm4, %ymm4
+        vpxor %ymm15, %ymm4, %ymm4
+        vpslld $7, %ymm5, %ymm15
+        vpsrld $25, %ymm5, %ymm5
+        vpxor %ymm15, %ymm5, %ymm5
+        vpslld $7, %ymm6, %ymm15
+        vpsrld $25, %ymm6, %ymm6
+        vpxor %ymm15, %ymm6, %ymm6
+        vmovdqu 128({ctx}), %ymm15
+        vmovdqu %ymm12, 128({ctx})
+        vmovdqa %ymm15, %ymm12
+        vpaddd %ymm7, %ymm3, %ymm3
+        addq 16(%rsi), %r8
+        adcq 24(%rsi), %r9
+        adcq $1, %r10
+        vpxor %ymm3, %ymm12, %ymm12
+        vpshufb 0({ctx}), %ymm12, %ymm12
+        movq %r8, %rdx
+        mulxq 256({ctx}), %r11, %r12
+        mulxq 264({ctx}), %rax, %r13
+        vpaddd %ymm12, %ymm11, %ymm11
+        vpxor %ymm11, %ymm7, %ymm7
+        addq %rax, %r12
+        adcq $0, %r13
+        movq %r9, %rdx
+        vpslld $12, %ymm7, %ymm15
+        vpsrld $20, %ymm7, %ymm7
+        vpxor %ymm15, %ymm7, %ymm7
+        mulxq 272({ctx}), %rax, %r8
+        addq %rax, %r11
+        adcq %r8, %r12
+        adcq $0, %r13
+        vpaddd %ymm7, %ymm3, %ymm3
+        vpxor %ymm3, %ymm12, %ymm12
+        mulxq 256({ctx}), %rax, %r8
+        addq %rax, %r12
+        adcq %r8, %r13
+        vpshufb 32({ctx}), %ymm12, %ymm12
+        vpaddd %ymm12, %ymm11, %ymm11
+        movq %r10, %rax
+        imulq 272({ctx}), %rax
+        imulq 256({ctx}), %r10
+        vpxor %ymm11, %ymm7, %ymm7
+        vpslld $7, %ymm7, %ymm15
+        vpsrld $25, %ymm7, %ymm7
+        vpxor %ymm15, %ymm7, %ymm7
+        addq %rax, %r12
+        adcq %r10, %r13
+        movq %r13, %rax
+        vpaddd %ymm5, %ymm0, %ymm0
+        vpxor %ymm0, %ymm12, %ymm12
+        vpshufb 0({ctx}), %ymm12, %ymm12
+        andq $-4, %rax
+        movq %r13, %r10
+        shrq $2, %r13
+        vpaddd %ymm12, %ymm10, %ymm10
+        vpxor %ymm10, %ymm5, %ymm5
+        andq $3, %r10
+        addq %r13, %rax
+        addq %rax, %r11
+        vpslld $12, %ymm5, %ymm15
+        vpsrld $20, %ymm5, %ymm5
+        vpxor %ymm15, %ymm5, %ymm5
+        adcq $0, %r12
+        adcq $0, %r10
+        movq %r11, %r8
+        movq %r12, %r9
+        vpaddd %ymm5, %ymm0, %ymm0
+        vpxor %ymm0, %ymm12, %ymm12
+        vpshufb 32({ctx}), %ymm12, %ymm12
+        vpaddd %ymm12, %ymm10, %ymm10
+        vpxor %ymm10, %ymm5, %ymm5
+        vpslld $7, %ymm5, %ymm15
+        vpsrld $25, %ymm5, %ymm5
+        vpxor %ymm15, %ymm5, %ymm5
+        vmovdqu 128({ctx}), %ymm15
+        vmovdqu %ymm12, 128({ctx})
+        vmovdqa %ymm15, %ymm12
+        vpaddd %ymm6, %ymm1, %ymm1
+        vpaddd %ymm7, %ymm2, %ymm2
+        vpaddd %ymm4, %ymm3, %ymm3
+        addq 32(%rsi), %r8
+        adcq 40(%rsi), %r9
+        adcq $1, %r10
+        vpxor %ymm1, %ymm12, %ymm12
+        vpxor %ymm2, %ymm13, %ymm13
+        vpxor %ymm3, %ymm14, %ymm14
+        movq %r8, %rdx
+        mulxq 256({ctx}), %r11, %r12
+        mulxq 264({ctx}), %rax, %r13
+        vpshufb 0({ctx}), %ymm12, %ymm12
+        vpshufb 0({ctx}), %ymm13, %ymm13
+        vpshufb 0({ctx}), %ymm14, %ymm14
+        addq %rax, %r12
+        adcq $0, %r13
+        movq %r9, %rdx
+        vpaddd %ymm12, %ymm11, %ymm11
+        vpaddd %ymm13, %ymm8, %ymm8
+        vpaddd %ymm14, %ymm9, %ymm9
+        mulxq 272({ctx}), %rax, %r8
+        addq %rax, %r11
+        adcq %r8, %r12
+        adcq $0, %r13
+        vpxor %ymm11, %ymm6, %ymm6
+        vpxor %ymm8, %ymm7, %ymm7
+        vpxor %ymm9, %ymm4, %ymm4
+        mulxq 256({ctx}), %rax, %r8
+        addq %rax, %r12
+        adcq %r8, %r13
+        vpslld $12, %ymm6, %ymm15
+        vpsrld $20, %ymm6, %ymm6
+        vpxor %ymm15, %ymm6, %ymm6
+        movq %r10, %rax
+        imulq 272({ctx}), %rax
+        imulq 256({ctx}), %r10
+        vpslld $12, %ymm7, %ymm15
+        vpsrld $20, %ymm7, %ymm7
+        vpxor %ymm15, %ymm7, %ymm7
+        addq %rax, %r12
+        adcq %r10, %r13
+        movq %r13, %rax
+        vpslld $12, %ymm4, %ymm15
+        vpsrld $20, %ymm4, %ymm4
+        vpxor %ymm15, %ymm4, %ymm4
+        andq $-4, %rax
+        movq %r13, %r10
+        shrq $2, %r13
+        vpaddd %ymm6, %ymm1, %ymm1
+        vpaddd %ymm7, %ymm2, %ymm2
+        vpaddd %ymm4, %ymm3, %ymm3
+        andq $3, %r10
+        addq %r13, %rax
+        addq %rax, %r11
+        vpxor %ymm1, %ymm12, %ymm12
+        vpxor %ymm2, %ymm13, %ymm13
+        vpxor %ymm3, %ymm14, %ymm14
+        adcq $0, %r12
+        adcq $0, %r10
+        movq %r11, %r8
+        movq %r12, %r9
+        addq $48, %rsi
+        vpshufb 32({ctx}), %ymm12, %ymm12
+        vpshufb 32({ctx}), %ymm13, %ymm13
+        vpshufb 32({ctx}), %ymm14, %ymm14
+        vpaddd %ymm12, %ymm11, %ymm11
+        vpaddd %ymm13, %ymm8, %ymm8
+        vpaddd %ymm14, %ymm9, %ymm9
+        vpxor %ymm11, %ymm6, %ymm6
+        vpxor %ymm8, %ymm7, %ymm7
+        vpxor %ymm9, %ymm4, %ymm4
+        vpslld $7, %ymm6, %ymm15
+        vpsrld $25, %ymm6, %ymm6
+        vpxor %ymm15, %ymm6, %ymm6
+        vpslld $7, %ymm7, %ymm15
+        vpsrld $25, %ymm7, %ymm7
+        vpxor %ymm15, %ymm7, %ymm7
+        vpslld $7, %ymm4, %ymm15
+        vpsrld $25, %ymm4, %ymm4
+        vpxor %ymm15, %ymm4, %ymm4
+        decq %rcx
+        jnz 2b
+        vmovdqu %ymm14, 160({ctx})
+        vpbroadcastd 192({ctx}), %ymm15
+        vpaddd %ymm15, %ymm0, %ymm0
+        addq 0(%rsi), %r8
+        adcq 8(%rsi), %r9
+        adcq $1, %r10
+        vpbroadcastd 196({ctx}), %ymm15
+        vpaddd %ymm15, %ymm1, %ymm1
+        movq %r8, %rdx
+        mulxq 256({ctx}), %r11, %r12
+        mulxq 264({ctx}), %rax, %r13
+        vpbroadcastd 200({ctx}), %ymm15
+        vpaddd %ymm15, %ymm2, %ymm2
+        addq %rax, %r12
+        adcq $0, %r13
+        movq %r9, %rdx
+        vpbroadcastd 204({ctx}), %ymm15
+        vpaddd %ymm15, %ymm3, %ymm3
+        mulxq 272({ctx}), %rax, %r8
+        addq %rax, %r11
+        adcq %r8, %r12
+        adcq $0, %r13
+        vpunpckldq %ymm1, %ymm0, %ymm14
+        vpunpckhdq %ymm1, %ymm0, %ymm0
+        mulxq 256({ctx}), %rax, %r8
+        addq %rax, %r12
+        adcq %r8, %r13
+        vpunpckldq %ymm3, %ymm2, %ymm15
+        vpunpckhdq %ymm3, %ymm2, %ymm2
+        movq %r10, %rax
+        imulq 272({ctx}), %rax
+        imulq 256({ctx}), %r10
+        vpunpcklqdq %ymm15, %ymm14, %ymm1
+        vpunpckhqdq %ymm15, %ymm14, %ymm3
+        addq %rax, %r12
+        adcq %r10, %r13
+        movq %r13, %rax
+        andq $-4, %rax
+        movq %r13, %r10
+        shrq $2, %r13
+        andq $3, %r10
+        addq %r13, %rax
+        addq %rax, %r11
+        adcq $0, %r12
+        adcq $0, %r10
+        movq %r11, %r8
+        movq %r12, %r9
+        vpunpcklqdq %ymm2, %ymm0, %ymm14
+        vpunpckhqdq %ymm2, %ymm0, %ymm15
+        addq 16(%rsi), %r8
+        adcq 24(%rsi), %r9
+        adcq $1, %r10
+        movq %r8, %rdx
+        mulxq 256({ctx}), %r11, %r12
+        mulxq 264({ctx}), %rax, %r13
+        addq %rax, %r12
+        adcq $0, %r13
+        movq %r9, %rdx
+        mulxq 272({ctx}), %rax, %r8
+        addq %rax, %r11
+        adcq %r8, %r12
+        adcq $0, %r13
+        mulxq 256({ctx}), %rax, %r8
+        addq %rax, %r12
+        adcq %r8, %r13
+        movq %r10, %rax
+        imulq 272({ctx}), %rax
+        imulq 256({ctx}), %r10
+        addq %rax, %r12
+        adcq %r10, %r13
+        movq %r13, %rax
+        andq $-4, %rax
+        movq %r13, %r10
+        shrq $2, %r13
+        andq $3, %r10
+        addq %r13, %rax
+        addq %rax, %r11
+        adcq $0, %r12
+        adcq $0, %r10
+        movq %r11, %r8
+        movq %r12, %r9
+        addq $32, %rsi
+        vpxor 0(%r14), %xmm1, %xmm0
+        vmovdqu %xmm0, 0(%r15)
+        vextracti128 $1, %ymm1, %xmm0
+        vpxor 256(%r14), %xmm0, %xmm0
+        vmovdqu %xmm0, 256(%r15)
+        vpxor 64(%r14), %xmm3, %xmm0
+        vmovdqu %xmm0, 64(%r15)
+        vextracti128 $1, %ymm3, %xmm0
+        vpxor 320(%r14), %xmm0, %xmm0
+        vmovdqu %xmm0, 320(%r15)
+        vpxor 128(%r14), %xmm14, %xmm0
+        vmovdqu %xmm0, 128(%r15)
+        vextracti128 $1, %ymm14, %xmm0
+        vpxor 384(%r14), %xmm0, %xmm0
+        vmovdqu %xmm0, 384(%r15)
+        vpxor 192(%r14), %xmm15, %xmm0
+        vmovdqu %xmm0, 192(%r15)
+        vextracti128 $1, %ymm15, %xmm0
+        vpxor 448(%r14), %xmm0, %xmm0
+        vmovdqu %xmm0, 448(%r15)
+        vpbroadcastd 208({ctx}), %ymm0
+        vpaddd %ymm0, %ymm4, %ymm4
+        vpbroadcastd 212({ctx}), %ymm0
+        vpaddd %ymm0, %ymm5, %ymm5
+        vpbroadcastd 216({ctx}), %ymm0
+        vpaddd %ymm0, %ymm6, %ymm6
+        vpbroadcastd 220({ctx}), %ymm0
+        vpaddd %ymm0, %ymm7, %ymm7
+        vpunpckldq %ymm5, %ymm4, %ymm0
+        vpunpckhdq %ymm5, %ymm4, %ymm4
+        vpunpckldq %ymm7, %ymm6, %ymm1
+        vpunpckhdq %ymm7, %ymm6, %ymm6
+        vpunpcklqdq %ymm1, %ymm0, %ymm5
+        vpunpckhqdq %ymm1, %ymm0, %ymm7
+        vpunpcklqdq %ymm6, %ymm4, %ymm0
+        vpunpckhqdq %ymm6, %ymm4, %ymm1
+        vpxor 16(%r14), %xmm5, %xmm2
+        vmovdqu %xmm2, 16(%r15)
+        vextracti128 $1, %ymm5, %xmm2
+        vpxor 272(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 272(%r15)
+        vpxor 80(%r14), %xmm7, %xmm2
+        vmovdqu %xmm2, 80(%r15)
+        vextracti128 $1, %ymm7, %xmm2
+        vpxor 336(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 336(%r15)
+        vpxor 144(%r14), %xmm0, %xmm2
+        vmovdqu %xmm2, 144(%r15)
+        vextracti128 $1, %ymm0, %xmm2
+        vpxor 400(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 400(%r15)
+        vpxor 208(%r14), %xmm1, %xmm2
+        vmovdqu %xmm2, 208(%r15)
+        vextracti128 $1, %ymm1, %xmm2
+        vpxor 464(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 464(%r15)
+        vpbroadcastd 224({ctx}), %ymm0
+        vpaddd %ymm0, %ymm8, %ymm8
+        vpbroadcastd 228({ctx}), %ymm0
+        vpaddd %ymm0, %ymm9, %ymm9
+        vpbroadcastd 232({ctx}), %ymm0
+        vpaddd %ymm0, %ymm10, %ymm10
+        vpbroadcastd 236({ctx}), %ymm0
+        vpaddd %ymm0, %ymm11, %ymm11
+        vpunpckldq %ymm9, %ymm8, %ymm0
+        vpunpckhdq %ymm9, %ymm8, %ymm8
+        vpunpckldq %ymm11, %ymm10, %ymm1
+        vpunpckhdq %ymm11, %ymm10, %ymm10
+        vpunpcklqdq %ymm1, %ymm0, %ymm9
+        vpunpckhqdq %ymm1, %ymm0, %ymm11
+        vpunpcklqdq %ymm10, %ymm8, %ymm0
+        vpunpckhqdq %ymm10, %ymm8, %ymm1
+        vpxor 32(%r14), %xmm9, %xmm2
+        vmovdqu %xmm2, 32(%r15)
+        vextracti128 $1, %ymm9, %xmm2
+        vpxor 288(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 288(%r15)
+        vpxor 96(%r14), %xmm11, %xmm2
+        vmovdqu %xmm2, 96(%r15)
+        vextracti128 $1, %ymm11, %xmm2
+        vpxor 352(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 352(%r15)
+        vpxor 160(%r14), %xmm0, %xmm2
+        vmovdqu %xmm2, 160(%r15)
+        vextracti128 $1, %ymm0, %xmm2
+        vpxor 416(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 416(%r15)
+        vpxor 224(%r14), %xmm1, %xmm2
+        vmovdqu %xmm2, 224(%r15)
+        vextracti128 $1, %ymm1, %xmm2
+        vpxor 480(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 480(%r15)
+        vmovdqu 160({ctx}), %ymm14
+        vmovdqu 128({ctx}), %ymm15
+        vpaddd 64({ctx}), %ymm12, %ymm12
+        vpbroadcastd 244({ctx}), %ymm0
+        vpaddd %ymm0, %ymm13, %ymm13
+        vpbroadcastd 248({ctx}), %ymm0
+        vpaddd %ymm0, %ymm14, %ymm14
+        vpbroadcastd 252({ctx}), %ymm0
+        vpaddd %ymm0, %ymm15, %ymm15
+        vpunpckldq %ymm13, %ymm12, %ymm0
+        vpunpckhdq %ymm13, %ymm12, %ymm12
+        vpunpckldq %ymm15, %ymm14, %ymm1
+        vpunpckhdq %ymm15, %ymm14, %ymm14
+        vpunpcklqdq %ymm1, %ymm0, %ymm13
+        vpunpckhqdq %ymm1, %ymm0, %ymm15
+        vpunpcklqdq %ymm14, %ymm12, %ymm0
+        vpunpckhqdq %ymm14, %ymm12, %ymm1
+        vpxor 48(%r14), %xmm13, %xmm2
+        vmovdqu %xmm2, 48(%r15)
+        vextracti128 $1, %ymm13, %xmm2
+        vpxor 304(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 304(%r15)
+        vpxor 112(%r14), %xmm15, %xmm2
+        vmovdqu %xmm2, 112(%r15)
+        vextracti128 $1, %ymm15, %xmm2
+        vpxor 368(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 368(%r15)
+        vpxor 176(%r14), %xmm0, %xmm2
+        vmovdqu %xmm2, 176(%r15)
+        vextracti128 $1, %ymm0, %xmm2
+        vpxor 432(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 432(%r15)
+        vpxor 240(%r14), %xmm1, %xmm2
+        vmovdqu %xmm2, 240(%r15)
+        vextracti128 $1, %ymm1, %xmm2
+        vpxor 496(%r14), %xmm2, %xmm2
+        vmovdqu %xmm2, 496(%r15)
+        vmovdqu 64({ctx}), %ymm0
+        vpaddd 96({ctx}), %ymm0, %ymm0
+        vmovdqu %ymm0, 64({ctx})
+        addq $512, %r14
+        addq $512, %r15
+        decq 328({ctx})
+        jnz 1b
+        movq %r8, 280({ctx})
+        movq %r9, 288({ctx})
+        movq %r10, 296({ctx})
+        vzeroupper
+      `,
+      {
+        in: { ctx },
+        clobbers: [
+          "rax", "rcx", "rdx", "rsi",
+          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
+  }
+}
+
+@target("x86_64")
 function chacha20Poly1305TiledAvx2(
   keyPtr: Pointer<u8>,
   noncePtr: Pointer<u8>,
@@ -1369,76 +1876,130 @@ function chacha20Poly1305TiledAvx2(
     poly1305AbsorbPadded(acc, aadPtr, aadLen, r0, r1, r2, s1, s2);
   }
 
-  let constsBuf: Array<u64, 48> = Array.fill(0);
-  const constsPtr = unsafe Pointer.fromAddress<u64>(
-    (Pointer.of(constsBuf[0]).address() + 31) & ~(31 as usize),
-  );
-  let lanesBuf: Array<u64, 24> = Array.fill(0);
-  const lanesPtr = unsafe Pointer.fromAddress<u64>(
-    (Pointer.of(lanesBuf[0]).address() + 31) & ~(31 as usize),
-  );
-  poly1305InitAvx2(acc, r0, r1, r2, s2, constsPtr, lanesPtr);
+  // Convert radix-2^44 AAD accumulator to radix-2^64 (h0, h1, h2) for the stitched loop.
+  const a0 = unsafe acc.add(0).read();
+  const a1 = unsafe acc.add(1).read();
+  const a2 = unsafe acc.add(2).read();
+  const p0 = (a0 as u128) + (((a1 & 0xfffff) as u128) << 44);
+  const h0Init = p0 as u64;
+  const p1 = (p0 >> 64) + ((a1 >> 20) as u128) + (((a2 & 0x00ff_ffff_ffff) as u128) << 24);
+  const h1Init = p1 as u64;
+  const h2Init = ((p1 >> 64) as u64) + (a2 >> 40);
 
-  let state: Array<u32, 16> = [
-    0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
-    k0, k1, k2, k3, k4, k5, k6, k7,
-    1, n0, n1, n2,
-  ];
-  const statePtr = Pointer.of(state[0]);
-
-  let masksBuf: Array<u64, 28> = Array.fill(0);
-  const masksU64 = unsafe Pointer.fromAddress<u64>(
-    (Pointer.of(masksBuf[0]).address() + 31) & ~(31 as usize),
+  let ctxBuf: Array<u64, 48> = Array.fill(0);
+  const ctxU64 = unsafe Pointer.fromAddress<u64>(
+    (Pointer.of(ctxBuf[0]).address() + 31) & ~(31 as usize),
   );
-  const masksPtr = unsafe masksU64.cast<u8>();
+  const ctxPtr = unsafe ctxU64.cast<u8>();
+  const statePtr = unsafe ctxPtr.add(192).cast<u32>();
+
   unsafe {
-    masksU64.add(0).write(0x05040706_01000302);
-    masksU64.add(1).write(0x0d0c0f0e_09080b0a);
-    masksU64.add(2).write(0x05040706_01000302);
-    masksU64.add(3).write(0x0d0c0f0e_09080b0a);
-    masksU64.add(4).write(0x06050407_02010003);
-    masksU64.add(5).write(0x0e0d0c0f_0a09080b);
-    masksU64.add(6).write(0x06050407_02010003);
-    masksU64.add(7).write(0x0e0d0c0f_0a09080b);
-    masksU64.add(8).write(0x00000002_00000001);
-    masksU64.add(9).write(0x00000004_00000003);
-    masksU64.add(10).write(0x00000006_00000005);
-    masksU64.add(11).write(0x00000008_00000007);
-    masksU64.add(12).write(0x00000008_00000008);
-    masksU64.add(13).write(0x00000008_00000008);
-    masksU64.add(14).write(0x00000008_00000008);
-    masksU64.add(15).write(0x00000008_00000008);
+    // 0..191: AVX2 ChaCha20 masks and counter vectors.
+    ctxU64.add(0).write(0x05040706_01000302);
+    ctxU64.add(1).write(0x0d0c0f0e_09080b0a);
+    ctxU64.add(2).write(0x05040706_01000302);
+    ctxU64.add(3).write(0x0d0c0f0e_09080b0a);
+    ctxU64.add(4).write(0x06050407_02010003);
+    ctxU64.add(5).write(0x0e0d0c0f_0a09080b);
+    ctxU64.add(6).write(0x06050407_02010003);
+    ctxU64.add(7).write(0x0e0d0c0f_0a09080b);
+    ctxU64.add(8).write(0x00000002_00000001);
+    ctxU64.add(9).write(0x00000004_00000003);
+    ctxU64.add(10).write(0x00000006_00000005);
+    ctxU64.add(11).write(0x00000008_00000007);
+    ctxU64.add(12).write(0x00000008_00000008);
+    ctxU64.add(13).write(0x00000008_00000008);
+    ctxU64.add(14).write(0x00000008_00000008);
+    ctxU64.add(15).write(0x00000008_00000008);
+    // 192..255: ChaCha20 state (16 x u32).
+    statePtr.add(0).write(0x61707865);
+    statePtr.add(1).write(0x3320646e);
+    statePtr.add(2).write(0x79622d32);
+    statePtr.add(3).write(0x6b206574);
+    statePtr.add(4).write(k0);
+    statePtr.add(5).write(k1);
+    statePtr.add(6).write(k2);
+    statePtr.add(7).write(k3);
+    statePtr.add(8).write(k4);
+    statePtr.add(9).write(k5);
+    statePtr.add(10).write(k6);
+    statePtr.add(11).write(k7);
+    statePtr.add(12).write(1);
+    statePtr.add(13).write(n0);
+    statePtr.add(14).write(n1);
+    statePtr.add(15).write(n2);
+    // 256..296: Poly1305 radix-2^64 key and accumulator.
+    ctxU64.add(32).write(t0);
+    ctxU64.add(33).write(t1);
+    ctxU64.add(34).write(wrap.add(t1, t1 >> 2));
+    ctxU64.add(35).write(h0Init);
+    ctxU64.add(36).write(h1Init);
+    ctxU64.add(37).write(h2Init);
   }
 
   const ctSrc = isEncrypt ? outPtr : inPtr;
-  const totalChunks4 = len >> 6;
-  const polyLimit = totalChunks4 << 6;
-  let pos: usize = 0;
+  const blocks8 = len >> 9;
+  let chPos: usize = 0;
+  let polyPos: usize = 0;
   let ctr: u32 = 1;
 
-  while (pos + 4096 < polyLimit) {
-    if (isEncrypt) {
-      chacha20XorAvx2Asm(statePtr, masksPtr, unsafe inPtr.add(pos), unsafe outPtr.add(pos), 8);
-      poly1305Blocks4Avx2Asm(lanesPtr, constsPtr, unsafe outPtr.add(pos), 64, 1);
-    } else {
-      poly1305Blocks4Avx2Asm(lanesPtr, constsPtr, unsafe inPtr.add(pos), 64, 1);
-      chacha20XorAvx2Asm(statePtr, masksPtr, unsafe inPtr.add(pos), unsafe outPtr.add(pos), 8);
+  if (isEncrypt) {
+    if (blocks8 >= 2) {
+      chacha20XorAvx2Asm(statePtr, ctxPtr, inPtr, outPtr, 1);
+      unsafe {
+        ctxU64.add(38).write(inPtr.add(512).address() as u64);
+        ctxU64.add(39).write(outPtr.add(512).address() as u64);
+        ctxU64.add(40).write(outPtr.address() as u64);
+        ctxU64.add(41).write((blocks8 - 1) as u64);
+      }
+      chacha20Poly1305StitchedAvx2Asm(ctxPtr);
+      chPos = blocks8 << 9;
+      polyPos = (blocks8 - 1) << 9;
+      ctr = wrap.add(ctr, (blocks8 << 3) as u32);
+    } else if (blocks8 === 1) {
+      chacha20XorAvx2Asm(statePtr, ctxPtr, inPtr, outPtr, 1);
+      chPos = 512;
+      ctr = wrap.add(ctr, 8 as u32);
     }
-    pos += 4096;
-    ctr = wrap.add(ctr, 64 as u32);
+  } else if (blocks8 >= 1) {
+    unsafe {
+      ctxU64.add(38).write(inPtr.address() as u64);
+      ctxU64.add(39).write(outPtr.address() as u64);
+      ctxU64.add(40).write(inPtr.address() as u64);
+      ctxU64.add(41).write(blocks8 as u64);
+    }
+    chacha20Poly1305StitchedAvx2Asm(ctxPtr);
+    chPos = blocks8 << 9;
+    polyPos = blocks8 << 9;
+    ctr = wrap.add(ctr, (blocks8 << 3) as u32);
   }
 
-  if (!isEncrypt) {
-    poly1305Blocks4Avx2Asm(lanesPtr, constsPtr, unsafe inPtr.add(pos), (polyLimit - pos) >> 6, 0);
+  // Convert radix-2^64 (h0, h1, h2) back to radix-2^44 acc for tail absorption and finalization.
+  const h0Out = unsafe ctxU64.add(35).read();
+  const h1Out = unsafe ctxU64.add(36).read();
+  const h2Out = unsafe ctxU64.add(37).read();
+  const c2 = h2Out >> 2;
+  const s0a = (h0Out as u128) + ((wrap.mul(c2, 5)) as u128);
+  const hh0 = s0a as u64;
+  const s1a = (h1Out as u128) + (s0a >> 64);
+  const hh1 = s1a as u64;
+  const hh2 = (h2Out & 3) + ((s1a >> 64) as u64);
+  const c3 = hh2 >> 2;
+  const u0 = (hh0 as u128) + ((wrap.mul(c3, 5)) as u128);
+  const f0 = u0 as u64;
+  const u1 = (hh1 as u128) + (u0 >> 64);
+  const f1 = u1 as u64;
+  const f2 = (hh2 & 3) + ((u1 >> 64) as u64);
+  unsafe {
+    acc.add(0).write(f0 & M44);
+    acc.add(1).write(((f0 >> 44) | (f1 << 20)) & M44);
+    acc.add(2).write(((f1 >> 24) | (f2 << 40)) & M42);
   }
 
-  let chPos = pos;
-  const remBlocks8 = (len - chPos) >> 9;
-  if (remBlocks8 > 0) {
-    chacha20XorAvx2Asm(statePtr, masksPtr, unsafe inPtr.add(chPos), unsafe outPtr.add(chPos), remBlocks8);
-    chPos += remBlocks8 << 9;
-    ctr = wrap.add(ctr, (remBlocks8 << 3) as u32);
+  if (!isEncrypt && polyPos < len) {
+    poly1305AbsorbPadded(acc, unsafe inPtr.add(polyPos), len - polyPos, r0, r1, r2, s1, s2);
   }
+
   if (len - chPos >= 256) {
     const done4 = chacha20XorVec4(
       k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2,
@@ -1472,21 +2033,13 @@ function chacha20Poly1305TiledAvx2(
     wipePtr(tailPtr, 64);
   }
 
-  if (isEncrypt) {
-    poly1305Blocks4Avx2Asm(lanesPtr, constsPtr, unsafe outPtr.add(pos), (polyLimit - pos) >> 6, 0);
-  }
-
-  poly1305FoldLanes4(lanesPtr, acc, r0, r1, r2, s1, s2);
-  if (polyLimit < len) {
-    poly1305AbsorbPadded(acc, unsafe ctSrc.add(polyLimit), len - polyLimit, r0, r1, r2, s1, s2);
+  if (isEncrypt && polyPos < len) {
+    poly1305AbsorbPadded(acc, unsafe ctSrc.add(polyPos), len - polyPos, r0, r1, r2, s1, s2);
   }
   poly1305Finalize(acc, otk, aadLen, len, r0, r1, r2, s1, s2, tagOut);
 
   wipePtr(otk, 64);
-  wipePtr(unsafe statePtr.cast<u8>(), 64);
-  wipePtr(masksPtr, 192);
-  wipePtr(unsafe constsPtr.cast<u8>(), 352);
-  wipePtr(unsafe lanesPtr.cast<u8>(), 160);
+  wipePtr(ctxPtr, 352);
 }
 
 @target("!x86_64")
