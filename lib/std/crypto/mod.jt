@@ -6,7 +6,16 @@ export { ChaCha20Poly1305 } from "std/crypto/chacha20";
 export { Ed25519, Ed25519KeyPair } from "std/crypto/ed25519";
 export { Base64, CryptoError, Hex } from "std/crypto/encoding";
 export { Hkdf, Pbkdf2 } from "std/crypto/kdf";
+export {
+  MlKem768,
+  MlKem768Encapsulation,
+  MlKem768KeyPair,
+  X25519MlKem768,
+  X25519MlKem768Encapsulation,
+  X25519MlKem768KeyPair,
+} from "std/crypto/mlkem";
 export { Sha256 } from "std/crypto/sha256";
+export { Sha3_256, Sha3_512, Shake128, Shake256 } from "std/crypto/sha3";
 export { Sha384, Sha512 } from "std/crypto/sha512";
 export { X25519, X25519KeyPair } from "std/crypto/x25519";
 

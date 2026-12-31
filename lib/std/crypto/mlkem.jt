@@ -1,0 +1,605 @@
+import { wrap } from "std/math";
+import { Pointer } from "std/mem";
+import { CryptoError } from "std/crypto/encoding";
+import { ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { randomBytes } from "std/crypto/random";
+import {
+  keccakAbsorbChunk,
+  keccakF1600,
+  keccakFinalize,
+  keccakMultiPtr,
+} from "std/crypto/sha3";
+import { X25519 } from "std/crypto/x25519";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+const Q: u64 = 3329;
+const BARRETT_M: u64 = 10321340;
+
+const ZETAS: Array<u16, 128> = [
+  1, 1729, 2580, 3289, 2642, 630, 1897, 848, 1062, 1919, 193, 797, 2786, 3260, 569, 1746,
+  296, 2447, 1339, 1476, 3046, 56, 2240, 1333, 1426, 2094, 535, 2882, 2393, 2879, 1974, 821,
+  289, 331, 3253, 1756, 1197, 2304, 2277, 2055, 650, 1977, 2513, 632, 2865, 33, 1320, 1915,
+  2319, 1435, 807, 452, 1438, 2868, 1534, 2402, 2647, 2617, 1481, 648, 2474, 3110, 1227, 910,
+  17, 2761, 583, 2649, 1637, 723, 2288, 1100, 1409, 2662, 3281, 233, 756, 2156, 3015, 3050,
+  1703, 1651, 2789, 1789, 1847, 952, 1461, 2687, 939, 2308, 2437, 2388, 733, 2337, 268, 641,
+  1584, 2298, 2037, 3220, 375, 2549, 2090, 1645, 1063, 319, 2773, 757, 2099, 561, 2466, 2594,
+  2804, 1092, 403, 1026, 1143, 2150, 2775, 886, 1722, 1212, 1874, 1029, 2110, 2935, 885, 2154,
+];
+
+const GAMMAS: Array<u16, 128> = [
+  17, 3312, 2761, 568, 583, 2746, 2649, 680, 1637, 1692, 723, 2606, 2288, 1041, 1100, 2229,
+  1409, 1920, 2662, 667, 3281, 48, 233, 3096, 756, 2573, 2156, 1173, 3015, 314, 3050, 279,
+  1703, 1626, 1651, 1678, 2789, 540, 1789, 1540, 1847, 1482, 952, 2377, 1461, 1868, 2687, 642,
+  939, 2390, 2308, 1021, 2437, 892, 2388, 941, 733, 2596, 2337, 992, 268, 3061, 641, 2688,
+  1584, 1745, 2298, 1031, 2037, 1292, 3220, 109, 375, 2954, 2549, 780, 2090, 1239, 1645, 1684,
+  1063, 2266, 319, 3010, 2773, 556, 757, 2572, 2099, 1230, 561, 2768, 2466, 863, 2594, 735,
+  2804, 525, 1092, 2237, 403, 2926, 1026, 2303, 1143, 2186, 2150, 1179, 2775, 554, 886, 2443,
+  1722, 1607, 1212, 2117, 1874, 1455, 1029, 2300, 2110, 1219, 2935, 394, 885, 2444, 2154, 1175,
+];
+
+export type MlKem768KeyPair = {
+  encapsulationKey: Bytes;
+  decapsulationKey: Bytes;
+};
+
+export type MlKem768Encapsulation = {
+  ciphertext: Bytes;
+  sharedSecret: Bytes;
+};
+
+export type X25519MlKem768KeyPair = {
+  clientShare: Bytes;
+  mlkemDecapsulationKey: Bytes;
+  x25519PrivateKey: Bytes;
+};
+
+export type X25519MlKem768Encapsulation = {
+  serverShare: Bytes;
+  sharedSecret: Bytes;
+};
+
+function modQ(x: u64): u16 {
+  const q = (x * BARRETT_M) >> 35;
+  return (x - q * Q) as u16;
+}
+
+function addQ(a: u16, b: u16): u16 {
+  return modQ((a as u64) + (b as u64));
+}
+
+function subQ(a: u16, b: u16): u16 {
+  return modQ((a as u64) + Q - (b as u64));
+}
+
+function mulQ(a: u16, b: u16): u16 {
+  return modQ((a as u64) * (b as u64));
+}
+
+function compress(x: u16, d: u64): u16 {
+  const y = ((x as u64) << d) + 1664;
+  return (((y * BARRETT_M) >> 35) & (((1 as u64) << d) - 1)) as u16;
+}
+
+function decompress(y: u16, d: u64): u16 {
+  return (((y as u64) * Q + ((1 as u64) << (d - 1))) >> d) as u16;
+}
+
+function ntt(a: Pointer<u16>): void {
+  let k: usize = 1;
+  let length: usize = 128;
+  unsafe {
+    while (length >= 2) {
+      let start: usize = 0;
+      while (start < 256) {
+        const zeta = ZETAS[k];
+        k += 1;
+        for (let j: usize = start; j < start + length; j += 1) {
+          const aj = a.add(j).read();
+          const t = mulQ(zeta, a.add(j + length).read());
+          a.add(j + length).write(subQ(aj, t));
+          a.add(j).write(addQ(aj, t));
+        }
+        start += 2 * length;
+      }
+      length >>= 1;
+    }
+  }
+}
+
+function invNtt(a: Pointer<u16>): void {
+  let k: usize = 127;
+  let length: usize = 2;
+  unsafe {
+    while (length <= 128) {
+      let start: usize = 0;
+      while (start < 256) {
+        const zeta = ZETAS[k];
+        if (k > 0) {
+          k -= 1;
+        }
+        for (let j: usize = start; j < start + length; j += 1) {
+          const t = a.add(j).read();
+          const b = a.add(j + length).read();
+          a.add(j).write(addQ(t, b));
+          a.add(j + length).write(mulQ(zeta, subQ(b, t)));
+        }
+        start += 2 * length;
+      }
+      length <<= 1;
+    }
+    for (let i: usize = 0; i < 256; i += 1) {
+      a.add(i).write(mulQ(a.add(i).read(), 3303));
+    }
+  }
+}
+
+function mulAddNtt(acc: Pointer<u16>, f: Pointer<u16>, g: Pointer<u16>): void {
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const idx = i * 2;
+      const a0 = f.add(idx).read() as u64;
+      const a1 = f.add(idx + 1).read() as u64;
+      const b0 = g.add(idx).read() as u64;
+      const b1 = g.add(idx + 1).read() as u64;
+      const c0 = modQ(a0 * b0 + (modQ(a1 * b1) as u64) * (GAMMAS[i] as u64));
+      const c1 = modQ(a0 * b1 + a1 * b0);
+      acc.add(idx).write(addQ(acc.add(idx).read(), c0));
+      acc.add(idx + 1).write(addQ(acc.add(idx + 1).read(), c1));
+    }
+  }
+}
+
+function sampleNtt(rho: Pointer<u8>, jByte: u8, iByte: u8, outPoly: Pointer<u16>): void {
+  let state: Array<u64, 25> = Array.fill(0);
+  const st = Pointer.of(state[0]);
+  let seedSuffix: Array<u8, 2> = [jByte, iByte];
+  let pos = keccakAbsorbChunk(st, 168, 0, rho, 32);
+  pos = keccakAbsorbChunk(st, 168, pos, Pointer.of(seedSuffix[0]), 2);
+  keccakFinalize(st, 168, pos, 0x1f);
+
+  const stBytes = unsafe st.cast<u8>();
+  let count: usize = 0;
+  let bufPos: usize = 0;
+  unsafe {
+    while (count < 256) {
+      if (bufPos + 3 > 168) {
+        keccakF1600(st);
+        bufPos = 0;
+      }
+      const b0 = stBytes.add(bufPos).read() as u16;
+      const b1 = stBytes.add(bufPos + 1).read() as u16;
+      const b2 = stBytes.add(bufPos + 2).read() as u16;
+      bufPos += 3;
+      const d1: u16 = b0 | ((b1 & 0x0f) << 8);
+      const d2: u16 = (b1 >> 4) | (b2 << 4);
+      if (d1 < 3329) {
+        outPoly.add(count).write(d1);
+        count += 1;
+      }
+      if (d2 < 3329 && count < 256) {
+        outPoly.add(count).write(d2);
+        count += 1;
+      }
+    }
+  }
+}
+
+function sampleCbd2(sigma: Pointer<u8>, nonce: u8, outPoly: Pointer<u16>): void {
+  let buf: Array<u8, 128> = Array.fill(0);
+  let nb: Array<u8, 1> = [nonce];
+  keccakMultiPtr(136, 0x1f, sigma, 32, Pointer.of(nb[0]), 1, Pointer.of(buf[0]), 128);
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const b = buf[i] as u16;
+      const x0 = (b & 1) + ((b >> 1) & 1);
+      const y0 = ((b >> 2) & 1) + ((b >> 3) & 1);
+      const x1 = ((b >> 4) & 1) + ((b >> 5) & 1);
+      const y1 = ((b >> 6) & 1) + ((b >> 7) & 1);
+      outPoly.add(i * 2).write(subQ(x0, y0));
+      outPoly.add(i * 2 + 1).write(subQ(x1, y1));
+    }
+  }
+  wipePtr(Pointer.of(buf[0]), 128);
+}
+
+function encode12(poly: Pointer<u16>, out384: Pointer<u8>): void {
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const t0 = poly.add(i * 2).read();
+      const t1 = poly.add(i * 2 + 1).read();
+      out384.add(i * 3).write((t0 & 0xff) as u8);
+      out384.add(i * 3 + 1).write((((t0 >> 8) & 0x0f) | ((t1 & 0x0f) << 4)) as u8);
+      out384.add(i * 3 + 2).write(((t1 >> 4) & 0xff) as u8);
+    }
+  }
+}
+
+function decode12Checked(src384: Pointer<u8>, outPoly: Pointer<u16>, checkMod: boolean): boolean {
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const b0 = src384.add(i * 3).read() as u16;
+      const b1 = src384.add(i * 3 + 1).read() as u16;
+      const b2 = src384.add(i * 3 + 2).read() as u16;
+      const t0: u16 = b0 | ((b1 & 0x0f) << 8);
+      const t1: u16 = (b1 >> 4) | (b2 << 4);
+      if (checkMod && (t0 >= 3329 || t1 >= 3329)) {
+        return false;
+      }
+      outPoly.add(i * 2).write(t0);
+      outPoly.add(i * 2 + 1).write(t1);
+    }
+  }
+  return true;
+}
+
+function encode10Compressed(poly: Pointer<u16>, out320: Pointer<u8>): void {
+  unsafe {
+    for (let i: usize = 0; i < 64; i += 1) {
+      const c0 = compress(poly.add(i * 4).read(), 10);
+      const c1 = compress(poly.add(i * 4 + 1).read(), 10);
+      const c2 = compress(poly.add(i * 4 + 2).read(), 10);
+      const c3 = compress(poly.add(i * 4 + 3).read(), 10);
+      out320.add(i * 5).write((c0 & 0xff) as u8);
+      out320.add(i * 5 + 1).write((((c0 >> 8) & 0x03) | ((c1 & 0x3f) << 2)) as u8);
+      out320.add(i * 5 + 2).write((((c1 >> 6) & 0x0f) | ((c2 & 0x0f) << 4)) as u8);
+      out320.add(i * 5 + 3).write((((c2 >> 4) & 0x3f) | ((c3 & 0x03) << 6)) as u8);
+      out320.add(i * 5 + 4).write(((c3 >> 2) & 0xff) as u8);
+    }
+  }
+}
+
+function decode10Decompressed(src320: Pointer<u8>, outPoly: Pointer<u16>): void {
+  unsafe {
+    for (let i: usize = 0; i < 64; i += 1) {
+      const b0 = src320.add(i * 5).read() as u16;
+      const b1 = src320.add(i * 5 + 1).read() as u16;
+      const b2 = src320.add(i * 5 + 2).read() as u16;
+      const b3 = src320.add(i * 5 + 3).read() as u16;
+      const b4 = src320.add(i * 5 + 4).read() as u16;
+      outPoly.add(i * 4).write(decompress((b0 | ((b1 & 0x03) << 8)) & 1023, 10));
+      outPoly.add(i * 4 + 1).write(decompress(((b1 >> 2) | ((b2 & 0x0f) << 6)) & 1023, 10));
+      outPoly.add(i * 4 + 2).write(decompress(((b2 >> 4) | ((b3 & 0x3f) << 4)) & 1023, 10));
+      outPoly.add(i * 4 + 3).write(decompress(((b3 >> 6) | (b4 << 2)) & 1023, 10));
+    }
+  }
+}
+
+function encode4Compressed(poly: Pointer<u16>, out128: Pointer<u8>): void {
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const c0 = compress(poly.add(i * 2).read(), 4);
+      const c1 = compress(poly.add(i * 2 + 1).read(), 4);
+      out128.add(i).write(((c0 & 0x0f) | ((c1 & 0x0f) << 4)) as u8);
+    }
+  }
+}
+
+function decode4Decompressed(src128: Pointer<u8>, outPoly: Pointer<u16>): void {
+  unsafe {
+    for (let i: usize = 0; i < 128; i += 1) {
+      const b = src128.add(i).read() as u16;
+      outPoly.add(i * 2).write(decompress(b & 0x0f, 4));
+      outPoly.add(i * 2 + 1).write(decompress((b >> 4) & 0x0f, 4));
+    }
+  }
+}
+
+function kpkeEncrypt(ek: Pointer<u8>, m32: Pointer<u8>, r32: Pointer<u8>, ctOut: Pointer<u8>): void {
+  let t: Array<u16, 768> = Array.fill(0);
+  const tPtr = Pointer.of(t[0]);
+  for (let i: usize = 0; i < 3; i += 1) {
+    const _ok = decode12Checked(unsafe ek.add(i * 384), unsafe tPtr.add(i * 256), false);
+  }
+  const rho = unsafe ek.add(1152);
+
+  let y: Array<u16, 768> = Array.fill(0);
+  const yPtr = Pointer.of(y[0]);
+  for (let i: usize = 0; i < 3; i += 1) {
+    const yi = unsafe yPtr.add(i * 256);
+    sampleCbd2(r32, i as u8, yi);
+    ntt(yi);
+  }
+
+  let aPoly: Array<u16, 256> = Array.fill(0);
+  let uPoly: Array<u16, 256> = Array.fill(0);
+  let e1Poly: Array<u16, 256> = Array.fill(0);
+  const aPtr = Pointer.of(aPoly[0]);
+  const uPtr = Pointer.of(uPoly[0]);
+  const e1Ptr = Pointer.of(e1Poly[0]);
+
+  for (let i: usize = 0; i < 3; i += 1) {
+    for (let k: usize = 0; k < 256; k += 1) {
+      uPoly[k] = 0;
+    }
+    for (let j: usize = 0; j < 3; j += 1) {
+      // Transpose A^T[i][j] = A[j][i] = SampleNTT(rho, i, j).
+      sampleNtt(rho, i as u8, j as u8, aPtr);
+      mulAddNtt(uPtr, aPtr, unsafe yPtr.add(j * 256));
+    }
+    invNtt(uPtr);
+    sampleCbd2(r32, (3 + i) as u8, e1Ptr);
+    for (let k: usize = 0; k < 256; k += 1) {
+      uPoly[k] = addQ(uPoly[k], e1Poly[k]);
+    }
+    encode10Compressed(uPtr, unsafe ctOut.add(i * 320));
+  }
+
+  let vPoly: Array<u16, 256> = Array.fill(0);
+  const vPtr = Pointer.of(vPoly[0]);
+  for (let i: usize = 0; i < 3; i += 1) {
+    mulAddNtt(vPtr, unsafe tPtr.add(i * 256), unsafe yPtr.add(i * 256));
+  }
+  invNtt(vPtr);
+  sampleCbd2(r32, 6, e1Ptr);
+  unsafe {
+    for (let k: usize = 0; k < 256; k += 1) {
+      const bit = ((m32.add(k >> 3).read() >> ((k & 7) as u8)) & 1) as u16;
+      const mu = decompress(bit, 1);
+      vPoly[k] = addQ(addQ(vPoly[k], e1Poly[k]), mu);
+    }
+  }
+  encode4Compressed(vPtr, unsafe ctOut.add(960));
+
+  wipePtr(unsafe yPtr.cast<u8>(), 1536);
+  wipePtr(unsafe e1Ptr.cast<u8>(), 512);
+  wipePtr(unsafe vPtr.cast<u8>(), 512);
+}
+
+function kpkeDecrypt(dkPke: Pointer<u8>, ct: Pointer<u8>, mOut32: Pointer<u8>): void {
+  let uPoly: Array<u16, 256> = Array.fill(0);
+  let sPoly: Array<u16, 256> = Array.fill(0);
+  let acc: Array<u16, 256> = Array.fill(0);
+  const uPtr = Pointer.of(uPoly[0]);
+  const sPtr = Pointer.of(sPoly[0]);
+  const accPtr = Pointer.of(acc[0]);
+
+  for (let i: usize = 0; i < 3; i += 1) {
+    decode10Decompressed(unsafe ct.add(i * 320), uPtr);
+    ntt(uPtr);
+    const _ok = decode12Checked(unsafe dkPke.add(i * 384), sPtr, false);
+    mulAddNtt(accPtr, sPtr, uPtr);
+  }
+  invNtt(accPtr);
+
+  let vPoly: Array<u16, 256> = Array.fill(0);
+  decode4Decompressed(unsafe ct.add(960), Pointer.of(vPoly[0]));
+
+  unsafe {
+    for (let i: usize = 0; i < 32; i += 1) {
+      mOut32.add(i).write(0);
+    }
+    for (let k: usize = 0; k < 256; k += 1) {
+      const w = subQ(vPoly[k], acc[k]);
+      const bit = (compress(w, 1) & 1) as u8;
+      const idx = k >> 3;
+      mOut32.add(idx).write(mOut32.add(idx).read() | (bit << ((k & 7) as u8)));
+    }
+  }
+
+  wipePtr(unsafe sPtr.cast<u8>(), 512);
+  wipePtr(unsafe accPtr.cast<u8>(), 512);
+}
+
+export class MlKem768 {
+  @mustUse
+  static generateFromSeed(seed64: Bytes): Result<MlKem768KeyPair, CryptoError> {
+    if (seed64.length !== 64) {
+      return Err(new CryptoError("ML-KEM-768 seed must be 64 bytes"));
+    }
+    let kByte: Array<u8, 1> = [3];
+    let gOut: Array<u8, 64> = Array.fill(0);
+    keccakMultiPtr(72, 0x06, seed64.pointer(), 32, Pointer.of(kByte[0]), 1, Pointer.of(gOut[0]), 64);
+    const rho = Pointer.of(gOut[0]);
+    const sigma = unsafe Pointer.of(gOut[0]).add(32);
+
+    let s: Array<u16, 768> = Array.fill(0);
+    let e: Array<u16, 768> = Array.fill(0);
+    const sPtr = Pointer.of(s[0]);
+    const ePtr = Pointer.of(e[0]);
+    for (let i: usize = 0; i < 3; i += 1) {
+      const si = unsafe sPtr.add(i * 256);
+      sampleCbd2(sigma, i as u8, si);
+      ntt(si);
+    }
+    for (let i: usize = 0; i < 3; i += 1) {
+      const ei = unsafe ePtr.add(i * 256);
+      sampleCbd2(sigma, (3 + i) as u8, ei);
+      ntt(ei);
+    }
+
+    const ek = bytesAlloc(1184);
+    const dk = bytesAlloc(2400);
+    let aPoly: Array<u16, 256> = Array.fill(0);
+    const aPtr = Pointer.of(aPoly[0]);
+
+    for (let i: usize = 0; i < 3; i += 1) {
+      const ti = unsafe ePtr.add(i * 256);
+      for (let j: usize = 0; j < 3; j += 1) {
+        sampleNtt(rho, j as u8, i as u8, aPtr);
+        mulAddNtt(ti, aPtr, unsafe sPtr.add(j * 256));
+      }
+      encode12(ti, unsafe ek.pointer().add(i * 384));
+      encode12(unsafe sPtr.add(i * 256), unsafe dk.pointer().add(i * 384));
+    }
+    const _c1 = unsafe memcpy(ek.pointer().add(1152), rho, 32);
+    const _c2 = unsafe memcpy(dk.pointer().add(1152), ek.pointer(), 1184);
+    const nullPtr = Pointer.null<u8>();
+    keccakMultiPtr(136, 0x06, ek.pointer(), 1184, nullPtr, 0, unsafe dk.pointer().add(2336), 32);
+    const _c3 = unsafe memcpy(dk.pointer().add(2368), seed64.pointer().add(32), 32);
+
+    wipePtr(Pointer.of(gOut[0]), 64);
+    wipePtr(unsafe sPtr.cast<u8>(), 1536);
+    wipePtr(unsafe ePtr.cast<u8>(), 1536);
+    return Ok({ encapsulationKey: ek, decapsulationKey: dk });
+  }
+
+  @mustUse
+  static generate(): Result<MlKem768KeyPair, CryptoError> {
+    const seed = randomBytes(64);
+    const res = MlKem768.generateFromSeed(seed);
+    wipePtr(seed.pointer(), 64);
+    return res;
+  }
+
+  @mustUse
+  static encapsulateDeterministic(
+    encapsulationKey: Bytes,
+    m32: Bytes,
+  ): Result<MlKem768Encapsulation, CryptoError> {
+    if (encapsulationKey.length !== 1184) {
+      return Err(new CryptoError("ML-KEM-768 encapsulation key must be 1184 bytes"));
+    }
+    if (m32.length !== 32) {
+      return Err(new CryptoError("ML-KEM-768 randomness must be 32 bytes"));
+    }
+    let tmpPoly: Array<u16, 256> = Array.fill(0);
+    for (let i: usize = 0; i < 3; i += 1) {
+      if (!decode12Checked(unsafe encapsulationKey.pointer().add(i * 384), Pointer.of(tmpPoly[0]), true)) {
+        return Err(new CryptoError("invalid ML-KEM-768 encapsulation key"));
+      }
+    }
+
+    let hEk: Array<u8, 32> = Array.fill(0);
+    const nullPtr = Pointer.null<u8>();
+    keccakMultiPtr(136, 0x06, encapsulationKey.pointer(), 1184, nullPtr, 0, Pointer.of(hEk[0]), 32);
+
+    let kr: Array<u8, 64> = Array.fill(0);
+    keccakMultiPtr(72, 0x06, m32.pointer(), 32, Pointer.of(hEk[0]), 32, Pointer.of(kr[0]), 64);
+
+    const ct = bytesAlloc(1088);
+    const ss = bytesAlloc(32);
+    kpkeEncrypt(encapsulationKey.pointer(), m32.pointer(), unsafe Pointer.of(kr[0]).add(32), ct.pointer());
+    const _cs = unsafe memcpy(ss.pointer(), Pointer.of(kr[0]), 32);
+
+    wipePtr(Pointer.of(kr[0]), 64);
+    return Ok({ ciphertext: ct, sharedSecret: ss });
+  }
+
+  @mustUse
+  static encapsulate(encapsulationKey: Bytes): Result<MlKem768Encapsulation, CryptoError> {
+    const m = randomBytes(32);
+    const res = MlKem768.encapsulateDeterministic(encapsulationKey, m);
+    wipePtr(m.pointer(), 32);
+    return res;
+  }
+
+  @mustUse
+  static decapsulate(decapsulationKey: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
+    if (decapsulationKey.length !== 2400) {
+      return Err(new CryptoError("ML-KEM-768 decapsulation key must be 2400 bytes"));
+    }
+    if (ciphertext.length !== 1088) {
+      return Err(new CryptoError("ML-KEM-768 ciphertext must be 1088 bytes"));
+    }
+    const dkPtr = decapsulationKey.pointer();
+    const ekPtr = unsafe dkPtr.add(1152);
+    const hEkPtr = unsafe dkPtr.add(2336);
+    const zPtr = unsafe dkPtr.add(2368);
+
+    let mPrime: Array<u8, 32> = Array.fill(0);
+    kpkeDecrypt(dkPtr, ciphertext.pointer(), Pointer.of(mPrime[0]));
+
+    let krPrime: Array<u8, 64> = Array.fill(0);
+    keccakMultiPtr(72, 0x06, Pointer.of(mPrime[0]), 32, hEkPtr, 32, Pointer.of(krPrime[0]), 64);
+
+    let kBar: Array<u8, 32> = Array.fill(0);
+    keccakMultiPtr(136, 0x1f, zPtr, 32, ciphertext.pointer(), 1088, Pointer.of(kBar[0]), 32);
+
+    let ctPrime: Array<u8, 1088> = Array.fill(0);
+    kpkeEncrypt(ekPtr, Pointer.of(mPrime[0]), unsafe Pointer.of(krPrime[0]).add(32), Pointer.of(ctPrime[0]));
+
+    let diff: u8 = 0;
+    unsafe {
+      const ctPtr = ciphertext.pointer();
+      for (let i: usize = 0; i < 1088; i += 1) {
+        diff |= ctPrime[i] ^ ctPtr.add(i).read();
+      }
+    }
+    // Constant-time FIPS 203 implicit rejection: select K' when ct' == ct, else K_bar.
+    const nonzero = ctBarrierU8(diff);
+    const rejectBit: u8 = (((nonzero as u32) | wrap.sub(0 as u32, nonzero as u32)) >> 31) as u8;
+    const rejectMask: u8 = wrap.sub(0 as u8, rejectBit);
+
+    const out = bytesAlloc(32);
+    unsafe {
+      const outPtr = out.pointer();
+      for (let i: usize = 0; i < 32; i += 1) {
+        outPtr.add(i).write(krPrime[i] ^ (rejectMask & (krPrime[i] ^ kBar[i])));
+      }
+    }
+
+    wipePtr(Pointer.of(mPrime[0]), 32);
+    wipePtr(Pointer.of(krPrime[0]), 64);
+    wipePtr(Pointer.of(kBar[0]), 32);
+    return Ok(out);
+  }
+}
+
+export class X25519MlKem768 {
+  @mustUse
+  static generate(): Result<X25519MlKem768KeyPair, CryptoError> {
+    const mk = try MlKem768.generate();
+    const xk = try X25519.generate();
+    const share = bytesAlloc(1216);
+    unsafe {
+      const _c1 = memcpy(share.pointer(), mk.encapsulationKey.pointer(), 1184);
+      const _c2 = memcpy(share.pointer().add(1184), xk.publicKey.pointer(), 32);
+    }
+    return Ok({
+      clientShare: share,
+      mlkemDecapsulationKey: mk.decapsulationKey,
+      x25519PrivateKey: xk.privateKey,
+    });
+  }
+
+  @mustUse
+  static encapsulate(clientShare: Bytes): Result<X25519MlKem768Encapsulation, CryptoError> {
+    if (clientShare.length !== 1216) {
+      return Err(new CryptoError("X25519MLKEM768 client share must be 1216 bytes"));
+    }
+    const ek = bytesAlloc(1184);
+    const peerX = bytesAlloc(32);
+    unsafe {
+      const _c1 = memcpy(ek.pointer(), clientShare.pointer(), 1184);
+      const _c2 = memcpy(peerX.pointer(), clientShare.pointer().add(1184), 32);
+    }
+    const mkEnc = try MlKem768.encapsulate(ek);
+    const xk = try X25519.generate();
+    const xSs = try X25519.sharedSecret(xk.privateKey, peerX);
+
+    const serverShare = bytesAlloc(1120);
+    const sharedSecret = bytesAlloc(64);
+    unsafe {
+      const _c3 = memcpy(serverShare.pointer(), mkEnc.ciphertext.pointer(), 1088);
+      const _c4 = memcpy(serverShare.pointer().add(1088), xk.publicKey.pointer(), 32);
+      const _c5 = memcpy(sharedSecret.pointer(), mkEnc.sharedSecret.pointer(), 32);
+      const _c6 = memcpy(sharedSecret.pointer().add(32), xSs.pointer(), 32);
+    }
+    return Ok({ serverShare, sharedSecret });
+  }
+
+  @mustUse
+  static decapsulate(
+    mlkemDecapsulationKey: Bytes,
+    x25519PrivateKey: Bytes,
+    serverShare: Bytes,
+  ): Result<Bytes, CryptoError> {
+    if (serverShare.length !== 1120) {
+      return Err(new CryptoError("X25519MLKEM768 server share must be 1120 bytes"));
+    }
+    const ct = bytesAlloc(1088);
+    const peerX = bytesAlloc(32);
+    unsafe {
+      const _c1 = memcpy(ct.pointer(), serverShare.pointer(), 1088);
+      const _c2 = memcpy(peerX.pointer(), serverShare.pointer().add(1088), 32);
+    }
+    const mkSs = try MlKem768.decapsulate(mlkemDecapsulationKey, ct);
+    const xSs = try X25519.sharedSecret(x25519PrivateKey, peerX);
+    const sharedSecret = bytesAlloc(64);
+    unsafe {
+      const _c3 = memcpy(sharedSecret.pointer(), mkSs.pointer(), 32);
+      const _c4 = memcpy(sharedSecret.pointer().add(32), xSs.pointer(), 32);
+    }
+    return Ok(sharedSecret);
+  }
+}

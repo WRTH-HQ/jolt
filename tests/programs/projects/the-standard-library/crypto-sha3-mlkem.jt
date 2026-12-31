@@ -1,0 +1,79 @@
+// projects #the-standard-library: FIPS 202 SHA-3/SHAKE, FIPS 203 ML-KEM-768, and hybrid X25519MLKEM768
+import {
+  Crypto,
+  CryptoError,
+  Hex,
+  MlKem768,
+  Sha256,
+  Sha3_256,
+  Sha3_512,
+  Shake128,
+  Shake256,
+  X25519MlKem768,
+} from "std/crypto";
+
+function main(): Result<void, CryptoError> {
+  const sha3Ok =
+    Sha3_256.hash("") === "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a" &&
+    Sha3_256.hash("abc") === "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532" &&
+    Sha3_512.hash("abc") ===
+      "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0";
+  const s128 = try Shake128.hash("abc", 32);
+  const s256 = try Shake256.hash("abc", 32);
+  const shakeOk =
+    s128 === "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8" &&
+    s256 === "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739";
+
+  // Deterministic FIPS 203 ML-KEM-768 KAT (d=00..1f, z=20..3f, m=40..5f)
+  const seed: Bytes = [];
+  for (let i: u8 = 0; i < 64; i += 1) {
+    seed.push(i);
+  }
+  const m: Bytes = [];
+  for (let i: u8 = 64; i < 96; i += 1) {
+    m.push(i);
+  }
+  const kp = try MlKem768.generateFromSeed(seed);
+  const enc = try MlKem768.encapsulateDeterministic(kp.encapsulationKey, m);
+  const dec = try MlKem768.decapsulate(kp.decapsulationKey, enc.ciphertext);
+  const katOk =
+    Hex.encode(Sha256.bytes(kp.encapsulationKey)) ===
+      "0b7934c83125c788995e2ba6bd761e33046b3e40571be53e023309a29f398cc9" &&
+    Hex.encode(Sha256.bytes(kp.decapsulationKey)) ===
+      "dac268bde6a8dd238e9887117d6b664e7a7a9350ad6b7c08a948e504809572a5" &&
+    Hex.encode(Sha256.bytes(enc.ciphertext)) ===
+      "dbf4e9aa48b078ad46ec1c9c47bda8c2d2fec9d0e7a21bd48d2238a2abedb856" &&
+    Hex.encode(enc.sharedSecret) ===
+      "9cddd089ffe70e3996e76f7c8d06746df34d07e8657bc0fcf2bb0e1c3084aea1" &&
+    Crypto.secureEqual(enc.sharedSecret, dec);
+
+  // Tampered ciphertext triggers FIPS 203 implicit rejection (different deterministic secret)
+  let badCt = enc.ciphertext.clone();
+  badCt[0] = badCt[0] ^ 1;
+  const badDec = try MlKem768.decapsulate(kp.decapsulationKey, badCt);
+  const implicitRejectOk = !Crypto.secureEqual(badDec, enc.sharedSecret);
+
+  // Invalid encapsulation key with coefficient >= 3329 is rejected
+  let badEk = kp.encapsulationKey.clone();
+  badEk[0] = 0xff;
+  badEk[1] = 0xff;
+  const badEkRejected = !MlKem768.encapsulate(badEk).ok;
+
+  // Hybrid X25519MLKEM768 key exchange round-trip
+  const client = try X25519MlKem768.generate();
+  const server = try X25519MlKem768.encapsulate(client.clientShare);
+  const clientSs = try X25519MlKem768.decapsulate(
+    client.mlkemDecapsulationKey,
+    client.x25519PrivateKey,
+    server.serverShare,
+  );
+  const hybridOk =
+    client.clientShare.length === 1216 &&
+    server.serverShare.length === 1120 &&
+    server.sharedSecret.length === 64 &&
+    Crypto.secureEqual(server.sharedSecret, clientSs);
+
+  // prints: true true true true true true
+  console.log(sha3Ok, shakeOk, katOk, implicitRejectOk, badEkRejected, hybridOk);
+  return Ok();
+}
