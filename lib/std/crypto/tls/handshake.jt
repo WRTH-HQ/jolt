@@ -24,9 +24,10 @@ import {
 import {
   TlsTrafficState,
   emptyTrafficState,
-  tls13DecryptRecord,
+  tls13DecryptRecordInto,
   tls13EncryptAlert,
   tls13EncryptRecords,
+  tls13EncryptRecordsInto,
   tlsAlertPayload,
   tlsPlainRecord,
   wipeTrafficState,
@@ -127,7 +128,18 @@ import {
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
 import { Cert, KeyKind, PrivateKey, X509 } from "std/crypto/x509/x509";
-import { bytesAlloc, bytesZero, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { Pointer } from "std/mem";
+import {
+  bytesAlloc,
+  bytesAppend,
+  bytesAppendPtr,
+  bytesConsume,
+  bytesFromPtr,
+  bytesZero,
+  memcpy,
+  stringFromBytes,
+  stringToBytes,
+} from "std/sys/libc";
 import { platformNowMs } from "std/sys/platform";
 
 const EXT_COOKIE: u16 = 0x002c;
@@ -262,7 +274,7 @@ function resolveServerOptions(opts: TlsServerOptions): ResolvedServerConfig {
   };
 }
 
-function appendExt(exts: Bytes, extType: u16, body: Bytes): void {
+function appendExt(mut exts: Bytes, extType: u16, body: Bytes): void {
   appendU16(exts, extType);
   appendVec16(exts, body);
 }
@@ -657,12 +669,27 @@ export class TlsConn {
   }
 
   read(maxBytes: usize): Bytes {
-    if (this.appBuf.length === 0 || maxBytes === 0) {
+    const total = this.appBuf.length as usize;
+    if (total === 0 || maxBytes === 0) {
       return [];
     }
-    const sp = splitPrefix(this.appBuf, maxBytes);
-    this.appBuf = sp.tail.clone();
-    return sp.head.clone();
+    const n = maxBytes < total ? maxBytes : total;
+    const out = bytesFromPtr(this.appBuf.pointer(), n);
+    bytesConsume(this.appBuf, n);
+    return out;
+  }
+
+  readInto(dst: Bytes, maxBytes: usize): usize {
+    const total = this.appBuf.length as usize;
+    const cap = dst.length as usize;
+    const limit = maxBytes < cap ? maxBytes : cap;
+    if (total === 0 || limit === 0) {
+      return 0;
+    }
+    const n = limit < total ? limit : total;
+    const _c = unsafe memcpy(dst.pointer(), this.appBuf.pointer(), n);
+    bytesConsume(this.appBuf, n);
+    return n;
   }
 
   tickets(): TlsTicket[] {
@@ -678,6 +705,19 @@ export class TlsConn {
       return tls12EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
     }
     return tls13EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
+  }
+
+  @mustUse
+  writeInto(plaintext: Bytes, mut out: Bytes): Result<usize, CryptoError> {
+    if (this.state !== STATE_ESTABLISHED || !this.writeState.active) {
+      return Err(new CryptoError("TLS connection is not established"));
+    }
+    if (this.versionId === TLS_VERSION_1_2) {
+      const rec = try tls12EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
+      bytesAppend(out, rec);
+      return Ok(rec.length as usize);
+    }
+    return tls13EncryptRecordsInto(this.writeState, CONTENT_APPLICATION_DATA, plaintext, out);
   }
 
   @mustUse
@@ -930,88 +970,190 @@ export class TlsConn {
     if (this.closed) {
       return Err(new CryptoError("TLS connection is closed"));
     }
-    appendBytes(this.recvBuf, data);
+    const dataLen = data.length as usize;
+    if (dataLen === 0) {
+      return Ok();
+    }
 
-    while ((this.recvBuf.length as usize) >= 5) {
-      const recType = unsafe this.recvBuf.pointer().read();
-      const recLen = readU16Be(this.recvBuf, 3) as usize;
+    const useDirect = this.recvBuf.length === 0;
+    if (!useDirect) {
+      bytesAppend(this.recvBuf, data);
+    }
+
+    const basePtr = useDirect ? data.pointer() : this.recvBuf.pointer();
+    const totalLen = useDirect ? dataLen : (this.recvBuf.length as usize);
+    let off: usize = 0;
+
+    while (totalLen - off >= 5) {
+      const recPtr = unsafe basePtr.add(off);
+      const recType = unsafe recPtr.read();
+      const recLen = unsafe (((recPtr.add(3).read() as usize) << 8) | (recPtr.add(4).read() as usize));
       if (recLen > 16384 + 256) {
+        if (!useDirect && off > 0) {
+          bytesConsume(this.recvBuf, off);
+        }
         return Err(new CryptoError("TLS record exceeds maximum length"));
       }
-      if ((this.recvBuf.length as usize) < 5 + recLen) {
+      if (totalLen - off < 5 + recLen) {
         break;
       }
-      const header5 = sliceBytes(this.recvBuf, 0, 5);
-      const body = sliceBytes(this.recvBuf, 5, 5 + recLen);
-      const sp = splitPrefix(this.recvBuf, 5 + recLen);
-      this.recvBuf = sp.tail.clone();
+      off += 5 + recLen;
+      const bodyPtr = unsafe recPtr.add(5);
+
+      if (recType === CONTENT_APPLICATION_DATA && this.versionId === TLS_VERSION_1_3) {
+        if (!this.readState.active) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
+          return Err(new CryptoError("received encrypted record before handshake keys active"));
+        }
+        const decRes = tls13DecryptRecordInto(this.readState, recPtr, bodyPtr, recLen, this.appBuf);
+        if (!decRes.ok) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
+          return Err(decRes.error);
+        }
+        const dec = decRes.value;
+        if (dec.contentType === CONTENT_APPLICATION_DATA) {
+          if (this.state !== STATE_ESTABLISHED) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(new CryptoError("received application data before handshake complete"));
+          }
+        } else if (dec.contentType === CONTENT_HANDSHAKE) {
+          bytesAppend(this.hsBuf, dec.payload);
+          const hsRes = this.drainHandshakeMessages();
+          if (!hsRes.ok) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(hsRes.error);
+          }
+        } else if (dec.contentType === CONTENT_ALERT) {
+          const alRes = this.handleAlert(dec.payload);
+          if (!alRes.ok) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(alRes.error);
+          }
+        } else {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
+          return Err(new CryptoError("unexpected TLS 1.3 inner record content type"));
+        }
+        continue;
+      }
+
+      const body: Bytes = recLen > 0 ? bytesFromPtr(bodyPtr, recLen) : [];
 
       if (recType === CONTENT_CHANGE_CIPHER_SPEC) {
         if (this.versionId === TLS_VERSION_1_2) {
-          try this.handleTls12ChangeCipherSpec(body);
+          const ccsRes = this.handleTls12ChangeCipherSpec(body);
+          if (!ccsRes.ok) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(ccsRes.error);
+          }
           continue;
         }
         if (this.state === STATE_ESTABLISHED) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
           return Err(new CryptoError("unexpected ChangeCipherSpec after handshake"));
         }
         continue;
       }
 
-      // TLS 1.2 encrypted record path (record type is outer contentType!).
       if (this.versionId === TLS_VERSION_1_2 && this.readState.active) {
-        const plain = try tls12DecryptRecord(this.readState, recType, body);
+        const plainRes = tls12DecryptRecord(this.readState, recType, body);
+        if (!plainRes.ok) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
+          return Err(plainRes.error);
+        }
+        const plain = plainRes.value;
         if (recType === CONTENT_APPLICATION_DATA) {
           if (this.state !== STATE_ESTABLISHED) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
             return Err(new CryptoError("received TLS 1.2 application data before handshake complete"));
           }
-          appendBytes(this.appBuf, plain);
+          bytesAppend(this.appBuf, plain);
         } else if (recType === CONTENT_HANDSHAKE) {
-          appendBytes(this.hsBuf, plain);
-          try this.drainHandshakeMessages();
+          bytesAppend(this.hsBuf, plain);
+          const hsRes = this.drainHandshakeMessages();
+          if (!hsRes.ok) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(hsRes.error);
+          }
         } else if (recType === CONTENT_ALERT) {
-          try this.handleAlert(plain);
+          const alRes = this.handleAlert(plain);
+          if (!alRes.ok) {
+            if (!useDirect && off > 0) {
+              bytesConsume(this.recvBuf, off);
+            }
+            return Err(alRes.error);
+          }
         } else {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
           return Err(new CryptoError("unexpected TLS 1.2 record content type"));
         }
         continue;
       }
 
       if (recType === CONTENT_ALERT && !this.readState.active) {
-        try this.handleAlert(body);
+        const alRes = this.handleAlert(body);
+        if (!alRes.ok) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
+          return Err(alRes.error);
+        }
         continue;
       }
 
       if (recType === CONTENT_HANDSHAKE) {
         if (this.readState.active) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
+          }
           return Err(new CryptoError("received plaintext handshake record while encrypted"));
         }
-        appendBytes(this.hsBuf, body);
-        try this.drainHandshakeMessages();
-        continue;
-      }
-
-      if (recType === CONTENT_APPLICATION_DATA) {
-        if (!this.readState.active) {
-          return Err(new CryptoError("received encrypted record before handshake keys active"));
-        }
-        const dec = try tls13DecryptRecord(this.readState, header5, body);
-        if (dec.contentType === CONTENT_APPLICATION_DATA) {
-          if (this.state !== STATE_ESTABLISHED) {
-            return Err(new CryptoError("received application data before handshake complete"));
+        bytesAppend(this.hsBuf, body);
+        const hsRes = this.drainHandshakeMessages();
+        if (!hsRes.ok) {
+          if (!useDirect && off > 0) {
+            bytesConsume(this.recvBuf, off);
           }
-          appendBytes(this.appBuf, dec.payload);
-        } else if (dec.contentType === CONTENT_HANDSHAKE) {
-          appendBytes(this.hsBuf, dec.payload);
-          try this.drainHandshakeMessages();
-        } else if (dec.contentType === CONTENT_ALERT) {
-          try this.handleAlert(dec.payload);
-        } else {
-          return Err(new CryptoError("unexpected TLS 1.3 inner record content type"));
+          return Err(hsRes.error);
         }
         continue;
       }
 
+      if (!useDirect && off > 0) {
+        bytesConsume(this.recvBuf, off);
+      }
       return Err(new CryptoError("unexpected TLS record content type"));
+    }
+
+    if (useDirect) {
+      if (off < totalLen) {
+        bytesAppendPtr(this.recvBuf, unsafe basePtr.add(off), totalLen - off);
+      }
+    } else if (off > 0) {
+      bytesConsume(this.recvBuf, off);
     }
     return Ok();
   }

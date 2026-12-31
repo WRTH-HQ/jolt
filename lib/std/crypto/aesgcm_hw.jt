@@ -220,9 +220,49 @@ function ghashUpdatePtrX86(
 }
 
 @target("x86_64")
-@targetFeature("+avx,+aes,+pclmul")
-function aesGcmX86Avx(
+@targetFeature("+aes,+pclmul,+ssse3")
+function aesGcmExpandTableX86(
   keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+  hk: Pointer<u128>,
+): void {
+  if (isAes256) {
+    aes256ExpandX86(keyPtr, rk);
+  } else {
+    aes128ExpandX86(keyPtr, rk);
+  }
+  const zero: u128 = 0;
+  const poly = jolt_v128_from_u64(1, GHASH_POLY_HI);
+  const h0 = jolt_v128_bswap(aesEncBlockX86(zero, rk, isAes256));
+  const h1 = ghashShiftX(h0);
+  const h2 = ghashMulX86(h1, h1, poly);
+  const h3 = ghashMulX86(h2, h1, poly);
+  const h4 = ghashMulX86(h3, h1, poly);
+  const h5 = ghashMulX86(h4, h1, poly);
+  const h6 = ghashMulX86(h5, h1, poly);
+  unsafe {
+    hp.add(0).write(h1);
+    hp.add(1).write(h2);
+    hp.add(2).write(h3);
+    hp.add(3).write(h4);
+    hp.add(4).write(h5);
+    hp.add(5).write(h6);
+    for (let i: usize = 0; i < 6; i += 1) {
+      const p = hp.add(i).read();
+      hk.add(i).write(jolt_v128_xor(p, jolt_v128_swap64(p)));
+    }
+  }
+}
+
+@target("x86_64")
+@targetFeature("+avx,+aes,+pclmul")
+function aesGcmX86AvxCore(
+  rk: Pointer<u128>,
+  hpIn: Pointer<u128>,
+  hkIn: Pointer<u128>,
+  hasTable: boolean,
   isAes256: boolean,
   noncePtr: Pointer<u8>,
   inPtr: Pointer<u8>,
@@ -232,20 +272,12 @@ function aesGcmX86Avx(
   outPtr: Pointer<u8>,
   tagOut: Pointer<u8>,
   isDecrypt: boolean,
+  hasSuffix: boolean,
+  suffixByte: u8,
 ): void {
-  let rkArr: Array<u128, 15> = Array.fill(0);
-  const rk = Pointer.of(rkArr[0]);
-  if (isAes256) {
-    aes256ExpandX86(keyPtr, rk);
-  } else {
-    aes128ExpandX86(keyPtr, rk);
-  }
-  const rounds: usize = isAes256 ? 14 : 10;
-
-  const zero: u128 = 0;
   const poly = jolt_v128_from_u64(1, GHASH_POLY_HI);
-  const h0 = jolt_v128_bswap(aesEncBlockX86(zero, rk, isAes256));
-  const h1 = ghashShiftX(h0);
+  const rounds: usize = isAes256 ? 14 : 10;
+  const h1 = unsafe hpIn.add(0).read();
 
   let j0Buf: Array<u8, 16> = Array.fill(0);
   const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
@@ -264,20 +296,26 @@ function aesGcmX86Avx(
   let pos: usize = 0;
   // 6 blocks (96 bytes) fits 6 AES states + 3 GHASH accumulators inside 16 XMM registers with 3-operand VEX.
   if (len >= 96) {
-    let hp: Array<u128, 6> = Array.fill(0);
-    let hk: Array<u128, 6> = Array.fill(0);
-    hp[0] = h1;
-    hp[1] = ghashMulX86(h1, h1, poly);
-    hp[2] = ghashMulX86(hp[1], h1, poly);
-    hp[3] = ghashMulX86(hp[2], h1, poly);
-    hp[4] = ghashMulX86(hp[3], h1, poly);
-    hp[5] = ghashMulX86(hp[4], h1, poly);
-    for (let i: usize = 0; i < 6; i += 1) {
-      hk[i] = jolt_v128_xor(hp[i], jolt_v128_swap64(hp[i]));
+    let hpLocal: Array<u128, 6> = Array.fill(0);
+    let hkLocal: Array<u128, 6> = Array.fill(0);
+    let hpBase = hpIn;
+    let hkBase = hkIn;
+    if (!hasTable) {
+      hpLocal[0] = h1;
+      hpLocal[1] = ghashMulX86(h1, h1, poly);
+      hpLocal[2] = ghashMulX86(hpLocal[1], h1, poly);
+      hpLocal[3] = ghashMulX86(hpLocal[2], h1, poly);
+      hpLocal[4] = ghashMulX86(hpLocal[3], h1, poly);
+      hpLocal[5] = ghashMulX86(hpLocal[4], h1, poly);
+      for (let i: usize = 0; i < 6; i += 1) {
+        hkLocal[i] = jolt_v128_xor(hpLocal[i], jolt_v128_swap64(hpLocal[i]));
+      }
+      hpBase = Pointer.of(hpLocal[0]);
+      hkBase = Pointer.of(hkLocal[0]);
     }
     const rkLoop = unsafe Pointer.fromAddress<u128>(ctBarrierU64(rk.address() as u64) as usize);
-    const hpPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(Pointer.of(hp[0]).address() as u64) as usize);
-    const hkPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(Pointer.of(hk[0]).address() as u64) as usize);
+    const hpPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(hpBase.address() as u64) as usize);
+    const hkPtr = unsafe Pointer.fromAddress<u128>(ctBarrierU64(hkBase.address() as u64) as usize);
 
     if (isDecrypt) {
       while (pos + 96 <= len) {
@@ -660,8 +698,10 @@ function aesGcmX86Avx(
       }
     }
 
-    wipePtr(unsafe Pointer.of(hp[0]).cast<u8>(), 96);
-    wipePtr(unsafe Pointer.of(hk[0]).cast<u8>(), 96);
+    if (!hasTable) {
+      wipePtr(unsafe Pointer.of(hpLocal[0]).cast<u8>(), 96);
+      wipePtr(unsafe Pointer.of(hkLocal[0]).cast<u8>(), 96);
+    }
   }
 
   while (pos + 16 <= len) {
@@ -675,7 +715,8 @@ function aesGcmX86Avx(
     pos += 16;
   }
 
-  if (pos < len) {
+  const totalLen = hasSuffix ? len + 1 : len;
+  if (pos < totalLen) {
     const rem = len - pos;
     const ks = aesEncBlockX86(jolt_v128_bswap(ctrLe), rk, isAes256);
     let ksBuf: Array<u8, 16> = Array.fill(0);
@@ -688,24 +729,28 @@ function aesGcmX86Avx(
         outPtr.add(pos + i).write(o);
         ctTail[i] = isDecrypt ? b : o;
       }
+      if (hasSuffix) {
+        const o = suffixByte ^ ksBuf[rem];
+        outPtr.add(pos + rem).write(o);
+        ctTail[rem] = o;
+      }
     }
     const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
     acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
     wipePtr(Pointer.of(ksBuf[0]), 16);
   }
 
-  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  const lenBlk = jolt_v128_from_u64((totalLen as u64) * 8, (aadLen as u64) * 8);
   acc = ghashMulX86(jolt_v128_xor(acc, lenBlk), h1, poly);
   const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
   jolt_v128_store(tagOut, tag);
 
-  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
   wipePtr(Pointer.of(j0Buf[0]), 16);
 }
 
 @target("x86_64")
-@targetFeature("+aes,+pclmul,+ssse3")
-function aesGcmX86Sse(
+@targetFeature("+avx,+aes,+pclmul")
+function aesGcmX86Avx(
   keyPtr: Pointer<u8>,
   isAes256: boolean,
   noncePtr: Pointer<u8>,
@@ -718,17 +763,54 @@ function aesGcmX86Sse(
   isDecrypt: boolean,
 ): void {
   let rkArr: Array<u128, 15> = Array.fill(0);
+  let hpOne: Array<u128, 1> = Array.fill(0);
   const rk = Pointer.of(rkArr[0]);
   if (isAes256) {
     aes256ExpandX86(keyPtr, rk);
   } else {
     aes128ExpandX86(keyPtr, rk);
   }
-
   const zero: u128 = 0;
+  hpOne[0] = ghashShiftX(jolt_v128_bswap(aesEncBlockX86(zero, rk, isAes256)));
+  aesGcmX86AvxCore(
+    rk,
+    Pointer.of(hpOne[0]),
+    Pointer.of(hpOne[0]),
+    false,
+    isAes256,
+    noncePtr,
+    inPtr,
+    len,
+    aadPtr,
+    aadLen,
+    outPtr,
+    tagOut,
+    isDecrypt,
+    false,
+    0,
+  );
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
+  wipePtr(unsafe Pointer.of(hpOne[0]).cast<u8>(), 16);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aesGcmX86SseCore(
+  rk: Pointer<u128>,
+  h1: u128,
+  isAes256: boolean,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+  hasSuffix: boolean,
+  suffixByte: u8,
+): void {
   const poly = jolt_v128_from_u64(1, GHASH_POLY_HI);
-  const h0 = jolt_v128_bswap(aesEncBlockX86(zero, rk, isAes256));
-  const h1 = ghashShiftX(h0);
 
   let j0Buf: Array<u8, 16> = Array.fill(0);
   const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
@@ -756,7 +838,8 @@ function aesGcmX86Sse(
     pos += 16;
   }
 
-  if (pos < len) {
+  const totalLen = hasSuffix ? len + 1 : len;
+  if (pos < totalLen) {
     const rem = len - pos;
     const ks = aesEncBlockX86(jolt_v128_bswap(ctrLe), rk, isAes256);
     let ksBuf: Array<u8, 16> = Array.fill(0);
@@ -769,19 +852,64 @@ function aesGcmX86Sse(
         outPtr.add(pos + i).write(o);
         ctTail[i] = isDecrypt ? b : o;
       }
+      if (hasSuffix) {
+        const o = suffixByte ^ ksBuf[rem];
+        outPtr.add(pos + rem).write(o);
+        ctTail[rem] = o;
+      }
     }
     const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
     acc = ghashMulX86(jolt_v128_xor(acc, gBlk), h1, poly);
     wipePtr(Pointer.of(ksBuf[0]), 16);
   }
 
-  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  const lenBlk = jolt_v128_from_u64((totalLen as u64) * 8, (aadLen as u64) * 8);
   acc = ghashMulX86(jolt_v128_xor(acc, lenBlk), h1, poly);
   const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
   jolt_v128_store(tagOut, tag);
 
-  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
   wipePtr(Pointer.of(j0Buf[0]), 16);
+}
+
+@target("x86_64")
+@targetFeature("+aes,+pclmul,+ssse3")
+function aesGcmX86Sse(
+  keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): void {
+  let rkArr: Array<u128, 15> = Array.fill(0);
+  const rk = Pointer.of(rkArr[0]);
+  if (isAes256) {
+    aes256ExpandX86(keyPtr, rk);
+  } else {
+    aes128ExpandX86(keyPtr, rk);
+  }
+  const zero: u128 = 0;
+  const h1 = ghashShiftX(jolt_v128_bswap(aesEncBlockX86(zero, rk, isAes256)));
+  aesGcmX86SseCore(
+    rk,
+    h1,
+    isAes256,
+    noncePtr,
+    inPtr,
+    len,
+    aadPtr,
+    aadLen,
+    outPtr,
+    tagOut,
+    isDecrypt,
+    false,
+    0,
+  );
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
 }
 
 @target("aarch64")
@@ -939,8 +1067,37 @@ function ghashMulArm64(a: u128, b: u128): u128 {
 
 @target("aarch64")
 @targetFeature("+aes")
-function aesGcmArm64(
+function aesGcmExpandTableArm64(
   keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+): void {
+  if (isAes256) {
+    aes256ExpandArm64(keyPtr, rk);
+  } else {
+    aes128ExpandArm64(keyPtr, rk);
+  }
+  const zero: u128 = 0;
+  const h0 = jolt_v128_bswap(aesEncBlockArm64(zero, rk, isAes256));
+  const h1 = ghashShiftX(h0);
+  const h2 = ghashMulArm64(h1, h1);
+  const h3 = ghashMulArm64(h2, h1);
+  const h4 = ghashMulArm64(h3, h1);
+  unsafe {
+    hp.add(0).write(h1);
+    hp.add(1).write(h2);
+    hp.add(2).write(h3);
+    hp.add(3).write(h4);
+  }
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function aesGcmArm64Core(
+  rk: Pointer<u128>,
+  hpIn: Pointer<u128>,
+  hasTable: boolean,
   isAes256: boolean,
   noncePtr: Pointer<u8>,
   inPtr: Pointer<u8>,
@@ -950,18 +1107,10 @@ function aesGcmArm64(
   outPtr: Pointer<u8>,
   tagOut: Pointer<u8>,
   isDecrypt: boolean,
+  hasSuffix: boolean,
+  suffixByte: u8,
 ): void {
-  let rkArr: Array<u128, 15> = Array.fill(0);
-  const rk = Pointer.of(rkArr[0]);
-  if (isAes256) {
-    aes256ExpandArm64(keyPtr, rk);
-  } else {
-    aes128ExpandArm64(keyPtr, rk);
-  }
-
-  const zero: u128 = 0;
-  const h0 = jolt_v128_bswap(aesEncBlockArm64(zero, rk, isAes256));
-  const h1 = ghashShiftX(h0);
+  const h1 = unsafe hpIn.add(0).read();
 
   let j0Buf: Array<u8, 16> = Array.fill(0);
   const _cn = unsafe memcpy(Pointer.of(j0Buf[0]), noncePtr, 12);
@@ -988,40 +1137,50 @@ function aesGcmArm64(
 
   let pos: usize = 0;
   if (len >= 64) {
-    let hp: Array<u128, 4> = Array.fill(0);
-    hp[0] = h1;
-    hp[1] = ghashMulArm64(h1, h1);
-    hp[2] = ghashMulArm64(hp[1], h1);
-    hp[3] = ghashMulArm64(hp[2], h1);
+    let hp0 = h1;
+    let hp1: u128 = 0;
+    let hp2: u128 = 0;
+    let hp3: u128 = 0;
+    if (hasTable) {
+      unsafe {
+        hp1 = hpIn.add(1).read();
+        hp2 = hpIn.add(2).read();
+        hp3 = hpIn.add(3).read();
+      }
+    } else {
+      hp1 = ghashMulArm64(h1, h1);
+      hp2 = ghashMulArm64(hp1, h1);
+      hp3 = ghashMulArm64(hp2, h1);
+    }
 
-    const h0Lo = jolt_v128_lane64(hp[0], 0);
-    const h0Hi = jolt_v128_lane64(hp[0], 1);
+    const h0Lo = jolt_v128_lane64(hp0, 0);
+    const h0Hi = jolt_v128_lane64(hp0, 1);
     const h0Xor = h0Lo ^ h0Hi;
-    const h1Lo = jolt_v128_lane64(hp[1], 0);
-    const h1Hi = jolt_v128_lane64(hp[1], 1);
+    const h1Lo = jolt_v128_lane64(hp1, 0);
+    const h1Hi = jolt_v128_lane64(hp1, 1);
     const h1Xor = h1Lo ^ h1Hi;
-    const h2Lo = jolt_v128_lane64(hp[2], 0);
-    const h2Hi = jolt_v128_lane64(hp[2], 1);
+    const h2Lo = jolt_v128_lane64(hp2, 0);
+    const h2Hi = jolt_v128_lane64(hp2, 1);
     const h2Xor = h2Lo ^ h2Hi;
-    const h3Lo = jolt_v128_lane64(hp[3], 0);
-    const h3Hi = jolt_v128_lane64(hp[3], 1);
+    const h3Lo = jolt_v128_lane64(hp3, 0);
+    const h3Hi = jolt_v128_lane64(hp3, 1);
     const h3Xor = h3Lo ^ h3Hi;
 
-    const rk0 = rkArr[0];
-    const rk1 = rkArr[1];
-    const rk2 = rkArr[2];
-    const rk3 = rkArr[3];
-    const rk4 = rkArr[4];
-    const rk5 = rkArr[5];
-    const rk6 = rkArr[6];
-    const rk7 = rkArr[7];
-    const rk8 = rkArr[8];
-    const rk9 = rkArr[9];
-    const rk10 = rkArr[10];
-    const rk11 = rkArr[11];
-    const rk12 = rkArr[12];
-    const rk13 = rkArr[13];
-    const rk14 = rkArr[14];
+    const rk0 = unsafe rk.add(0).read();
+    const rk1 = unsafe rk.add(1).read();
+    const rk2 = unsafe rk.add(2).read();
+    const rk3 = unsafe rk.add(3).read();
+    const rk4 = unsafe rk.add(4).read();
+    const rk5 = unsafe rk.add(5).read();
+    const rk6 = unsafe rk.add(6).read();
+    const rk7 = unsafe rk.add(7).read();
+    const rk8 = unsafe rk.add(8).read();
+    const rk9 = unsafe rk.add(9).read();
+    const rk10 = unsafe rk.add(10).read();
+    const rk11 = unsafe rk.add(11).read();
+    const rk12 = unsafe rk.add(12).read();
+    const rk13 = unsafe rk.add(13).read();
+    const rk14 = unsafe rk.add(14).read();
 
     while (pos + 64 <= len) {
       let s0 = jolt_v128_bswap(ctrLe);
@@ -1149,7 +1308,6 @@ function aesGcmArm64(
 
       pos += 64;
     }
-    wipePtr(unsafe Pointer.of(hp[0]).cast<u8>(), 64);
   }
 
   while (pos + 16 <= len) {
@@ -1163,7 +1321,8 @@ function aesGcmArm64(
     pos += 16;
   }
 
-  if (pos < len) {
+  const totalLen = hasSuffix ? len + 1 : len;
+  if (pos < totalLen) {
     const rem = len - pos;
     const ks = aesEncBlockArm64(jolt_v128_bswap(ctrLe), rk, isAes256);
     let ksBuf: Array<u8, 16> = Array.fill(0);
@@ -1176,19 +1335,67 @@ function aesGcmArm64(
         outPtr.add(pos + i).write(o);
         ctTail[i] = isDecrypt ? b : o;
       }
+      if (hasSuffix) {
+        const o = suffixByte ^ ksBuf[rem];
+        outPtr.add(pos + rem).write(o);
+        ctTail[rem] = o;
+      }
     }
     const gBlk = jolt_v128_bswap(jolt_v128_load(Pointer.of(ctTail[0])));
     acc = ghashMulArm64(jolt_v128_xor(acc, gBlk), h1);
     wipePtr(Pointer.of(ksBuf[0]), 16);
   }
 
-  const lenBlk = jolt_v128_from_u64((len as u64) * 8, (aadLen as u64) * 8);
+  const lenBlk = jolt_v128_from_u64((totalLen as u64) * 8, (aadLen as u64) * 8);
   acc = ghashMulArm64(jolt_v128_xor(acc, lenBlk), h1);
   const tag = jolt_v128_xor(jolt_v128_bswap(acc), eJ0);
   jolt_v128_store(tagOut, tag);
 
-  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
   wipePtr(Pointer.of(j0Buf[0]), 16);
+}
+
+@target("aarch64")
+@targetFeature("+aes")
+function aesGcmArm64(
+  keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+): void {
+  let rkArr: Array<u128, 15> = Array.fill(0);
+  let hpOne: Array<u128, 1> = Array.fill(0);
+  const rk = Pointer.of(rkArr[0]);
+  if (isAes256) {
+    aes256ExpandArm64(keyPtr, rk);
+  } else {
+    aes128ExpandArm64(keyPtr, rk);
+  }
+  const zero: u128 = 0;
+  hpOne[0] = ghashShiftX(jolt_v128_bswap(aesEncBlockArm64(zero, rk, isAes256)));
+  aesGcmArm64Core(
+    rk,
+    Pointer.of(hpOne[0]),
+    false,
+    isAes256,
+    noncePtr,
+    inPtr,
+    len,
+    aadPtr,
+    aadLen,
+    outPtr,
+    tagOut,
+    isDecrypt,
+    false,
+    0,
+  );
+  wipePtr(unsafe Pointer.of(rkArr[0]).cast<u8>(), 240);
+  wipePtr(unsafe Pointer.of(hpOne[0]).cast<u8>(), 16);
 }
 
 @target("x86_64")
@@ -1252,6 +1459,276 @@ function dispatchAesGcmHw(
   return false;
 }
 
+@target("x86_64")
+function dispatchAesGcmExpandHw(
+  keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+  hk: Pointer<u128>,
+): boolean {
+  if ((cpuCryptoFeatures() & CPU_X86_AES_PCLMUL) === 0) {
+    return false;
+  }
+  aesGcmExpandTableX86(keyPtr, isAes256, rk, hp, hk);
+  return true;
+}
+
+@target("aarch64")
+function dispatchAesGcmExpandHw(
+  keyPtr: Pointer<u8>,
+  isAes256: boolean,
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+  _hk: Pointer<u128>,
+): boolean {
+  if ((cpuCryptoFeatures() & CPU_ARM_AES_PMULL) === 0) {
+    return false;
+  }
+  aesGcmExpandTableArm64(keyPtr, isAes256, rk, hp);
+  return true;
+}
+
+@target("!x86_64", "!aarch64")
+function dispatchAesGcmExpandHw(
+  _keyPtr: Pointer<u8>,
+  _isAes256: boolean,
+  _rk: Pointer<u128>,
+  _hp: Pointer<u128>,
+  _hk: Pointer<u128>,
+): boolean {
+  return false;
+}
+
+@target("x86_64")
+function dispatchAesGcmHwPreexpanded(
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+  hk: Pointer<u128>,
+  isAes256: boolean,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+  hasSuffix: boolean,
+  suffixByte: u8,
+): boolean {
+  const f = cpuCryptoFeatures();
+  if ((f & CPU_X86_AVX_AES_PCLMUL) !== 0) {
+    aesGcmX86AvxCore(
+      rk,
+      hp,
+      hk,
+      true,
+      isAes256,
+      noncePtr,
+      inPtr,
+      len,
+      aadPtr,
+      aadLen,
+      outPtr,
+      tagOut,
+      isDecrypt,
+      hasSuffix,
+      suffixByte,
+    );
+    return true;
+  }
+  if ((f & CPU_X86_AES_PCLMUL) !== 0) {
+    aesGcmX86SseCore(
+      rk,
+      unsafe hp.add(0).read(),
+      isAes256,
+      noncePtr,
+      inPtr,
+      len,
+      aadPtr,
+      aadLen,
+      outPtr,
+      tagOut,
+      isDecrypt,
+      hasSuffix,
+      suffixByte,
+    );
+    return true;
+  }
+  return false;
+}
+
+@target("aarch64")
+function dispatchAesGcmHwPreexpanded(
+  rk: Pointer<u128>,
+  hp: Pointer<u128>,
+  _hk: Pointer<u128>,
+  isAes256: boolean,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  isDecrypt: boolean,
+  hasSuffix: boolean,
+  suffixByte: u8,
+): boolean {
+  if ((cpuCryptoFeatures() & CPU_ARM_AES_PMULL) === 0) {
+    return false;
+  }
+  aesGcmArm64Core(
+    rk,
+    hp,
+    true,
+    isAes256,
+    noncePtr,
+    inPtr,
+    len,
+    aadPtr,
+    aadLen,
+    outPtr,
+    tagOut,
+    isDecrypt,
+    hasSuffix,
+    suffixByte,
+  );
+  return true;
+}
+
+@target("!x86_64", "!aarch64")
+function dispatchAesGcmHwPreexpanded(
+  _rk: Pointer<u128>,
+  _hp: Pointer<u128>,
+  _hk: Pointer<u128>,
+  _isAes256: boolean,
+  _noncePtr: Pointer<u8>,
+  _inPtr: Pointer<u8>,
+  _len: usize,
+  _aadPtr: Pointer<u8>,
+  _aadLen: usize,
+  _outPtr: Pointer<u8>,
+  _tagOut: Pointer<u8>,
+  _isDecrypt: boolean,
+  _hasSuffix: boolean,
+  _suffixByte: u8,
+): boolean {
+  return false;
+}
+
+export class AesGcmHwState {
+  public isAes256: boolean;
+  public rk: Array<u128, 15>;
+  public hp: Array<u128, 6>;
+  public hk: Array<u128, 6>;
+
+  constructor(isAes256: boolean) {
+    this.isAes256 = isAes256;
+    this.rk = Array.fill(0);
+    this.hp = Array.fill(0);
+    this.hk = Array.fill(0);
+  }
+}
+
+export function initAesGcmHwState(key: Bytes, isAes256: boolean): AesGcmHwState? {
+  if (!hasAesGcmHw()) {
+    return null;
+  }
+  const st = new AesGcmHwState(isAes256);
+  const ok = dispatchAesGcmExpandHw(
+    key.pointer(),
+    isAes256,
+    Pointer.of(st.rk[0]),
+    Pointer.of(st.hp[0]),
+    Pointer.of(st.hk[0]),
+  );
+  if (!ok) {
+    return null;
+  }
+  return st;
+}
+
+export function wipeAesGcmHwState(st: AesGcmHwState): void {
+  wipePtr(unsafe Pointer.of(st.rk[0]).cast<u8>(), 240);
+  wipePtr(unsafe Pointer.of(st.hp[0]).cast<u8>(), 96);
+  wipePtr(unsafe Pointer.of(st.hk[0]).cast<u8>(), 96);
+}
+
+export function aesGcmHwEncryptPtrWithState(
+  st: AesGcmHwState,
+  noncePtr: Pointer<u8>,
+  inPtr: Pointer<u8>,
+  len: usize,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+  tagOut: Pointer<u8>,
+  hasSuffix: boolean,
+  suffixByte: u8,
+): void {
+  const _ok = dispatchAesGcmHwPreexpanded(
+    Pointer.of(st.rk[0]),
+    Pointer.of(st.hp[0]),
+    Pointer.of(st.hk[0]),
+    st.isAes256,
+    noncePtr,
+    inPtr,
+    len,
+    aadPtr,
+    aadLen,
+    outPtr,
+    tagOut,
+    false,
+    hasSuffix,
+    suffixByte,
+  );
+}
+
+export function aesGcmHwDecryptPtrWithState(
+  st: AesGcmHwState,
+  noncePtr: Pointer<u8>,
+  ctPtr: Pointer<u8>,
+  ctLen: usize,
+  tagPtr: Pointer<u8>,
+  aadPtr: Pointer<u8>,
+  aadLen: usize,
+  outPtr: Pointer<u8>,
+): boolean {
+  let expectedTag: Array<u8, 16> = Array.fill(0);
+  const _ok = dispatchAesGcmHwPreexpanded(
+    Pointer.of(st.rk[0]),
+    Pointer.of(st.hp[0]),
+    Pointer.of(st.hk[0]),
+    st.isAes256,
+    noncePtr,
+    ctPtr,
+    ctLen,
+    aadPtr,
+    aadLen,
+    outPtr,
+    Pointer.of(expectedTag[0]),
+    true,
+    false,
+    0,
+  );
+  let diff: u8 = 0;
+  unsafe {
+    for (let i: usize = 0; i < 16; i += 1) {
+      diff = diff | (expectedTag[i] ^ tagPtr.add(i).read());
+    }
+  }
+  wipePtr(Pointer.of(expectedTag[0]), 16);
+  if (ctBarrierU8(diff) !== 0) {
+    if (ctLen > 0) {
+      wipePtr(outPtr, ctLen);
+    }
+    return false;
+  }
+  return true;
+}
+
 export function hasAesGcmHw(): boolean {
   const f = cpuCryptoFeatures();
   return (f & (CPU_X86_AES_PCLMUL | CPU_ARM_AES_PMULL)) !== 0;
@@ -1283,6 +1760,37 @@ function aesGcmEncryptHwInner(
     false,
   );
   return Ok(out);
+}
+
+export function aesGcmEncryptIntoHw(
+  key: Bytes,
+  isAes256: boolean,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes?,
+  out: Bytes,
+): Result<usize, CryptoError> {
+  const ptLen = plaintext.length as usize;
+  if ((out.length as usize) < ptLen + 16) {
+    return Err(new CryptoError("AES-GCM output buffer too small"));
+  }
+  let dummy: u8 = 0;
+  const ptPtr = ptLen > 0 ? plaintext.pointer() : Pointer.of(dummy);
+  const aadLen: usize = aad !== null ? (aad.length as usize) : 0;
+  const aadPtr = aad !== null && aadLen > 0 ? aad.pointer() : Pointer.of(dummy);
+  const _ok = dispatchAesGcmHw(
+    key.pointer(),
+    isAes256,
+    nonce.pointer(),
+    ptPtr,
+    ptLen,
+    aadPtr,
+    aadLen,
+    out.pointer(),
+    unsafe out.pointer().add(ptLen),
+    false,
+  );
+  return Ok(ptLen + 16);
 }
 
 function aesGcmDecryptHwInner(

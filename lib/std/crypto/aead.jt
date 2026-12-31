@@ -3,6 +3,7 @@ import {
   aes128GcmEncryptHw,
   aes256GcmDecryptHw,
   aes256GcmEncryptHw,
+  aesGcmEncryptIntoHw,
   hasAesGcmHw,
 } from "std/crypto/aesgcm_hw";
 import {
@@ -12,6 +13,7 @@ import {
   aes256GcmEncryptSoft,
 } from "std/crypto/aesgcm_soft";
 import { CryptoError } from "std/crypto/encoding";
+import { memcpy } from "std/sys/libc";
 
 export class AesGcm {
   @mustUse
@@ -31,6 +33,34 @@ export class AesGcm {
       return aes256GcmEncryptHw(key, nonce, plaintext, aad);
     }
     return aes256GcmEncryptSoft(key, nonce, plaintext, aad);
+  }
+
+  @mustUse
+  static encryptInto(
+    key: Bytes,
+    nonce: Bytes,
+    plaintext: Bytes,
+    aad: Bytes?,
+    out: Bytes,
+  ): Result<usize, CryptoError> {
+    if (key.length !== 32) {
+      return Err(new CryptoError("AES-256-GCM key must be 32 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("AES-256-GCM nonce must be 12 bytes"));
+    }
+    if (hasAesGcmHw()) {
+      return aesGcmEncryptIntoHw(key, true, nonce, plaintext, aad, out);
+    }
+    const ct = try aes256GcmEncryptSoft(key, nonce, plaintext, aad);
+    const n = ct.length as usize;
+    if ((out.length as usize) < n) {
+      return Err(new CryptoError("AES-256-GCM output buffer too small"));
+    }
+    if (n > 0) {
+      const _c = unsafe memcpy(out.pointer(), ct.pointer(), n);
+    }
+    return Ok(n);
   }
 
   @mustUse
@@ -74,6 +104,34 @@ export class Aes128Gcm {
       return aes128GcmEncryptHw(key, nonce, plaintext, aad);
     }
     return aes128GcmEncryptSoft(key, nonce, plaintext, aad);
+  }
+
+  @mustUse
+  static encryptInto(
+    key: Bytes,
+    nonce: Bytes,
+    plaintext: Bytes,
+    aad: Bytes?,
+    out: Bytes,
+  ): Result<usize, CryptoError> {
+    if (key.length !== 16) {
+      return Err(new CryptoError("AES-128-GCM key must be 16 bytes"));
+    }
+    if (nonce.length !== 12) {
+      return Err(new CryptoError("AES-128-GCM nonce must be 12 bytes"));
+    }
+    if (hasAesGcmHw()) {
+      return aesGcmEncryptIntoHw(key, false, nonce, plaintext, aad, out);
+    }
+    const ct = try aes128GcmEncryptSoft(key, nonce, plaintext, aad);
+    const n = ct.length as usize;
+    if ((out.length as usize) < n) {
+      return Err(new CryptoError("AES-128-GCM output buffer too small"));
+    }
+    if (n > 0) {
+      const _c = unsafe memcpy(out.pointer(), ct.pointer(), n);
+    }
+    return Ok(n);
   }
 
   @mustUse

@@ -18,7 +18,7 @@ import {
 import { Tls, TlsConn, TlsTicket } from "std/crypto/tls";
 import { Fs } from "std/fs";
 import { Os } from "std/os";
-import { bytesAlloc } from "std/sys/libc";
+import { bytesAlloc, bytesConsume } from "std/sys/libc";
 import { Time } from "std/time";
 
 function makeBuf(len: usize, seed: u8): Bytes {
@@ -140,14 +140,17 @@ function benchTlsBulk(certsDir: string, mode: string): Result<void, CryptoError>
 
   if (mode === "tls_roundtrip_1m") {
     const chunk = makeBuf(1048576, 13);
+    const wire: Bytes = [];
+    const dst = makeBuf(1048576, 0);
     const iters: i32 = 128;
     let sink: usize = 0;
     const t0 = Time.monotonicMs();
     for (let i: i32 = 0; i < iters; i += 1) {
-      const wire = try client.write(chunk);
+      const nWire = try client.writeInto(chunk, wire);
       try server.receive(wire);
-      const got = server.read(1048576);
-      sink += got.length as usize;
+      bytesConsume(wire, nWire);
+      const got = server.readInto(dst, 1048576);
+      sink += got;
     }
     const elapsed = Time.monotonicMs() - t0;
     if (sink !== (iters as usize) * 1048576) {
@@ -378,18 +381,20 @@ function benchAead(name: string, kind: i32, size: usize, iters: i32): Result<voi
   const nonce = makeBuf(12, 43);
   const aad = makeBuf(13, 47);
   const data = makeBuf(size, 53);
+  const out = makeBuf(size + 16, 0);
   let sink: usize = 0;
   const t0 = Time.monotonicMs();
   for (let i: i32 = 0; i < iters; i += 1) {
-    let ct: Bytes = [];
     if (kind === 0) {
-      ct = try Aes128Gcm.encrypt(key, nonce, data, aad);
+      const _n = try Aes128Gcm.encryptInto(key, nonce, data, aad, out);
+      sink += (unsafe out.pointer().read()) as usize;
     } else if (kind === 1) {
-      ct = try AesGcm.encrypt(key, nonce, data, aad);
+      const _n = try AesGcm.encryptInto(key, nonce, data, aad, out);
+      sink += (unsafe out.pointer().read()) as usize;
     } else {
-      ct = try ChaCha20Poly1305.encrypt(key, nonce, data, aad);
+      const ct = try ChaCha20Poly1305.encrypt(key, nonce, data, aad);
+      sink += (unsafe ct.pointer().read()) as usize;
     }
-    sink += (unsafe ct.pointer().read()) as usize;
   }
   const elapsed = Time.monotonicMs() - t0;
   if (sink === 999999999) {

@@ -1,5 +1,5 @@
 import { CryptoError } from "std/crypto/encoding";
-import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, bytesAppend, bytesAppendPtr, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 
 export const TLS_VERSION_1_0: u16 = 0x0301;
 export const TLS_VERSION_1_2: u16 = 0x0303;
@@ -205,32 +205,29 @@ export function appendU32(out: Bytes, v: u32): void {
   out.push((v & 0xff) as u8);
 }
 
-export function appendBytes(out: Bytes, src: Bytes): void {
-  const len = src.length as usize;
-  for (let i: usize = 0; i < len; i += 1) {
-    out.push(unsafe src.pointer().add(i).read());
+export function appendBytes(mut out: Bytes, src: Bytes): void {
+  bytesAppend(out, src);
+}
+
+export function appendBytesSlice(mut out: Bytes, src: Bytes, start: usize, end: usize): void {
+  if (end > start) {
+    bytesAppendPtr(out, unsafe src.pointer().add(start), end - start);
   }
 }
 
-export function appendBytesSlice(out: Bytes, src: Bytes, start: usize, end: usize): void {
-  for (let i: usize = start; i < end; i += 1) {
-    out.push(unsafe src.pointer().add(i).read());
-  }
-}
-
-export function appendVec8(out: Bytes, payload: Bytes): void {
+export function appendVec8(mut out: Bytes, payload: Bytes): void {
   appendU8(out, payload.length as u8);
-  appendBytes(out, payload);
+  bytesAppend(out, payload);
 }
 
-export function appendVec16(out: Bytes, payload: Bytes): void {
+export function appendVec16(mut out: Bytes, payload: Bytes): void {
   appendU16(out, payload.length as u16);
-  appendBytes(out, payload);
+  bytesAppend(out, payload);
 }
 
-export function appendVec24(out: Bytes, payload: Bytes): void {
+export function appendVec24(mut out: Bytes, payload: Bytes): void {
   appendU24(out, payload.length as u32);
-  appendBytes(out, payload);
+  bytesAppend(out, payload);
 }
 
 export function wrapHandshakeMsg(msgType: u8, body: Bytes): Bytes {
