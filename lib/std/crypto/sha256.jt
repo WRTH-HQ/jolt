@@ -1,11 +1,10 @@
 import { wrap } from "std/math";
-import { Pointer } from "std/mem";
+import { Pointer, asm } from "std/mem";
 import { Hex } from "std/crypto/encoding";
 import {
   CPU_ARM_SHA2,
   CPU_X86_AVX2_BMI2,
   CPU_X86_SHA,
-  V256,
   cpuCryptoFeatures,
   jolt_v128_add32,
   jolt_v128_alignr,
@@ -19,17 +18,6 @@ import {
   jolt_v128_shuf32,
   jolt_v128_store,
   jolt_v128_xor,
-  jolt_v256_add32,
-  jolt_v256_alignr128,
-  jolt_v256_bswap32,
-  jolt_v256_load,
-  jolt_v256_pair,
-  jolt_v256_shl32,
-  jolt_v256_shr32,
-  jolt_v256_shr64,
-  jolt_v256_shuf32_128,
-  jolt_v256_store,
-  jolt_v256_xor,
 } from "std/crypto/hw";
 @target("x86_64")
 import {
@@ -519,36 +507,6 @@ function sha256SchedV128(w0: u128, w1: u128, w2: u128, w3: u128): u128 {
   let s1hi = jolt_v128_xor(jolt_v128_xor(a2, b2), c2);
   s1hi = jolt_v128_alignr(jolt_v128_shuf32(s1hi, s1hi, 0, 2, 0, 2), zero, 8);
   return jolt_v128_add32(sum, s1hi);
-}
-
-@target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
-function sha256SchedV256(w0: V256, w1: V256, w2: V256, w3: V256, zero: V256): V256 {
-  const t0 = jolt_v256_alignr128(w1, w0, 4);
-  const t1 = jolt_v256_alignr128(w3, w2, 4);
-  let sum = jolt_v256_add32(w0, t1);
-  const u = jolt_v256_shr32(t0, 7);
-  const v = jolt_v256_shr32(t0, 3);
-  const r = jolt_v256_shl32(t0, 14);
-  const s0 = jolt_v256_xor(
-    jolt_v256_xor(jolt_v256_xor(v, u), r),
-    jolt_v256_xor(jolt_v256_shr32(u, 11), jolt_v256_shl32(r, 11)),
-  );
-  sum = jolt_v256_add32(sum, s0);
-  const d = jolt_v256_shuf32_128(w3, 2, 2, 3, 3);
-  const a = jolt_v256_shr32(d, 10);
-  const b = jolt_v256_shr64(d, 17);
-  const c = jolt_v256_shr64(b, 2);
-  let s1lo = jolt_v256_xor(jolt_v256_xor(a, b), c);
-  s1lo = jolt_v256_alignr128(zero, jolt_v256_shuf32_128(s1lo, 0, 2, 0, 2), 8);
-  sum = jolt_v256_add32(sum, s1lo);
-  const d2 = jolt_v256_shuf32_128(sum, 0, 0, 1, 1);
-  const a2 = jolt_v256_shr32(d2, 10);
-  const b2 = jolt_v256_shr64(d2, 17);
-  const c2 = jolt_v256_shr64(b2, 2);
-  let s1hi = jolt_v256_xor(jolt_v256_xor(a2, b2), c2);
-  s1hi = jolt_v256_alignr128(jolt_v256_shuf32_128(s1hi, 0, 2, 0, 2), zero, 8);
-  return jolt_v256_add32(sum, s1hi);
 }
 
 @target("x86_64")
@@ -1194,448 +1152,80 @@ function sha256CompressBlocksAvx2(state: Pointer<u32>, src: Pointer<u8>, blocks:
 }
 
 @target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
-function sha256Rounds64Block1(state: Pointer<u32>, wp: Pointer<u32>): void {
-  let a = unsafe state.add(0).read();
-  let b = unsafe state.add(1).read();
-  let c = unsafe state.add(2).read();
-  let d = unsafe state.add(3).read();
-  let e = unsafe state.add(4).read();
-  let f = unsafe state.add(5).read();
-  let g = unsafe state.add(6).read();
-  let h = unsafe state.add(7).read();
-  let y2 = b ^ c;
+function sha256Compress2xAvx2Asm(ctx: Pointer<u8>): void {
   unsafe {
-    for (let idx: usize = 0; idx < 128; idx += 32) {
-      h = wrap.add(h, wp.add(idx + 4).read());
-      h = wrap.add(h, e & f);
-      h = wrap.add(h, (~e) & g);
-      h = wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
-      d = wrap.add(d, h);
-      let y1 = a ^ b;
-      h = wrap.add(h, (y1 & y2) ^ b);
-      y2 = y1;
-      h = wrap.add(h, rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22));
-      g = wrap.add(g, wp.add(idx + 5).read());
-      g = wrap.add(g, d & e);
-      g = wrap.add(g, (~d) & f);
-      g = wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
-      c = wrap.add(c, g);
-      y1 = h ^ a;
-      g = wrap.add(g, (y1 & y2) ^ a);
-      y2 = y1;
-      g = wrap.add(g, rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22));
-      f = wrap.add(f, wp.add(idx + 6).read());
-      f = wrap.add(f, c & d);
-      f = wrap.add(f, (~c) & e);
-      f = wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
-      b = wrap.add(b, f);
-      y1 = g ^ h;
-      f = wrap.add(f, (y1 & y2) ^ h);
-      y2 = y1;
-      f = wrap.add(f, rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22));
-      e = wrap.add(e, wp.add(idx + 7).read());
-      e = wrap.add(e, b & c);
-      e = wrap.add(e, (~b) & d);
-      e = wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
-      a = wrap.add(a, e);
-      y1 = f ^ g;
-      e = wrap.add(e, (y1 & y2) ^ g);
-      y2 = y1;
-      e = wrap.add(e, rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22));
-      d = wrap.add(d, wp.add(idx + 12).read());
-      d = wrap.add(d, a & b);
-      d = wrap.add(d, (~a) & c);
-      d = wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
-      h = wrap.add(h, d);
-      y1 = e ^ f;
-      d = wrap.add(d, (y1 & y2) ^ f);
-      y2 = y1;
-      d = wrap.add(d, rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22));
-      c = wrap.add(c, wp.add(idx + 13).read());
-      c = wrap.add(c, h & a);
-      c = wrap.add(c, (~h) & b);
-      c = wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
-      g = wrap.add(g, c);
-      y1 = d ^ e;
-      c = wrap.add(c, (y1 & y2) ^ e);
-      y2 = y1;
-      c = wrap.add(c, rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22));
-      b = wrap.add(b, wp.add(idx + 14).read());
-      b = wrap.add(b, g & h);
-      b = wrap.add(b, (~g) & a);
-      b = wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
-      f = wrap.add(f, b);
-      y1 = c ^ d;
-      b = wrap.add(b, (y1 & y2) ^ d);
-      y2 = y1;
-      b = wrap.add(b, rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22));
-      a = wrap.add(a, wp.add(idx + 15).read());
-      a = wrap.add(a, f & g);
-      a = wrap.add(a, (~f) & h);
-      a = wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
-      e = wrap.add(e, a);
-      y1 = b ^ c;
-      a = wrap.add(a, (y1 & y2) ^ c);
-      y2 = y1;
-      a = wrap.add(a, rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22));
-      h = wrap.add(h, wp.add(idx + 20).read());
-      h = wrap.add(h, e & f);
-      h = wrap.add(h, (~e) & g);
-      h = wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
-      d = wrap.add(d, h);
-      y1 = a ^ b;
-      h = wrap.add(h, (y1 & y2) ^ b);
-      y2 = y1;
-      h = wrap.add(h, rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22));
-      g = wrap.add(g, wp.add(idx + 21).read());
-      g = wrap.add(g, d & e);
-      g = wrap.add(g, (~d) & f);
-      g = wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
-      c = wrap.add(c, g);
-      y1 = h ^ a;
-      g = wrap.add(g, (y1 & y2) ^ a);
-      y2 = y1;
-      g = wrap.add(g, rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22));
-      f = wrap.add(f, wp.add(idx + 22).read());
-      f = wrap.add(f, c & d);
-      f = wrap.add(f, (~c) & e);
-      f = wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
-      b = wrap.add(b, f);
-      y1 = g ^ h;
-      f = wrap.add(f, (y1 & y2) ^ h);
-      y2 = y1;
-      f = wrap.add(f, rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22));
-      e = wrap.add(e, wp.add(idx + 23).read());
-      e = wrap.add(e, b & c);
-      e = wrap.add(e, (~b) & d);
-      e = wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
-      a = wrap.add(a, e);
-      y1 = f ^ g;
-      e = wrap.add(e, (y1 & y2) ^ g);
-      y2 = y1;
-      e = wrap.add(e, rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22));
-      d = wrap.add(d, wp.add(idx + 28).read());
-      d = wrap.add(d, a & b);
-      d = wrap.add(d, (~a) & c);
-      d = wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
-      h = wrap.add(h, d);
-      y1 = e ^ f;
-      d = wrap.add(d, (y1 & y2) ^ f);
-      y2 = y1;
-      d = wrap.add(d, rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22));
-      c = wrap.add(c, wp.add(idx + 29).read());
-      c = wrap.add(c, h & a);
-      c = wrap.add(c, (~h) & b);
-      c = wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
-      g = wrap.add(g, c);
-      y1 = d ^ e;
-      c = wrap.add(c, (y1 & y2) ^ e);
-      y2 = y1;
-      c = wrap.add(c, rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22));
-      b = wrap.add(b, wp.add(idx + 30).read());
-      b = wrap.add(b, g & h);
-      b = wrap.add(b, (~g) & a);
-      b = wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
-      f = wrap.add(f, b);
-      y1 = c ^ d;
-      b = wrap.add(b, (y1 & y2) ^ d);
-      y2 = y1;
-      b = wrap.add(b, rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22));
-      a = wrap.add(a, wp.add(idx + 31).read());
-      a = wrap.add(a, f & g);
-      a = wrap.add(a, (~f) & h);
-      a = wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
-      e = wrap.add(e, a);
-      y1 = b ^ c;
-      a = wrap.add(a, (y1 & y2) ^ c);
-      y2 = y1;
-      a = wrap.add(a, rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22));
-    }
-    state.add(0).write(wrap.add(state.add(0).read(), a));
-    state.add(1).write(wrap.add(state.add(1).read(), b));
-    state.add(2).write(wrap.add(state.add(2).read(), c));
-    state.add(3).write(wrap.add(state.add(3).read(), d));
-    state.add(4).write(wrap.add(state.add(4).read(), e));
-    state.add(5).write(wrap.add(state.add(5).read(), f));
-    state.add(6).write(wrap.add(state.add(6).read(), g));
-    state.add(7).write(wrap.add(state.add(7).read(), h));
+    asm(
+      "vmovdqa 544({ctx}), %ymm4; 1:; movq 520({ctx}), %rax; movq 536({ctx}), %rcx; movq %rcx, 576({ctx}); vmovdqu 0(%rax), %xmm0; vinserti128 $1, 64(%rax), %ymm0, %ymm0; vpshufb %ymm4, %ymm0, %ymm0; vpaddd 0(%rcx), %ymm0, %ymm5; vmovdqa %ymm5, 0({ctx}); vmovdqu 16(%rax), %xmm1; vinserti128 $1, 80(%rax), %ymm1, %ymm1; vpshufb %ymm4, %ymm1, %ymm1; vpaddd 32(%rcx), %ymm1, %ymm5; vmovdqa %ymm5, 32({ctx}); vmovdqu 32(%rax), %xmm2; vinserti128 $1, 96(%rax), %ymm2, %ymm2; vpshufb %ymm4, %ymm2, %ymm2; vpaddd 64(%rcx), %ymm2, %ymm5; vmovdqa %ymm5, 64({ctx}); vmovdqu 48(%rax), %xmm3; vinserti128 $1, 112(%rax), %ymm3, %ymm3; vpshufb %ymm4, %ymm3, %ymm3; vpaddd 96(%rcx), %ymm3, %ymm5; vmovdqa %ymm5, 96({ctx}); movq 512({ctx}), %rax; movl 0(%rax), %r8d; movl 4(%rax), %r9d; movl 8(%rax), %r10d; movl 12(%rax), %r11d; movl 16(%rax), %r12d; movl 20(%rax), %r13d; movl 24(%rax), %r14d; movl 28(%rax), %r15d; movl %r9d, %esi; xorl %r10d, %esi; movq {ctx}, %rbx; movq $3, 584({ctx}); 2:; addl 0(%rbx), %r15d; movl %r13d, %ecx; xorl %r14d, %ecx; vpalignr $4, %ymm0, %ymm1, %ymm5; vpalignr $4, %ymm2, %ymm3, %ymm6; rorx $6, %r12d, %eax; rorx $11, %r12d, %edx; andl %r12d, %ecx; vpaddd %ymm6, %ymm0, %ymm0; vpsrld $7, %ymm5, %ymm6; xorl %edx, %eax; rorx $25, %r12d, %edx; xorl %r14d, %ecx; xorl %edx, %eax; vpsrld $3, %ymm5, %ymm7; vpslld $14, %ymm5, %ymm8; addl %ecx, %r15d; addl %eax, %r15d; addl %r15d, %r11d; vpxor %ymm6, %ymm7, %ymm7; vpsrld $11, %ymm6, %ymm6; movl %r8d, %eax; xorl %r9d, %eax; andl %eax, %esi; xorl %r9d, %esi; rorx $2, %r8d, %ecx; rorx $13, %r8d, %edx; xorl %edx, %ecx; rorx $22, %r8d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r15d; addl 4(%rbx), %r14d; movl %r12d, %ecx; xorl %r13d, %ecx; vpxor %ymm8, %ymm7, %ymm7; vpslld $11, %ymm8, %ymm8; rorx $6, %r11d, %eax; rorx $11, %r11d, %edx; andl %r11d, %ecx; vpxor %ymm6, %ymm7, %ymm7; vpxor %ymm8, %ymm7, %ymm7; xorl %edx, %eax; rorx $25, %r11d, %edx; xorl %r13d, %ecx; xorl %edx, %eax; vpaddd %ymm7, %ymm0, %ymm0; vpshufd $0xfa, %ymm3, %ymm5; addl %ecx, %r14d; addl %eax, %r14d; addl %r14d, %r10d; vpsrld $10, %ymm5, %ymm6; vpsrlq $17, %ymm5, %ymm7; movl %r15d, %eax; xorl %r8d, %eax; andl %eax, %esi; xorl %r8d, %esi; rorx $2, %r15d, %ecx; rorx $13, %r15d, %edx; xorl %edx, %ecx; rorx $22, %r15d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r14d; addl 8(%rbx), %r13d; movl %r11d, %ecx; xorl %r12d, %ecx; vpsrlq $2, %ymm7, %ymm8; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r10d, %eax; rorx $11, %r10d, %edx; andl %r10d, %ecx; vpxor %ymm8, %ymm6, %ymm6; vpshufd $0x88, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r10d, %edx; xorl %r12d, %ecx; xorl %edx, %eax; vpsrldq $8, %ymm6, %ymm6; vpaddd %ymm6, %ymm0, %ymm0; addl %ecx, %r13d; addl %eax, %r13d; addl %r13d, %r9d; vpshufd $0x50, %ymm0, %ymm5; vpsrld $10, %ymm5, %ymm6; movl %r14d, %eax; xorl %r15d, %eax; andl %eax, %esi; xorl %r15d, %esi; rorx $2, %r14d, %ecx; rorx $13, %r14d, %edx; xorl %edx, %ecx; rorx $22, %r14d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r13d; addl 12(%rbx), %r12d; movl %r10d, %ecx; xorl %r11d, %ecx; vpsrlq $17, %ymm5, %ymm7; vpsrlq $2, %ymm7, %ymm8; rorx $6, %r9d, %eax; rorx $11, %r9d, %edx; andl %r9d, %ecx; vpxor %ymm7, %ymm6, %ymm6; vpxor %ymm8, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r9d, %edx; xorl %r11d, %ecx; xorl %edx, %eax; vpshufd $0x88, %ymm6, %ymm6; vpslldq $8, %ymm6, %ymm6; addl %ecx, %r12d; addl %eax, %r12d; addl %r12d, %r8d; vpaddd %ymm6, %ymm0, %ymm0; movl %r13d, %eax; xorl %r14d, %eax; andl %eax, %esi; xorl %r14d, %esi; rorx $2, %r13d, %ecx; rorx $13, %r13d, %edx; xorl %edx, %ecx; rorx $22, %r13d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r12d; movq 576({ctx}), %rax; vpaddd 128(%rax), %ymm0, %ymm5; vmovdqa %ymm5, 128(%rbx); addl 32(%rbx), %r11d; movl %r9d, %ecx; xorl %r10d, %ecx; vpalignr $4, %ymm1, %ymm2, %ymm5; vpalignr $4, %ymm3, %ymm0, %ymm6; rorx $6, %r8d, %eax; rorx $11, %r8d, %edx; andl %r8d, %ecx; vpaddd %ymm6, %ymm1, %ymm1; vpsrld $7, %ymm5, %ymm6; xorl %edx, %eax; rorx $25, %r8d, %edx; xorl %r10d, %ecx; xorl %edx, %eax; vpsrld $3, %ymm5, %ymm7; vpslld $14, %ymm5, %ymm8; addl %ecx, %r11d; addl %eax, %r11d; addl %r11d, %r15d; vpxor %ymm6, %ymm7, %ymm7; vpsrld $11, %ymm6, %ymm6; movl %r12d, %eax; xorl %r13d, %eax; andl %eax, %esi; xorl %r13d, %esi; rorx $2, %r12d, %ecx; rorx $13, %r12d, %edx; xorl %edx, %ecx; rorx $22, %r12d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r11d; addl 36(%rbx), %r10d; movl %r8d, %ecx; xorl %r9d, %ecx; vpxor %ymm8, %ymm7, %ymm7; vpslld $11, %ymm8, %ymm8; rorx $6, %r15d, %eax; rorx $11, %r15d, %edx; andl %r15d, %ecx; vpxor %ymm6, %ymm7, %ymm7; vpxor %ymm8, %ymm7, %ymm7; xorl %edx, %eax; rorx $25, %r15d, %edx; xorl %r9d, %ecx; xorl %edx, %eax; vpaddd %ymm7, %ymm1, %ymm1; vpshufd $0xfa, %ymm0, %ymm5; addl %ecx, %r10d; addl %eax, %r10d; addl %r10d, %r14d; vpsrld $10, %ymm5, %ymm6; vpsrlq $17, %ymm5, %ymm7; movl %r11d, %eax; xorl %r12d, %eax; andl %eax, %esi; xorl %r12d, %esi; rorx $2, %r11d, %ecx; rorx $13, %r11d, %edx; xorl %edx, %ecx; rorx $22, %r11d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r10d; addl 40(%rbx), %r9d; movl %r15d, %ecx; xorl %r8d, %ecx; vpsrlq $2, %ymm7, %ymm8; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r14d, %eax; rorx $11, %r14d, %edx; andl %r14d, %ecx; vpxor %ymm8, %ymm6, %ymm6; vpshufd $0x88, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r14d, %edx; xorl %r8d, %ecx; xorl %edx, %eax; vpsrldq $8, %ymm6, %ymm6; vpaddd %ymm6, %ymm1, %ymm1; addl %ecx, %r9d; addl %eax, %r9d; addl %r9d, %r13d; vpshufd $0x50, %ymm1, %ymm5; vpsrld $10, %ymm5, %ymm6; movl %r10d, %eax; xorl %r11d, %eax; andl %eax, %esi; xorl %r11d, %esi; rorx $2, %r10d, %ecx; rorx $13, %r10d, %edx; xorl %edx, %ecx; rorx $22, %r10d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r9d; addl 44(%rbx), %r8d; movl %r14d, %ecx; xorl %r15d, %ecx; vpsrlq $17, %ymm5, %ymm7; vpsrlq $2, %ymm7, %ymm8; rorx $6, %r13d, %eax; rorx $11, %r13d, %edx; andl %r13d, %ecx; vpxor %ymm7, %ymm6, %ymm6; vpxor %ymm8, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r13d, %edx; xorl %r15d, %ecx; xorl %edx, %eax; vpshufd $0x88, %ymm6, %ymm6; vpslldq $8, %ymm6, %ymm6; addl %ecx, %r8d; addl %eax, %r8d; addl %r8d, %r12d; vpaddd %ymm6, %ymm1, %ymm1; movl %r9d, %eax; xorl %r10d, %eax; andl %eax, %esi; xorl %r10d, %esi; rorx $2, %r9d, %ecx; rorx $13, %r9d, %edx; xorl %edx, %ecx; rorx $22, %r9d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r8d; movq 576({ctx}), %rax; vpaddd 160(%rax), %ymm1, %ymm5; vmovdqa %ymm5, 160(%rbx); addl 64(%rbx), %r15d; movl %r13d, %ecx; xorl %r14d, %ecx; vpalignr $4, %ymm2, %ymm3, %ymm5; vpalignr $4, %ymm0, %ymm1, %ymm6; rorx $6, %r12d, %eax; rorx $11, %r12d, %edx; andl %r12d, %ecx; vpaddd %ymm6, %ymm2, %ymm2; vpsrld $7, %ymm5, %ymm6; xorl %edx, %eax; rorx $25, %r12d, %edx; xorl %r14d, %ecx; xorl %edx, %eax; vpsrld $3, %ymm5, %ymm7; vpslld $14, %ymm5, %ymm8; addl %ecx, %r15d; addl %eax, %r15d; addl %r15d, %r11d; vpxor %ymm6, %ymm7, %ymm7; vpsrld $11, %ymm6, %ymm6; movl %r8d, %eax; xorl %r9d, %eax; andl %eax, %esi; xorl %r9d, %esi; rorx $2, %r8d, %ecx; rorx $13, %r8d, %edx; xorl %edx, %ecx; rorx $22, %r8d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r15d; addl 68(%rbx), %r14d; movl %r12d, %ecx; xorl %r13d, %ecx; vpxor %ymm8, %ymm7, %ymm7; vpslld $11, %ymm8, %ymm8; rorx $6, %r11d, %eax; rorx $11, %r11d, %edx; andl %r11d, %ecx; vpxor %ymm6, %ymm7, %ymm7; vpxor %ymm8, %ymm7, %ymm7; xorl %edx, %eax; rorx $25, %r11d, %edx; xorl %r13d, %ecx; xorl %edx, %eax; vpaddd %ymm7, %ymm2, %ymm2; vpshufd $0xfa, %ymm1, %ymm5; addl %ecx, %r14d; addl %eax, %r14d; addl %r14d, %r10d; vpsrld $10, %ymm5, %ymm6; vpsrlq $17, %ymm5, %ymm7; movl %r15d, %eax; xorl %r8d, %eax; andl %eax, %esi; xorl %r8d, %esi; rorx $2, %r15d, %ecx; rorx $13, %r15d, %edx; xorl %edx, %ecx; rorx $22, %r15d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r14d; addl 72(%rbx), %r13d; movl %r11d, %ecx; xorl %r12d, %ecx; vpsrlq $2, %ymm7, %ymm8; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r10d, %eax; rorx $11, %r10d, %edx; andl %r10d, %ecx; vpxor %ymm8, %ymm6, %ymm6; vpshufd $0x88, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r10d, %edx; xorl %r12d, %ecx; xorl %edx, %eax; vpsrldq $8, %ymm6, %ymm6; vpaddd %ymm6, %ymm2, %ymm2; addl %ecx, %r13d; addl %eax, %r13d; addl %r13d, %r9d; vpshufd $0x50, %ymm2, %ymm5; vpsrld $10, %ymm5, %ymm6; movl %r14d, %eax; xorl %r15d, %eax; andl %eax, %esi; xorl %r15d, %esi; rorx $2, %r14d, %ecx; rorx $13, %r14d, %edx; xorl %edx, %ecx; rorx $22, %r14d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r13d; addl 76(%rbx), %r12d; movl %r10d, %ecx; xorl %r11d, %ecx; vpsrlq $17, %ymm5, %ymm7; vpsrlq $2, %ymm7, %ymm8; rorx $6, %r9d, %eax; rorx $11, %r9d, %edx; andl %r9d, %ecx; vpxor %ymm7, %ymm6, %ymm6; vpxor %ymm8, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r9d, %edx; xorl %r11d, %ecx; xorl %edx, %eax; vpshufd $0x88, %ymm6, %ymm6; vpslldq $8, %ymm6, %ymm6; addl %ecx, %r12d; addl %eax, %r12d; addl %r12d, %r8d; vpaddd %ymm6, %ymm2, %ymm2; movl %r13d, %eax; xorl %r14d, %eax; andl %eax, %esi; xorl %r14d, %esi; rorx $2, %r13d, %ecx; rorx $13, %r13d, %edx; xorl %edx, %ecx; rorx $22, %r13d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r12d; movq 576({ctx}), %rax; vpaddd 192(%rax), %ymm2, %ymm5; vmovdqa %ymm5, 192(%rbx); addl 96(%rbx), %r11d; movl %r9d, %ecx; xorl %r10d, %ecx; vpalignr $4, %ymm3, %ymm0, %ymm5; vpalignr $4, %ymm1, %ymm2, %ymm6; rorx $6, %r8d, %eax; rorx $11, %r8d, %edx; andl %r8d, %ecx; vpaddd %ymm6, %ymm3, %ymm3; vpsrld $7, %ymm5, %ymm6; xorl %edx, %eax; rorx $25, %r8d, %edx; xorl %r10d, %ecx; xorl %edx, %eax; vpsrld $3, %ymm5, %ymm7; vpslld $14, %ymm5, %ymm8; addl %ecx, %r11d; addl %eax, %r11d; addl %r11d, %r15d; vpxor %ymm6, %ymm7, %ymm7; vpsrld $11, %ymm6, %ymm6; movl %r12d, %eax; xorl %r13d, %eax; andl %eax, %esi; xorl %r13d, %esi; rorx $2, %r12d, %ecx; rorx $13, %r12d, %edx; xorl %edx, %ecx; rorx $22, %r12d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r11d; addl 100(%rbx), %r10d; movl %r8d, %ecx; xorl %r9d, %ecx; vpxor %ymm8, %ymm7, %ymm7; vpslld $11, %ymm8, %ymm8; rorx $6, %r15d, %eax; rorx $11, %r15d, %edx; andl %r15d, %ecx; vpxor %ymm6, %ymm7, %ymm7; vpxor %ymm8, %ymm7, %ymm7; xorl %edx, %eax; rorx $25, %r15d, %edx; xorl %r9d, %ecx; xorl %edx, %eax; vpaddd %ymm7, %ymm3, %ymm3; vpshufd $0xfa, %ymm2, %ymm5; addl %ecx, %r10d; addl %eax, %r10d; addl %r10d, %r14d; vpsrld $10, %ymm5, %ymm6; vpsrlq $17, %ymm5, %ymm7; movl %r11d, %eax; xorl %r12d, %eax; andl %eax, %esi; xorl %r12d, %esi; rorx $2, %r11d, %ecx; rorx $13, %r11d, %edx; xorl %edx, %ecx; rorx $22, %r11d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r10d; addl 104(%rbx), %r9d; movl %r15d, %ecx; xorl %r8d, %ecx; vpsrlq $2, %ymm7, %ymm8; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r14d, %eax; rorx $11, %r14d, %edx; andl %r14d, %ecx; vpxor %ymm8, %ymm6, %ymm6; vpshufd $0x88, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r14d, %edx; xorl %r8d, %ecx; xorl %edx, %eax; vpsrldq $8, %ymm6, %ymm6; vpaddd %ymm6, %ymm3, %ymm3; addl %ecx, %r9d; addl %eax, %r9d; addl %r9d, %r13d; vpshufd $0x50, %ymm3, %ymm5; vpsrld $10, %ymm5, %ymm6; movl %r10d, %eax; xorl %r11d, %eax; andl %eax, %esi; xorl %r11d, %esi; rorx $2, %r10d, %ecx; rorx $13, %r10d, %edx; xorl %edx, %ecx; rorx $22, %r10d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r9d; addl 108(%rbx), %r8d; movl %r14d, %ecx; xorl %r15d, %ecx; vpsrlq $17, %ymm5, %ymm7; vpsrlq $2, %ymm7, %ymm8; rorx $6, %r13d, %eax; rorx $11, %r13d, %edx; andl %r13d, %ecx; vpxor %ymm7, %ymm6, %ymm6; vpxor %ymm8, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r13d, %edx; xorl %r15d, %ecx; xorl %edx, %eax; vpshufd $0x88, %ymm6, %ymm6; vpslldq $8, %ymm6, %ymm6; addl %ecx, %r8d; addl %eax, %r8d; addl %r8d, %r12d; vpaddd %ymm6, %ymm3, %ymm3; movl %r9d, %eax; xorl %r10d, %eax; andl %eax, %esi; xorl %r10d, %esi; rorx $2, %r9d, %ecx; rorx $13, %r9d, %edx; xorl %edx, %ecx; rorx $22, %r9d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r8d; movq 576({ctx}), %rax; vpaddd 224(%rax), %ymm3, %ymm5; vmovdqa %ymm5, 224(%rbx); addq $128, %rbx; addq $128, 576({ctx}); decq 584({ctx}); jnz 2b; movq $0, 592({ctx}); movq $2, 584({ctx}); 3:; addl 0(%rbx), %r15d; movl %r13d, %ecx; xorl %r14d, %ecx; rorx $6, %r12d, %eax; rorx $11, %r12d, %edx; andl %r12d, %ecx; xorl %edx, %eax; rorx $25, %r12d, %edx; xorl %r14d, %ecx; xorl %edx, %eax; addl %ecx, %r15d; addl %eax, %r15d; addl %r15d, %r11d; movl %r8d, %eax; xorl %r9d, %eax; andl %eax, %esi; xorl %r9d, %esi; rorx $2, %r8d, %ecx; rorx $13, %r8d, %edx; xorl %edx, %ecx; rorx $22, %r8d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r15d; addl 4(%rbx), %r14d; movl %r12d, %ecx; xorl %r13d, %ecx; rorx $6, %r11d, %eax; rorx $11, %r11d, %edx; andl %r11d, %ecx; xorl %edx, %eax; rorx $25, %r11d, %edx; xorl %r13d, %ecx; xorl %edx, %eax; addl %ecx, %r14d; addl %eax, %r14d; addl %r14d, %r10d; movl %r15d, %eax; xorl %r8d, %eax; andl %eax, %esi; xorl %r8d, %esi; rorx $2, %r15d, %ecx; rorx $13, %r15d, %edx; xorl %edx, %ecx; rorx $22, %r15d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r14d; addl 8(%rbx), %r13d; movl %r11d, %ecx; xorl %r12d, %ecx; rorx $6, %r10d, %eax; rorx $11, %r10d, %edx; andl %r10d, %ecx; xorl %edx, %eax; rorx $25, %r10d, %edx; xorl %r12d, %ecx; xorl %edx, %eax; addl %ecx, %r13d; addl %eax, %r13d; addl %r13d, %r9d; movl %r14d, %eax; xorl %r15d, %eax; andl %eax, %esi; xorl %r15d, %esi; rorx $2, %r14d, %ecx; rorx $13, %r14d, %edx; xorl %edx, %ecx; rorx $22, %r14d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r13d; addl 12(%rbx), %r12d; movl %r10d, %ecx; xorl %r11d, %ecx; rorx $6, %r9d, %eax; rorx $11, %r9d, %edx; andl %r9d, %ecx; xorl %edx, %eax; rorx $25, %r9d, %edx; xorl %r11d, %ecx; xorl %edx, %eax; addl %ecx, %r12d; addl %eax, %r12d; addl %r12d, %r8d; movl %r13d, %eax; xorl %r14d, %eax; andl %eax, %esi; xorl %r14d, %esi; rorx $2, %r13d, %ecx; rorx $13, %r13d, %edx; xorl %edx, %ecx; rorx $22, %r13d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r12d; addl 32(%rbx), %r11d; movl %r9d, %ecx; xorl %r10d, %ecx; rorx $6, %r8d, %eax; rorx $11, %r8d, %edx; andl %r8d, %ecx; xorl %edx, %eax; rorx $25, %r8d, %edx; xorl %r10d, %ecx; xorl %edx, %eax; addl %ecx, %r11d; addl %eax, %r11d; addl %r11d, %r15d; movl %r12d, %eax; xorl %r13d, %eax; andl %eax, %esi; xorl %r13d, %esi; rorx $2, %r12d, %ecx; rorx $13, %r12d, %edx; xorl %edx, %ecx; rorx $22, %r12d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r11d; addl 36(%rbx), %r10d; movl %r8d, %ecx; xorl %r9d, %ecx; rorx $6, %r15d, %eax; rorx $11, %r15d, %edx; andl %r15d, %ecx; xorl %edx, %eax; rorx $25, %r15d, %edx; xorl %r9d, %ecx; xorl %edx, %eax; addl %ecx, %r10d; addl %eax, %r10d; addl %r10d, %r14d; movl %r11d, %eax; xorl %r12d, %eax; andl %eax, %esi; xorl %r12d, %esi; rorx $2, %r11d, %ecx; rorx $13, %r11d, %edx; xorl %edx, %ecx; rorx $22, %r11d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r10d; addl 40(%rbx), %r9d; movl %r15d, %ecx; xorl %r8d, %ecx; rorx $6, %r14d, %eax; rorx $11, %r14d, %edx; andl %r14d, %ecx; xorl %edx, %eax; rorx $25, %r14d, %edx; xorl %r8d, %ecx; xorl %edx, %eax; addl %ecx, %r9d; addl %eax, %r9d; addl %r9d, %r13d; movl %r10d, %eax; xorl %r11d, %eax; andl %eax, %esi; xorl %r11d, %esi; rorx $2, %r10d, %ecx; rorx $13, %r10d, %edx; xorl %edx, %ecx; rorx $22, %r10d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r9d; addl 44(%rbx), %r8d; movl %r14d, %ecx; xorl %r15d, %ecx; rorx $6, %r13d, %eax; rorx $11, %r13d, %edx; andl %r13d, %ecx; xorl %edx, %eax; rorx $25, %r13d, %edx; xorl %r15d, %ecx; xorl %edx, %eax; addl %ecx, %r8d; addl %eax, %r8d; addl %r8d, %r12d; movl %r9d, %eax; xorl %r10d, %eax; andl %eax, %esi; xorl %r10d, %esi; rorx $2, %r9d, %ecx; rorx $13, %r9d, %edx; xorl %edx, %ecx; rorx $22, %r9d, %edx; xorl %edx, %ecx; addl %esi, %ecx; movl %eax, %esi; addl %ecx, %r8d; addq $64, %rbx; decq 584({ctx}); jnz 3b; movq 512({ctx}), %rax; addl 0(%rax), %r8d; movl %r8d, 0(%rax); addl 4(%rax), %r9d; movl %r9d, 4(%rax); addl 8(%rax), %r10d; movl %r10d, 8(%rax); addl 12(%rax), %r11d; movl %r11d, 12(%rax); addl 16(%rax), %r12d; movl %r12d, 16(%rax); addl 20(%rax), %r13d; movl %r13d, 20(%rax); addl 24(%rax), %r14d; movl %r14d, 24(%rax); addl 28(%rax), %r15d; movl %r15d, 28(%rax); cmpq $0, 592({ctx}); jne 4f; movq $1, 592({ctx}); movl %r9d, %esi; xorl %r10d, %esi; leaq 16({ctx}), %rbx; movq $8, 584({ctx}); jmp 3b; 4:; addq $128, 520({ctx}); decq 528({ctx}); jnz 1b; vzeroupper",
+      {
+        in: { ctx },
+        clobbers: [
+          "rax", "rbx", "rcx", "rdx", "rsi",
+          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8",
+          "cc", "memory",
+        ],
+      },
+    );
   }
 }
 
 @target("x86_64")
-@targetFeature("+avx2,+bmi,+bmi2")
 function sha256Compress2xAvx2(state: Pointer<u32>, src: Pointer<u8>, pairs: usize): void {
-  let wk: Array<u32, 128> = Array.fill(0);
-  const wp = Pointer.of(wk[0]);
-  const kp2 = Pointer.of(SHA256_K2.data[0]);
-  const zero: V256 = { a: 0, b: 0, c: 0, d: 0 };
+  let ctxBuf: Array<u64, 80> = Array.fill(0);
+  const ctxAddr = (Pointer.of(ctxBuf[0]).address() + 31) & ~(31 as usize);
+  const ctxU64 = unsafe Pointer.fromAddress<u64>(ctxAddr);
+  const ctxBytes = unsafe ctxU64.cast<u8>();
+  unsafe {
+    ctxU64.add(64).write(state.address() as u64);
+    ctxU64.add(65).write(src.address() as u64);
+    ctxU64.add(66).write(pairs as u64);
+    ctxU64.add(67).write(Pointer.of(SHA256_K2.data[0]).address() as u64);
+    ctxU64.add(68).write(0x04050607_00010203);
+    ctxU64.add(69).write(0x0c0d0e0f_08090a0b);
+    ctxU64.add(70).write(0x04050607_00010203);
+    ctxU64.add(71).write(0x0c0d0e0f_08090a0b);
+  }
+  sha256Compress2xAvx2Asm(ctxBytes);
+}
 
-  for (let pIdx: usize = 0; pIdx < pairs; pIdx += 1) {
-    const b0 = unsafe src.add(pIdx * 128);
-    const b1 = unsafe b0.add(64);
-    let x0 = unsafe jolt_v256_bswap32(jolt_v256_pair(jolt_v128_load(b0), jolt_v128_load(b1)));
-    let x1 = unsafe jolt_v256_bswap32(jolt_v256_pair(jolt_v128_load(b0.add(16)), jolt_v128_load(b1.add(16))));
-    let x2 = unsafe jolt_v256_bswap32(jolt_v256_pair(jolt_v128_load(b0.add(32)), jolt_v128_load(b1.add(32))));
-    let x3 = unsafe jolt_v256_bswap32(jolt_v256_pair(jolt_v128_load(b0.add(48)), jolt_v128_load(b1.add(48))));
-    unsafe {
-      jolt_v256_store(wp.cast<u8>(), jolt_v256_add32(x0, jolt_v256_load(kp2.cast<u8>())));
-      jolt_v256_store(wp.add(8).cast<u8>(), jolt_v256_add32(x1, jolt_v256_load(kp2.add(8).cast<u8>())));
-      jolt_v256_store(wp.add(16).cast<u8>(), jolt_v256_add32(x2, jolt_v256_load(kp2.add(16).cast<u8>())));
-      jolt_v256_store(wp.add(24).cast<u8>(), jolt_v256_add32(x3, jolt_v256_load(kp2.add(24).cast<u8>())));
-    }
-
-    let a = unsafe state.add(0).read();
-    let b = unsafe state.add(1).read();
-    let c = unsafe state.add(2).read();
-    let d = unsafe state.add(3).read();
-    let e = unsafe state.add(4).read();
-    let f = unsafe state.add(5).read();
-    let g = unsafe state.add(6).read();
-    let h = unsafe state.add(7).read();
-    let y2 = b ^ c;
-
-    unsafe {
-      for (let idx: usize = 0; idx < 96; idx += 32) {
-        x0 = sha256SchedV256(x0, x1, x2, x3, zero);
-        jolt_v256_store(wp.add(idx + 32).cast<u8>(), jolt_v256_add32(x0, jolt_v256_load(kp2.add(idx + 32).cast<u8>())));
-        h = wrap.add(h, wp.add(idx).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
-        d = wrap.add(d, h);
-        let y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22));
-        g = wrap.add(g, wp.add(idx + 1).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22));
-        f = wrap.add(f, wp.add(idx + 2).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22));
-        e = wrap.add(e, wp.add(idx + 3).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22));
-        x1 = sha256SchedV256(x1, x2, x3, x0, zero);
-        jolt_v256_store(wp.add(idx + 40).cast<u8>(), jolt_v256_add32(x1, jolt_v256_load(kp2.add(idx + 40).cast<u8>())));
-        d = wrap.add(d, wp.add(idx + 8).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22));
-        c = wrap.add(c, wp.add(idx + 9).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22));
-        b = wrap.add(b, wp.add(idx + 10).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22));
-        a = wrap.add(a, wp.add(idx + 11).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22));
-        x2 = sha256SchedV256(x2, x3, x0, x1, zero);
-        jolt_v256_store(wp.add(idx + 48).cast<u8>(), jolt_v256_add32(x2, jolt_v256_load(kp2.add(idx + 48).cast<u8>())));
-        h = wrap.add(h, wp.add(idx + 16).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
-        d = wrap.add(d, h);
-        y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22));
-        g = wrap.add(g, wp.add(idx + 17).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22));
-        f = wrap.add(f, wp.add(idx + 18).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22));
-        e = wrap.add(e, wp.add(idx + 19).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22));
-        x3 = sha256SchedV256(x3, x0, x1, x2, zero);
-        jolt_v256_store(wp.add(idx + 56).cast<u8>(), jolt_v256_add32(x3, jolt_v256_load(kp2.add(idx + 56).cast<u8>())));
-        d = wrap.add(d, wp.add(idx + 24).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22));
-        c = wrap.add(c, wp.add(idx + 25).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22));
-        b = wrap.add(b, wp.add(idx + 26).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22));
-        a = wrap.add(a, wp.add(idx + 27).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22));
-      }
-      for (let tailIdx: usize = 96; tailIdx < 128; tailIdx += 16) {
-        h = wrap.add(h, wp.add(tailIdx).read());
-        h = wrap.add(h, e & f);
-        h = wrap.add(h, (~e) & g);
-        h = wrap.add(h, rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25));
-        d = wrap.add(d, h);
-        let y1 = a ^ b;
-        h = wrap.add(h, (y1 & y2) ^ b);
-        y2 = y1;
-        h = wrap.add(h, rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22));
-        g = wrap.add(g, wp.add(tailIdx + 1).read());
-        g = wrap.add(g, d & e);
-        g = wrap.add(g, (~d) & f);
-        g = wrap.add(g, rotr32(d, 6) ^ rotr32(d, 11) ^ rotr32(d, 25));
-        c = wrap.add(c, g);
-        y1 = h ^ a;
-        g = wrap.add(g, (y1 & y2) ^ a);
-        y2 = y1;
-        g = wrap.add(g, rotr32(h, 2) ^ rotr32(h, 13) ^ rotr32(h, 22));
-        f = wrap.add(f, wp.add(tailIdx + 2).read());
-        f = wrap.add(f, c & d);
-        f = wrap.add(f, (~c) & e);
-        f = wrap.add(f, rotr32(c, 6) ^ rotr32(c, 11) ^ rotr32(c, 25));
-        b = wrap.add(b, f);
-        y1 = g ^ h;
-        f = wrap.add(f, (y1 & y2) ^ h);
-        y2 = y1;
-        f = wrap.add(f, rotr32(g, 2) ^ rotr32(g, 13) ^ rotr32(g, 22));
-        e = wrap.add(e, wp.add(tailIdx + 3).read());
-        e = wrap.add(e, b & c);
-        e = wrap.add(e, (~b) & d);
-        e = wrap.add(e, rotr32(b, 6) ^ rotr32(b, 11) ^ rotr32(b, 25));
-        a = wrap.add(a, e);
-        y1 = f ^ g;
-        e = wrap.add(e, (y1 & y2) ^ g);
-        y2 = y1;
-        e = wrap.add(e, rotr32(f, 2) ^ rotr32(f, 13) ^ rotr32(f, 22));
-        d = wrap.add(d, wp.add(tailIdx + 8).read());
-        d = wrap.add(d, a & b);
-        d = wrap.add(d, (~a) & c);
-        d = wrap.add(d, rotr32(a, 6) ^ rotr32(a, 11) ^ rotr32(a, 25));
-        h = wrap.add(h, d);
-        y1 = e ^ f;
-        d = wrap.add(d, (y1 & y2) ^ f);
-        y2 = y1;
-        d = wrap.add(d, rotr32(e, 2) ^ rotr32(e, 13) ^ rotr32(e, 22));
-        c = wrap.add(c, wp.add(tailIdx + 9).read());
-        c = wrap.add(c, h & a);
-        c = wrap.add(c, (~h) & b);
-        c = wrap.add(c, rotr32(h, 6) ^ rotr32(h, 11) ^ rotr32(h, 25));
-        g = wrap.add(g, c);
-        y1 = d ^ e;
-        c = wrap.add(c, (y1 & y2) ^ e);
-        y2 = y1;
-        c = wrap.add(c, rotr32(d, 2) ^ rotr32(d, 13) ^ rotr32(d, 22));
-        b = wrap.add(b, wp.add(tailIdx + 10).read());
-        b = wrap.add(b, g & h);
-        b = wrap.add(b, (~g) & a);
-        b = wrap.add(b, rotr32(g, 6) ^ rotr32(g, 11) ^ rotr32(g, 25));
-        f = wrap.add(f, b);
-        y1 = c ^ d;
-        b = wrap.add(b, (y1 & y2) ^ d);
-        y2 = y1;
-        b = wrap.add(b, rotr32(c, 2) ^ rotr32(c, 13) ^ rotr32(c, 22));
-        a = wrap.add(a, wp.add(tailIdx + 11).read());
-        a = wrap.add(a, f & g);
-        a = wrap.add(a, (~f) & h);
-        a = wrap.add(a, rotr32(f, 6) ^ rotr32(f, 11) ^ rotr32(f, 25));
-        e = wrap.add(e, a);
-        y1 = b ^ c;
-        a = wrap.add(a, (y1 & y2) ^ c);
-        y2 = y1;
-        a = wrap.add(a, rotr32(b, 2) ^ rotr32(b, 13) ^ rotr32(b, 22));
-      }
-      state.add(0).write(wrap.add(state.add(0).read(), a));
-      state.add(1).write(wrap.add(state.add(1).read(), b));
-      state.add(2).write(wrap.add(state.add(2).read(), c));
-      state.add(3).write(wrap.add(state.add(3).read(), d));
-      state.add(4).write(wrap.add(state.add(4).read(), e));
-      state.add(5).write(wrap.add(state.add(5).read(), f));
-      state.add(6).write(wrap.add(state.add(6).read(), g));
-      state.add(7).write(wrap.add(state.add(7).read(), h));
-    }
-    sha256Rounds64Block1(state, wp);
+@target("x86_64")
+function sha256Compress8xAvx2Asm(ctx: Pointer<u8>): void {
+  unsafe {
+    asm(
+      "vmovdqa 6176({ctx}), %ymm15; leaq 2048({ctx}), %rbx; movq %rbx, 6208({ctx}); leaq 4096({ctx}), %rdx; movq %rdx, 6216({ctx}); movq 6152({ctx}), %rax; movq 6168({ctx}), %rcx; vmovdqu 0(%rax), %xmm0; vinserti128 $1, 256(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 64(%rax), %xmm1; vinserti128 $1, 320(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 128(%rax), %xmm2; vinserti128 $1, 384(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 192(%rax), %xmm3; vinserti128 $1, 448(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 0({ctx}); vpbroadcastd 0(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 0(%rbx); vmovdqa %ymm1, 32({ctx}); vpbroadcastd 4(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 32(%rbx); vmovdqa %ymm2, 64({ctx}); vpbroadcastd 8(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 64(%rbx); vmovdqa %ymm3, 96({ctx}); vpbroadcastd 12(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 96(%rbx); vmovdqu 16(%rax), %xmm0; vinserti128 $1, 272(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 80(%rax), %xmm1; vinserti128 $1, 336(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 144(%rax), %xmm2; vinserti128 $1, 400(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 208(%rax), %xmm3; vinserti128 $1, 464(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 128({ctx}); vpbroadcastd 16(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 128(%rbx); vmovdqa %ymm1, 160({ctx}); vpbroadcastd 20(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 160(%rbx); vmovdqa %ymm2, 192({ctx}); vpbroadcastd 24(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 192(%rbx); vmovdqa %ymm3, 224({ctx}); vpbroadcastd 28(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 224(%rbx); vmovdqu 32(%rax), %xmm0; vinserti128 $1, 288(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 96(%rax), %xmm1; vinserti128 $1, 352(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 160(%rax), %xmm2; vinserti128 $1, 416(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 224(%rax), %xmm3; vinserti128 $1, 480(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 256({ctx}); vpbroadcastd 32(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 256(%rbx); vmovdqa %ymm1, 288({ctx}); vpbroadcastd 36(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 288(%rbx); vmovdqa %ymm2, 320({ctx}); vpbroadcastd 40(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 320(%rbx); vmovdqa %ymm3, 352({ctx}); vpbroadcastd 44(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 352(%rbx); vmovdqu 48(%rax), %xmm0; vinserti128 $1, 304(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 112(%rax), %xmm1; vinserti128 $1, 368(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 176(%rax), %xmm2; vinserti128 $1, 432(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 240(%rax), %xmm3; vinserti128 $1, 496(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 384({ctx}); vpbroadcastd 48(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 384(%rbx); vmovdqa %ymm1, 416({ctx}); vpbroadcastd 52(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 416(%rbx); vmovdqa %ymm2, 448({ctx}); vpbroadcastd 56(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 448(%rbx); vmovdqa %ymm3, 480({ctx}); vpbroadcastd 60(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 480(%rbx); leaq 512({ctx}), %rax; leaq 512(%rbx), %rbx; addq $64, %rcx; movq $48, %rdx; 1:; vmovdqa -512(%rax), %ymm0; vmovdqa -480(%rax), %ymm1; vmovdqa -64(%rax), %ymm2; vmovdqa -224(%rax), %ymm3; vpaddd %ymm3, %ymm0, %ymm0; vpsrld $7, %ymm1, %ymm3; vpslld $25, %ymm1, %ymm4; vpxor %ymm4, %ymm3, %ymm3; vpsrld $18, %ymm1, %ymm4; vpslld $14, %ymm1, %ymm5; vpxor %ymm4, %ymm3, %ymm3; vpxor %ymm5, %ymm3, %ymm3; vpsrld $3, %ymm1, %ymm4; vpxor %ymm4, %ymm3, %ymm3; vpsrld $17, %ymm2, %ymm6; vpslld $15, %ymm2, %ymm7; vpxor %ymm7, %ymm6, %ymm6; vpsrld $19, %ymm2, %ymm7; vpslld $13, %ymm2, %ymm8; vpxor %ymm7, %ymm6, %ymm6; vpxor %ymm8, %ymm6, %ymm6; vpsrld $10, %ymm2, %ymm7; vpxor %ymm7, %ymm6, %ymm6; vpaddd %ymm3, %ymm0, %ymm0; vpaddd %ymm6, %ymm0, %ymm0; vmovdqa %ymm0, 0(%rax); vpbroadcastd 0(%rcx), %ymm9; vpaddd %ymm9, %ymm0, %ymm0; vmovdqa %ymm0, 0(%rbx); addq $32, %rax; addq $32, %rbx; addq $4, %rcx; decq %rdx; jnz 1b; addq $512, 6152({ctx}); decq 6160({ctx}); movq 6144({ctx}), %rax; movl 0(%rax), %r8d; movl 4(%rax), %r9d; movl 8(%rax), %r10d; movl 12(%rax), %r11d; movl 16(%rax), %r12d; movl 20(%rax), %r13d; movl 24(%rax), %r14d; movl 28(%rax), %r15d; 2:; cmpq $0, 6160({ctx}); je 7f; movq 6152({ctx}), %rax; movq 6168({ctx}), %rcx; movq 6216({ctx}), %rbx; vmovdqu 0(%rax), %xmm0; vinserti128 $1, 256(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 64(%rax), %xmm1; vinserti128 $1, 320(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 128(%rax), %xmm2; vinserti128 $1, 384(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 192(%rax), %xmm3; vinserti128 $1, 448(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 0({ctx}); vpbroadcastd 0(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 0(%rbx); vmovdqa %ymm1, 32({ctx}); vpbroadcastd 4(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 32(%rbx); vmovdqa %ymm2, 64({ctx}); vpbroadcastd 8(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 64(%rbx); vmovdqa %ymm3, 96({ctx}); vpbroadcastd 12(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 96(%rbx); vmovdqu 16(%rax), %xmm0; vinserti128 $1, 272(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 80(%rax), %xmm1; vinserti128 $1, 336(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 144(%rax), %xmm2; vinserti128 $1, 400(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 208(%rax), %xmm3; vinserti128 $1, 464(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 128({ctx}); vpbroadcastd 16(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 128(%rbx); vmovdqa %ymm1, 160({ctx}); vpbroadcastd 20(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 160(%rbx); vmovdqa %ymm2, 192({ctx}); vpbroadcastd 24(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 192(%rbx); vmovdqa %ymm3, 224({ctx}); vpbroadcastd 28(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 224(%rbx); vmovdqu 32(%rax), %xmm0; vinserti128 $1, 288(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 96(%rax), %xmm1; vinserti128 $1, 352(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 160(%rax), %xmm2; vinserti128 $1, 416(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 224(%rax), %xmm3; vinserti128 $1, 480(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 256({ctx}); vpbroadcastd 32(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 256(%rbx); vmovdqa %ymm1, 288({ctx}); vpbroadcastd 36(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 288(%rbx); vmovdqa %ymm2, 320({ctx}); vpbroadcastd 40(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 320(%rbx); vmovdqa %ymm3, 352({ctx}); vpbroadcastd 44(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 352(%rbx); vmovdqu 48(%rax), %xmm0; vinserti128 $1, 304(%rax), %ymm0, %ymm0; vpshufb %ymm15, %ymm0, %ymm0; vmovdqu 112(%rax), %xmm1; vinserti128 $1, 368(%rax), %ymm1, %ymm1; vpshufb %ymm15, %ymm1, %ymm1; vmovdqu 176(%rax), %xmm2; vinserti128 $1, 432(%rax), %ymm2, %ymm2; vpshufb %ymm15, %ymm2, %ymm2; vmovdqu 240(%rax), %xmm3; vinserti128 $1, 496(%rax), %ymm3, %ymm3; vpshufb %ymm15, %ymm3, %ymm3; vpunpckldq %ymm1, %ymm0, %ymm4; vpunpckhdq %ymm1, %ymm0, %ymm5; vpunpckldq %ymm3, %ymm2, %ymm6; vpunpckhdq %ymm3, %ymm2, %ymm7; vpunpcklqdq %ymm6, %ymm4, %ymm0; vpunpckhqdq %ymm6, %ymm4, %ymm1; vpunpcklqdq %ymm7, %ymm5, %ymm2; vpunpckhqdq %ymm7, %ymm5, %ymm3; vmovdqa %ymm0, 384({ctx}); vpbroadcastd 48(%rcx), %ymm8; vpaddd %ymm8, %ymm0, %ymm8; vmovdqa %ymm8, 384(%rbx); vmovdqa %ymm1, 416({ctx}); vpbroadcastd 52(%rcx), %ymm8; vpaddd %ymm8, %ymm1, %ymm8; vmovdqa %ymm8, 416(%rbx); vmovdqa %ymm2, 448({ctx}); vpbroadcastd 56(%rcx), %ymm8; vpaddd %ymm8, %ymm2, %ymm8; vmovdqa %ymm8, 448(%rbx); vmovdqa %ymm3, 480({ctx}); vpbroadcastd 60(%rcx), %ymm8; vpaddd %ymm8, %ymm3, %ymm8; vmovdqa %ymm8, 480(%rbx); addq $512, 6152({ctx}); decq 6160({ctx}); movq $16, 6224({ctx}); movq $0, 6232({ctx}); 3:; movq 6232({ctx}), %rax; movq 6208({ctx}), %rbx; leaq (%rbx, %rax, 4), %rbx; movl %r9d, %esi; xorl %r10d, %esi; movq $8, 6240({ctx}); 4:; movq 6224({ctx}), %rax; shlq $5, %rax; vmovdqa -512({ctx}, %rax), %ymm0; vmovdqa -480({ctx}, %rax), %ymm1; vmovdqa -64({ctx}, %rax), %ymm2; vmovdqa -224({ctx}, %rax), %ymm3; addl 0(%rbx), %r15d; movl %r13d, %ecx; xorl %r14d, %ecx; vpaddd %ymm3, %ymm0, %ymm0; rorx $6, %r12d, %eax; rorx $11, %r12d, %edx; andl %r12d, %ecx; vpsrld $7, %ymm1, %ymm3; xorl %edx, %eax; rorx $25, %r12d, %edx; xorl %r14d, %ecx; xorl %edx, %eax; vpslld $25, %ymm1, %ymm4; addl %ecx, %r15d; addl %eax, %r15d; addl %r15d, %r11d; movl %r8d, %ecx; xorl %r9d, %ecx; andl %ecx, %esi; xorl %r9d, %esi; addl %esi, %r15d; rorx $2, %r8d, %eax; rorx $13, %r8d, %edx; xorl %edx, %eax; rorx $22, %r8d, %edx; xorl %edx, %eax; addl %eax, %r15d; addl 32(%rbx), %r14d; movl %r12d, %esi; xorl %r13d, %esi; vpxor %ymm4, %ymm3, %ymm3; rorx $6, %r11d, %eax; rorx $11, %r11d, %edx; andl %r11d, %esi; vpsrld $18, %ymm1, %ymm4; xorl %edx, %eax; rorx $25, %r11d, %edx; xorl %r13d, %esi; xorl %edx, %eax; vpslld $14, %ymm1, %ymm5; addl %esi, %r14d; addl %eax, %r14d; addl %r14d, %r10d; movl %r15d, %esi; xorl %r8d, %esi; andl %esi, %ecx; xorl %r8d, %ecx; addl %ecx, %r14d; rorx $2, %r15d, %eax; rorx $13, %r15d, %edx; xorl %edx, %eax; rorx $22, %r15d, %edx; xorl %edx, %eax; addl %eax, %r14d; addl 64(%rbx), %r13d; movl %r11d, %ecx; xorl %r12d, %ecx; vpxor %ymm4, %ymm3, %ymm3; rorx $6, %r10d, %eax; rorx $11, %r10d, %edx; andl %r10d, %ecx; vpxor %ymm5, %ymm3, %ymm3; xorl %edx, %eax; rorx $25, %r10d, %edx; xorl %r12d, %ecx; xorl %edx, %eax; vpsrld $3, %ymm1, %ymm4; addl %ecx, %r13d; addl %eax, %r13d; addl %r13d, %r9d; movl %r14d, %ecx; xorl %r15d, %ecx; andl %ecx, %esi; xorl %r15d, %esi; addl %esi, %r13d; rorx $2, %r14d, %eax; rorx $13, %r14d, %edx; xorl %edx, %eax; rorx $22, %r14d, %edx; xorl %edx, %eax; addl %eax, %r13d; addl 96(%rbx), %r12d; movl %r10d, %esi; xorl %r11d, %esi; vpxor %ymm4, %ymm3, %ymm3; rorx $6, %r9d, %eax; rorx $11, %r9d, %edx; andl %r9d, %esi; vpsrld $17, %ymm2, %ymm6; xorl %edx, %eax; rorx $25, %r9d, %edx; xorl %r11d, %esi; xorl %edx, %eax; vpslld $15, %ymm2, %ymm7; addl %esi, %r12d; addl %eax, %r12d; addl %r12d, %r8d; movl %r13d, %esi; xorl %r14d, %esi; andl %esi, %ecx; xorl %r14d, %ecx; addl %ecx, %r12d; rorx $2, %r13d, %eax; rorx $13, %r13d, %edx; xorl %edx, %eax; rorx $22, %r13d, %edx; xorl %edx, %eax; addl %eax, %r12d; addl 128(%rbx), %r11d; movl %r9d, %ecx; xorl %r10d, %ecx; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r8d, %eax; rorx $11, %r8d, %edx; andl %r8d, %ecx; vpsrld $19, %ymm2, %ymm7; xorl %edx, %eax; rorx $25, %r8d, %edx; xorl %r10d, %ecx; xorl %edx, %eax; vpslld $13, %ymm2, %ymm8; addl %ecx, %r11d; addl %eax, %r11d; addl %r11d, %r15d; movl %r12d, %ecx; xorl %r13d, %ecx; andl %ecx, %esi; xorl %r13d, %esi; addl %esi, %r11d; rorx $2, %r12d, %eax; rorx $13, %r12d, %edx; xorl %edx, %eax; rorx $22, %r12d, %edx; xorl %edx, %eax; addl %eax, %r11d; addl 160(%rbx), %r10d; movl %r8d, %esi; xorl %r9d, %esi; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r15d, %eax; rorx $11, %r15d, %edx; andl %r15d, %esi; vpxor %ymm8, %ymm6, %ymm6; xorl %edx, %eax; rorx $25, %r15d, %edx; xorl %r9d, %esi; xorl %edx, %eax; vpsrld $10, %ymm2, %ymm7; addl %esi, %r10d; addl %eax, %r10d; addl %r10d, %r14d; movl %r11d, %esi; xorl %r12d, %esi; andl %esi, %ecx; xorl %r12d, %ecx; addl %ecx, %r10d; rorx $2, %r11d, %eax; rorx $13, %r11d, %edx; xorl %edx, %eax; rorx $22, %r11d, %edx; xorl %edx, %eax; addl %eax, %r10d; addl 192(%rbx), %r9d; movl %r15d, %ecx; xorl %r8d, %ecx; vpxor %ymm7, %ymm6, %ymm6; rorx $6, %r14d, %eax; rorx $11, %r14d, %edx; andl %r14d, %ecx; vpaddd %ymm3, %ymm0, %ymm0; xorl %edx, %eax; rorx $25, %r14d, %edx; xorl %r8d, %ecx; xorl %edx, %eax; vpaddd %ymm6, %ymm0, %ymm0; addl %ecx, %r9d; addl %eax, %r9d; addl %r9d, %r13d; movl %r10d, %ecx; xorl %r11d, %ecx; andl %ecx, %esi; xorl %r11d, %esi; addl %esi, %r9d; rorx $2, %r10d, %eax; rorx $13, %r10d, %edx; xorl %edx, %eax; rorx $22, %r10d, %edx; xorl %edx, %eax; addl %eax, %r9d; addl 224(%rbx), %r8d; movl %r14d, %esi; xorl %r15d, %esi; rorx $6, %r13d, %eax; rorx $11, %r13d, %edx; andl %r13d, %esi; xorl %edx, %eax; rorx $25, %r13d, %edx; xorl %r15d, %esi; xorl %edx, %eax; addl %esi, %r8d; addl %eax, %r8d; addl %r8d, %r12d; movl %r9d, %esi; xorl %r10d, %esi; andl %esi, %ecx; xorl %r10d, %ecx; addl %ecx, %r8d; rorx $2, %r9d, %eax; rorx $13, %r9d, %edx; xorl %edx, %eax; rorx $22, %r9d, %edx; xorl %edx, %eax; addl %eax, %r8d; movq 6224({ctx}), %rax; movq 6168({ctx}), %rcx; vpbroadcastd (%rcx, %rax, 4), %ymm9; incq 6224({ctx}); shlq $5, %rax; movq 6216({ctx}), %rdx; vmovdqa %ymm0, 0({ctx}, %rax); vpaddd %ymm9, %ymm0, %ymm0; vmovdqa %ymm0, 0(%rdx, %rax); addq $256, %rbx; decq 6240({ctx}); jnz 4b; movq 6144({ctx}), %rax; addl 0(%rax), %r8d; movl %r8d, 0(%rax); addl 4(%rax), %r9d; movl %r9d, 4(%rax); addl 8(%rax), %r10d; movl %r10d, 8(%rax); addl 12(%rax), %r11d; movl %r11d, 12(%rax); addl 16(%rax), %r12d; movl %r12d, 16(%rax); addl 20(%rax), %r13d; movl %r13d, 20(%rax); addl 24(%rax), %r14d; movl %r14d, 24(%rax); addl 28(%rax), %r15d; movl %r15d, 28(%rax); incq 6232({ctx}); cmpq $6, 6232({ctx}); jb 3b; 5:; movq 6232({ctx}), %rax; movq 6208({ctx}), %rbx; leaq (%rbx, %rax, 4), %rbx; movl %r9d, %esi; xorl %r10d, %esi; movq $8, 6240({ctx}); 6:; addl 0(%rbx), %r15d; movl %r13d, %ecx; xorl %r14d, %ecx; rorx $6, %r12d, %eax; rorx $11, %r12d, %edx; andl %r12d, %ecx; xorl %edx, %eax; rorx $25, %r12d, %edx; xorl %r14d, %ecx; xorl %edx, %eax; addl %ecx, %r15d; addl %eax, %r15d; addl %r15d, %r11d; movl %r8d, %ecx; xorl %r9d, %ecx; andl %ecx, %esi; xorl %r9d, %esi; addl %esi, %r15d; rorx $2, %r8d, %eax; rorx $13, %r8d, %edx; xorl %edx, %eax; rorx $22, %r8d, %edx; xorl %edx, %eax; addl %eax, %r15d; addl 32(%rbx), %r14d; movl %r12d, %esi; xorl %r13d, %esi; rorx $6, %r11d, %eax; rorx $11, %r11d, %edx; andl %r11d, %esi; xorl %edx, %eax; rorx $25, %r11d, %edx; xorl %r13d, %esi; xorl %edx, %eax; addl %esi, %r14d; addl %eax, %r14d; addl %r14d, %r10d; movl %r15d, %esi; xorl %r8d, %esi; andl %esi, %ecx; xorl %r8d, %ecx; addl %ecx, %r14d; rorx $2, %r15d, %eax; rorx $13, %r15d, %edx; xorl %edx, %eax; rorx $22, %r15d, %edx; xorl %edx, %eax; addl %eax, %r14d; addl 64(%rbx), %r13d; movl %r11d, %ecx; xorl %r12d, %ecx; rorx $6, %r10d, %eax; rorx $11, %r10d, %edx; andl %r10d, %ecx; xorl %edx, %eax; rorx $25, %r10d, %edx; xorl %r12d, %ecx; xorl %edx, %eax; addl %ecx, %r13d; addl %eax, %r13d; addl %r13d, %r9d; movl %r14d, %ecx; xorl %r15d, %ecx; andl %ecx, %esi; xorl %r15d, %esi; addl %esi, %r13d; rorx $2, %r14d, %eax; rorx $13, %r14d, %edx; xorl %edx, %eax; rorx $22, %r14d, %edx; xorl %edx, %eax; addl %eax, %r13d; addl 96(%rbx), %r12d; movl %r10d, %esi; xorl %r11d, %esi; rorx $6, %r9d, %eax; rorx $11, %r9d, %edx; andl %r9d, %esi; xorl %edx, %eax; rorx $25, %r9d, %edx; xorl %r11d, %esi; xorl %edx, %eax; addl %esi, %r12d; addl %eax, %r12d; addl %r12d, %r8d; movl %r13d, %esi; xorl %r14d, %esi; andl %esi, %ecx; xorl %r14d, %ecx; addl %ecx, %r12d; rorx $2, %r13d, %eax; rorx $13, %r13d, %edx; xorl %edx, %eax; rorx $22, %r13d, %edx; xorl %edx, %eax; addl %eax, %r12d; addl 128(%rbx), %r11d; movl %r9d, %ecx; xorl %r10d, %ecx; rorx $6, %r8d, %eax; rorx $11, %r8d, %edx; andl %r8d, %ecx; xorl %edx, %eax; rorx $25, %r8d, %edx; xorl %r10d, %ecx; xorl %edx, %eax; addl %ecx, %r11d; addl %eax, %r11d; addl %r11d, %r15d; movl %r12d, %ecx; xorl %r13d, %ecx; andl %ecx, %esi; xorl %r13d, %esi; addl %esi, %r11d; rorx $2, %r12d, %eax; rorx $13, %r12d, %edx; xorl %edx, %eax; rorx $22, %r12d, %edx; xorl %edx, %eax; addl %eax, %r11d; addl 160(%rbx), %r10d; movl %r8d, %esi; xorl %r9d, %esi; rorx $6, %r15d, %eax; rorx $11, %r15d, %edx; andl %r15d, %esi; xorl %edx, %eax; rorx $25, %r15d, %edx; xorl %r9d, %esi; xorl %edx, %eax; addl %esi, %r10d; addl %eax, %r10d; addl %r10d, %r14d; movl %r11d, %esi; xorl %r12d, %esi; andl %esi, %ecx; xorl %r12d, %ecx; addl %ecx, %r10d; rorx $2, %r11d, %eax; rorx $13, %r11d, %edx; xorl %edx, %eax; rorx $22, %r11d, %edx; xorl %edx, %eax; addl %eax, %r10d; addl 192(%rbx), %r9d; movl %r15d, %ecx; xorl %r8d, %ecx; rorx $6, %r14d, %eax; rorx $11, %r14d, %edx; andl %r14d, %ecx; xorl %edx, %eax; rorx $25, %r14d, %edx; xorl %r8d, %ecx; xorl %edx, %eax; addl %ecx, %r9d; addl %eax, %r9d; addl %r9d, %r13d; movl %r10d, %ecx; xorl %r11d, %ecx; andl %ecx, %esi; xorl %r11d, %esi; addl %esi, %r9d; rorx $2, %r10d, %eax; rorx $13, %r10d, %edx; xorl %edx, %eax; rorx $22, %r10d, %edx; xorl %edx, %eax; addl %eax, %r9d; addl 224(%rbx), %r8d; movl %r14d, %esi; xorl %r15d, %esi; rorx $6, %r13d, %eax; rorx $11, %r13d, %edx; andl %r13d, %esi; xorl %edx, %eax; rorx $25, %r13d, %edx; xorl %r15d, %esi; xorl %edx, %eax; addl %esi, %r8d; addl %eax, %r8d; addl %r8d, %r12d; movl %r9d, %esi; xorl %r10d, %esi; andl %esi, %ecx; xorl %r10d, %ecx; addl %ecx, %r8d; rorx $2, %r9d, %eax; rorx $13, %r9d, %edx; xorl %edx, %eax; rorx $22, %r9d, %edx; xorl %edx, %eax; addl %eax, %r8d; addq $256, %rbx; decq 6240({ctx}); jnz 6b; movq 6144({ctx}), %rax; addl 0(%rax), %r8d; movl %r8d, 0(%rax); addl 4(%rax), %r9d; movl %r9d, 4(%rax); addl 8(%rax), %r10d; movl %r10d, 8(%rax); addl 12(%rax), %r11d; movl %r11d, 12(%rax); addl 16(%rax), %r12d; movl %r12d, 16(%rax); addl 20(%rax), %r13d; movl %r13d, 20(%rax); addl 24(%rax), %r14d; movl %r14d, 24(%rax); addl 28(%rax), %r15d; movl %r15d, 28(%rax); incq 6232({ctx}); cmpq $8, 6232({ctx}); jb 5b; cmpq $0, 6216({ctx}); je 8f; movq 6208({ctx}), %rax; movq 6216({ctx}), %rcx; movq %rcx, 6208({ctx}); movq %rax, 6216({ctx}); jmp 2b; 7:; movq $0, 6216({ctx}); movq $0, 6232({ctx}); jmp 5b; 8:; vzeroupper",
+      {
+        in: { ctx },
+        clobbers: [
+          "rax", "rbx", "rcx", "rdx", "rsi",
+          "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+          "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+          "ymm8", "ymm9", "ymm15",
+          "cc", "memory",
+        ],
+      },
+    );
   }
 }
+
+@target("x86_64")
+function sha256Compress8xAvx2(state: Pointer<u32>, src: Pointer<u8>, chunks8: usize): void {
+  let ctxBuf: Array<u64, 788> = Array.fill(0);
+  const ctxAddr = (Pointer.of(ctxBuf[0]).address() + 31) & ~(31 as usize);
+  const ctxU64 = unsafe Pointer.fromAddress<u64>(ctxAddr);
+  const ctxBytes = unsafe ctxU64.cast<u8>();
+  unsafe {
+    ctxU64.add(768).write(state.address() as u64);
+    ctxU64.add(769).write(src.address() as u64);
+    ctxU64.add(770).write(chunks8 as u64);
+    ctxU64.add(771).write(Pointer.of(SHA256_K[0]).address() as u64);
+    ctxU64.add(772).write(0x04050607_00010203);
+    ctxU64.add(773).write(0x0c0d0e0f_08090a0b);
+    ctxU64.add(774).write(0x04050607_00010203);
+    ctxU64.add(775).write(0x0c0d0e0f_08090a0b);
+  }
+  sha256Compress8xAvx2Asm(ctxBytes);
+}
+
 @target("x86_64")
 export function sha256CompressBlocks(state: Pointer<u32>, src: Pointer<u8>, blocks: usize): void {
   const feats = cpuCryptoFeatures();
@@ -1644,16 +1234,21 @@ export function sha256CompressBlocks(state: Pointer<u32>, src: Pointer<u8>, bloc
     return;
   }
   if ((feats & CPU_X86_AVX2_BMI2) !== 0) {
-    const pairs = blocks >> 1;
-    if (pairs > 0) {
-      sha256Compress2xAvx2(state, src, pairs);
-      const done = pairs << 1;
-      if (done < blocks) {
-        sha256CompressBlocksAvx2(state, unsafe src.add(done * 64), blocks - done);
-      }
-      return;
+    let done: usize = 0;
+    const chunks8 = blocks >> 3;
+    if (chunks8 > 0) {
+      sha256Compress8xAvx2(state, src, chunks8);
+      done = chunks8 << 3;
     }
-    sha256CompressBlocksAvx2(state, src, blocks);
+    const rem = blocks - done;
+    if (rem >= 2) {
+      const pairs = rem >> 1;
+      sha256Compress2xAvx2(state, unsafe src.add(done * 64), pairs);
+      done += pairs << 1;
+    }
+    if (done < blocks) {
+      sha256CompressBlocksAvx2(state, unsafe src.add(done * 64), blocks - done);
+    }
     return;
   }
   compressBlocksScalar(state, src, blocks);
