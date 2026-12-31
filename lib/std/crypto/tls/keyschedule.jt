@@ -1,0 +1,122 @@
+import { CryptoError } from "std/crypto/encoding";
+import { Hkdf } from "std/crypto/kdf";
+import { Sha256 } from "std/crypto/sha256";
+import { Sha384 } from "std/crypto/sha512";
+import {
+  appendBytes,
+  appendU16,
+  appendU8,
+  suiteHashLen,
+  suiteKeyLen,
+  suiteUsesSha384,
+} from "std/crypto/tls/wire";
+import { bytesAlloc, bytesZero, stringToBytes } from "std/sys/libc";
+
+export type TlsTrafficKeys = {
+  key: Bytes;
+  iv: Bytes;
+};
+
+export function tlsHash(isSha384: boolean, data: Bytes): Bytes {
+  return isSha384 ? Sha384.bytes(data) : Sha256.bytes(data);
+}
+
+export function tlsHmac(isSha384: boolean, key: Bytes, data: Bytes): Bytes {
+  return isSha384 ? Sha384.hmacBytes(key, data) : Sha256.hmacBytes(key, data);
+}
+
+export function tlsHkdfExtract(isSha384: boolean, salt: Bytes, ikm: Bytes): Bytes {
+  const hLen: usize = isSha384 ? 48 : 32;
+  const actualSalt = salt.length === 0 ? bytesZero(hLen) : salt;
+  const actualIkm = ikm.length === 0 ? bytesZero(hLen) : ikm;
+  return tlsHmac(isSha384, actualSalt, actualIkm);
+}
+
+// RFC 8446 §7.1 HKDF-Expand-Label.
+export function tls13ExpandLabel(
+  isSha384: boolean,
+  secret: Bytes,
+  label: string,
+  context: Bytes,
+  length: usize,
+): Result<Bytes, CryptoError> {
+  const fullLabel = stringToBytes(`tls13 ${label}`);
+  const hkdfLabel: Bytes = [];
+  appendU16(hkdfLabel, length as u16);
+  appendU8(hkdfLabel, fullLabel.length as u8);
+  appendBytes(hkdfLabel, fullLabel);
+  appendU8(hkdfLabel, context.length as u8);
+  appendBytes(hkdfLabel, context);
+  if (isSha384) {
+    return Hkdf.expandSha384(secret, hkdfLabel, length as number);
+  }
+  return Hkdf.expandSha256(secret, hkdfLabel, length as number);
+}
+
+export function tls13DeriveSecret(
+  isSha384: boolean,
+  secret: Bytes,
+  label: string,
+  transcriptHash: Bytes,
+): Result<Bytes, CryptoError> {
+  const hLen: usize = isSha384 ? 48 : 32;
+  return tls13ExpandLabel(isSha384, secret, label, transcriptHash, hLen);
+}
+
+export function tls13EmptyHash(isSha384: boolean): Bytes {
+  return tlsHash(isSha384, []);
+}
+
+export function tls13DeriveTrafficKeys(
+  suite: u16,
+  secret: Bytes,
+): Result<TlsTrafficKeys, CryptoError> {
+  const isSha384 = suiteUsesSha384(suite);
+  const kLen = suiteKeyLen(suite);
+  const key = try tls13ExpandLabel(isSha384, secret, "key", [], kLen);
+  const iv = try tls13ExpandLabel(isSha384, secret, "iv", [], 12);
+  return Ok({ key, iv });
+}
+
+export function tls13FinishedVerifyData(
+  isSha384: boolean,
+  baseKey: Bytes,
+  transcriptHash: Bytes,
+): Result<Bytes, CryptoError> {
+  const hLen: usize = isSha384 ? 48 : 32;
+  const finishedKey = try tls13ExpandLabel(isSha384, baseKey, "finished", [], hLen);
+  return Ok(tlsHmac(isSha384, finishedKey, transcriptHash));
+}
+
+export function tls13UpdateTrafficSecret(
+  suite: u16,
+  currentSecret: Bytes,
+): Result<Bytes, CryptoError> {
+  const isSha384 = suiteUsesSha384(suite);
+  const hLen = suiteHashLen(suite);
+  return tls13ExpandLabel(isSha384, currentSecret, "traffic upd", [], hLen);
+}
+
+export function tls13BuildCertVerifyInput(isServer: boolean, transcriptHash: Bytes): Bytes {
+  const ctx = stringToBytes(
+    isServer ? "TLS 1.3, server CertificateVerify" : "TLS 1.3, client CertificateVerify",
+  );
+  const out = bytesAlloc(64 + (ctx.length as usize) + 1 + (transcriptHash.length as usize));
+  unsafe {
+    const p = out.pointer();
+    for (let i: usize = 0; i < 64; i += 1) {
+      p.add(i).write(0x20);
+    }
+    let off: usize = 64;
+    for (let i: usize = 0; i < (ctx.length as usize); i += 1) {
+      p.add(off + i).write(ctx.pointer().add(i).read());
+    }
+    off += ctx.length as usize;
+    p.add(off).write(0x00);
+    off += 1;
+    for (let i: usize = 0; i < (transcriptHash.length as usize); i += 1) {
+      p.add(off + i).write(transcriptHash.pointer().add(i).read());
+    }
+  }
+  return out;
+}

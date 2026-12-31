@@ -17,7 +17,7 @@ import { ctBarrierU8, wipePtr } from "std/crypto/hw";
 import { randomBytes } from "std/crypto/random";
 import { Sha256 } from "std/crypto/sha256";
 import { Sha384, Sha512 } from "std/crypto/sha512";
-import { bytesAlloc, memcpy } from "std/sys/libc";
+import { bytesAlloc, bytesZero, memcpy } from "std/sys/libc";
 
 export enum RsaHash {
   Sha256,
@@ -374,7 +374,7 @@ export class Rsa {
     const saltStart = psEnd + 1;
     const saltLen = dbLen - saltStart;
 
-    const mPrime = bytesAlloc(8 + hLen + saltLen);
+    const mPrime = bytesZero(8 + hLen + saltLen);
     unsafe {
       const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
       if (saltLen > 0) {
@@ -421,7 +421,7 @@ export class Rsa {
     }
 
     const salt = randomBytes(sLen as number);
-    const mPrime = bytesAlloc(8 + hLen + sLen);
+    const mPrime = bytesZero(8 + hLen + sLen);
     unsafe {
       const _c1 = memcpy(mPrime.pointer().add(8), digest.pointer(), hLen);
       const _c2 = memcpy(mPrime.pointer().add(8 + hLen), salt.pointer(), sLen);
@@ -429,7 +429,7 @@ export class Rsa {
     const h = hashBytes(hash, mPrime);
 
     const dbLen = emLen - hLen - 1;
-    const db = bytesAlloc(dbLen);
+    const db = bytesZero(dbLen);
     const psLen = dbLen - sLen - 1;
     unsafe {
       db.pointer().add(psLen).write(0x01);

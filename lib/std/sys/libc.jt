@@ -7,6 +7,7 @@ declare function jolt_string_from_ptr(src: Pointer<u8>, length: usize): string;
 declare function jolt_string_from_owned_buf(block: Pointer<u8>, length: usize): string;
 declare function jolt_bytes_from_ptr(src: Pointer<u8>, length: usize): Bytes;
 declare function jolt_bytes_alloc(length: usize): Bytes;
+declare function jolt_bytes_fill(length: usize, byte: u8): Bytes;
 declare function jolt_bytes_append_string(place: Pointer<Pointer<u8>>, text: string): void;
 @extern("C")
 declare function jolt_bytes_append_ptr(place: Pointer<Pointer<u8>>, src: Pointer<u8>, len: usize): void;
@@ -106,6 +107,10 @@ export function bytesFromPtr(ptr: Pointer<u8>, len: usize): Bytes {
 
 export function bytesAlloc(len: usize): Bytes {
   return jolt_bytes_alloc(len);
+}
+
+export function bytesZero(len: usize): Bytes {
+  return jolt_bytes_fill(len, 0);
 }
 
 export function bytesAppendPtr(mut dst: Bytes, src: Pointer<u8>, len: usize): void {

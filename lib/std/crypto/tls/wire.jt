@@ -1,0 +1,305 @@
+import { CryptoError } from "std/crypto/encoding";
+import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+
+export const TLS_VERSION_1_0: u16 = 0x0301;
+export const TLS_VERSION_1_2: u16 = 0x0303;
+export const TLS_VERSION_1_3: u16 = 0x0304;
+
+export const CONTENT_CHANGE_CIPHER_SPEC: u8 = 20;
+export const CONTENT_ALERT: u8 = 21;
+export const CONTENT_HANDSHAKE: u8 = 22;
+export const CONTENT_APPLICATION_DATA: u8 = 23;
+
+export const HS_CLIENT_HELLO: u8 = 1;
+export const HS_SERVER_HELLO: u8 = 2;
+export const HS_NEW_SESSION_TICKET: u8 = 4;
+export const HS_ENCRYPTED_EXTENSIONS: u8 = 8;
+export const HS_CERTIFICATE: u8 = 11;
+export const HS_SERVER_KEY_EXCHANGE: u8 = 12;
+export const HS_CERTIFICATE_REQUEST: u8 = 13;
+export const HS_SERVER_HELLO_DONE: u8 = 14;
+export const HS_CERTIFICATE_VERIFY: u8 = 15;
+export const HS_CLIENT_KEY_EXCHANGE: u8 = 16;
+export const HS_FINISHED: u8 = 20;
+export const HS_KEY_UPDATE: u8 = 24;
+export const HS_MESSAGE_HASH: u8 = 254;
+
+// TLS 1.3 cipher suites (RFC 8446).
+export const SUITE_TLS_AES_128_GCM_SHA256: u16 = 0x1301;
+export const SUITE_TLS_AES_256_GCM_SHA384: u16 = 0x1302;
+export const SUITE_TLS_CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+
+// Modern AEAD-only TLS 1.2 cipher suites (RFC 5289 / RFC 7905).
+export const SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256: u16 = 0xc02b;
+export const SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256: u16 = 0xc02f;
+export const SUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: u16 = 0xc02c;
+export const SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: u16 = 0xc030;
+export const SUITE_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256: u16 = 0xcca9;
+export const SUITE_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256: u16 = 0xcca8;
+
+// Named key-exchange groups.
+export const GROUP_SECP256R1: u16 = 0x0017;
+export const GROUP_SECP384R1: u16 = 0x0018;
+export const GROUP_X25519: u16 = 0x001d;
+export const GROUP_X25519MLKEM768: u16 = 0x11ec;
+
+// Signature schemes (RFC 8446 §4.2.3).
+export const SIG_RSA_PKCS1_SHA256: u16 = 0x0401;
+export const SIG_RSA_PKCS1_SHA384: u16 = 0x0501;
+export const SIG_RSA_PKCS1_SHA512: u16 = 0x0601;
+export const SIG_ECDSA_SECP256R1_SHA256: u16 = 0x0403;
+export const SIG_ECDSA_SECP384R1_SHA384: u16 = 0x0503;
+export const SIG_RSA_PSS_RSAE_SHA256: u16 = 0x0804;
+export const SIG_RSA_PSS_RSAE_SHA384: u16 = 0x0805;
+export const SIG_RSA_PSS_RSAE_SHA512: u16 = 0x0806;
+export const SIG_ED25519: u16 = 0x0807;
+
+// Extension types.
+export const EXT_SERVER_NAME: u16 = 0x0000;
+export const EXT_SUPPORTED_GROUPS: u16 = 0x000a;
+export const EXT_EC_POINT_FORMATS: u16 = 0x000b;
+export const EXT_SIGNATURE_ALGORITHMS: u16 = 0x000d;
+export const EXT_ALPN: u16 = 0x0010;
+export const EXT_EXTENDED_MASTER_SECRET: u16 = 0x0017;
+export const EXT_PRE_SHARED_KEY: u16 = 0x0029;
+export const EXT_SUPPORTED_VERSIONS: u16 = 0x002b;
+export const EXT_PSK_KEY_EXCHANGE_MODES: u16 = 0x002d;
+export const EXT_KEY_SHARE: u16 = 0x0033;
+export const EXT_RENEGOTIATION_INFO: u16 = 0xff01;
+
+export const ALERT_WARNING: u8 = 1;
+export const ALERT_FATAL: u8 = 2;
+export const ALERT_CLOSE_NOTIFY: u8 = 0;
+export const ALERT_UNEXPECTED_MESSAGE: u8 = 10;
+export const ALERT_BAD_RECORD_MAC: u8 = 20;
+export const ALERT_HANDSHAKE_FAILURE: u8 = 40;
+export const ALERT_BAD_CERTIFICATE: u8 = 42;
+export const ALERT_ILLEGAL_PARAMETER: u8 = 47;
+export const ALERT_DECODE_ERROR: u8 = 50;
+export const ALERT_DECRYPT_ERROR: u8 = 51;
+export const ALERT_PROTOCOL_VERSION: u8 = 70;
+export const ALERT_MISSING_EXTENSION: u8 = 109;
+export const ALERT_NO_APPLICATION_PROTOCOL: u8 = 120;
+
+// RFC 8446 §4.1.3 special ServerHello.random indicating HelloRetryRequest.
+export const HRR_RANDOM: Array<u8, 32> = [
+  0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11,
+  0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+  0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e,
+  0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+];
+
+export function suiteUsesSha384(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+  );
+}
+
+export function suiteHashLen(suite: u16): usize {
+  return suiteUsesSha384(suite) ? 48 : 32;
+}
+
+export function suiteKeyLen(suite: u16): usize {
+  if (
+    suite === SUITE_TLS_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+  ) {
+    return 16;
+  }
+  return 32;
+}
+
+export function appendU8(out: Bytes, v: u8): void {
+  out.push(v);
+}
+
+export function appendU16(out: Bytes, v: u16): void {
+  out.push((v >> 8) as u8);
+  out.push((v & 0xff) as u8);
+}
+
+export function appendU24(out: Bytes, v: u32): void {
+  out.push(((v >> 16) & 0xff) as u8);
+  out.push(((v >> 8) & 0xff) as u8);
+  out.push((v & 0xff) as u8);
+}
+
+export function appendU32(out: Bytes, v: u32): void {
+  out.push(((v >> 24) & 0xff) as u8);
+  out.push(((v >> 16) & 0xff) as u8);
+  out.push(((v >> 8) & 0xff) as u8);
+  out.push((v & 0xff) as u8);
+}
+
+export function appendBytes(out: Bytes, src: Bytes): void {
+  const len = src.length as usize;
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(unsafe src.pointer().add(i).read());
+  }
+}
+
+export function appendBytesSlice(out: Bytes, src: Bytes, start: usize, end: usize): void {
+  for (let i: usize = start; i < end; i += 1) {
+    out.push(unsafe src.pointer().add(i).read());
+  }
+}
+
+export function appendVec8(out: Bytes, payload: Bytes): void {
+  appendU8(out, payload.length as u8);
+  appendBytes(out, payload);
+}
+
+export function appendVec16(out: Bytes, payload: Bytes): void {
+  appendU16(out, payload.length as u16);
+  appendBytes(out, payload);
+}
+
+export function appendVec24(out: Bytes, payload: Bytes): void {
+  appendU24(out, payload.length as u32);
+  appendBytes(out, payload);
+}
+
+export function wrapHandshakeMsg(msgType: u8, body: Bytes): Bytes {
+  const out = bytesAlloc(4 + (body.length as usize));
+  const len = body.length as u32;
+  unsafe {
+    const p = out.pointer();
+    p.write(msgType);
+    p.add(1).write(((len >> 16) & 0xff) as u8);
+    p.add(2).write(((len >> 8) & 0xff) as u8);
+    p.add(3).write((len & 0xff) as u8);
+    if (body.length > 0) {
+      const _c = memcpy(p.add(4), body.pointer(), body.length as usize);
+    }
+  }
+  return out;
+}
+
+export function readU16Be(buf: Bytes, off: usize): u16 {
+  unsafe {
+    const p = buf.pointer().add(off);
+    return ((p.read() as u16) << 8) | (p.add(1).read() as u16);
+  }
+}
+
+export function readU24Be(buf: Bytes, off: usize): u32 {
+  unsafe {
+    const p = buf.pointer().add(off);
+    return ((p.read() as u32) << 16) | ((p.add(1).read() as u32) << 8) | (p.add(2).read() as u32);
+  }
+}
+
+export function readU32Be(buf: Bytes, off: usize): u32 {
+  unsafe {
+    const p = buf.pointer().add(off);
+    return (
+      ((p.read() as u32) << 24) |
+      ((p.add(1).read() as u32) << 16) |
+      ((p.add(2).read() as u32) << 8) |
+      (p.add(3).read() as u32)
+    );
+  }
+}
+
+export function sliceBytes(buf: Bytes, start: usize, end: usize): Bytes {
+  const len = end > start ? end - start : 0;
+  const out = bytesAlloc(len);
+  if (len > 0) {
+    const _c = unsafe memcpy(out.pointer(), buf.pointer().add(start), len);
+  }
+  return out;
+}
+
+export function bytesEqual(a: Bytes, b: Bytes): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  const len = a.length as usize;
+  unsafe {
+    const pa = a.pointer();
+    const pb = b.pointer();
+    for (let i: usize = 0; i < len; i += 1) {
+      if (pa.add(i).read() !== pb.add(i).read()) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function isHrrRandom(rnd: Bytes): boolean {
+  if (rnd.length !== 32) {
+    return false;
+  }
+  unsafe {
+    const p = rnd.pointer();
+    for (let i: usize = 0; i < 32; i += 1) {
+      if (p.add(i).read() !== HRR_RANDOM[i]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function encodeAlpnList(protos: string[]): Bytes {
+  const inner: Bytes = [];
+  for (let i: usize = 0; i < (protos.length as usize); i += 1) {
+    const b = stringToBytes(protos[i]);
+    if (b.length > 0 && b.length <= 255) {
+      appendVec8(inner, b);
+    }
+  }
+  const out: Bytes = [];
+  appendVec16(out, inner);
+  return out;
+}
+
+export function parseAlpnList(extData: Bytes): Result<string[], CryptoError> {
+  if (extData.length < 2) {
+    return Err(new CryptoError("truncated ALPN extension"));
+  }
+  const totalLen = readU16Be(extData, 0) as usize;
+  if (2 + totalLen !== (extData.length as usize)) {
+    return Err(new CryptoError("invalid ALPN extension length"));
+  }
+  const protos: string[] = [];
+  let pos: usize = 2;
+  const end = 2 + totalLen;
+  while (pos < end) {
+    const plen = (unsafe extData.pointer().add(pos).read()) as usize;
+    pos += 1;
+    if (plen === 0 || pos + plen > end) {
+      return Err(new CryptoError("invalid ALPN protocol entry"));
+    }
+    protos.push(stringFromBytes(sliceBytes(extData, pos, pos + plen)));
+    pos += plen;
+  }
+  return Ok(protos);
+}
+
+export function isIpLiteralHost(host: string): boolean {
+  if (host.includes(":")) {
+    return true;
+  }
+  const parts = host.split(".");
+  if (parts.length !== 4) {
+    return false;
+  }
+  for (let i: usize = 0; i < 4; i += 1) {
+    const sb = stringToBytes(parts[i]);
+    if (sb.length === 0 || sb.length > 3) {
+      return false;
+    }
+    for (let j: usize = 0; j < (sb.length as usize); j += 1) {
+      const c = unsafe sb.pointer().add(j).read();
+      if (c < 48 || c > 57) {
+        return false;
+      }
+    }
+  }
+  return true;
+}

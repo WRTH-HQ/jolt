@@ -1,0 +1,124 @@
+// projects #the-standard-library: pure-Jolt TLS 1.3 + Post-Quantum X25519MLKEM768 + mTLS
+import { Crypto, CryptoError, X509 } from "std/crypto";
+import {
+  GROUP_X25519MLKEM768,
+  SUITE_TLS_AES_128_GCM_SHA256,
+  Tls13Connection,
+} from "std/crypto/tls";
+
+const CA_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBfzCCASWgAwIBAgIUbG47fGwqrEY8Njdy/juJz3rcxvswCgYIKoZIzj0EAwIw\n" +
+  "FDESMBAGA1UEAwwJSm9sdFRMU0NBMCAXDTI2MTIzMTAxMDU0MFoYDzIwOTUwNjEy\n" +
+  "MDEwNTQwWjAUMRIwEAYDVQQDDAlKb2x0VExTQ0EwWTATBgcqhkjOPQIBBggqhkjO\n" +
+  "PQMBBwNCAARzyOSdqaLBcnoOioXZBcNR8J+l+WbjP8rLBCWMrJZ1RJIHqPB8UFK/\n" +
+  "EL0PXrJ/ye7f5nonny86KyA76VtrNkQxo1MwUTAdBgNVHQ4EFgQUP0U4QDmht2os\n" +
+  "AnqQKeY2FrO2VzUwHwYDVR0jBBgwFoAUP0U4QDmht2osAnqQKeY2FrO2VzUwDwYD\n" +
+  "VR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA0i2gRDDpPZXbzAeViHhs\n" +
+  "nCzdQQHIOO0ebpmacW1V2Z8CIEurc4rbXfY+WFhzqVRUJ15LZKQ5F0/aA55ziZwn\n" +
+  "JEot\n" +
+  "-----END CERTIFICATE-----\n";
+
+const SRV_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIIBizCCATKgAwIBAgIUMuvWHjQQ3FBY92c7ipf3gbnsAlcwCgYIKoZIzj0EAwIw\n" +
+  "FDESMBAGA1UEAwwJSm9sdFRMU0NBMCAXDTI2MTIzMTAxMDU0MFoYDzIwOTUwNjEy\n" +
+  "MDEwNTQwWjAYMRYwFAYDVQQDDA1hcGkuam9sdC50ZXN0MFkwEwYHKoZIzj0CAQYI\n" +
+  "KoZIzj0DAQcDQgAEloH+nB58tKcick4Dsx5I956V9J3YoIW1i+LlEWhfPYSzIUpi\n" +
+  "mV7aGU33K/iy5+wG9Yk3gvr0tzaI4wFm6OXyDaNcMFowGAYDVR0RBBEwD4INYXBp\n" +
+  "LmpvbHQudGVzdDAdBgNVHQ4EFgQUIV2Rdl/1eZeqfS3Z2T90OgNwrT8wHwYDVR0j\n" +
+  "BBgwFoAUP0U4QDmht2osAnqQKeY2FrO2VzUwCgYIKoZIzj0EAwIDRwAwRAIgYrWf\n" +
+  "tPMtJuUUxwq+I5z9Z1+B7ezu6MA7Jlr2vVWe5LkCIGAANuraldN7u4QRNA/1bQoI\n" +
+  "pQAjgAKAPg6aLDSXNdWv\n" +
+  "-----END CERTIFICATE-----\n";
+
+const SRV_KEY_PEM =
+  "-----BEGIN EC PRIVATE KEY-----\n" +
+  "MHcCAQEEIHQnXC3zlNM/uHXYbw3boOaJROtJ5wWjIchU8qmVku5aoAoGCCqGSM49\n" +
+  "AwEHoUQDQgAEloH+nB58tKcick4Dsx5I956V9J3YoIW1i+LlEWhfPYSzIUpimV7a\n" +
+  "GU33K/iy5+wG9Yk3gvr0tzaI4wFm6OXyDQ==\n" +
+  "-----END EC PRIVATE KEY-----\n";
+
+const CLI_CERT_PEM =
+  "-----BEGIN CERTIFICATE-----\n" +
+  "MIH8MIGjAhQy69YeNBDcUFj3ZzuKl/eBuewCWDAKBggqhkjOPQQDAjAUMRIwEAYD\n" +
+  "VQQDDAlKb2x0VExTQ0EwIBcNMjYxMjMxMDEwNTQwWhgPMjA5NTA2MTIwMTA1NDBa\n" +
+  "MBsxGTAXBgNVBAMMEGNsaWVudC5qb2x0LnRlc3QwKjAFBgMrZXADIQAjc8RV10H6\n" +
+  "8omfbWbPdtwWhu7LlCCl7Fe8FlcaGY20wjAKBggqhkjOPQQDAgNIADBFAiEAhJr4\n" +
+  "IDiZYCcSf9ZL9IDhD6iwzUGgqrJisKxlkCw47GcCIEj8EUWakXnOwHYaX9jIo3ZI\n" +
+  "iMG7eSGaIsNJODAiKt3z\n" +
+  "-----END CERTIFICATE-----\n";
+
+const CLI_KEY_PEM =
+  "-----BEGIN PRIVATE KEY-----\n" +
+  "MC4CAQAwBQYDK2VwBCIEICoZmu+edOz87p9aqLQ74MXKbIdRMsTmXZYQzoo/KiZ5\n" +
+  "-----END PRIVATE KEY-----\n";
+
+function main(): Result<void, CryptoError> {
+  const caCert = try X509.parsePem(CA_CERT_PEM);
+  const srvCert = try X509.parsePem(SRV_CERT_PEM);
+  const srvKey = try X509.parsePrivateKeyPem(SRV_KEY_PEM);
+  const cliCert = try X509.parsePem(CLI_CERT_PEM);
+  const cliKey = try X509.parsePrivateKeyPem(CLI_KEY_PEM);
+
+  const client = try Tls13Connection.newClient({
+    serverName: "api.jolt.test",
+    verifyCert: true,
+    alpnProtos: ["h2", "http/1.1"],
+    rootCerts: [caCert.clone()],
+    clientCertChain: [cliCert.der.clone()],
+    clientKey: cliKey,
+    enablePostQuantum: true,
+  });
+
+  const server = try Tls13Connection.newServer({
+    certChain: [srvCert.der.clone()],
+    privateKey: srvKey,
+    alpnProtos: ["h2", "http/1.1"],
+    clientCaRoots: [caCert],
+    requireClientCert: true,
+  });
+
+  for (let round: i32 = 0; round < 8; round += 1) {
+    const c2s = client.takeOutbound();
+    if (c2s.length > 0) {
+      try server.feed(c2s);
+    }
+    const s2c = server.takeOutbound();
+    if (s2c.length > 0) {
+      try client.feed(s2c);
+    }
+    if (client.isHandshakeComplete() && server.isHandshakeComplete()) {
+      break;
+    }
+  }
+
+  const hsOk =
+    client.isHandshakeComplete() &&
+    server.isHandshakeComplete() &&
+    client.negotiatedGroup() === GROUP_X25519MLKEM768 &&
+    server.negotiatedGroup() === GROUP_X25519MLKEM768 &&
+    client.cipherSuite() === SUITE_TLS_AES_128_GCM_SHA256 &&
+    client.alpn() === "h2" &&
+    server.alpn() === "h2" &&
+    server.serverName() === "api.jolt.test";
+
+  const msg1 = Crypto.randomBytes(36000);
+  const wire1 = try client.encryptAppData(msg1);
+  try server.feed(wire1);
+  const got1 = server.takeAppData(65536);
+
+  const msg2 = Crypto.randomBytes(20000);
+  const wire2 = try server.encryptAppData(msg2);
+  try client.feed(wire2);
+  const got2 = client.takeAppData(65536);
+
+  const cn = client.closeNotify();
+  try server.feed(cn);
+  const ioOk = Crypto.secureEqual(msg1, got1) && Crypto.secureEqual(msg2, got2) && server.isClosed();
+  server.wipeSecrets();
+
+  // prints: true true
+  console.log(hsOk, ioOk);
+  return Ok();
+}

@@ -1,0 +1,1612 @@
+import { CryptoError, secureEqual } from "std/crypto/encoding";
+import { randomBytes } from "std/crypto/random";
+import {
+  tls13BuildCertVerifyInput,
+  tls13DeriveSecret,
+  tls13DeriveTrafficKeys,
+  tls13EmptyHash,
+  tls13FinishedVerifyData,
+  tls13UpdateTrafficSecret,
+  tlsHash,
+  tlsHkdfExtract,
+} from "std/crypto/tls/keyschedule";
+import {
+  TlsClientKxShare,
+  kxClientDerive,
+  kxClientGenerate,
+  kxServerAgree,
+  selectSigScheme,
+  tlsSignMessage,
+  tlsVerifySignature,
+} from "std/crypto/tls/kx";
+import {
+  TlsTrafficState,
+  emptyTrafficState,
+  tls13DecryptRecord,
+  tls13EncryptAlert,
+  tls13EncryptRecords,
+  tlsPlainRecord,
+  wipeTrafficState,
+} from "std/crypto/tls/record";
+import {
+  ALERT_CLOSE_NOTIFY,
+  ALERT_FATAL,
+  ALERT_WARNING,
+  CONTENT_ALERT,
+  CONTENT_APPLICATION_DATA,
+  CONTENT_CHANGE_CIPHER_SPEC,
+  CONTENT_HANDSHAKE,
+  EXT_ALPN,
+  EXT_KEY_SHARE,
+  EXT_PSK_KEY_EXCHANGE_MODES,
+  EXT_SERVER_NAME,
+  EXT_SIGNATURE_ALGORITHMS,
+  EXT_SUPPORTED_GROUPS,
+  EXT_SUPPORTED_VERSIONS,
+  GROUP_SECP256R1,
+  GROUP_SECP384R1,
+  GROUP_X25519,
+  GROUP_X25519MLKEM768,
+  HRR_RANDOM,
+  HS_CERTIFICATE,
+  HS_CERTIFICATE_REQUEST,
+  HS_CERTIFICATE_VERIFY,
+  HS_CLIENT_HELLO,
+  HS_ENCRYPTED_EXTENSIONS,
+  HS_FINISHED,
+  HS_KEY_UPDATE,
+  HS_MESSAGE_HASH,
+  HS_NEW_SESSION_TICKET,
+  HS_SERVER_HELLO,
+  SIG_ECDSA_SECP256R1_SHA256,
+  SIG_ECDSA_SECP384R1_SHA384,
+  SIG_ED25519,
+  SIG_RSA_PKCS1_SHA256,
+  SIG_RSA_PKCS1_SHA384,
+  SIG_RSA_PKCS1_SHA512,
+  SIG_RSA_PSS_RSAE_SHA256,
+  SIG_RSA_PSS_RSAE_SHA384,
+  SIG_RSA_PSS_RSAE_SHA512,
+  SUITE_TLS_AES_128_GCM_SHA256,
+  SUITE_TLS_AES_256_GCM_SHA384,
+  SUITE_TLS_CHACHA20_POLY1305_SHA256,
+  TLS_VERSION_1_0,
+  TLS_VERSION_1_2,
+  TLS_VERSION_1_3,
+  appendBytes,
+  appendBytesSlice,
+  appendU16,
+  appendU24,
+  appendU8,
+  appendVec16,
+  appendVec24,
+  appendVec8,
+  bytesEqual,
+  encodeAlpnList,
+  isHrrRandom,
+  isIpLiteralHost,
+  parseAlpnList,
+  readU16Be,
+  readU24Be,
+  sliceBytes,
+  suiteHashLen,
+  suiteUsesSha384,
+  wrapHandshakeMsg,
+} from "std/crypto/tls/wire";
+import { loadSystemRootCerts } from "std/crypto/x509/roots";
+import { X509, X509Certificate, X509PrivateKey } from "std/crypto/x509/x509";
+import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { platformNowMs } from "std/sys/platform";
+
+const EXT_COOKIE: u16 = 0x002c;
+
+const STATE_CLIENT_WAIT_SH: i32 = 1;
+const STATE_CLIENT_WAIT_EE: i32 = 2;
+const STATE_CLIENT_WAIT_CERT_CR: i32 = 3;
+const STATE_CLIENT_WAIT_CERT: i32 = 4;
+const STATE_CLIENT_WAIT_CV: i32 = 5;
+const STATE_CLIENT_WAIT_FINISHED: i32 = 6;
+const STATE_SERVER_WAIT_CH: i32 = 10;
+const STATE_SERVER_WAIT_CLIENT_CERT: i32 = 11;
+const STATE_SERVER_WAIT_CLIENT_CV: i32 = 12;
+const STATE_SERVER_WAIT_FINISHED: i32 = 13;
+const STATE_ESTABLISHED: i32 = 20;
+const STATE_CLOSED: i32 = 30;
+
+export type TlsClientConfig = {
+  serverName: string;
+  verifyCert: boolean;
+  alpnProtos: string[];
+  rootCerts: X509Certificate[];
+  clientCertChain: Bytes[];
+  clientKey: X509PrivateKey?;
+  enablePostQuantum: boolean;
+};
+
+export type TlsServerConfig = {
+  certChain: Bytes[];
+  privateKey: X509PrivateKey;
+  alpnProtos: string[];
+  clientCaRoots: X509Certificate[];
+  requireClientCert: boolean;
+};
+
+export type TlsSessionTicket = {
+  ticket: Bytes;
+  nonce: Bytes;
+  resumptionMasterSecret: Bytes;
+  cipherSuite: u16;
+  lifetime: u32;
+  ageAdd: u32;
+};
+
+export type Tls13SessionState = {
+  isServer: boolean;
+  suite: u16;
+  group: u16;
+  alpn: string;
+  readKey: Bytes;
+  readIv: Bytes;
+  readSecret: Bytes;
+  readSeq: u64;
+  writeKey: Bytes;
+  writeIv: Bytes;
+  writeSecret: Bytes;
+  writeSeq: u64;
+  pendingApp: Bytes;
+  pendingRecv: Bytes;
+};
+
+export function defaultTlsClientConfig(
+  serverName: string,
+  verifyCert: boolean = true,
+  alpnProtos: string[] = [],
+): TlsClientConfig {
+  return {
+    serverName,
+    verifyCert,
+    alpnProtos,
+    rootCerts: [],
+    clientCertChain: [],
+    clientKey: null,
+    enablePostQuantum: true,
+  };
+}
+
+function appendExt(exts: Bytes, extType: u16, body: Bytes): void {
+  appendU16(exts, extType);
+  appendVec16(exts, body);
+}
+
+function isSupportedTls13Suite(suite: u16): boolean {
+  return (
+    suite === SUITE_TLS_AES_128_GCM_SHA256 ||
+    suite === SUITE_TLS_AES_256_GCM_SHA384 ||
+    suite === SUITE_TLS_CHACHA20_POLY1305_SHA256
+  );
+}
+
+function dummyCcsRecord(): Bytes {
+  const one = bytesAlloc(1);
+  unsafe one.pointer().write(1);
+  return tlsPlainRecord(CONTENT_CHANGE_CIPHER_SPEC, TLS_VERSION_1_2, one);
+}
+
+function buildCertificateMsg(ctx: Bytes, certDers: Bytes[]): Bytes {
+  const body: Bytes = [];
+  appendVec8(body, ctx);
+  const entries: Bytes = [];
+  for (let i: usize = 0; i < (certDers.length as usize); i += 1) {
+    appendVec24(entries, certDers[i]);
+    appendU16(entries, 0);
+  }
+  appendVec24(body, entries);
+  return wrapHandshakeMsg(HS_CERTIFICATE, body);
+}
+
+function parseCertificateMsg(body: Bytes): Result<Bytes[], CryptoError> {
+  const len = body.length as usize;
+  if (len < 4) {
+    return Err(new CryptoError("truncated TLS 1.3 Certificate message"));
+  }
+  const ctxLen = (unsafe body.pointer().read()) as usize;
+  let pos: usize = 1 + ctxLen;
+  if (pos + 3 > len) {
+    return Err(new CryptoError("truncated Certificate list length"));
+  }
+  const listLen = readU24Be(body, pos) as usize;
+  pos += 3;
+  if (pos + listLen !== len) {
+    return Err(new CryptoError("invalid Certificate list length"));
+  }
+  const ders: Bytes[] = [];
+  const end = pos + listLen;
+  while (pos < end) {
+    if (pos + 3 > end) {
+      return Err(new CryptoError("truncated Certificate entry"));
+    }
+    const cLen = readU24Be(body, pos) as usize;
+    pos += 3;
+    if (cLen === 0 || pos + cLen + 2 > end) {
+      return Err(new CryptoError("invalid Certificate entry length"));
+    }
+    ders.push(sliceBytes(body, pos, pos + cLen));
+    pos += cLen;
+    const extLen = readU16Be(body, pos) as usize;
+    pos += 2;
+    if (pos + extLen > end) {
+      return Err(new CryptoError("invalid Certificate entry extensions"));
+    }
+    pos += extLen;
+  }
+  return Ok(ders);
+}
+
+function parseSigAlgsExt(data: Bytes): Result<u16[], CryptoError> {
+  if (data.length < 2) {
+    return Err(new CryptoError("truncated signature_algorithms extension"));
+  }
+  const listLen = readU16Be(data, 0) as usize;
+  if (2 + listLen !== (data.length as usize) || (listLen & 1) !== 0) {
+    return Err(new CryptoError("invalid signature_algorithms length"));
+  }
+  const out: u16[] = [];
+  let pos: usize = 2;
+  while (pos < 2 + listLen) {
+    out.push(readU16Be(data, pos));
+    pos += 2;
+  }
+  return Ok(out);
+}
+
+function makeTrafficState(
+  suite: u16,
+  secret: Bytes,
+): Result<TlsTrafficState, CryptoError> {
+  const keys = try tls13DeriveTrafficKeys(suite, secret);
+  return Ok(new TlsTrafficState(
+    true,
+    suite,
+    keys.key.clone(),
+    keys.iv.clone(),
+    secret.clone(),
+    0,
+  ));
+}
+
+type SplitBytes = {
+  head: Bytes;
+  tail: Bytes;
+};
+
+function splitPrefix(buf: Bytes, count: usize): SplitBytes {
+  const total = buf.length as usize;
+  const n = count < total ? count : total;
+  const head = sliceBytes(buf, 0, n);
+  const tail: Bytes = n < total ? sliceBytes(buf, n, total) : [];
+  return { head, tail };
+}
+
+export class Tls13Connection {
+  private isServer: boolean;
+  private state: i32;
+  private clientCfg: TlsClientConfig?;
+  private serverCfg: TlsServerConfig?;
+
+  private clientRandom: Bytes;
+  private sessionId: Bytes;
+  private clientShares: TlsClientKxShare[];
+  private hrrReceived: boolean;
+  private cookie: Bytes;
+
+  private suite: u16;
+  private group: u16;
+  private selectedAlpn: string;
+  private peerSni: string;
+
+  private transcript: Bytes;
+  private handshakeSecret: Bytes;
+  private clientHsSecret: Bytes;
+  private serverHsSecret: Bytes;
+  private masterSecret: Bytes;
+  private resumptionMasterSecret: Bytes;
+
+  private peerCert: X509Certificate?;
+  private clientCertReqCtx: Bytes;
+  private clientCertSigAlgs: u16[];
+  private clientCertRequested: boolean;
+
+  private readState: TlsTrafficState;
+  private writeState: TlsTrafficState;
+
+  private recvBuf: Bytes;
+  private hsBuf: Bytes;
+  private outBuf: Bytes;
+  private appBuf: Bytes;
+  private tickets: TlsSessionTicket[];
+  private eofReceived: boolean;
+  private closed: boolean;
+
+  private constructor(isServer: boolean) {
+    this.isServer = isServer;
+    this.state = isServer ? STATE_SERVER_WAIT_CH : STATE_CLIENT_WAIT_SH;
+    this.clientCfg = null;
+    this.serverCfg = null;
+    this.clientRandom = [];
+    this.sessionId = [];
+    this.clientShares = [];
+    this.hrrReceived = false;
+    this.cookie = [];
+    this.suite = 0;
+    this.group = 0;
+    this.selectedAlpn = "";
+    this.peerSni = "";
+    this.transcript = [];
+    this.handshakeSecret = [];
+    this.clientHsSecret = [];
+    this.serverHsSecret = [];
+    this.masterSecret = [];
+    this.resumptionMasterSecret = [];
+    this.peerCert = null;
+    this.clientCertReqCtx = [];
+    this.clientCertSigAlgs = [];
+    this.clientCertRequested = false;
+    this.readState = emptyTrafficState();
+    this.writeState = emptyTrafficState();
+    this.recvBuf = [];
+    this.hsBuf = [];
+    this.outBuf = [];
+    this.appBuf = [];
+    this.tickets = [];
+    this.eofReceived = false;
+    this.closed = false;
+  }
+
+  @mustUse
+  static newClient(cfg: TlsClientConfig): Result<Tls13Connection, CryptoError> {
+    const enablePq = cfg.enablePostQuantum;
+    const conn = new Tls13Connection(false);
+    conn.clientCfg = cfg;
+    conn.clientRandom = randomBytes(32);
+    conn.sessionId = randomBytes(32);
+
+    if (enablePq) {
+      const pq = try kxClientGenerate(GROUP_X25519MLKEM768);
+      conn.clientShares.push(pq);
+    }
+    const x25519 = try kxClientGenerate(GROUP_X25519);
+    conn.clientShares.push(x25519);
+
+    const ch = conn.buildClientHello();
+    appendBytes(conn.transcript, ch);
+    appendBytes(conn.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_0, ch));
+    return Ok(conn);
+  }
+
+  @mustUse
+  static newServer(cfg: TlsServerConfig): Result<Tls13Connection, CryptoError> {
+    if (cfg.certChain.length === 0) {
+      return Err(new CryptoError("TLS server config requires at least one certificate"));
+    }
+    const conn = new Tls13Connection(true);
+    conn.serverCfg = cfg;
+    return Ok(conn);
+  }
+
+  isHandshakeComplete(): boolean {
+    return this.state === STATE_ESTABLISHED;
+  }
+
+  isClosed(): boolean {
+    return this.closed || this.eofReceived;
+  }
+
+  alpn(): string {
+    return this.selectedAlpn.clone();
+  }
+
+  cipherSuite(): u16 {
+    return this.suite;
+  }
+
+  negotiatedGroup(): u16 {
+    return this.group;
+  }
+
+  serverName(): string {
+    return this.peerSni.clone();
+  }
+
+  hasOutbound(): boolean {
+    return this.outBuf.length > 0;
+  }
+
+  takeOutbound(): Bytes {
+    if (this.outBuf.length === 0) {
+      return [];
+    }
+    const out = this.outBuf.clone();
+    this.outBuf = [];
+    return out;
+  }
+
+  hasAppData(): boolean {
+    return this.appBuf.length > 0;
+  }
+
+  takeAppData(maxBytes: usize): Bytes {
+    if (this.appBuf.length === 0 || maxBytes === 0) {
+      return [];
+    }
+    const sp = splitPrefix(this.appBuf, maxBytes);
+    this.appBuf = sp.tail.clone();
+    return sp.head.clone();
+  }
+
+  receivedTickets(): TlsSessionTicket[] {
+    return this.tickets.clone();
+  }
+
+  @mustUse
+  encryptAppData(plaintext: Bytes): Result<Bytes, CryptoError> {
+    if (this.state !== STATE_ESTABLISHED || !this.writeState.active) {
+      return Err(new CryptoError("TLS 1.3 connection is not established"));
+    }
+    return tls13EncryptRecords(this.writeState, CONTENT_APPLICATION_DATA, plaintext);
+  }
+
+  closeNotify(): Bytes {
+    this.closed = true;
+    const rec = tls13EncryptAlert(this.writeState, ALERT_WARNING, ALERT_CLOSE_NOTIFY);
+    wipeTrafficState(this.readState);
+    wipeTrafficState(this.writeState);
+    return rec;
+  }
+
+  wipeSecrets(): void {
+    wipeTrafficState(this.readState);
+    wipeTrafficState(this.writeState);
+  }
+
+  exportSession(): Tls13SessionState {
+    return {
+      isServer: this.isServer,
+      suite: this.suite,
+      group: this.group,
+      alpn: this.selectedAlpn.clone(),
+      readKey: this.readState.key.clone(),
+      readIv: this.readState.iv.clone(),
+      readSecret: this.readState.secret.clone(),
+      readSeq: this.readState.seq,
+      writeKey: this.writeState.key.clone(),
+      writeIv: this.writeState.iv.clone(),
+      writeSecret: this.writeState.secret.clone(),
+      writeSeq: this.writeState.seq,
+      pendingApp: this.appBuf.clone(),
+      pendingRecv: this.recvBuf.clone(),
+    };
+  }
+
+  private buildClientHello(): Bytes {
+    const cfg = this.clientCfg!;
+    const body: Bytes = [];
+    // legacy_version = 0x0303
+    appendU16(body, TLS_VERSION_1_2);
+    appendBytes(body, this.clientRandom);
+    appendVec8(body, this.sessionId);
+
+    // cipher_suites
+    const suites: Bytes = [];
+    appendU16(suites, SUITE_TLS_AES_128_GCM_SHA256);
+    appendU16(suites, SUITE_TLS_AES_256_GCM_SHA384);
+    appendU16(suites, SUITE_TLS_CHACHA20_POLY1305_SHA256);
+    appendVec16(body, suites);
+
+    // legacy_compression_methods = [0]
+    appendU8(body, 1);
+    appendU8(body, 0);
+
+    // extensions
+    const exts: Bytes = [];
+
+    // server_name (SNI) — RFC 6066 forbids IP literals in SNI.
+    if (cfg.serverName.byteLength > 0 && !isIpLiteralHost(cfg.serverName)) {
+      const hostBytes = stringToBytes(cfg.serverName);
+      const entry: Bytes = [];
+      appendU8(entry, 0);
+      appendVec16(entry, hostBytes);
+      const sniList: Bytes = [];
+      appendVec16(sniList, entry);
+      appendExt(exts, EXT_SERVER_NAME, sniList);
+    }
+
+    // supported_versions = [0x0304]
+    const sv: Bytes = [];
+    appendU8(sv, 2);
+    appendU16(sv, TLS_VERSION_1_3);
+    appendExt(exts, EXT_SUPPORTED_VERSIONS, sv);
+
+    // supported_groups
+    const groups: Bytes = [];
+    if (cfg.enablePostQuantum) {
+      appendU16(groups, GROUP_X25519MLKEM768);
+    }
+    appendU16(groups, GROUP_X25519);
+    appendU16(groups, GROUP_SECP256R1);
+    appendU16(groups, GROUP_SECP384R1);
+    const groupsExt: Bytes = [];
+    appendVec16(groupsExt, groups);
+    appendExt(exts, EXT_SUPPORTED_GROUPS, groupsExt);
+
+    // signature_algorithms
+    const sigs: Bytes = [];
+    appendU16(sigs, SIG_ECDSA_SECP256R1_SHA256);
+    appendU16(sigs, SIG_ECDSA_SECP384R1_SHA384);
+    appendU16(sigs, SIG_ED25519);
+    appendU16(sigs, SIG_RSA_PSS_RSAE_SHA256);
+    appendU16(sigs, SIG_RSA_PSS_RSAE_SHA384);
+    appendU16(sigs, SIG_RSA_PSS_RSAE_SHA512);
+    appendU16(sigs, SIG_RSA_PKCS1_SHA256);
+    appendU16(sigs, SIG_RSA_PKCS1_SHA384);
+    appendU16(sigs, SIG_RSA_PKCS1_SHA512);
+    const sigsExt: Bytes = [];
+    appendVec16(sigsExt, sigs);
+    appendExt(exts, EXT_SIGNATURE_ALGORITHMS, sigsExt);
+
+    // psk_key_exchange_modes = [psk_dhe_ke (1)]
+    const pskModes: Bytes = [];
+    appendU8(pskModes, 1);
+    appendU8(pskModes, 1);
+    appendExt(exts, EXT_PSK_KEY_EXCHANGE_MODES, pskModes);
+
+    // ALPN
+    if (cfg.alpnProtos.length > 0) {
+      appendExt(exts, EXT_ALPN, encodeAlpnList(cfg.alpnProtos));
+    }
+
+    // cookie (if HRR requested one)
+    if (this.cookie.length > 0) {
+      const ck: Bytes = [];
+      appendVec16(ck, this.cookie);
+      appendExt(exts, EXT_COOKIE, ck);
+    }
+
+    // key_share
+    const ksEntries: Bytes = [];
+    for (let i: usize = 0; i < (this.clientShares.length as usize); i += 1) {
+      appendU16(ksEntries, this.clientShares[i].group);
+      appendVec16(ksEntries, this.clientShares[i].clientShare);
+    }
+    const ksExt: Bytes = [];
+    appendVec16(ksExt, ksEntries);
+    appendExt(exts, EXT_KEY_SHARE, ksExt);
+
+    appendVec16(body, exts);
+    return wrapHandshakeMsg(HS_CLIENT_HELLO, body);
+  }
+
+  @mustUse
+  feed(data: Bytes): Result<void, CryptoError> {
+    if (this.closed) {
+      return Err(new CryptoError("TLS 1.3 connection is closed"));
+    }
+    appendBytes(this.recvBuf, data);
+
+    while ((this.recvBuf.length as usize) >= 5) {
+      const recType = unsafe this.recvBuf.pointer().read();
+      const recLen = readU16Be(this.recvBuf, 3) as usize;
+      if (recLen > 16384 + 256) {
+        return Err(new CryptoError("TLS record exceeds maximum length"));
+      }
+      if ((this.recvBuf.length as usize) < 5 + recLen) {
+        break;
+      }
+      const header5 = sliceBytes(this.recvBuf, 0, 5);
+      const body = sliceBytes(this.recvBuf, 5, 5 + recLen);
+      const sp = splitPrefix(this.recvBuf, 5 + recLen);
+      this.recvBuf = sp.tail.clone();
+
+      if (recType === CONTENT_CHANGE_CIPHER_SPEC) {
+        if (this.state === STATE_ESTABLISHED) {
+          return Err(new CryptoError("unexpected ChangeCipherSpec after handshake"));
+        }
+        continue;
+      }
+
+      if (recType === CONTENT_ALERT && !this.readState.active) {
+        try this.handleAlert(body);
+        continue;
+      }
+
+      if (recType === CONTENT_HANDSHAKE) {
+        if (this.readState.active) {
+          return Err(new CryptoError("received plaintext handshake record while encrypted"));
+        }
+        appendBytes(this.hsBuf, body);
+        try this.drainHandshakeMessages();
+        continue;
+      }
+
+      if (recType === CONTENT_APPLICATION_DATA) {
+        if (!this.readState.active) {
+          return Err(new CryptoError("received encrypted record before handshake keys active"));
+        }
+        const dec = try tls13DecryptRecord(this.readState, header5, body);
+        if (dec.contentType === CONTENT_APPLICATION_DATA) {
+          if (this.state !== STATE_ESTABLISHED) {
+            return Err(new CryptoError("received application data before handshake complete"));
+          }
+          appendBytes(this.appBuf, dec.payload);
+        } else if (dec.contentType === CONTENT_HANDSHAKE) {
+          appendBytes(this.hsBuf, dec.payload);
+          try this.drainHandshakeMessages();
+        } else if (dec.contentType === CONTENT_ALERT) {
+          try this.handleAlert(dec.payload);
+        } else {
+          return Err(new CryptoError("unexpected TLS 1.3 inner record content type"));
+        }
+        continue;
+      }
+
+      return Err(new CryptoError("unexpected TLS record content type"));
+    }
+    return Ok();
+  }
+
+  private handleAlert(body: Bytes): Result<void, CryptoError> {
+    if (body.length < 2) {
+      return Err(new CryptoError("truncated TLS alert"));
+    }
+    const level = unsafe body.pointer().read();
+    const desc = unsafe body.pointer().add(1).read();
+    if (desc === ALERT_CLOSE_NOTIFY) {
+      this.eofReceived = true;
+      return Ok();
+    }
+    if (level === ALERT_FATAL) {
+      this.closed = true;
+      return Err(new CryptoError(`TLS fatal alert received: ${desc}`));
+    }
+    return Ok();
+  }
+
+  private drainHandshakeMessages(): Result<void, CryptoError> {
+    while ((this.hsBuf.length as usize) >= 4) {
+      const msgType = unsafe this.hsBuf.pointer().read();
+      const msgLen = readU24Be(this.hsBuf, 1) as usize;
+      if (msgLen > 262144) {
+        return Err(new CryptoError("TLS handshake message exceeds 256 KiB limit"));
+      }
+      if ((this.hsBuf.length as usize) < 4 + msgLen) {
+        break;
+      }
+      const sp = splitPrefix(this.hsBuf, 4 + msgLen);
+      this.hsBuf = sp.tail.clone();
+      const rawMsg = sp.head.clone();
+      const body = sliceBytes(rawMsg, 4, 4 + msgLen);
+      const prevState = this.state;
+      if (this.isServer) {
+        try this.handleServerHandshakeMsg(msgType, body, rawMsg);
+      } else {
+        try this.handleClientHandshakeMsg(msgType, body, rawMsg);
+      }
+      // Stop draining if keys just changed (Wait SH -> EE, Wait Finished -> Established).
+      if (
+        (prevState === STATE_CLIENT_WAIT_SH && this.state === STATE_CLIENT_WAIT_EE) ||
+        (prevState === STATE_CLIENT_WAIT_FINISHED && this.state === STATE_ESTABLISHED) ||
+        (prevState === STATE_SERVER_WAIT_FINISHED && this.state === STATE_ESTABLISHED)
+      ) {
+        if (this.hsBuf.length > 0) {
+          return Err(new CryptoError("handshake message spanned a TLS 1.3 key change"));
+        }
+        break;
+      }
+    }
+    return Ok();
+  }
+
+  private handleClientHandshakeMsg(
+    msgType: u8,
+    body: Bytes,
+    rawMsg: Bytes,
+  ): Result<void, CryptoError> {
+    if (this.state === STATE_ESTABLISHED) {
+      return this.handlePostHandshakeMsg(msgType, body);
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_SH) {
+      if (msgType !== HS_SERVER_HELLO) {
+        return Err(new CryptoError("expected ServerHello"));
+      }
+      return this.clientHandleServerHello(body, rawMsg);
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_EE) {
+      if (msgType !== HS_ENCRYPTED_EXTENSIONS) {
+        return Err(new CryptoError("expected EncryptedExtensions"));
+      }
+      appendBytes(this.transcript, rawMsg);
+      try this.clientHandleEncryptedExtensions(body);
+      this.state = STATE_CLIENT_WAIT_CERT_CR;
+      return Ok();
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_CERT_CR) {
+      if (msgType === HS_CERTIFICATE_REQUEST) {
+        appendBytes(this.transcript, rawMsg);
+        try this.clientHandleCertRequest(body);
+        this.state = STATE_CLIENT_WAIT_CERT;
+        return Ok();
+      }
+      if (msgType === HS_CERTIFICATE) {
+        appendBytes(this.transcript, rawMsg);
+        try this.clientHandleCertificate(body);
+        this.state = STATE_CLIENT_WAIT_CV;
+        return Ok();
+      }
+      return Err(new CryptoError("expected Certificate or CertificateRequest"));
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_CERT) {
+      if (msgType !== HS_CERTIFICATE) {
+        return Err(new CryptoError("expected Certificate"));
+      }
+      appendBytes(this.transcript, rawMsg);
+      try this.clientHandleCertificate(body);
+      this.state = STATE_CLIENT_WAIT_CV;
+      return Ok();
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_CV) {
+      if (msgType !== HS_CERTIFICATE_VERIFY) {
+        return Err(new CryptoError("expected CertificateVerify"));
+      }
+      try this.clientHandleCertVerify(body);
+      appendBytes(this.transcript, rawMsg);
+      this.state = STATE_CLIENT_WAIT_FINISHED;
+      return Ok();
+    }
+
+    if (this.state === STATE_CLIENT_WAIT_FINISHED) {
+      if (msgType !== HS_FINISHED) {
+        return Err(new CryptoError("expected server Finished"));
+      }
+      return this.clientHandleServerFinished(body, rawMsg);
+    }
+
+    return Err(new CryptoError("unexpected TLS 1.3 handshake message"));
+  }
+
+  private clientHandleServerHello(body: Bytes, rawMsg: Bytes): Result<void, CryptoError> {
+    const len = body.length as usize;
+    if (len < 38) {
+      return Err(new CryptoError("truncated ServerHello"));
+    }
+    const rnd = sliceBytes(body, 2, 34);
+    const sidLen = (unsafe body.pointer().add(34).read()) as usize;
+    let pos: usize = 35 + sidLen;
+    if (pos + 5 > len) {
+      return Err(new CryptoError("truncated ServerHello fields"));
+    }
+    const sid = sliceBytes(body, 35, 35 + sidLen);
+    if (!bytesEqual(sid, this.sessionId)) {
+      return Err(new CryptoError("ServerHello session_id mismatch"));
+    }
+    const suite = readU16Be(body, pos);
+    pos += 2;
+    const comp = unsafe body.pointer().add(pos).read();
+    pos += 1;
+    if (comp !== 0) {
+      return Err(new CryptoError("invalid ServerHello compression method"));
+    }
+    if (!isSupportedTls13Suite(suite)) {
+      return Err(new CryptoError("unsupported TLS 1.3 cipher suite from server"));
+    }
+    const extTotal = readU16Be(body, pos) as usize;
+    pos += 2;
+    if (pos + extTotal !== len) {
+      return Err(new CryptoError("invalid ServerHello extensions length"));
+    }
+
+    let selectedVersion: u16 = 0;
+    let ksGroup: u16 = 0;
+    let ksData: Bytes = [];
+    let hrrCookie: Bytes = [];
+
+    const end = pos + extTotal;
+    while (pos < end) {
+      if (pos + 4 > end) {
+        return Err(new CryptoError("truncated ServerHello extension"));
+      }
+      const etype = readU16Be(body, pos);
+      const elen = readU16Be(body, pos + 2) as usize;
+      pos += 4;
+      if (pos + elen > end) {
+        return Err(new CryptoError("ServerHello extension exceeds bounds"));
+      }
+      const edata = sliceBytes(body, pos, pos + elen);
+      pos += elen;
+      if (etype === EXT_SUPPORTED_VERSIONS && elen === 2) {
+        selectedVersion = readU16Be(edata, 0);
+      } else if (etype === EXT_KEY_SHARE) {
+        if (elen === 2) {
+          ksGroup = readU16Be(edata, 0);
+        } else if (elen >= 4) {
+          ksGroup = readU16Be(edata, 0);
+          const klen = readU16Be(edata, 2) as usize;
+          if (4 + klen !== elen) {
+            return Err(new CryptoError("invalid ServerHello key_share length"));
+          }
+          ksData = sliceBytes(edata, 4, 4 + klen);
+        }
+      } else if (etype === EXT_COOKIE && elen >= 2) {
+        const clen = readU16Be(edata, 0) as usize;
+        if (2 + clen === elen) {
+          hrrCookie = sliceBytes(edata, 2, 2 + clen);
+        }
+      }
+    }
+
+    if (selectedVersion !== TLS_VERSION_1_3) {
+      return Err(new CryptoError("server did not select TLS 1.3"));
+    }
+
+    const isSha384 = suiteUsesSha384(suite);
+    if (isHrrRandom(rnd)) {
+      if (this.hrrReceived) {
+        return Err(new CryptoError("received second HelloRetryRequest"));
+      }
+      this.hrrReceived = true;
+      this.suite = suite;
+      this.cookie = hrrCookie;
+      // RFC 8446 §4.4.1 synthetic message_hash transcript replacement.
+      const ch1Hash = tlsHash(isSha384, this.transcript);
+      const synth = wrapHandshakeMsg(HS_MESSAGE_HASH, ch1Hash);
+      this.transcript = [];
+      appendBytes(this.transcript, synth);
+      appendBytes(this.transcript, rawMsg);
+
+      const newShare = try kxClientGenerate(ksGroup);
+      this.clientShares = [newShare];
+      const ch2 = this.buildClientHello();
+      appendBytes(this.transcript, ch2);
+      appendBytes(this.outBuf, dummyCcsRecord());
+      appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, ch2));
+      return Ok();
+    }
+
+    if (this.hrrReceived && suite !== this.suite) {
+      return Err(new CryptoError("ServerHello changed cipher suite after HRR"));
+    }
+    this.suite = suite;
+    this.group = ksGroup;
+
+    // Locate matching client share and compute shared secret.
+    let sharedSecret: Bytes? = null;
+    for (let i: usize = 0; i < (this.clientShares.length as usize); i += 1) {
+      if (this.clientShares[i].group === ksGroup) {
+        sharedSecret = try kxClientDerive(this.clientShares[i], ksData);
+        break;
+      }
+    }
+    if (sharedSecret === null) {
+      return Err(new CryptoError("ServerHello key_share group was not offered"));
+    }
+
+    appendBytes(this.transcript, rawMsg);
+
+    // Derive handshake traffic keys (RFC 8446 §7.1).
+    const emptyHash = tls13EmptyHash(isSha384);
+    const earlySecret = tlsHkdfExtract(isSha384, [], []);
+    const derived1 = try tls13DeriveSecret(isSha384, earlySecret, "derived", emptyHash);
+    this.handshakeSecret = tlsHkdfExtract(isSha384, derived1, sharedSecret);
+
+    const shHash = tlsHash(isSha384, this.transcript);
+    this.clientHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "c hs traffic", shHash);
+    this.serverHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "s hs traffic", shHash);
+
+    this.readState = try makeTrafficState(suite, this.serverHsSecret);
+    this.writeState = try makeTrafficState(suite, this.clientHsSecret);
+    this.state = STATE_CLIENT_WAIT_EE;
+    return Ok();
+  }
+
+  private clientHandleEncryptedExtensions(body: Bytes): Result<void, CryptoError> {
+    const len = body.length as usize;
+    if (len < 2) {
+      return Err(new CryptoError("truncated EncryptedExtensions"));
+    }
+    const extLen = readU16Be(body, 0) as usize;
+    if (2 + extLen !== len) {
+      return Err(new CryptoError("invalid EncryptedExtensions length"));
+    }
+    let pos: usize = 2;
+    const end = 2 + extLen;
+    while (pos < end) {
+      if (pos + 4 > end) {
+        return Err(new CryptoError("truncated EncryptedExtensions item"));
+      }
+      const etype = readU16Be(body, pos);
+      const elen = readU16Be(body, pos + 2) as usize;
+      pos += 4;
+      if (pos + elen > end) {
+        return Err(new CryptoError("EncryptedExtensions item out of bounds"));
+      }
+      if (etype === EXT_ALPN) {
+        const protos = try parseAlpnList(sliceBytes(body, pos, pos + elen));
+        if (protos.length !== 1) {
+          return Err(new CryptoError("server ALPN must select exactly one protocol"));
+        }
+        this.selectedAlpn = protos[0].clone();
+      }
+      pos += elen;
+    }
+    return Ok();
+  }
+
+  private clientHandleCertRequest(body: Bytes): Result<void, CryptoError> {
+    const len = body.length as usize;
+    if (len < 3) {
+      return Err(new CryptoError("truncated CertificateRequest"));
+    }
+    const ctxLen = (unsafe body.pointer().read()) as usize;
+    let pos: usize = 1 + ctxLen;
+    if (pos + 2 > len) {
+      return Err(new CryptoError("truncated CertificateRequest extensions"));
+    }
+    this.clientCertReqCtx = sliceBytes(body, 1, 1 + ctxLen);
+    this.clientCertRequested = true;
+    const extLen = readU16Be(body, pos) as usize;
+    pos += 2;
+    if (pos + extLen !== len) {
+      return Err(new CryptoError("invalid CertificateRequest extensions length"));
+    }
+    const end = pos + extLen;
+    while (pos < end) {
+      if (pos + 4 > end) {
+        break;
+      }
+      const etype = readU16Be(body, pos);
+      const elen = readU16Be(body, pos + 2) as usize;
+      pos += 4;
+      if (pos + elen > end) {
+        break;
+      }
+      if (etype === EXT_SIGNATURE_ALGORITHMS) {
+        const algs = parseSigAlgsExt(sliceBytes(body, pos, pos + elen));
+        if (algs.ok) {
+          this.clientCertSigAlgs = algs.value;
+        }
+      }
+      pos += elen;
+    }
+    return Ok();
+  }
+
+  private clientHandleCertificate(body: Bytes): Result<void, CryptoError> {
+    const ders = try parseCertificateMsg(body);
+    if (ders.length === 0) {
+      return Err(new CryptoError("server sent empty Certificate message"));
+    }
+    const cfg = this.clientCfg!;
+    if (cfg.verifyCert) {
+      let roots: X509Certificate[] = cfg.rootCerts.clone();
+      if (roots.length === 0) {
+        roots = try loadSystemRootCerts();
+      }
+      const nowSec = Math.floor(platformNowMs() / 1000.0) as i64;
+      const verifiedLeaf = try X509.verifyChain(ders, roots, cfg.serverName, nowSec);
+      this.peerCert = verifiedLeaf;
+    } else {
+      const leaf = try X509.parseDer(ders[0]);
+      this.peerCert = leaf;
+    }
+    return Ok();
+  }
+
+  private clientHandleCertVerify(body: Bytes): Result<void, CryptoError> {
+    if (body.length < 4) {
+      return Err(new CryptoError("truncated CertificateVerify"));
+    }
+    const scheme = readU16Be(body, 0);
+    const sigLen = readU16Be(body, 2) as usize;
+    if (4 + sigLen !== (body.length as usize)) {
+      return Err(new CryptoError("invalid CertificateVerify signature length"));
+    }
+    const sig = sliceBytes(body, 4, 4 + sigLen);
+    const cert = this.peerCert;
+    if (cert === null) {
+      return Err(new CryptoError("CertificateVerify without Certificate"));
+    }
+    const isSha384 = suiteUsesSha384(this.suite);
+    const tHash = tlsHash(isSha384, this.transcript);
+    const msg = tls13BuildCertVerifyInput(true, tHash);
+    if (!tlsVerifySignature(cert, scheme, msg, sig)) {
+      return Err(new CryptoError("server CertificateVerify signature invalid"));
+    }
+    return Ok();
+  }
+
+  private clientHandleServerFinished(body: Bytes, rawMsg: Bytes): Result<void, CryptoError> {
+    const isSha384 = suiteUsesSha384(this.suite);
+    const hLen = suiteHashLen(this.suite);
+    if ((body.length as usize) !== hLen) {
+      return Err(new CryptoError("invalid server Finished length"));
+    }
+    const preHash = tlsHash(isSha384, this.transcript);
+    const expected = try tls13FinishedVerifyData(isSha384, this.serverHsSecret, preHash);
+    if (!secureEqual(body, expected)) {
+      return Err(new CryptoError("server Finished MAC verification failed"));
+    }
+    appendBytes(this.transcript, rawMsg);
+
+    // Derive master secret & server application traffic keys (transcript up to Server Finished).
+    const emptyHash = tls13EmptyHash(isSha384);
+    const derived2 = try tls13DeriveSecret(isSha384, this.handshakeSecret, "derived", emptyHash);
+    this.masterSecret = tlsHkdfExtract(isSha384, derived2, []);
+
+    const sfHash = tlsHash(isSha384, this.transcript);
+    const clientAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "c ap traffic", sfHash);
+    const serverAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "s ap traffic", sfHash);
+
+    // Emit dummy CCS (middlebox compat) if not already sent on HRR.
+    if (!this.hrrReceived) {
+      appendBytes(this.outBuf, dummyCcsRecord());
+    }
+
+    // Build client handshake flight (optional client Certificate + CertificateVerify + Finished).
+    const flight: Bytes = [];
+    if (this.clientCertRequested) {
+      const cfg = this.clientCfg!;
+      if (cfg.clientCertChain.length > 0 && cfg.clientKey !== null) {
+        const cMsg = buildCertificateMsg(this.clientCertReqCtx, cfg.clientCertChain);
+        appendBytes(this.transcript, cMsg);
+        appendBytes(flight, cMsg);
+
+        const scheme = selectSigScheme(cfg.clientKey, this.clientCertSigAlgs, false);
+        if (scheme === 0) {
+          return Err(new CryptoError("no compatible client CertificateVerify signature scheme"));
+        }
+        const cvHash = tlsHash(isSha384, this.transcript);
+        const cvInput = tls13BuildCertVerifyInput(false, cvHash);
+        const cvSig = try tlsSignMessage(cfg.clientKey, scheme, cvInput);
+        const cvBody: Bytes = [];
+        appendU16(cvBody, scheme);
+        appendVec16(cvBody, cvSig);
+        const cvMsg = wrapHandshakeMsg(HS_CERTIFICATE_VERIFY, cvBody);
+        appendBytes(this.transcript, cvMsg);
+        appendBytes(flight, cvMsg);
+      } else {
+        const emptyCert = buildCertificateMsg(this.clientCertReqCtx, []);
+        appendBytes(this.transcript, emptyCert);
+        appendBytes(flight, emptyCert);
+      }
+    }
+
+    const cfHash = tlsHash(isSha384, this.transcript);
+    const clientVerify = try tls13FinishedVerifyData(isSha384, this.clientHsSecret, cfHash);
+    const cfMsg = wrapHandshakeMsg(HS_FINISHED, clientVerify);
+    appendBytes(this.transcript, cfMsg);
+    appendBytes(flight, cfMsg);
+
+    const encFlight = try tls13EncryptRecords(this.writeState, CONTENT_HANDSHAKE, flight);
+    appendBytes(this.outBuf, encFlight);
+
+    const finalHash = tlsHash(isSha384, this.transcript);
+    this.resumptionMasterSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "res master", finalHash);
+
+    wipeTrafficState(this.readState);
+    wipeTrafficState(this.writeState);
+    this.readState = try makeTrafficState(this.suite, serverAppSecret);
+    this.writeState = try makeTrafficState(this.suite, clientAppSecret);
+    this.state = STATE_ESTABLISHED;
+    return Ok();
+  }
+
+  // ---- Server Handshake ----
+
+  private handleServerHandshakeMsg(
+    msgType: u8,
+    body: Bytes,
+    rawMsg: Bytes,
+  ): Result<void, CryptoError> {
+    if (this.state === STATE_ESTABLISHED) {
+      return this.handlePostHandshakeMsg(msgType, body);
+    }
+
+    if (this.state === STATE_SERVER_WAIT_CH) {
+      if (msgType !== HS_CLIENT_HELLO) {
+        return Err(new CryptoError("expected ClientHello"));
+      }
+      return this.serverHandleClientHello(body, rawMsg);
+    }
+
+    if (this.state === STATE_SERVER_WAIT_CLIENT_CERT) {
+      if (msgType !== HS_CERTIFICATE) {
+        return Err(new CryptoError("expected client Certificate"));
+      }
+      appendBytes(this.transcript, rawMsg);
+      const ders = try parseCertificateMsg(body);
+      const cfg = this.serverCfg!;
+      if (ders.length === 0) {
+        if (cfg.requireClientCert) {
+          return Err(new CryptoError("client certificate required but none provided"));
+        }
+        this.state = STATE_SERVER_WAIT_FINISHED;
+        return Ok();
+      }
+      const nowSec = Math.floor(platformNowMs() / 1000.0) as i64;
+      const leaf = try X509.verifyChain(ders, cfg.clientCaRoots, "", nowSec);
+      this.peerCert = leaf;
+      this.state = STATE_SERVER_WAIT_CLIENT_CV;
+      return Ok();
+    }
+
+    if (this.state === STATE_SERVER_WAIT_CLIENT_CV) {
+      if (msgType !== HS_CERTIFICATE_VERIFY) {
+        return Err(new CryptoError("expected client CertificateVerify"));
+      }
+      if (body.length < 4) {
+        return Err(new CryptoError("truncated client CertificateVerify"));
+      }
+      const scheme = readU16Be(body, 0);
+      const sigLen = readU16Be(body, 2) as usize;
+      if (4 + sigLen !== (body.length as usize)) {
+        return Err(new CryptoError("invalid client CertificateVerify length"));
+      }
+      const sig = sliceBytes(body, 4, 4 + sigLen);
+      const cert = this.peerCert;
+      if (cert === null) {
+        return Err(new CryptoError("client CertificateVerify without Certificate"));
+      }
+      const isSha384 = suiteUsesSha384(this.suite);
+      const tHash = tlsHash(isSha384, this.transcript);
+      const msg = tls13BuildCertVerifyInput(false, tHash);
+      if (!tlsVerifySignature(cert, scheme, msg, sig)) {
+        return Err(new CryptoError("client CertificateVerify signature invalid"));
+      }
+      appendBytes(this.transcript, rawMsg);
+      this.state = STATE_SERVER_WAIT_FINISHED;
+      return Ok();
+    }
+
+    if (this.state === STATE_SERVER_WAIT_FINISHED) {
+      if (msgType !== HS_FINISHED) {
+        return Err(new CryptoError("expected client Finished"));
+      }
+      const isSha384 = suiteUsesSha384(this.suite);
+      const hLen = suiteHashLen(this.suite);
+      if ((body.length as usize) !== hLen) {
+        return Err(new CryptoError("invalid client Finished length"));
+      }
+      const cfHash = tlsHash(isSha384, this.transcript);
+      const expected = try tls13FinishedVerifyData(isSha384, this.clientHsSecret, cfHash);
+      if (!secureEqual(body, expected)) {
+        return Err(new CryptoError("client Finished MAC verification failed"));
+      }
+      appendBytes(this.transcript, rawMsg);
+
+      const finalHash = tlsHash(isSha384, this.transcript);
+      this.resumptionMasterSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "res master", finalHash);
+
+      // Switch read state to client application traffic keys (writeState already switched after Server Finished).
+      wipeTrafficState(this.readState);
+      const clientAppSecret = this.clientCertReqCtx;
+      this.readState = try makeTrafficState(this.suite, clientAppSecret);
+      this.clientCertReqCtx = [];
+      this.state = STATE_ESTABLISHED;
+      return Ok();
+    }
+
+    return Err(new CryptoError("unexpected server TLS 1.3 handshake state"));
+  }
+
+  private serverHandleClientHello(body: Bytes, rawMsg: Bytes): Result<void, CryptoError> {
+    const cfg = this.serverCfg!;
+    const len = body.length as usize;
+    if (len < 39) {
+      return Err(new CryptoError("truncated ClientHello"));
+    }
+    const sidLen = (unsafe body.pointer().add(34).read()) as usize;
+    let pos: usize = 35 + sidLen;
+    if (pos + 2 > len) {
+      return Err(new CryptoError("truncated ClientHello cipher suites"));
+    }
+    const clientSid = sliceBytes(body, 35, 35 + sidLen);
+    const csLen = readU16Be(body, pos) as usize;
+    pos += 2;
+    if (pos + csLen + 1 > len || (csLen & 1) !== 0) {
+      return Err(new CryptoError("invalid ClientHello cipher suites"));
+    }
+    const offeredSuites: u16[] = [];
+    for (let i: usize = 0; i < csLen; i += 2) {
+      offeredSuites.push(readU16Be(body, pos + i));
+    }
+    pos += csLen;
+    const compLen = (unsafe body.pointer().add(pos).read()) as usize;
+    pos += 1 + compLen;
+    if (pos + 2 > len) {
+      return Err(new CryptoError("ClientHello missing extensions"));
+    }
+    const extLen = readU16Be(body, pos) as usize;
+    pos += 2;
+    if (pos + extLen !== len) {
+      return Err(new CryptoError("invalid ClientHello extensions length"));
+    }
+
+    let supportsTls13 = false;
+    let sigAlgs: u16[] = [];
+    let offeredAlpn: string[] = [];
+    const offeredGroups: u16[] = [];
+    const shareGroups: u16[] = [];
+    const shareDatas: Bytes[] = [];
+
+    const end = pos + extLen;
+    while (pos < end) {
+      if (pos + 4 > end) {
+        return Err(new CryptoError("truncated ClientHello extension"));
+      }
+      const etype = readU16Be(body, pos);
+      const elen = readU16Be(body, pos + 2) as usize;
+      pos += 4;
+      if (pos + elen > end) {
+        return Err(new CryptoError("ClientHello extension out of bounds"));
+      }
+      const edata = sliceBytes(body, pos, pos + elen);
+      pos += elen;
+
+      if (etype === EXT_SUPPORTED_VERSIONS && elen >= 3) {
+        const vlen = (unsafe edata.pointer().read()) as usize;
+        if (1 + vlen === elen && (vlen & 1) === 0) {
+          for (let i: usize = 1; i < 1 + vlen; i += 2) {
+            if (readU16Be(edata, i) === TLS_VERSION_1_3) {
+              supportsTls13 = true;
+            }
+          }
+        }
+      } else if (etype === EXT_SERVER_NAME && elen >= 5) {
+        const listLen = readU16Be(edata, 0) as usize;
+        if (2 + listLen === elen && (unsafe edata.pointer().add(2).read()) === 0) {
+          const hlen = readU16Be(edata, 3) as usize;
+          if (5 + hlen <= elen) {
+            this.peerSni = stringFromBytes(sliceBytes(edata, 5, 5 + hlen));
+          }
+        }
+      } else if (etype === EXT_SUPPORTED_GROUPS && elen >= 2) {
+        const glen = readU16Be(edata, 0) as usize;
+        if (2 + glen === elen && (glen & 1) === 0) {
+          for (let i: usize = 2; i < 2 + glen; i += 2) {
+            offeredGroups.push(readU16Be(edata, i));
+          }
+        }
+      } else if (etype === EXT_KEY_SHARE && elen >= 2) {
+        const kslen = readU16Be(edata, 0) as usize;
+        if (2 + kslen === elen) {
+          let kp: usize = 2;
+          while (kp + 4 <= 2 + kslen) {
+            const g = readU16Be(edata, kp);
+            const dl = readU16Be(edata, kp + 2) as usize;
+            kp += 4;
+            if (kp + dl > 2 + kslen) {
+              break;
+            }
+            shareGroups.push(g);
+            shareDatas.push(sliceBytes(edata, kp, kp + dl));
+            kp += dl;
+          }
+        }
+      } else if (etype === EXT_SIGNATURE_ALGORITHMS) {
+        const sa = parseSigAlgsExt(edata);
+        if (sa.ok) {
+          sigAlgs = sa.value;
+        }
+      } else if (etype === EXT_ALPN) {
+        const al = parseAlpnList(edata);
+        if (al.ok) {
+          offeredAlpn = al.value;
+        }
+      }
+    }
+
+    if (!supportsTls13) {
+      return Err(new CryptoError("client does not support TLS 1.3"));
+    }
+
+    // Select cipher suite (prefer AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305).
+    const prefSuites: u16[] = [
+      SUITE_TLS_AES_128_GCM_SHA256,
+      SUITE_TLS_AES_256_GCM_SHA384,
+      SUITE_TLS_CHACHA20_POLY1305_SHA256,
+    ];
+    let chosenSuite: u16 = 0;
+    for (let i: usize = 0; i < (prefSuites.length as usize); i += 1) {
+      for (let j: usize = 0; j < (offeredSuites.length as usize); j += 1) {
+        if (offeredSuites[j] === prefSuites[i]) {
+          chosenSuite = prefSuites[i];
+          break;
+        }
+      }
+      if (chosenSuite !== 0) {
+        break;
+      }
+    }
+    if (chosenSuite === 0) {
+      return Err(new CryptoError("no common TLS 1.3 cipher suite"));
+    }
+    this.suite = chosenSuite;
+
+    // Select key share (prefer X25519MLKEM768 > X25519 > P-256 > P-384).
+    const prefGroups: u16[] = [
+      GROUP_X25519MLKEM768,
+      GROUP_X25519,
+      GROUP_SECP256R1,
+      GROUP_SECP384R1,
+    ];
+    let chosenGroup: u16 = 0;
+    let clientShareData: Bytes = [];
+    for (let i: usize = 0; i < (prefGroups.length as usize); i += 1) {
+      for (let j: usize = 0; j < (shareGroups.length as usize); j += 1) {
+        if (shareGroups[j] === prefGroups[i]) {
+          chosenGroup = prefGroups[i];
+          clientShareData = shareDatas[j].clone();
+          break;
+        }
+      }
+      if (chosenGroup !== 0) {
+        break;
+      }
+    }
+    if (chosenGroup === 0) {
+      if (this.hrrReceived) {
+        return Err(new CryptoError("client did not provide requested key_share after HRR"));
+      }
+      let hrrGroup: u16 = 0;
+      for (let i: usize = 0; i < (prefGroups.length as usize); i += 1) {
+        for (let j: usize = 0; j < (offeredGroups.length as usize); j += 1) {
+          if (offeredGroups[j] === prefGroups[i]) {
+            hrrGroup = prefGroups[i];
+            break;
+          }
+        }
+        if (hrrGroup !== 0) {
+          break;
+        }
+      }
+      if (hrrGroup === 0) {
+        return Err(new CryptoError("no common TLS 1.3 key exchange group"));
+      }
+      this.hrrReceived = true;
+      const isSha384 = suiteUsesSha384(chosenSuite);
+      const ch1Hash = tlsHash(isSha384, rawMsg);
+      const synth = wrapHandshakeMsg(HS_MESSAGE_HASH, ch1Hash);
+      this.transcript = [];
+      appendBytes(this.transcript, synth);
+
+      const hrrBody: Bytes = [];
+      appendU16(hrrBody, TLS_VERSION_1_2);
+      for (let i: usize = 0; i < 32; i += 1) {
+        appendU8(hrrBody, HRR_RANDOM[i]);
+      }
+      appendVec8(hrrBody, clientSid);
+      appendU16(hrrBody, chosenSuite);
+      appendU8(hrrBody, 0);
+
+      const hrrExts: Bytes = [];
+      const svData: Bytes = [];
+      appendU16(svData, TLS_VERSION_1_3);
+      appendExt(hrrExts, EXT_SUPPORTED_VERSIONS, svData);
+      const ksData: Bytes = [];
+      appendU16(ksData, hrrGroup);
+      appendExt(hrrExts, EXT_KEY_SHARE, ksData);
+      appendVec16(hrrBody, hrrExts);
+
+      const hrrMsg = wrapHandshakeMsg(HS_SERVER_HELLO, hrrBody);
+      appendBytes(this.transcript, hrrMsg);
+      appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, hrrMsg));
+      appendBytes(this.outBuf, dummyCcsRecord());
+      return Ok();
+    }
+    this.group = chosenGroup;
+
+    // Select ALPN (server preference order).
+    if (cfg.alpnProtos.length > 0 && offeredAlpn.length > 0) {
+      for (let i: usize = 0; i < (cfg.alpnProtos.length as usize); i += 1) {
+        for (let j: usize = 0; j < (offeredAlpn.length as usize); j += 1) {
+          if (offeredAlpn[j] === cfg.alpnProtos[i]) {
+            this.selectedAlpn = cfg.alpnProtos[i].clone();
+            break;
+          }
+        }
+        if (this.selectedAlpn.byteLength > 0) {
+          break;
+        }
+      }
+    }
+
+    const sigScheme = selectSigScheme(cfg.privateKey, sigAlgs, false);
+    if (sigScheme === 0) {
+      return Err(new CryptoError("no compatible TLS 1.3 signature algorithm"));
+    }
+
+    const kx = try kxServerAgree(chosenGroup, clientShareData);
+
+    appendBytes(this.transcript, rawMsg);
+
+    // Build ServerHello.
+    const shBody: Bytes = [];
+    appendU16(shBody, TLS_VERSION_1_2);
+    appendBytes(shBody, randomBytes(32));
+    appendVec8(shBody, clientSid);
+    appendU16(shBody, chosenSuite);
+    appendU8(shBody, 0);
+
+    const shExts: Bytes = [];
+    const svData: Bytes = [];
+    appendU16(svData, TLS_VERSION_1_3);
+    appendExt(shExts, EXT_SUPPORTED_VERSIONS, svData);
+
+    const ksData: Bytes = [];
+    appendU16(ksData, chosenGroup);
+    appendVec16(ksData, kx.serverShare);
+    appendExt(shExts, EXT_KEY_SHARE, ksData);
+
+    appendVec16(shBody, shExts);
+    const shMsg = wrapHandshakeMsg(HS_SERVER_HELLO, shBody);
+    appendBytes(this.transcript, shMsg);
+
+    appendBytes(this.outBuf, tlsPlainRecord(CONTENT_HANDSHAKE, TLS_VERSION_1_2, shMsg));
+    appendBytes(this.outBuf, dummyCcsRecord());
+
+    // Derive handshake keys.
+    const isSha384 = suiteUsesSha384(chosenSuite);
+    const emptyHash = tls13EmptyHash(isSha384);
+    const earlySecret = tlsHkdfExtract(isSha384, [], []);
+    const derived1 = try tls13DeriveSecret(isSha384, earlySecret, "derived", emptyHash);
+    this.handshakeSecret = tlsHkdfExtract(isSha384, derived1, kx.sharedSecret);
+
+    const shHash = tlsHash(isSha384, this.transcript);
+    this.clientHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "c hs traffic", shHash);
+    this.serverHsSecret = try tls13DeriveSecret(isSha384, this.handshakeSecret, "s hs traffic", shHash);
+
+    this.readState = try makeTrafficState(chosenSuite, this.clientHsSecret);
+    this.writeState = try makeTrafficState(chosenSuite, this.serverHsSecret);
+
+    // Build encrypted server flight: EncryptedExtensions + [CertificateRequest] + Certificate + CertificateVerify + Finished.
+    const flight: Bytes = [];
+
+    const eeExts: Bytes = [];
+    if (this.selectedAlpn.byteLength > 0) {
+      appendExt(eeExts, EXT_ALPN, encodeAlpnList([this.selectedAlpn.clone()]));
+    }
+    const eeBody: Bytes = [];
+    appendVec16(eeBody, eeExts);
+    const eeMsg = wrapHandshakeMsg(HS_ENCRYPTED_EXTENSIONS, eeBody);
+    appendBytes(this.transcript, eeMsg);
+    appendBytes(flight, eeMsg);
+
+    const askClientCert = cfg.requireClientCert || cfg.clientCaRoots.length > 0;
+    if (askClientCert) {
+      const crBody: Bytes = [];
+      appendU8(crBody, 0);
+      const crExts: Bytes = [];
+      const crSigs: Bytes = [];
+      appendU16(crSigs, SIG_ECDSA_SECP256R1_SHA256);
+      appendU16(crSigs, SIG_ECDSA_SECP384R1_SHA384);
+      appendU16(crSigs, SIG_ED25519);
+      appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA256);
+      appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA384);
+      appendU16(crSigs, SIG_RSA_PSS_RSAE_SHA512);
+      const crSigsExt: Bytes = [];
+      appendVec16(crSigsExt, crSigs);
+      appendExt(crExts, EXT_SIGNATURE_ALGORITHMS, crSigsExt);
+      appendVec16(crBody, crExts);
+      const crMsg = wrapHandshakeMsg(HS_CERTIFICATE_REQUEST, crBody);
+      appendBytes(this.transcript, crMsg);
+      appendBytes(flight, crMsg);
+    }
+
+    const certMsg = buildCertificateMsg([], cfg.certChain);
+    appendBytes(this.transcript, certMsg);
+    appendBytes(flight, certMsg);
+
+    const cvHash = tlsHash(isSha384, this.transcript);
+    const cvInput = tls13BuildCertVerifyInput(true, cvHash);
+    const cvSig = try tlsSignMessage(cfg.privateKey, sigScheme, cvInput);
+    const cvBody: Bytes = [];
+    appendU16(cvBody, sigScheme);
+    appendVec16(cvBody, cvSig);
+    const cvMsg = wrapHandshakeMsg(HS_CERTIFICATE_VERIFY, cvBody);
+    appendBytes(this.transcript, cvMsg);
+    appendBytes(flight, cvMsg);
+
+    const sfPreHash = tlsHash(isSha384, this.transcript);
+    const sfVerify = try tls13FinishedVerifyData(isSha384, this.serverHsSecret, sfPreHash);
+    const sfMsg = wrapHandshakeMsg(HS_FINISHED, sfVerify);
+    appendBytes(this.transcript, sfMsg);
+    appendBytes(flight, sfMsg);
+
+    const encFlight = try tls13EncryptRecords(this.writeState, CONTENT_HANDSHAKE, flight);
+    appendBytes(this.outBuf, encFlight);
+
+    // Derive master & application traffic secrets; switch writeState to server app traffic keys immediately.
+    const derived2 = try tls13DeriveSecret(isSha384, this.handshakeSecret, "derived", emptyHash);
+    this.masterSecret = tlsHkdfExtract(isSha384, derived2, []);
+    const sfHash = tlsHash(isSha384, this.transcript);
+    const clientAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "c ap traffic", sfHash);
+    const serverAppSecret = try tls13DeriveSecret(isSha384, this.masterSecret, "s ap traffic", sfHash);
+
+    // Stash clientAppSecret until client Finished is verified.
+    this.clientCertReqCtx = clientAppSecret;
+    wipeTrafficState(this.writeState);
+    this.writeState = try makeTrafficState(chosenSuite, serverAppSecret);
+
+    this.state = askClientCert ? STATE_SERVER_WAIT_CLIENT_CERT : STATE_SERVER_WAIT_FINISHED;
+    return Ok();
+  }
+
+  private handlePostHandshakeMsg(msgType: u8, body: Bytes): Result<void, CryptoError> {
+    if (msgType === HS_NEW_SESSION_TICKET && !this.isServer) {
+      if (body.length < 13) {
+        return Err(new CryptoError("truncated NewSessionTicket"));
+      }
+      const lifetime =
+        (((unsafe body.pointer().read()) as u32) << 24) |
+        (((unsafe body.pointer().add(1).read()) as u32) << 16) |
+        (((unsafe body.pointer().add(2).read()) as u32) << 8) |
+        ((unsafe body.pointer().add(3).read()) as u32);
+      const ageAdd =
+        (((unsafe body.pointer().add(4).read()) as u32) << 24) |
+        (((unsafe body.pointer().add(5).read()) as u32) << 16) |
+        (((unsafe body.pointer().add(6).read()) as u32) << 8) |
+        ((unsafe body.pointer().add(7).read()) as u32);
+      const nonceLen = (unsafe body.pointer().add(8).read()) as usize;
+      let pos: usize = 9 + nonceLen;
+      if (pos + 2 > (body.length as usize)) {
+        return Err(new CryptoError("invalid NewSessionTicket nonce"));
+      }
+      const nonce = sliceBytes(body, 9, 9 + nonceLen);
+      const tLen = readU16Be(body, pos) as usize;
+      pos += 2;
+      if (pos + tLen > (body.length as usize)) {
+        return Err(new CryptoError("invalid NewSessionTicket length"));
+      }
+      const ticket = sliceBytes(body, pos, pos + tLen);
+      this.tickets.push({
+        ticket,
+        nonce,
+        resumptionMasterSecret: this.resumptionMasterSecret.clone(),
+        cipherSuite: this.suite,
+        lifetime,
+        ageAdd,
+      });
+      return Ok();
+    }
+
+    if (msgType === HS_KEY_UPDATE) {
+      if (body.length !== 1) {
+        return Err(new CryptoError("invalid KeyUpdate length"));
+      }
+      const req = unsafe body.pointer().read();
+      if (req !== 0 && req !== 1) {
+        return Err(new CryptoError("invalid KeyUpdate request value"));
+      }
+      const nextReadSecret = try tls13UpdateTrafficSecret(this.suite, this.readState.secret);
+      wipeTrafficState(this.readState);
+      this.readState = try makeTrafficState(this.suite, nextReadSecret);
+
+      if (req === 1) {
+        const kuBody = bytesAlloc(1);
+        unsafe kuBody.pointer().write(0);
+        const kuMsg = wrapHandshakeMsg(HS_KEY_UPDATE, kuBody);
+        const enc = try tls13EncryptRecords(this.writeState, CONTENT_HANDSHAKE, kuMsg);
+        appendBytes(this.outBuf, enc);
+        const nextWriteSecret = try tls13UpdateTrafficSecret(this.suite, this.writeState.secret);
+        wipeTrafficState(this.writeState);
+        this.writeState = try makeTrafficState(this.suite, nextWriteSecret);
+      }
+      return Ok();
+    }
+
+    return Err(new CryptoError("unexpected post-handshake TLS 1.3 message"));
+  }
+}

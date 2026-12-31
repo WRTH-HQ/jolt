@@ -13,7 +13,7 @@ import {
   derUnsignedInt,
 } from "std/crypto/x509/asn1";
 import { Pem } from "std/crypto/x509/pem";
-import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAlloc, bytesZero, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 
 export enum X509KeyKind {
   Unknown,
@@ -255,7 +255,7 @@ function padLeftBytes(src: Bytes, targetLen: usize): Bytes? {
     }
     return derSlice(src, off, len);
   }
-  const out = bytesAlloc(targetLen);
+  const out = bytesZero(targetLen);
   if (len > 0) {
     const _c = unsafe memcpy(out.pointer().add(targetLen - len), src.pointer(), len);
   }
@@ -499,7 +499,7 @@ function parseIpv6(rawHost: string): Bytes? {
   if (halves.length === 2 && total >= 8) {
     return null;
   }
-  const out = bytesAlloc(16);
+  const out = bytesZero(16);
   let idx: usize = 0;
   for (const g of leftGroups) {
     unsafe {

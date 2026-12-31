@@ -1,0 +1,242 @@
+import { Aes128Gcm, AesGcm } from "std/crypto/aead";
+import { ChaCha20Poly1305 } from "std/crypto/chacha20";
+import { CryptoError } from "std/crypto/encoding";
+import { wipePtr } from "std/crypto/hw";
+import {
+  CONTENT_ALERT,
+  CONTENT_APPLICATION_DATA,
+  SUITE_TLS_AES_128_GCM_SHA256,
+  SUITE_TLS_AES_256_GCM_SHA384,
+  SUITE_TLS_CHACHA20_POLY1305_SHA256,
+  TLS_VERSION_1_2,
+} from "std/crypto/tls/wire";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+export const TLS_MAX_PLAINTEXT: usize = 16384;
+export const TLS_MAX_CIPHERTEXT_13: usize = 16384 + 256;
+
+export class TlsTrafficState {
+  public active: boolean;
+  public suite: u16;
+  public key: Bytes;
+  public iv: Bytes;
+  public secret: Bytes;
+  public seq: u64;
+
+  constructor(active: boolean, suite: u16, key: Bytes, iv: Bytes, secret: Bytes, seq: u64) {
+    this.active = active;
+    this.suite = suite;
+    this.key = key;
+    this.iv = iv;
+    this.secret = secret;
+    this.seq = seq;
+  }
+}
+
+export type DecryptedRecord = {
+  contentType: u8;
+  payload: Bytes;
+};
+
+export function emptyTrafficState(): TlsTrafficState {
+  return new TlsTrafficState(false, 0, [], [], [], 0);
+}
+
+export function wipeTrafficState(st: TlsTrafficState): void {
+  if (st.key.length > 0) {
+    wipePtr(st.key.pointer(), st.key.length as usize);
+  }
+  if (st.iv.length > 0) {
+    wipePtr(st.iv.pointer(), st.iv.length as usize);
+  }
+  if (st.secret.length > 0) {
+    wipePtr(st.secret.pointer(), st.secret.length as usize);
+  }
+}
+
+export function tls13RecordNonce(iv: Bytes, seq: u64): Bytes {
+  const nonce = bytesAlloc(12);
+  unsafe {
+    const _c = memcpy(nonce.pointer(), iv.pointer(), 12);
+    const p = nonce.pointer();
+    for (let i: usize = 0; i < 8; i += 1) {
+      const shift = ((7 - i) * 8) as u64;
+      const b = ((seq >> shift) & 0xff) as u8;
+      p.add(4 + i).write(p.add(4 + i).read() ^ b);
+    }
+  }
+  return nonce;
+}
+
+export function aeadEncryptSuite(
+  suite: u16,
+  key: Bytes,
+  nonce: Bytes,
+  plaintext: Bytes,
+  aad: Bytes,
+): Result<Bytes, CryptoError> {
+  if (suite === SUITE_TLS_AES_128_GCM_SHA256) {
+    return Aes128Gcm.encrypt(key, nonce, plaintext, aad);
+  }
+  if (suite === SUITE_TLS_AES_256_GCM_SHA384) {
+    return AesGcm.encrypt(key, nonce, plaintext, aad);
+  }
+  if (suite === SUITE_TLS_CHACHA20_POLY1305_SHA256) {
+    return ChaCha20Poly1305.encrypt(key, nonce, plaintext, aad);
+  }
+  return Err(new CryptoError("unsupported TLS 1.3 cipher suite"));
+}
+
+export function aeadDecryptSuite(
+  suite: u16,
+  key: Bytes,
+  nonce: Bytes,
+  ciphertext: Bytes,
+  aad: Bytes,
+): Result<Bytes, CryptoError> {
+  if (suite === SUITE_TLS_AES_128_GCM_SHA256) {
+    return Aes128Gcm.decrypt(key, nonce, ciphertext, aad);
+  }
+  if (suite === SUITE_TLS_AES_256_GCM_SHA384) {
+    return AesGcm.decrypt(key, nonce, ciphertext, aad);
+  }
+  if (suite === SUITE_TLS_CHACHA20_POLY1305_SHA256) {
+    return ChaCha20Poly1305.decrypt(key, nonce, ciphertext, aad);
+  }
+  return Err(new CryptoError("unsupported TLS 1.3 cipher suite"));
+}
+
+export function tlsPlainRecord(contentType: u8, legacyVersion: u16, payload: Bytes): Bytes {
+  const len = payload.length as usize;
+  const out = bytesAlloc(5 + len);
+  unsafe {
+    const p = out.pointer();
+    p.write(contentType);
+    p.add(1).write((legacyVersion >> 8) as u8);
+    p.add(2).write((legacyVersion & 0xff) as u8);
+    p.add(3).write(((len >> 8) & 0xff) as u8);
+    p.add(4).write((len & 0xff) as u8);
+    if (len > 0) {
+      const _c = memcpy(p.add(5), payload.pointer(), len);
+    }
+  }
+  return out;
+}
+
+export function tlsAlertPayload(level: u8, desc: u8): Bytes {
+  const out = bytesAlloc(2);
+  unsafe {
+    out.pointer().write(level);
+    out.pointer().add(1).write(desc);
+  }
+  return out;
+}
+
+export function tls13EncryptChunk(
+  state: TlsTrafficState,
+  innerType: u8,
+  payload: Bytes,
+  start: usize,
+  chunkLen: usize,
+): Result<Bytes, CryptoError> {
+  const inner = bytesAlloc(chunkLen + 1);
+  unsafe {
+    if (chunkLen > 0) {
+      const _c = memcpy(inner.pointer(), payload.pointer().add(start), chunkLen);
+    }
+    inner.pointer().add(chunkLen).write(innerType);
+  }
+  const ctLen = chunkLen + 1 + 16;
+  const aad = bytesAlloc(5);
+  unsafe {
+    const ap = aad.pointer();
+    ap.write(CONTENT_APPLICATION_DATA);
+    ap.add(1).write((TLS_VERSION_1_2 >> 8) as u8);
+    ap.add(2).write((TLS_VERSION_1_2 & 0xff) as u8);
+    ap.add(3).write(((ctLen >> 8) & 0xff) as u8);
+    ap.add(4).write((ctLen & 0xff) as u8);
+  }
+  const nonce = tls13RecordNonce(state.iv, state.seq);
+  const ct = try aeadEncryptSuite(state.suite, state.key, nonce, inner, aad);
+  state.seq += 1;
+
+  const rec = bytesAlloc(5 + (ct.length as usize));
+  unsafe {
+    const _c1 = memcpy(rec.pointer(), aad.pointer(), 5);
+    const _c2 = memcpy(rec.pointer().add(5), ct.pointer(), ct.length as usize);
+  }
+  return Ok(rec);
+}
+
+export function tls13EncryptRecords(
+  state: TlsTrafficState,
+  innerType: u8,
+  payload: Bytes,
+): Result<Bytes, CryptoError> {
+  const total = payload.length as usize;
+  if (total === 0) {
+    return tls13EncryptChunk(state, innerType, payload, 0, 0);
+  }
+  if (total <= TLS_MAX_PLAINTEXT) {
+    return tls13EncryptChunk(state, innerType, payload, 0, total);
+  }
+  const out: Bytes = [];
+  let off: usize = 0;
+  while (off < total) {
+    const rem = total - off;
+    const n = rem < TLS_MAX_PLAINTEXT ? rem : TLS_MAX_PLAINTEXT;
+    const rec = try tls13EncryptChunk(state, innerType, payload, off, n);
+    const rLen = rec.length as usize;
+    for (let i: usize = 0; i < rLen; i += 1) {
+      out.push(unsafe rec.pointer().add(i).read());
+    }
+    off += n;
+  }
+  return Ok(out);
+}
+
+export function tls13DecryptRecord(
+  state: TlsTrafficState,
+  header5: Bytes,
+  ciphertext: Bytes,
+): Result<DecryptedRecord, CryptoError> {
+  if ((ciphertext.length as usize) < 17 || (ciphertext.length as usize) > TLS_MAX_CIPHERTEXT_13) {
+    return Err(new CryptoError("TLS 1.3 ciphertext record length out of range"));
+  }
+  const nonce = tls13RecordNonce(state.iv, state.seq);
+  const plain = try aeadDecryptSuite(state.suite, state.key, nonce, ciphertext, header5);
+  state.seq += 1;
+
+  // Strip trailing zero padding to locate the inner ContentType (RFC 8446 §5.4).
+  let end = plain.length as usize;
+  unsafe {
+    const p = plain.pointer();
+    while (end > 0 && p.add(end - 1).read() === 0) {
+      end -= 1;
+    }
+  }
+  if (end === 0) {
+    return Err(new CryptoError("TLS 1.3 inner plaintext missing content type"));
+  }
+  const innerType = unsafe plain.pointer().add(end - 1).read();
+  const contentLen = end - 1;
+  if (contentLen > TLS_MAX_PLAINTEXT) {
+    return Err(new CryptoError("TLS 1.3 decrypted fragment exceeds 16384 bytes"));
+  }
+  const body = bytesAlloc(contentLen);
+  if (contentLen > 0) {
+    const _c = unsafe memcpy(body.pointer(), plain.pointer(), contentLen);
+  }
+  return Ok({ contentType: innerType, payload: body });
+}
+
+export function tls13EncryptAlert(state: TlsTrafficState, level: u8, desc: u8): Bytes {
+  const payload = tlsAlertPayload(level, desc);
+  if (state.active) {
+    const res = tls13EncryptChunk(state, CONTENT_ALERT, payload, 0, 2);
+    if (res.ok) {
+      return res.value;
+    }
+  }
+  return tlsPlainRecord(CONTENT_ALERT, TLS_VERSION_1_2, payload);
+}
