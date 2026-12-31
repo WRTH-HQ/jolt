@@ -768,6 +768,14 @@ class Checker {
               "needs the runtime",
               "use `Arena.fromBuffer(ptr, size)` for freestanding memory",
             );
+          } else if (b === Builtin.Asm) {
+            const call = types.asmCalls.get(id);
+            if (call !== null) {
+              for (let i: usize = 0; i < (call.inputs.length as usize); i += 1) {
+                this.expr(tree, names, types, call.inputs[i], false);
+              }
+              break;
+            }
           }
         }
         this.expr(tree, names, types, e.a, false);

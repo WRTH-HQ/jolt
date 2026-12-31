@@ -1,0 +1,15 @@
+// low-level #inline-asm: reject interpolated and non-literal multiline asm templates
+import { asm } from "std/mem";
+
+function main() {
+  const x: u64 = 1;
+  const reg = "rax";
+  // error: invalid-operand
+  const a = unsafe asm<u64>(`mov $1, ${reg}`, { out: "rax" });
+  // error: invalid-operand
+  const b = unsafe asm<u64>(["mov $1, {x}", reg], { in: { x }, out: "x" });
+  const lines = ["nop"];
+  // error: invalid-operand
+  unsafe asm([...lines]);
+  console.log(a + b);
+}
