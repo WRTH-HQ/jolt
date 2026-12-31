@@ -1,5 +1,5 @@
 // projects #the-standard-library: `std/net` supports non-blocking `UdpSocket` datagrams and timeouts
-import { NetError, TlsStream, UdpSocket } from "std/net";
+import { NetError, Tls, UdpSocket } from "std/net";
 
 async function main(): Promise<Result<void, NetError>> {
   const server = try await UdpSocket.bind("127.0.0.1", 0);
@@ -22,7 +22,7 @@ async function main(): Promise<Result<void, NetError>> {
   // prints: false timed-out
   console.log(timedOut.ok, !timedOut.ok ? timedOut.error.kind : "");
 
-  const badTls = await TlsStream.connect("127.0.0.1", 1, false);
+  const badTls = await Tls.connect("127.0.0.1", 1, { verify: false });
   // prints: false
   console.log(badTls.ok);
 
