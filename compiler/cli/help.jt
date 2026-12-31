@@ -4,10 +4,11 @@ import {
   stdoutColor,
   styleBold,
   styleBoldCyan,
-  styleBoldGreen,
   styleBoldRed,
-  styleBoldYellow,
-  styleCyan,
+  styleBrightBlue,
+  styleBrightCyan,
+  styleBrightMagenta,
+  styleBrightYellow,
   styleDim,
 } from "../syntax/term.jt";
 
@@ -46,16 +47,18 @@ const ALL_COMMANDS: string[] = [
   "publish",
   "lsp",
   "upgrade",
+  "version",
   "help",
 ];
 
-function padRight(text: string, width: usize): string {
-  const len = text.byteLength as usize;
-  if (len >= width) {
-    return text;
-  }
-  return `${text}${" ".repeat((width - len) as number)}`;
-}
+const GLOBAL_OPTIONS: string[] = [
+  "-h",
+  "--help",
+  "-v",
+  "-V",
+  "--version",
+  "--color",
+];
 
 function writeOut(text: string, toStderr: boolean): void {
   if (toStderr) {
@@ -69,11 +72,6 @@ function useColor(toStderr: boolean): boolean {
   return toStderr ? stderrColor() : stdoutColor();
 }
 
-function formatCmdLine(name: string, desc: string, color: boolean): string {
-  const padded = padRight(name, 11);
-  return `  ${styleBoldGreen(padded, color)} ${desc}`;
-}
-
 function formatOptionLine(
   opt: HelpOption,
   colWidth: usize,
@@ -85,9 +83,9 @@ function formatOptionLine(
   const pad = rawLen < colWidth
     ? " ".repeat((colWidth - rawLen) as number)
     : "  ";
-  const styledFlag = styleBoldGreen(opt.flag, color);
+  const styledFlag = styleBrightCyan(opt.flag, color);
   const styledArg = opt.arg.byteLength > 0
-    ? ` ${styleCyan(opt.arg, color)}`
+    ? ` ${styleDim(opt.arg, color)}`
     : "";
   return `  ${styledFlag}${styledArg}${pad}${opt.desc}`;
 }
@@ -275,7 +273,7 @@ function commandDoc(name: string): CommandDoc? {
       return {
         name: "fmt",
         summary: "Format Jolt source files in the standard layout",
-        usage: "jolt fmt [--check] <file>...",
+        usage: "jolt fmt [--check] [<path>...]",
         options: [
           opt(
             "--check",
@@ -283,7 +281,7 @@ function commandDoc(name: string): CommandDoc? {
             "List files that would change without modifying them",
           ),
         ],
-        examples: ["jolt fmt src/main.jt", "jolt fmt --check src/main.jt"],
+        examples: ["jolt fmt", "jolt fmt --check", "jolt fmt src/main.jt"],
       };
     case "lint":
       return {
@@ -326,7 +324,7 @@ function commandDoc(name: string): CommandDoc? {
           opt("-o, --out", "<dir>", "Output directory for generated docs"),
           opt("--format", "<fmt>", "Output format: html or md"),
         ],
-        examples: ["jolt doc", "jolt doc --format md -o docs/api"],
+        examples: ["jolt doc", "jolt doc src/", "jolt doc --format md -o docs/api"],
       };
     case "init":
       return {
@@ -454,6 +452,14 @@ function commandDoc(name: string): CommandDoc? {
           "jolt upgrade --dry-run",
         ],
       };
+    case "version":
+      return {
+        name: "version",
+        summary: "Print the Jolt compiler version",
+        usage: "jolt version",
+        options: [],
+        examples: ["jolt version", "jolt -v"],
+      };
     case "help":
       return {
         name: "help",
@@ -467,63 +473,63 @@ function commandDoc(name: string): CommandDoc? {
   }
 }
 
+function formatMainCmd(
+  name: string,
+  argHint: string,
+  desc: string,
+  styledName: string,
+  color: boolean,
+): string {
+  const nameLen = name.byteLength as usize;
+  const namePad = nameLen < 10 ? " ".repeat((10 - nameLen) as number) : " ";
+  const argLen = argHint.byteLength as usize;
+  const argPad = argLen < 15 ? " ".repeat((15 - argLen) as number) : " ";
+  const argCol = argLen > 0 ? `${styleDim(argHint, color)}${argPad}` : " ".repeat(15);
+  return `  ${styledName}${namePad}${argCol}${desc}`;
+}
+
 export function printMainHelp(version: string, toStderr: boolean): void {
   const c = useColor(toStderr);
   const lines: string[] = [
-    `${styleBoldCyan("Jolt", c)} ${styleDim(`v${version}`, c)} - Compiled language with TypeScript syntax`,
+    `${styleBoldCyan("Jolt", c)} is a compiled native language with TypeScript syntax. ${styleDim(`(${version})`, c)}`,
     "",
-    `${styleBoldYellow("Usage:", c)} ${styleBold("jolt", c)} ${styleCyan("[options]", c)} ${styleBoldGreen("<command>", c)} ${styleCyan("[args...]", c)}`,
+    `${styleBold("Usage:", c)} jolt ${styleBrightCyan("<command>", c)} ${styleDim("[...options] [...args]", c)}`,
+    `       jolt ${styleDim("<file.jt> [...args]", c)}`,
     "",
-    styleBoldYellow("Build & Run:", c),
-    formatCmdLine("run", "Build and run a program", c),
-    formatCmdLine("build", "Compile a program or native library", c),
-    formatCmdLine("check", "Type-check files without emitting binaries", c),
-    formatCmdLine("watch", "Re-run check, test, or run on .jt file changes", c),
+    styleBold("Build & Run:", c),
+    formatMainCmd("run", "./app.jt", "Build and run a program", styleBrightYellow("run", c), c),
+    formatMainCmd("build", "./app.jt", "Compile a native binary or library", styleBrightYellow("build", c), c),
+    formatMainCmd("check", "[files...]", "Type-check files without emitting binaries", styleBrightYellow("check", c), c),
+    formatMainCmd("watch", "run|test|check", "Re-run on .jt file changes", styleBrightYellow("watch", c), c),
     "",
-    styleBoldYellow("Test & Quality:", c),
-    formatCmdLine("test", "Run *.test.jt test suites and doc tests", c),
-    formatCmdLine("bench", "Run release benchmarks and compare baselines", c),
-    formatCmdLine("fmt", "Format Jolt source files", c),
-    formatCmdLine("lint", "Report compiler warnings and dead code", c),
-    formatCmdLine("fix", "Apply automatic compiler fix suggestions", c),
-    formatCmdLine("doc", "Generate API docs from /// comments", c),
+    styleBold("Test & Quality:", c),
+    formatMainCmd("test", "[path...]", "Run *.test.jt suites and doc tests", styleBrightMagenta("test", c), c),
+    formatMainCmd("bench", "[path...]", "Run release benchmarks and compare baselines", styleBrightMagenta("bench", c), c),
+    formatMainCmd("fmt", "[files...]", "Format Jolt source files", styleBrightMagenta("fmt", c), c),
+    formatMainCmd("lint", "[files...]", "Report compiler warnings and dead code", styleBrightMagenta("lint", c), c),
+    formatMainCmd("fix", "[files...]", "Apply automatic compiler fix suggestions", styleBrightMagenta("fix", c), c),
+    formatMainCmd("doc", "[path...]", "Generate API docs from /// comments", styleBrightMagenta("doc", c), c),
     "",
-    styleBoldYellow("Packages:", c),
-    formatCmdLine("init", "Create a new jolt.json project", c),
-    formatCmdLine("add", "Add a dependency to jolt.json", c),
-    formatCmdLine("remove", "Remove a dependency from jolt.json", c),
-    formatCmdLine("install", "Install dependencies and update jolt.lock", c),
-    formatCmdLine("update", "Update dependencies and rewrite jolt.lock", c),
-    formatCmdLine("tree", "Display the resolved dependency tree", c),
-    formatCmdLine(
-      "audit",
-      "Audit dependency permissions and lockfile pinning",
-      c,
-    ),
-    formatCmdLine("publish", "Package and publish to a registry", c),
+    styleBold("Packages:", c),
+    formatMainCmd("init", "[name]", "Create a new jolt.json project", styleBrightBlue("init", c), c),
+    formatMainCmd("add", "<pkg>", "Add a dependency to jolt.json", styleBrightBlue("add", c), c),
+    formatMainCmd("remove", "<name>", "Remove a dependency from jolt.json", styleBrightBlue("remove", c), c),
+    formatMainCmd("install", "", "Install dependencies and update jolt.lock", styleBrightBlue("install", c), c),
+    formatMainCmd("update", "[name]", "Update dependencies and rewrite jolt.lock", styleBrightBlue("update", c), c),
+    formatMainCmd("tree", "", "Display the resolved dependency tree", styleBrightBlue("tree", c), c),
+    formatMainCmd("audit", "", "Audit dependency permissions and lockfile", styleBrightBlue("audit", c), c),
+    formatMainCmd("publish", "", "Package and publish to a registry", styleBrightBlue("publish", c), c),
     "",
-    styleBoldYellow("Tools:", c),
-    formatCmdLine("lsp", "Start the Language Server on stdio", c),
-    formatCmdLine(
-      "upgrade",
-      "Upgrade Jolt to the latest or specified release",
-      c,
-    ),
-    formatCmdLine("help", "Display help for a command", c),
+    styleBold("Tools:", c),
+    formatMainCmd("lsp", "", "Start the Language Server on stdio", styleBrightCyan("lsp", c), c),
+    formatMainCmd("upgrade", "[--version]", "Upgrade Jolt to the latest release", styleBrightCyan("upgrade", c), c),
+    formatMainCmd("version", "", "Print Jolt version", styleBrightCyan("version", c), c),
+    formatMainCmd("help", "[command]", "Display help for a command", styleBrightCyan("help", c), c),
     "",
-    styleBoldYellow("Global Options:", c),
-    formatOptionLine(
-      opt("--color", "<mode>", "Color output: auto, always, never"),
-      20,
-      c,
-    ),
-    formatOptionLine(opt("-h, --help", "", "Print help"), 20, c),
-    formatOptionLine(opt("-V, --version", "", "Print version"), 20, c),
-    "",
-    styleDim(
-      "Run 'jolt <command> --help' for options on a specific command.",
-      c,
-    ),
+    styleBold("Options:", c),
+    `  ${styleBrightCyan("-h, --help", c)}${" ".repeat(15)}Print help`,
+    `  ${styleBrightCyan("-v, --version", c)}${" ".repeat(12)}Print version ${styleDim("(also -V)", c)}`,
+    `      ${styleBrightCyan("--color", c)} ${styleDim("<mode>", c)}${" ".repeat(7)}Color output: auto, always, never`,
   ];
   writeOut(lines.join("\n"), toStderr);
 }
@@ -537,7 +543,7 @@ export function printCommandHelp(cmd: string, toStderr: boolean): boolean {
   const lines: string[] = [
     styleBold(doc.summary, c),
     "",
-    `${styleBoldYellow("Usage:", c)} ${styleBold(doc.usage, c)}`,
+    `${styleBold("Usage:", c)} ${doc.usage}`,
   ];
 
   if (doc.options.length > 0) {
@@ -552,7 +558,7 @@ export function printCommandHelp(cmd: string, toStderr: boolean): boolean {
       }
     }
     lines.push("");
-    lines.push(styleBoldYellow("Options:", c));
+    lines.push(styleBold("Options:", c));
     for (let i: usize = 0; i < (doc.options.length as usize); i += 1) {
       lines.push(formatOptionLine(doc.options[i], maxW, c));
     }
@@ -560,7 +566,7 @@ export function printCommandHelp(cmd: string, toStderr: boolean): boolean {
 
   if (doc.examples.length > 0) {
     lines.push("");
-    lines.push(styleBoldYellow("Examples:", c));
+    lines.push(styleBold("Examples:", c));
     for (let i: usize = 0; i < (doc.examples.length as usize); i += 1) {
       lines.push(`  ${styleDim("$", c)} ${doc.examples[i]}`);
     }
@@ -570,28 +576,151 @@ export function printCommandHelp(cmd: string, toStderr: boolean): boolean {
   return true;
 }
 
+function flagNameOnly(flag: string): string {
+  const eq = flag.indexOf("=");
+  if (eq === null) {
+    return flag;
+  }
+  return flag.slice(flag.start, eq);
+}
+
+function commandOptionNames(cmd: string): string[] {
+  const names: string[] = ["-h", "--help", "--color"];
+  const doc = commandDoc(cmd);
+  if (doc === null) {
+    return names;
+  }
+  for (let i: usize = 0; i < (doc.options.length as usize); i += 1) {
+    const parts = doc.options[i].flag.split(",");
+    for (let j: usize = 0; j < (parts.length as usize); j += 1) {
+      const trimmed = parts[j].trim();
+      if (trimmed.byteLength > 0) {
+        names.push(trimmed);
+      }
+    }
+  }
+  return names;
+}
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  let nPos = needle.start;
+  let hPos = haystack.start;
+  while (nPos !== needle.end && hPos !== haystack.end) {
+    const nNext = needle.next(nPos);
+    const hNext = haystack.next(hPos);
+    if (needle.slice(nPos, nNext) === haystack.slice(hPos, hNext)) {
+      nPos = nNext;
+    }
+    hPos = hNext;
+  }
+  return nPos === needle.end;
+}
+
+function suggestCandidate(input: string, candidates: string[]): string? {
+  if ((input.byteLength as usize) >= 3) {
+    let prefixHit = "";
+    let prefixCount: usize = 0;
+    for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+      const cand = candidates[i];
+      if (cand.startsWith(input)) {
+        prefixHit = cand.clone();
+        prefixCount += 1;
+      }
+    }
+    if (prefixCount === 1) {
+      return prefixHit;
+    }
+  }
+  const direct = closest(input, candidates);
+  if (direct !== null) {
+    return direct;
+  }
+  if ((input.byteLength as usize) < 3 || input.startsWith("-")) {
+    return null;
+  }
+  const firstChar = input.slice(input.start, input.next(input.start));
+  let subHit = "";
+  let subCount: usize = 0;
+  for (let i: usize = 0; i < (candidates.length as usize); i += 1) {
+    const cand = candidates[i];
+    if (cand.startsWith(firstChar) && isSubsequence(input, cand)) {
+      subHit = cand.clone();
+      subCount += 1;
+    }
+  }
+  if (subCount === 1) {
+    return subHit;
+  }
+  return null;
+}
+
 export function printUnknownCommand(cmd: string): i32 {
   const c = stderrColor();
-  console.error(`${styleBoldRed("error:", c)} unknown command \`${cmd}\``);
-  const suggestion = closest(cmd, ALL_COMMANDS);
-  if (suggestion !== null) {
-    console.error(
-      `  ${styleBoldCyan("help:", c)} did you mean \`${styleBoldGreen(suggestion, c)}\`?`,
-    );
+  if (cmd.startsWith("-")) {
+    console.error(`${styleBoldRed("error:", c)} unknown option ${styleBold(`\`${cmd}\``, c)}`);
+    const suggestion = suggestCandidate(flagNameOnly(cmd), GLOBAL_OPTIONS);
+    if (suggestion !== null) {
+      console.error("");
+      console.error(
+        `  ${styleBrightCyan("tip:", c)} a similar option exists: ${styleBrightCyan(`\`${suggestion}\``, c)}`,
+      );
+    }
+  } else {
+    console.error(`${styleBoldRed("error:", c)} unknown command ${styleBold(`\`${cmd}\``, c)}`);
+    const suggestion = suggestCandidate(cmd, ALL_COMMANDS);
+    if (suggestion !== null) {
+      console.error("");
+      console.error(
+        `  ${styleBrightCyan("tip:", c)} a similar command exists: ${styleBrightYellow(`\`${suggestion}\``, c)}`,
+      );
+    }
   }
   console.error("");
-  console.error(styleDim("Run 'jolt --help' for a list of commands.", c));
+  console.error(`${styleDim("Usage:", c)} jolt <command> [...options] [...args]`);
+  console.error(`For more information, try ${styleBrightCyan("`jolt --help`", c)}.`);
   return 2;
+}
+
+export function printUnknownOption(cmd: string, flag: string): i32 {
+  const c = stderrColor();
+  console.error(`${styleBoldRed("error:", c)} unknown option ${styleBold(`\`${flag}\``, c)}`);
+  const suggestion = suggestCandidate(flagNameOnly(flag), commandOptionNames(cmd));
+  if (suggestion !== null) {
+    console.error("");
+    console.error(
+      `  ${styleBrightCyan("tip:", c)} a similar option exists: ${styleBrightCyan(`\`${suggestion}\``, c)}`,
+    );
+  }
+  const doc = commandDoc(cmd);
+  console.error("");
+  if (doc !== null) {
+    console.error(`${styleDim("Usage:", c)} ${doc.usage}`);
+  }
+  const target = cmd.byteLength > 0 ? `jolt ${cmd} --help` : "jolt --help";
+  console.error(`For more information, try ${styleBrightCyan(`\`${target}\``, c)}.`);
+  return 2;
+}
+
+export function printProjectRequiredError(example: string): i32 {
+  const c = stderrColor();
+  console.error(
+    `${styleBoldRed("error:", c)} no ${styleBold("`jolt.json`", c)} found in this directory`,
+  );
+  console.error("");
+  console.error(
+    `  ${styleBrightCyan("tip:", c)} pass a file or directory, e.g. ${styleBrightCyan(example, c)}`,
+  );
+  return 1;
 }
 
 export function printUsageHint(cmd: string): i32 {
   const c = stderrColor();
   const target = cmd.byteLength > 0 ? `jolt ${cmd} --help` : "jolt --help";
-  console.error(styleDim(`Run '${target}' for usage.`, c));
+  console.error(`For more information, try ${styleBrightCyan(`\`${target}\``, c)}.`);
   return 2;
 }
 
-function runFlagTakesValue(flag: string): boolean {
+export function runFlagTakesValue(flag: string): boolean {
   return flag === "--runtime" ||
     flag === "--sanitize" ||
     flag === "--runtime-lib" ||

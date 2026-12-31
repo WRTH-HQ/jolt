@@ -72,8 +72,11 @@ import { ExprKind, FunctionBodyKind, StmtKind, Tree } from "../syntax/tree.jt";
 import {
   printCommandHelp,
   printMainHelp,
+  printProjectRequiredError,
   printUnknownCommand,
+  printUnknownOption,
   printUsageHint,
+  runFlagTakesValue,
   wantsCommandHelp,
 } from "./help.jt";
 import {
@@ -139,8 +142,7 @@ function missingFlagValue(cmd: string, flag: string): i32 {
 }
 
 function unknownOption(cmd: string, flag: string): i32 {
-  printCliError(`unknown option \`${flag}\``);
-  return printUsageHint(cmd);
+  return printUnknownOption(cmd, flag);
 }
 
 function finish(errorCount: usize): i32 {
@@ -248,6 +250,20 @@ function projectEntryFull(): ProjectEntryResult {
     runtime: cfg.runtime,
     link: cloneStrings(cfg.link),
   };
+}
+
+function resolveProjectRoot(example: string): string? {
+  const found = findProject(".");
+  if (!found.ok) {
+    printCliError(found.error);
+    return null;
+  }
+  if (found.value === null) {
+    const _code = printProjectRequiredError(example);
+    return null;
+  }
+  const root = Path.dirname(found.value.manifestPath);
+  return root.byteLength > 0 ? root : ".";
 }
 
 function resolveProjectSettings(path: string, overrideMode: RuntimeMode?): ProjectSettingsResult {
@@ -503,6 +519,11 @@ function runCommand(rest: string[]): i32 {
     } else if (first.startsWith("-L") || first.startsWith("-l")) {
       linkArgs.push(first.clone());
       idx += 1;
+    } else if (first === "--") {
+      idx += 1;
+      break;
+    } else if (first.startsWith("-")) {
+      return unknownOption("run", first);
     } else {
       break;
     }
@@ -1747,6 +1768,14 @@ function testCommand(paths: string[]): i32 {
     } else if (arg === "--timing") {
       showTiming = true;
       idx += 1;
+    } else if (arg === "--") {
+      idx += 1;
+      while (idx < len) {
+        positional.push(paths[idx].clone());
+        idx += 1;
+      }
+    } else if (arg.startsWith("-")) {
+      return unknownOption("test", arg);
     } else {
       positional.push(arg.clone());
       idx += 1;
@@ -1763,8 +1792,14 @@ function testCommand(paths: string[]): i32 {
         return 1;
       }
       docRoots = [memRes.value.dir];
+    } else if (positional.length === 0) {
+      const root = resolveProjectRoot("`jolt test --doc src/` or `jolt test --doc app.jt`");
+      if (root === null) {
+        return 1;
+      }
+      docRoots = [root];
     } else {
-      docRoots = positional.length === 0 ? ["."] : positional;
+      docRoots = positional;
     }
     return runDocTests(docRoots, filterOpt, release, sanitize, failFast, outColor);
   }
@@ -1794,8 +1829,14 @@ function testCommand(paths: string[]): i32 {
         return 1;
       }
       roots = [memRes.value.dir];
+    } else if (positional.length === 0) {
+      const root = resolveProjectRoot("`jolt test tests/` or `jolt test app.test.jt`");
+      if (root === null) {
+        return 1;
+      }
+      roots = [root];
     } else {
-      roots = positional.length === 0 ? ["."] : positional;
+      roots = positional;
     }
     for (let i: usize = 0; i < (roots.length as usize); i += 1) {
       const p = roots[i];
@@ -2207,8 +2248,14 @@ function benchCommand(paths: string[]): i32 {
       return 1;
     }
     roots = [memRes.value.dir];
+  } else if (positional.length === 0) {
+    const root = resolveProjectRoot("`jolt bench benches/` or `jolt bench app.bench.jt`");
+    if (root === null) {
+      return 1;
+    }
+    roots = [root];
   } else {
-    roots = positional.length === 0 ? ["."] : positional;
+    roots = positional;
   }
 
   const files: string[] = [];
@@ -2463,6 +2510,79 @@ function formatFiles(paths: string[], write: boolean): i32 {
   return finish(errorCount);
 }
 
+function collectFormatFiles(folder: string, mut files: string[]): void {
+  const entries = Fs.readDir(folder);
+  if (!entries.ok) {
+    return;
+  }
+  for (let i: usize = 0; i < (entries.value.length as usize); i += 1) {
+    const name = entries.value[i];
+    if (
+      name.startsWith(".") ||
+      name === "build" ||
+      name === "dist" ||
+      name === "target" ||
+      name === "node_modules" ||
+      name === "deps"
+    ) {
+      continue;
+    }
+    const full = folder === "." ? name.clone() : Path.join(folder, name);
+    if (Fs.isDir(full)) {
+      collectFormatFiles(full, files);
+    } else if (name.endsWith(".jt")) {
+      files.push(full);
+    }
+  }
+}
+
+function fmtCommand(rest: string[]): i32 {
+  let checkOnly = false;
+  const positional: string[] = [];
+  let idx: usize = 0;
+  const len = rest.length as usize;
+  while (idx < len) {
+    const arg = rest[idx];
+    if (arg === "--check") {
+      checkOnly = true;
+      idx += 1;
+    } else if (arg === "--") {
+      idx += 1;
+      while (idx < len) {
+        positional.push(rest[idx].clone());
+        idx += 1;
+      }
+    } else if (arg.startsWith("-")) {
+      return unknownOption("fmt", arg);
+    } else {
+      positional.push(arg.clone());
+      idx += 1;
+    }
+  }
+  if (positional.length === 0) {
+    const root = resolveProjectRoot("`jolt fmt src/` or `jolt fmt app.jt`");
+    if (root === null) {
+      return 1;
+    }
+    positional.push(root);
+  }
+  const files: string[] = [];
+  for (let i: usize = 0; i < (positional.length as usize); i += 1) {
+    const p = positional[i];
+    if (Fs.isDir(p)) {
+      collectFormatFiles(p, files);
+    } else {
+      files.push(p.clone());
+    }
+  }
+  files.sort((a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0));
+  if (files.length === 0) {
+    printCliError("no `.jt` files found to format");
+    return 1;
+  }
+  return formatFiles(files, !checkOnly);
+}
+
 function docCommand(rest: string[]): i32 {
   let outDir = "docs-api";
   let format = "html";
@@ -2483,12 +2603,25 @@ function docCommand(rest: string[]): i32 {
         return 2;
       }
       idx += 2;
+    } else if (arg === "--") {
+      idx += 1;
+      while (idx < len) {
+        positional.push(rest[idx].clone());
+        idx += 1;
+      }
     } else if (arg.startsWith("-")) {
       return unknownOption("doc", arg);
     } else {
       positional.push(arg.clone());
       idx += 1;
     }
+  }
+  if (positional.length === 0) {
+    const root = resolveProjectRoot("`jolt doc src/` or `jolt doc app.jt`");
+    if (root === null) {
+      return 1;
+    }
+    positional.push(root);
   }
   const res = generateDocs(positional, outDir, format);
   if (!res.ok) {
@@ -2504,45 +2637,126 @@ function docCommand(rest: string[]): i32 {
   return 0;
 }
 
-function dispatch(argv: string[]): i32 {
-  let startIdx: usize = 0;
-  const argc = argv.length as usize;
-  while (startIdx < argc) {
-    const tok = argv[startIdx];
-    if (tok === "--color") {
-      if (startIdx + 1 >= argc) {
-        return missingFlagValue("", "--color");
-      }
-      if (!parseColorFlag(argv[startIdx + 1])) {
-        return 2;
-      }
-      startIdx += 2;
-    } else if (tok.startsWith("--color=")) {
-      let pos = tok.start;
-      for (let k: usize = 0; k < 8 && pos !== tok.end; k += 1) {
-        pos = tok.next(pos);
-      }
-      if (!parseColorFlag(tok.slice(pos))) {
-        return 2;
-      }
-      startIdx += 1;
-    } else {
-      break;
-    }
+type ColorExtractResult = {
+  ok: boolean;
+  code: i32;
+  args: string[];
+};
+
+function isDirectRunFile(arg: string): boolean {
+  if (arg.startsWith("-")) {
+    return false;
   }
-  const rest = startIdx > 0 ? sliceStrings(argv, startIdx) : argv;
+  return arg.endsWith(".jt") || (Fs.exists(arg) && Fs.isFile(arg) && Path.ext(arg) === ".jt");
+}
+
+function extractGlobalColor(argv: string[]): ColorExtractResult {
+  const out: string[] = [];
+  const argc = argv.length as usize;
+  let i: usize = 0;
+  let cmd = "";
+  let watchSub = "";
+  let stopScanning = false;
+  while (i < argc) {
+    const tok = argv[i];
+    if (stopScanning) {
+      out.push(tok.clone());
+      i += 1;
+      continue;
+    }
+    if (tok === "--") {
+      stopScanning = true;
+      out.push(tok.clone());
+      i += 1;
+      continue;
+    }
+    if (tok === "--color") {
+      if (i + 1 >= argc) {
+        return { ok: false, code: missingFlagValue(cmd, "--color"), args: [] };
+      }
+      if (!parseColorFlag(argv[i + 1])) {
+        return { ok: false, code: 2, args: [] };
+      }
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("--color=")) {
+      if (!parseColorFlag(flagEqValue(tok))) {
+        return { ok: false, code: 2, args: [] };
+      }
+      i += 1;
+      continue;
+    }
+    if (cmd.byteLength === 0) {
+      cmd = tok.clone();
+      out.push(tok.clone());
+      if (isDirectRunFile(tok)) {
+        stopScanning = true;
+      }
+      i += 1;
+      continue;
+    }
+    if (cmd === "run") {
+      if (runFlagTakesValue(tok)) {
+        out.push(tok.clone());
+        if (i + 1 < argc) {
+          out.push(argv[i + 1].clone());
+          i += 2;
+        } else {
+          i += 1;
+        }
+        continue;
+      }
+      if (!tok.startsWith("-")) {
+        stopScanning = true;
+      }
+    } else if (cmd === "watch") {
+      if (watchSub.byteLength === 0 && !tok.startsWith("-")) {
+        watchSub = tok.clone();
+      } else if (watchSub === "run") {
+        if (runFlagTakesValue(tok)) {
+          out.push(tok.clone());
+          if (i + 1 < argc) {
+            out.push(argv[i + 1].clone());
+            i += 2;
+          } else {
+            i += 1;
+          }
+          continue;
+        }
+        if (!tok.startsWith("-")) {
+          stopScanning = true;
+        }
+      }
+    }
+    out.push(tok.clone());
+    i += 1;
+  }
+  return { ok: true, code: 0, args: out };
+}
+
+function dispatch(argv: string[]): i32 {
+  const extracted = extractGlobalColor(argv);
+  if (!extracted.ok) {
+    return extracted.code;
+  }
+  const rest = extracted.args;
   if (rest.length === 0) {
-    printMainHelp(compilerVersion(), true);
-    return 2;
+    printMainHelp(compilerVersion(), false);
+    return 0;
   }
   const cmd = rest[0];
   if (cmd === "-h" || cmd === "--help") {
     printMainHelp(compilerVersion(), false);
     return 0;
   }
-  if ((cmd === "-V" || cmd === "--version") && rest.length === 1) {
-    console.log(`jolt ${compilerVersion()}`);
-    return 0;
+  if (cmd === "-v" || cmd === "-V" || cmd === "--version") {
+    if (rest.length === 1) {
+      console.log(`jolt ${compilerVersion()}`);
+      return 0;
+    }
+    printCliError(`\`${cmd}\` takes no arguments`);
+    return printUsageHint("");
   }
   const subArgs = sliceStrings(rest, 1);
   if (cmd === "help") {
@@ -2583,11 +2797,20 @@ function dispatch(argv: string[]): i32 {
       cmd === "watch" ||
       cmd === "fmt" ||
       cmd === "lsp" ||
-      cmd === "upgrade") &&
+      cmd === "upgrade" ||
+      cmd === "version") &&
     wantsCommandHelp(cmd, subArgs)
   ) {
     const _ok = printCommandHelp(cmd, false);
     return 0;
+  }
+  if (cmd === "version") {
+    if (subArgs.length === 0) {
+      console.log(`jolt ${compilerVersion()}`);
+      return 0;
+    }
+    printCliError("`jolt version` takes no arguments");
+    return printUsageHint("version");
   }
   if (cmd === "init") {
     return initCommand(subArgs);
@@ -2641,14 +2864,7 @@ function dispatch(argv: string[]): i32 {
     return watchCommand(subArgs);
   }
   if (cmd === "fmt") {
-    if (subArgs.length >= 2 && subArgs[0] === "--check") {
-      return formatFiles(sliceStrings(subArgs, 1), false);
-    }
-    if (subArgs.length >= 1 && subArgs[0] !== "--check") {
-      return formatFiles(subArgs, true);
-    }
-    printCliError("`jolt fmt` requires at least one file");
-    return printUsageHint("fmt");
+    return fmtCommand(subArgs);
   }
   if (cmd === "lsp") {
     if (subArgs.length === 0) {
@@ -2660,6 +2876,9 @@ function dispatch(argv: string[]): i32 {
   }
   if (cmd === "upgrade") {
     return upgradeCommand(subArgs, compilerVersion());
+  }
+  if (isDirectRunFile(cmd)) {
+    return runCommand(rest);
   }
   return printUnknownCommand(cmd);
 }
