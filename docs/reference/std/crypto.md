@@ -14,45 +14,32 @@ import {
   AesCbc,
   AesCtr,
   AesGcm,
-  Argon2Options,
   Argon2id,
   Base64,
   Blake2b,
-  Blake2bHasher,
   Blake3,
-  Blake3Hasher,
-  Cert,
-  CertOptions,
   ChaCha20Poly1305,
   Crypto,
   CryptoError,
   Ed25519,
   Ed448,
-  GeneratedCert,
   Hex,
   Hkdf,
   Hmac,
-  KeccakHasher,
-  KeyKind,
   MlKem768,
   P256,
   P384,
   P521,
   Pbkdf2,
   Pem,
-  PrivateKey,
   Rsa,
-  RsaHash,
   Scrypt,
-  ScryptOptions,
   Secp256k1,
   Sha256,
-  Sha256Hasher,
   Sha384,
   Sha3_256,
   Sha3_512,
   Sha512,
-  Sha512Hasher,
   Shake128,
   Shake256,
   X25519,
@@ -66,20 +53,28 @@ import { Tls } from "std/crypto/tls";
 
 ## Types & Errors
 
+Each algorithm namespace exports its own nested types, enums, and stateful classes alongside its functions:
+
 | Type | Fields / Description |
 | --- | --- |
 | `CryptoError` | Implements `Error` (`message: string`); returned by fallible crypto, X.509, TLS, and codec calls |
-| `Ed25519KeyPair` / `X25519KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (32-byte raw keys) |
-| `Ed448KeyPair` / `X448KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (57-byte Ed448 / 56-byte X448 raw keys) |
-| `P256KeyPair` / `P384KeyPair` / `P521KeyPair` / `Secp256k1KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (uncompressed SEC1 public key, fixed-width big-endian scalar) |
-| `RsaPublicKey` / `RsaPrivateKey` / `RsaCrtPrivateKey` | Big-endian unsigned modulus `n`, exponent `e`, private exponent `d`, and optional CRT parameters (`p`, `q`, `dp`, `dq`, `qinv`) |
-| `RsaHash` | `RsaHash.Sha256`, `RsaHash.Sha384`, `RsaHash.Sha512` |
-| `MlKem768KeyPair` / `X25519MlKem768KeyPair` | Post-quantum FIPS 203 ML-KEM-768 and hybrid X25519+ML-KEM-768 key pairs |
-| `Argon2Options` | `{ memoryKiB: u32?; iterations: u32?; parallelism: u32?; length: usize? }` |
-| `ScryptOptions` | `{ logN: u32?; r: u32?; p: u32?; length: usize? }` |
-| `KeyKind` | `KeyKind.P256`, `KeyKind.P384`, `KeyKind.P521`, `KeyKind.Ed25519`, `KeyKind.Ed448`, `KeyKind.Rsa` |
-| `CertOptions` | `{ commonName: string; dnsNames: string[]?; ipAddresses: string[]?; validDays: u32?; isCa: boolean?; keyKind: KeyKind? }` |
-| `GeneratedCert` | `{ certPem: string; keyPem: string }` |
+| `Sha256.Hasher` / `Sha384.Hasher` / `Sha512.Hasher` | Streaming SHA-2 hashers (`.update(data)`, `.updateText(text)`, `.digest()`, `.digestHex()`, `.reset()`) |
+| `Sha3_256.Hasher` / `Sha3_512.Hasher` / `Shake128.Hasher` / `Shake256.Hasher` | Streaming Keccak/SHA-3/SHAKE hashers (`.update`, `.updateText`, `.digest`, `.digestHex`, `.squeeze(len)`, `.reset`) |
+| `Blake2b.Hasher` / `Blake3.Hasher` | Streaming BLAKE2b and BLAKE3 hashers (`.update`, `.updateText`, `.digest`, `.digestHex`, `.reset`, plus `.squeeze(len)` on `Blake3.Hasher`) |
+| `Ed25519.KeyPair` / `X25519.KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (32-byte raw keys) |
+| `Ed448.KeyPair` / `X448.KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (57-byte Ed448 / 56-byte X448 raw keys) |
+| `P256.KeyPair` / `P384.KeyPair` / `P521.KeyPair` / `Secp256k1.KeyPair` | `{ publicKey: Bytes; privateKey: Bytes }` (uncompressed SEC1 public key, fixed-width big-endian scalar) |
+| `Rsa.PublicKey` / `Rsa.PrivateKey` / `Rsa.CrtPrivateKey` | Big-endian unsigned modulus `n`, exponent `e`, private exponent `d`, and optional CRT parameters (`p`, `q`, `dp`, `dq`, `qinv`) |
+| `Rsa.Hash` | `Rsa.Hash.Sha256`, `Rsa.Hash.Sha384`, `Rsa.Hash.Sha512` |
+| `MlKem768.KeyPair` / `MlKem768.Encapsulation` / `X25519MlKem768.KeyPair` / `X25519MlKem768.Encapsulation` | Post-quantum FIPS 203 ML-KEM-768 and hybrid X25519+ML-KEM-768 key pairs and encapsulations |
+| `Argon2id.Options` | `{ memoryKiB: number?; timeCost: number?; parallelism: number?; hashLength: number?; secret: Bytes?; associatedData: Bytes? }` |
+| `Scrypt.Options` | `{ cost: number?; blockSize: number?; parallelism: number?; length: number? }` |
+| `Pem.Block` | `{ label: string; der: Bytes }` |
+| `X509.KeyKind` | `X509.KeyKind.P256`, `X509.KeyKind.P384`, `X509.KeyKind.P521`, `X509.KeyKind.Ed25519`, `X509.KeyKind.Ed448`, `X509.KeyKind.Rsa` |
+| `X509.SignatureAlgorithm` | Parsed certificate signature algorithm enum |
+| `X509.Cert` / `X509.PrivateKey` | Parsed X.509 certificate and private key structures |
+| `X509.CertOptions` | `{ commonName: string; dnsNames: string[]?; ipAddresses: string[]?; validDays: number?; isCa: boolean?; keyKind: X509.KeyKind? }` |
+| `X509.GeneratedCert` | `{ certDer: Bytes; certPem: string; keyDer: Bytes; keyPem: string; privateKey: X509.PrivateKey }` |
 
 ## Functions & Methods
 
@@ -87,14 +82,13 @@ import { Tls } from "std/crypto/tls";
 
 | Signature | Description |
 | --- | --- |
-| `Sha256.hash(text)` / `Sha256.bytes(data)` / `Sha256.hmac(key, data)` / `Sha256.hmacBytes(key, data)` | One-shot SHA-256 and HMAC-SHA256 |
-| `Sha384.hash(text)` / `Sha384.bytes(data)` / `Sha384.hmac(key, data)` / `Sha384.hmacBytes(key, data)` | One-shot SHA-384 and HMAC-SHA384 |
-| `Sha512.hash(text)` / `Sha512.bytes(data)` / `Sha512.hmac(key, data)` / `Sha512.hmacBytes(key, data)` | One-shot SHA-512 and HMAC-SHA512 |
-| `Sha256Hasher` / `Sha512Hasher` / `KeccakHasher` | Incremental hashers with `.update(data)`, `.digest()`, `.digestHex()`, and `.reset()` (`Sha512Hasher.sha384()`, `Sha512Hasher.sha512()`, `KeccakHasher.sha3_256()`, `KeccakHasher.sha3_512()`, `KeccakHasher.shake128()`, `KeccakHasher.shake256()`) |
-| `Sha3_256.hash` / `Sha3_256.bytes` / `Sha3_512.hash` / `Sha3_512.bytes` | FIPS 202 SHA3-256 and SHA3-512 |
-| `Shake128.bytes(data, outLen)` / `Shake256.bytes(data, outLen)` | FIPS 202 extendable-output functions (XOF) |
-| `Blake2b.bytes(data, outLen = 64, key = null)` / `Blake2b.hash(text, outLen = 64)` / `Blake2bHasher` | RFC 7693 BLAKE2b (1–64 byte digest, optional 1–64 byte MAC key) and streaming hasher |
-| `Blake3.bytes(data, outLen = 32)` / `Blake3.hash(text, outLen = 32)` / `Blake3.keyed(key32, data, outLen = 32)` / `Blake3.deriveKey(context, material, outLen = 32)` / `Blake3Hasher` | BLAKE3 hash, keyed MAC, KDF, XOF, and streaming hasher |
+| `Sha256.hash(text)` / `Sha256.bytes(data)` / `Sha256.hmac(key, data)` / `Sha256.hmacBytes(key, data)` / `Sha256.hasher()` | One-shot SHA-256, HMAC-SHA256, and streaming `Sha256.Hasher` |
+| `Sha384.hash(text)` / `Sha384.bytes(data)` / `Sha384.hmac(key, data)` / `Sha384.hmacBytes(key, data)` / `Sha384.hasher()` | One-shot SHA-384, HMAC-SHA384, and streaming `Sha384.Hasher` |
+| `Sha512.hash(text)` / `Sha512.bytes(data)` / `Sha512.hmac(key, data)` / `Sha512.hmacBytes(key, data)` / `Sha512.hasher()` | One-shot SHA-512, HMAC-SHA512, and streaming `Sha512.Hasher` |
+| `Sha3_256.hash` / `Sha3_256.bytes` / `Sha3_256.hasher()` / `Sha3_512.hash` / `Sha3_512.bytes` / `Sha3_512.hasher()` | FIPS 202 SHA3-256 and SHA3-512 |
+| `Shake128.bytes(data, outLen)` / `Shake128.hasher()` / `Shake256.bytes(data, outLen)` / `Shake256.hasher()` | FIPS 202 extendable-output functions (XOF) |
+| `Blake2b.bytes(data, length = 64)` / `Blake2b.hash(text, length = 64)` / `Blake2b.keyed(key, data, length = 64)` / `Blake2b.hasher(length = 64, key = null)` | RFC 7693 BLAKE2b (1–64 byte digest, optional 1–64 byte MAC key) and streaming `Blake2b.Hasher` |
+| `Blake3.bytes(data, length = 32)` / `Blake3.hash(text)` / `Blake3.keyed(key32, data, length = 32)` / `Blake3.deriveKey(context, material, length = 32)` / `Blake3.hasher()` / `Blake3.keyedHasher(key32)` / `Blake3.deriveKeyHasher(context)` | BLAKE3 hash, keyed MAC, KDF, XOF, and streaming `Blake3.Hasher` |
 | `Hmac.sha256(key)` / `Hmac.sha384(key)` / `Hmac.sha512(key)` | Streaming HMAC with `.update(data)`, `.digest()`, `.digestHex()`, `.verify(tag)` |
 
 ### `Crypto`
@@ -111,10 +105,10 @@ import { Tls } from "std/crypto/tls";
 | Signature | Description |
 | --- | --- |
 | `Pbkdf2.sha256(password, salt, iterations, length)` / `Pbkdf2.sha512(...)` | PBKDF2-HMAC-SHA256 / SHA512 |
-| `Hkdf.sha256(ikm, salt, info, length)` / `Hkdf.sha384(...)` / `Hkdf.sha512(...)` | RFC 5869 HKDF extract + expand (plus separate `extract*` and `expand*` methods) |
-| `Argon2id.derive(password, salt, options?)` | RFC 9106 Argon2id raw key derivation |
-| `Argon2id.hashPassword(password, options?)` / `Argon2id.verifyPassword(password, phcHash)` | PHC-formatted Argon2id password hashing and constant-time verification |
-| `Scrypt.derive(password, salt, options?)` | RFC 7914 Scrypt key derivation |
+| `Hkdf.sha256(ikm, salt, info, length)` / `Hkdf.sha384(...)` / `Hkdf.sha512(...)` | RFC 5869 HKDF extract + expand (plus separate `extract*` and `expand*` functions) |
+| `Argon2id.derive(password, salt, options?: Argon2id.Options)` | RFC 9106 Argon2id raw key derivation |
+| `Argon2id.hash(password, options?: Argon2id.Options)` / `Argon2id.verify(password, phcHash)` | PHC-formatted Argon2id password hashing and constant-time verification |
+| `Scrypt.derive(password, salt, options?: Scrypt.Options)` | RFC 7914 Scrypt key derivation |
 
 ### Symmetric Ciphers & AEADs
 
@@ -124,7 +118,7 @@ import { Tls } from "std/crypto/tls";
 | `Aes128Gcm.encrypt(key16, nonce12, plaintext, aad?)` / `Aes128Gcm.decrypt(...)` | AES-128-GCM authenticated encryption |
 | `ChaCha20Poly1305.encrypt(key32, nonce12, plaintext, aad?)` / `ChaCha20Poly1305.decrypt(...)` | RFC 8439 ChaCha20-Poly1305 AEAD |
 | `XChaCha20Poly1305.encrypt(key32, nonce24, plaintext, aad?)` / `XChaCha20Poly1305.decrypt(...)` | Extended-nonce (24-byte) XChaCha20-Poly1305 AEAD |
-| `AesCtr.apply(key, iv16, data)` / `AesCtr.encrypt(...)` / `AesCtr.decrypt(...)` | AES-128/192/256-CTR stream cipher |
+| `AesCtr.encrypt(key, iv16, data)` / `AesCtr.decrypt(key, iv16, data)` | AES-128/192/256-CTR stream cipher |
 | `AesCbc.encrypt(key, iv16, plaintext)` / `AesCbc.decrypt(key, iv16, ciphertext)` | AES-128/192/256-CBC with constant-time PKCS#7 padding (`encryptRaw`/`decryptRaw` for unpadded blocks) |
 
 ### Asymmetric Cryptography & Post-Quantum KEM
@@ -149,7 +143,7 @@ import { Tls } from "std/crypto/tls";
 | `X509.matchesKey(cert, priv)` | Check whether a certificate matches a private key |
 | `X509.verifyChain(chainDers, roots, hostname, nowUnixSec)` | Full chain verification: signatures, validity window, CA `BasicConstraints`/`pathLenConstraint`, `KeyUsage`, `ExtendedKeyUsage`, `NameConstraints`, and SAN/CN hostname matching |
 | `X509.systemRoots()` | Load OS trust store (Linux CA bundles, macOS Keychain via `Security.framework`, Windows `CryptoAPI`) |
-| `X509.createSelfSigned(options: CertOptions)` / `X509.createCsr(commonName, priv, dnsNames?)` | Generate self-signed X.509 v3 certificates and PKCS#10 CSRs in pure Jolt |
+| `X509.createSelfSigned(options: X509.CertOptions)` / `X509.createCsr(commonName, priv, dnsNames?)` | Generate self-signed X.509 v3 certificates and PKCS#10 CSRs in pure Jolt |
 
 ### Low-Level TLS & QUIC (`std/crypto/tls`)
 

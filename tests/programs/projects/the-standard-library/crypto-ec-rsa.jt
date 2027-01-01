@@ -1,5 +1,5 @@
 // projects #the-standard-library: NIST P-256, P-384 (ECDH + ECDSA), and RSA (PKCS#1 v1.5 + PSS)
-import { Crypto, CryptoError, Hex, P256, P384, Rsa, RsaHash } from "std/crypto";
+import { Crypto, CryptoError, Hex, P256, P384, Rsa } from "std/crypto";
 import { Utf8 } from "std/io";
 
 function compressPub(uncompressed: Bytes, coordLen: usize): Bytes {
@@ -54,13 +54,13 @@ function main(): Result<void, CryptoError> {
   const rsaPub = { n: rsaN.clone(), e: rsaE.clone() };
   const rsaPriv = { n: rsaN, e: rsaE, d: rsaD };
 
-  const sigPk1 = try Rsa.signPkcs1(rsaPriv, RsaHash.Sha256, msg);
-  const sigPss = try Rsa.signPss(rsaPriv, RsaHash.Sha256, msg);
+  const sigPk1 = try Rsa.signPkcs1(rsaPriv, Rsa.Hash.Sha256, msg);
+  const sigPss = try Rsa.signPss(rsaPriv, Rsa.Hash.Sha256, msg);
   const rsaOk =
-    Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, msg, sigPk1) &&
-    !Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, bad, sigPk1) &&
-    Rsa.verifyPss(rsaPub, RsaHash.Sha256, msg, sigPss) &&
-    !Rsa.verifyPss(rsaPub, RsaHash.Sha256, bad, sigPss);
+    Rsa.verifyPkcs1(rsaPub, Rsa.Hash.Sha256, msg, sigPk1) &&
+    !Rsa.verifyPkcs1(rsaPub, Rsa.Hash.Sha256, bad, sigPk1) &&
+    Rsa.verifyPss(rsaPub, Rsa.Hash.Sha256, msg, sigPss) &&
+    !Rsa.verifyPss(rsaPub, Rsa.Hash.Sha256, bad, sigPss);
 
   // prints: true true true
   console.log(p256Ok, p384Ok, rsaOk);

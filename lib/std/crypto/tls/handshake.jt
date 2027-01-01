@@ -1,8 +1,8 @@
 import { AesGcm } from "std/crypto/aead";
 import { aesEncryptBlockBytes } from "std/crypto/aes";
 import { chacha20BlockBytes } from "std/crypto/chacha20";
-import { CryptoError, secureEqual } from "std/crypto/encoding";
-import { randomBytes } from "std/crypto/random";
+import { CryptoError } from "std/crypto/encoding";
+import { Crypto } from "std/crypto/random";
 import {
   tls13BuildCertVerifyInput,
   tls13DeriveSecret,
@@ -139,7 +139,7 @@ import {
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
 import { wipePtr } from "std/crypto/hw";
-import { Cert, KeyKind, PrivateKey, X509 } from "std/crypto/x509/x509";
+import { X509 } from "std/crypto/x509/x509";
 import {
   bytesAlloc,
   bytesAppend,
@@ -222,7 +222,7 @@ export namespace Tls {
 
   export type ServerIdentity = {
     certs: Bytes[];
-    key: PrivateKey;
+    key: X509.PrivateKey;
   };
 
   export type QuicKeys = {
@@ -262,9 +262,9 @@ export namespace Tls {
     host: string;
     verify: boolean?;
     alpn: string[]?;
-    roots: Cert[]?;
+    roots: X509.Cert[]?;
     clientCerts: Bytes[]?;
-    clientKey: PrivateKey?;
+    clientKey: X509.PrivateKey?;
     postQuantum: boolean?;
     groups: Group[]?;
     minVersion: Version?;
@@ -276,10 +276,10 @@ export namespace Tls {
 
   export type ServerOptions = {
     certs: Bytes[];
-    key: PrivateKey;
+    key: X509.PrivateKey;
     selectCert: ((serverName: string) => ServerIdentity?)?;
     alpn: string[]?;
-    clientRoots: Cert[]?;
+    clientRoots: X509.Cert[]?;
     requireClientCert: boolean?;
     minVersion: Version?;
     maxVersion: Version?;
@@ -292,9 +292,9 @@ export namespace Tls {
     serverName: string;
     verifyCert: boolean;
     alpnProtos: string[];
-    rootCerts: Cert[];
+    rootCerts: X509.Cert[];
     clientCertChain: Bytes[];
-    clientKey: PrivateKey?;
+    clientKey: X509.PrivateKey?;
     enablePostQuantum: boolean;
     groups: u16[];
     minVersion: u16;
@@ -306,9 +306,9 @@ export namespace Tls {
 
   type ResolvedServerConfig = {
     certChain: Bytes[];
-    privateKey: PrivateKey;
+    privateKey: X509.PrivateKey;
     alpnProtos: string[];
-    clientCaRoots: Cert[];
+    clientCaRoots: X509.Cert[];
     requireClientCert: boolean;
     minVersion: u16;
     maxVersion: u16;
@@ -542,7 +542,7 @@ export namespace Tls {
     suite: u16,
     psk: Bytes,
   ): Result<Bytes, CryptoError> {
-    const nonce = randomBytes(12);
+    const nonce = Crypto.randomBytes(12);
     const plain: Bytes = [];
     appendU16(plain, suite);
     appendU8(plain, psk.length as u8);
@@ -594,7 +594,7 @@ export namespace Tls {
     ems: boolean,
     masterSecret: Bytes,
   ): Result<Bytes, CryptoError> {
-    const nonce = randomBytes(12);
+    const nonce = Crypto.randomBytes(12);
     const plain: Bytes = [];
     appendU16(plain, suite);
     appendU8(plain, ems ? 1 : 0);
@@ -653,7 +653,7 @@ export namespace Tls {
     private serverCfg: ResolvedServerConfig?;
     private selectCertCb: ((serverName: string) => ServerIdentity?)?;
     private activeCertChain: Bytes[];
-    private activePrivateKey: PrivateKey?;
+    private activePrivateKey: X509.PrivateKey?;
 
     private clientRandom: Bytes;
     private serverRandom: Bytes;
@@ -704,7 +704,7 @@ export namespace Tls {
     private tls12PendingServerKey: Bytes;
     private tls12PendingServerIv: Bytes;
 
-    private peerCert: Cert?;
+    private peerCert: X509.Cert?;
     private clientCertReqCtx: Bytes;
     private clientCertSigAlgs: u16[];
     private clientCertRequested: boolean;
@@ -792,8 +792,8 @@ export namespace Tls {
       const enable13 = cfg.maxVersion >= TLS_VERSION_1_3;
       const conn = new Conn(false);
       conn.clientCfg = cfg;
-      conn.clientRandom = randomBytes(32);
-      conn.sessionId = randomBytes(32);
+      conn.clientRandom = Crypto.randomBytes(32);
+      conn.sessionId = Crypto.randomBytes(32);
 
       if (enable13) {
         if (conn.clientCfg!.groups.length > 0) {
@@ -1062,7 +1062,7 @@ export namespace Tls {
       }
       const isSha384 = suiteUsesSha384(this.suite);
       const hLen = suiteHashLen(this.suite);
-      const nonce = randomBytes(8);
+      const nonce = Crypto.randomBytes(8);
       const psk = try tls13ExpandLabel(
         isSha384,
         this.resumptionMasterSecret,
@@ -1078,7 +1078,7 @@ export namespace Tls {
 
       const body: Bytes = [];
       appendU32(body, 3600);
-      const ageBytes = randomBytes(4);
+      const ageBytes = Crypto.randomBytes(4);
       const ageAdd = readU32Be(ageBytes, 0);
       appendU32(body, ageAdd);
       appendVec8(body, nonce);
@@ -1821,7 +1821,7 @@ export namespace Tls {
           tHash,
           12,
         );
-        if (!secureEqual(body, expected)) {
+        if (!Crypto.secureEqual(body, expected)) {
           return Err(
             new CryptoError("TLS 1.2 server Finished verification failed"),
           );
@@ -1927,7 +1927,7 @@ export namespace Tls {
       }
       const cfg = this.clientCfg!;
       if (cfg.verifyCert) {
-        let roots: Cert[] = cfg.rootCerts.clone();
+        let roots: X509.Cert[] = cfg.rootCerts.clone();
         if (roots.length === 0) {
           roots = try X509.systemRoots();
         }
@@ -2468,7 +2468,7 @@ export namespace Tls {
         this.serverHsSecret,
         preHash,
       );
-      if (!secureEqual(body, expected)) {
+      if (!Crypto.secureEqual(body, expected)) {
         return Err(new CryptoError("server Finished MAC verification failed"));
       }
       appendBytes(this.transcript, rawMsg);
@@ -2691,7 +2691,7 @@ export namespace Tls {
           cfHash,
           12,
         );
-        if (!secureEqual(body, expected)) {
+        if (!Crypto.secureEqual(body, expected)) {
           return Err(
             new CryptoError("TLS 1.2 client Finished verification failed"),
           );
@@ -2838,7 +2838,7 @@ export namespace Tls {
           this.clientHsSecret,
           cfHash,
         );
-        if (!secureEqual(body, expected)) {
+        if (!Crypto.secureEqual(body, expected)) {
           return Err(
             new CryptoError("client Finished MAC verification failed"),
           );
@@ -3219,7 +3219,7 @@ export namespace Tls {
                       tHash,
                     );
                     if (
-                      expBinder.ok && secureEqual(clientBinder, expBinder.value)
+                      expBinder.ok && Crypto.secureEqual(clientBinder, expBinder.value)
                     ) {
                       acceptedPsk = opened.value.psk.clone();
                       this.resumed = true;
@@ -3272,7 +3272,7 @@ export namespace Tls {
 
       const shBody: Bytes = [];
       appendU16(shBody, TLS_VERSION_1_2);
-      appendBytes(shBody, randomBytes(32));
+      appendBytes(shBody, Crypto.randomBytes(32));
       appendVec8(shBody, clientSid);
       appendU16(shBody, chosenSuite);
       appendU8(shBody, 0);
@@ -3493,7 +3493,7 @@ export namespace Tls {
             this.resumed = true;
             this.tls12Resumed = true;
             this.masterSecret = opened.value.masterSecret.clone();
-            this.serverRandom = randomBytes(32);
+            this.serverRandom = Crypto.randomBytes(32);
             if (cfg.maxVersion >= TLS_VERSION_1_3) {
               unsafe {
                 const p = this.serverRandom.pointer().add(24);
@@ -3578,7 +3578,7 @@ export namespace Tls {
       }
 
       const activeKey = this.activePrivateKey!;
-      const keyIsRsa = activeKey.kind === KeyKind.Rsa;
+      const keyIsRsa = activeKey.kind === X509.KeyKind.Rsa;
       const prefSuites: u16[] = keyIsRsa
         ? [
           SUITE_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -3634,11 +3634,11 @@ export namespace Tls {
       if (sigScheme === 0) {
         if (keyIsRsa) {
           sigScheme = SIG_RSA_PKCS1_SHA256;
-        } else if (activeKey.kind === KeyKind.P256) {
+        } else if (activeKey.kind === X509.KeyKind.P256) {
           sigScheme = SIG_ECDSA_SECP256R1_SHA256;
-        } else if (activeKey.kind === KeyKind.P384) {
+        } else if (activeKey.kind === X509.KeyKind.P384) {
           sigScheme = SIG_ECDSA_SECP384R1_SHA384;
-        } else if (activeKey.kind === KeyKind.P521) {
+        } else if (activeKey.kind === X509.KeyKind.P521) {
           sigScheme = SIG_ECDSA_SECP521R1_SHA512;
         } else {
           return Err(
@@ -3654,7 +3654,7 @@ export namespace Tls {
       this.tls12UseEms = clientEms;
       this.tls12IssueTicket =
         clientOfferedTicketExt && cfg.ticketKey.length === 32;
-      this.serverRandom = randomBytes(32);
+      this.serverRandom = Crypto.randomBytes(32);
       // RFC 8446 §4.1.3 downgrade canary when TLS 1.3 server negotiates TLS 1.2.
       if (cfg.maxVersion >= TLS_VERSION_1_3) {
         unsafe {

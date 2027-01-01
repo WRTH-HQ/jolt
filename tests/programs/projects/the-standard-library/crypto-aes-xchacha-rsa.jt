@@ -6,7 +6,6 @@ import {
   CryptoError,
   Hex,
   Rsa,
-  RsaHash,
   XChaCha20Poly1305,
 } from "std/crypto";
 import { Utf8 } from "std/io";
@@ -73,24 +72,24 @@ function main(): Result<void, CryptoError> {
   const rsaPub = Rsa.publicKey(rsaPriv);
   const oaepMsg = Utf8.encode("secret session key material");
   const oaepLabel = Utf8.encode("jolt-oaep-label");
-  const ct256 = try Rsa.encryptOaep(rsaPub, RsaHash.Sha256, oaepMsg, oaepLabel);
-  const pt256Crt = try Rsa.decryptOaepCrt(rsaPriv, RsaHash.Sha256, ct256, oaepLabel);
+  const ct256 = try Rsa.encryptOaep(rsaPub, Rsa.Hash.Sha256, oaepMsg, oaepLabel);
+  const pt256Crt = try Rsa.decryptOaepCrt(rsaPriv, Rsa.Hash.Sha256, ct256, oaepLabel);
   const pt256Raw = try Rsa.decryptOaep(
     { n: rsaPriv.n.clone(), e: rsaPriv.e.clone(), d: rsaPriv.d.clone() },
-    RsaHash.Sha256,
+    Rsa.Hash.Sha256,
     ct256,
     oaepLabel,
   );
-  const wrongLabelFail = !Rsa.decryptOaepCrt(rsaPriv, RsaHash.Sha256, ct256, Utf8.encode("wrong")).ok;
-  const pssSig = try Rsa.signPssCrt(rsaPriv, RsaHash.Sha256, msg);
-  const pkcs1Sig = try Rsa.signPkcs1Crt(rsaPriv, RsaHash.Sha256, msg);
+  const wrongLabelFail = !Rsa.decryptOaepCrt(rsaPriv, Rsa.Hash.Sha256, ct256, Utf8.encode("wrong")).ok;
+  const pssSig = try Rsa.signPssCrt(rsaPriv, Rsa.Hash.Sha256, msg);
+  const pkcs1Sig = try Rsa.signPkcs1Crt(rsaPriv, Rsa.Hash.Sha256, msg);
   const rsaOk =
     rsaPriv.n.length === 256 &&
     Crypto.secureEqual(pt256Crt, oaepMsg) &&
     Crypto.secureEqual(pt256Raw, oaepMsg) &&
     wrongLabelFail &&
-    Rsa.verifyPss(rsaPub, RsaHash.Sha256, msg, pssSig) &&
-    Rsa.verifyPkcs1(rsaPub, RsaHash.Sha256, msg, pkcs1Sig);
+    Rsa.verifyPss(rsaPub, Rsa.Hash.Sha256, msg, pssSig) &&
+    Rsa.verifyPkcs1(rsaPub, Rsa.Hash.Sha256, msg, pkcs1Sig);
 
   // prints: true true true true
   console.log(xchachaOk, aesCtrOk, aesCbcOk, rsaOk);

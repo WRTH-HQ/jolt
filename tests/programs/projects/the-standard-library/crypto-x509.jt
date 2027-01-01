@@ -1,5 +1,5 @@
 // projects #the-standard-library: ASN.1 DER, PEM, X.509 v3, and private key parsing
-import { CryptoError, Pem, X509, KeyKind } from "std/crypto";
+import { CryptoError, Pem, X509 } from "std/crypto";
 
 const ROOT_CERT_PEM =
   "-----BEGIN CERTIFICATE-----\n" +
@@ -71,9 +71,9 @@ function main(): Result<void, CryptoError> {
 
   const keysOk =
     root.isCa &&
-    root.keyKind === KeyKind.P256 &&
-    leaf.keyKind === KeyKind.P384 &&
-    edCert.keyKind === KeyKind.Ed25519 &&
+    root.keyKind === X509.KeyKind.P256 &&
+    leaf.keyKind === X509.KeyKind.P384 &&
+    edCert.keyKind === X509.KeyKind.Ed25519 &&
     X509.matchesKey(root, rootKey) &&
     X509.matchesKey(leaf, leafKey) &&
     X509.matchesKey(edCert, edKey) &&

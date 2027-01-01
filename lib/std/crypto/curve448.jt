@@ -13,7 +13,7 @@ import {
 } from "std/crypto/bigint";
 import { CryptoError } from "std/crypto/encoding";
 import { ctBarrierU8, wipePtr } from "std/crypto/hw";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { Shake256 } from "std/crypto/sha3";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 
@@ -206,14 +206,14 @@ function x448Ladder(scalar56: Bytes, uMontIn: Pointer<u64>): Bytes {
   return out;
 }
 
-export type X448KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
+export namespace X448 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
 
-export class X448 {
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 56) {
       return Err(new CryptoError("X448 private key must be 56 bytes"));
     }
@@ -222,14 +222,14 @@ export class X448 {
   }
 
   @mustUse
-  static generate(): Result<X448KeyPair, CryptoError> {
-    const priv = randomBytes(56);
-    const pub = try X448.publicKey(priv);
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(56);
+    const pub = try publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 56) {
       return Err(new CryptoError("X448 private key must be 56 bytes"));
     }
@@ -526,14 +526,14 @@ function ed448Dom4(context: Bytes?): Result<Bytes, CryptoError> {
   return Ok(out);
 }
 
-export type Ed448KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
+export namespace Ed448 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
 
-export class Ed448 {
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 57) {
       return Err(new CryptoError("Ed448 private key must be 57 bytes"));
     }
@@ -566,14 +566,14 @@ export class Ed448 {
   }
 
   @mustUse
-  static generate(): Result<Ed448KeyPair, CryptoError> {
-    const priv = randomBytes(57);
-    const pub = try Ed448.publicKey(priv);
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(57);
+    const pub = try publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
   @mustUse
-  static sign(
+  export function sign(
     privateKey: Bytes,
     message: Bytes,
     context: Bytes? = null,
@@ -684,7 +684,7 @@ export class Ed448 {
   }
 
   @mustUse
-  static verify(
+  export function verify(
     publicKey: Bytes,
     message: Bytes,
     signature: Bytes,

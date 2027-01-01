@@ -18,25 +18,10 @@ import {
 } from "std/crypto/bigint";
 import { CryptoError } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { Sha256 } from "std/crypto/sha256";
 import { Sha384, Sha512 } from "std/crypto/sha512";
 import { bytesAlloc, memcpy } from "std/sys/libc";
-
-export type P384KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
-
-export type P521KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
-
-export type Secp256k1KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
 
 type CurveSpec = {
   k: usize;
@@ -718,7 +703,7 @@ function ecGenerate(spec: CurveSpec, name: string): Result<Bytes, CryptoError> {
   let d: Array<u64, 9> = Array.fill(0);
   const dP = Pointer.of(d[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
-    const cand = randomBytes(blen as number);
+    const cand = Crypto.randomBytes(blen as number);
     unsafe {
       cand.pointer().write(cand.pointer().read() & spec.topMask);
     }
@@ -817,7 +802,7 @@ function ecSignDigest(
   let kNonce: Array<u64, 9> = Array.fill(0);
   const kP = Pointer.of(kNonce[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
-    const rnd = randomBytes(blen as number);
+    const rnd = Crypto.randomBytes(blen as number);
     unsafe {
       rnd.pointer().write(rnd.pointer().read() & spec.topMask);
     }
@@ -993,14 +978,19 @@ function ecVerifyDigest(
   return bnCmp(Pointer.of(v[0]), rP, k) === 0;
 }
 
-export class P384 {
+export namespace P384 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
+
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     return ecPublicKey(privateKey, p384Spec(), "P-384");
   }
 
   @mustUse
-  static generate(): Result<P384KeyPair, CryptoError> {
+  export function generate(): Result<KeyPair, CryptoError> {
     const spec = p384Spec();
     const priv = try ecGenerate(spec, "P-384");
     const pub = try ecPublicKey(priv, spec, "P-384");
@@ -1008,39 +998,44 @@ export class P384 {
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     return ecSharedSecret(privateKey, peerPublicKey, p384Spec(), "P-384");
   }
 
   @mustUse
-  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+  export function signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, digest, p384Spec(), "P-384");
   }
 
   @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+  export function sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, Sha384.bytes(message), p384Spec(), "P-384");
   }
 
   @mustUse
-  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+  export function verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, digest, signature, p384Spec());
   }
 
   @mustUse
-  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+  export function verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, Sha384.bytes(message), signature, p384Spec());
   }
 }
 
-export class P521 {
+export namespace P521 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
+
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     return ecPublicKey(privateKey, p521Spec(), "P-521");
   }
 
   @mustUse
-  static generate(): Result<P521KeyPair, CryptoError> {
+  export function generate(): Result<KeyPair, CryptoError> {
     const spec = p521Spec();
     const priv = try ecGenerate(spec, "P-521");
     const pub = try ecPublicKey(priv, spec, "P-521");
@@ -1048,39 +1043,44 @@ export class P521 {
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     return ecSharedSecret(privateKey, peerPublicKey, p521Spec(), "P-521");
   }
 
   @mustUse
-  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+  export function signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, digest, p521Spec(), "P-521");
   }
 
   @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+  export function sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, Sha512.bytes(message), p521Spec(), "P-521");
   }
 
   @mustUse
-  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+  export function verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, digest, signature, p521Spec());
   }
 
   @mustUse
-  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+  export function verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, Sha512.bytes(message), signature, p521Spec());
   }
 }
 
-export class Secp256k1 {
+export namespace Secp256k1 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
+
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     return ecPublicKey(privateKey, secp256k1Spec(), "secp256k1");
   }
 
   @mustUse
-  static publicKeyCompressed(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKeyCompressed(privateKey: Bytes): Result<Bytes, CryptoError> {
     const uncompressed = try ecPublicKey(privateKey, secp256k1Spec(), "secp256k1");
     const out = bytesAlloc(33);
     const yOdd = (uncompressed[64] & 1) !== 0;
@@ -1092,7 +1092,7 @@ export class Secp256k1 {
   }
 
   @mustUse
-  static generate(): Result<Secp256k1KeyPair, CryptoError> {
+  export function generate(): Result<KeyPair, CryptoError> {
     const spec = secp256k1Spec();
     const priv = try ecGenerate(spec, "secp256k1");
     const pub = try ecPublicKey(priv, spec, "secp256k1");
@@ -1100,27 +1100,27 @@ export class Secp256k1 {
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     return ecSharedSecret(privateKey, peerPublicKey, secp256k1Spec(), "secp256k1");
   }
 
   @mustUse
-  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+  export function signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, digest, secp256k1Spec(), "secp256k1");
   }
 
   @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+  export function sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     return ecSignDigest(privateKey, Sha256.bytes(message), secp256k1Spec(), "secp256k1");
   }
 
   @mustUse
-  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+  export function verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, digest, signature, secp256k1Spec());
   }
 
   @mustUse
-  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+  export function verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
     return ecVerifyDigest(publicKey, Sha256.bytes(message), signature, secp256k1Spec());
   }
 }

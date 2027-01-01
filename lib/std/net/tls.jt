@@ -36,7 +36,7 @@ import {
   tlsVersionToWire,
   wrapHandshakeMsg,
 } from "std/crypto/tls/wire";
-import { Cert, PrivateKey, X509 } from "std/crypto/x509/x509";
+import { X509 } from "std/crypto/x509/x509";
 import { Fs } from "std/fs";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import {
@@ -93,9 +93,9 @@ export namespace Tls {
     verify: boolean?;
     serverName: string?;
     alpn: string[]?;
-    roots: Cert[]?;
+    roots: X509.Cert[]?;
     clientCerts: Bytes[]?;
-    clientKey: PrivateKey?;
+    clientKey: X509.PrivateKey?;
     postQuantum: boolean?;
     groups: Group[]?;
     minVersion: Version?;
@@ -827,14 +827,14 @@ export namespace Tls {
     const alpn: string[]? = options !== null && options.alpn !== null
       ? options.alpn.clone()
       : null;
-    const roots: Cert[]? = options !== null && options.roots !== null
+    const roots: X509.Cert[]? = options !== null && options.roots !== null
       ? options.roots.clone()
       : null;
     const clientCerts: Bytes[]? = options !== null &&
       options.clientCerts !== null
       ? options.clientCerts.clone()
       : null;
-    const clientKey: PrivateKey? = options !== null &&
+    const clientKey: X509.PrivateKey? = options !== null &&
       options.clientKey !== null
       ? options.clientKey.clone()
       : null;

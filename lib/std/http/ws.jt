@@ -1,5 +1,5 @@
 import { Base64 } from "std/crypto/encoding";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
@@ -289,7 +289,7 @@ export class WebSocket {
       headers = options.headers.clone();
     }
     const parsed = try parseWsUrl(url);
-    const key = Base64.encode(randomBytes(16));
+    const key = Base64.encode(Crypto.randomBytes(16));
     const expectedAccept = computeWebSocketAccept(key);
 
     let req = "GET " + parsed.target + " HTTP/1.1\r\n";

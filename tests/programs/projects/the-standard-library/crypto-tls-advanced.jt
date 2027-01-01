@@ -1,7 +1,7 @@
 // test: std/crypto TLS P-521/X448/Ed448, SNI selector, TLS 1.2 resumption, 0-RTT, and QUIC hooks
 // prints: true true true true true
 
-import { Crypto, Hex, KeyKind, Pem, X509 } from "std/crypto";
+import { Crypto, Hex, Pem, X509 } from "std/crypto";
 import { Tls } from "std/crypto/tls";
 import { Utf8 } from "std/io";
 
@@ -37,7 +37,7 @@ function main(): Result<void, Error> {
   const ed448Gen = try X509.createSelfSigned({
     commonName: "ed448.test",
     dnsNames: ["ed448.test"],
-    keyKind: KeyKind.Ed448,
+    keyKind: X509.KeyKind.Ed448,
     validDays: 30,
   });
   const ed448Root = try X509.parseCert(ed448Gen.certPem);
@@ -68,7 +68,7 @@ function main(): Result<void, Error> {
   const p521Gen = try X509.createSelfSigned({
     commonName: "p521.test",
     dnsNames: ["p521.test"],
-    keyKind: KeyKind.P521,
+    keyKind: X509.KeyKind.P521,
     validDays: 30,
   });
   const p521Root = try X509.parseCert(p521Gen.certPem);
@@ -101,13 +101,13 @@ function main(): Result<void, Error> {
   const alphaGen = try X509.createSelfSigned({
     commonName: "alpha.test",
     dnsNames: ["alpha.test"],
-    keyKind: KeyKind.P256,
+    keyKind: X509.KeyKind.P256,
     validDays: 30,
   });
   const betaGen = try X509.createSelfSigned({
     commonName: "beta.test",
     dnsNames: ["beta.test"],
-    keyKind: KeyKind.Ed25519,
+    keyKind: X509.KeyKind.Ed25519,
     validDays: 30,
   });
   const alphaRoot = try X509.parseCert(alphaGen.certPem);

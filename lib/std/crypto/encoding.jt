@@ -1,4 +1,3 @@
-import { ctBarrierU8 } from "std/crypto/hw";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 
 @mustUse
@@ -23,9 +22,9 @@ function hexVal(ch: u8): i32 {
   return -1;
 }
 
-export class Hex {
+export namespace Hex {
   @mustUse
-  static encode(bytes: Bytes): string {
+  export function encode(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
     for (let i: usize = 0; i < len; i += 1) {
@@ -37,7 +36,7 @@ export class Hex {
   }
 
   @mustUse
-  static decode(text: string): Result<Bytes, CryptoError> {
+  export function decode(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const len = raw.length as usize;
     if ((len & 1) !== 0) {
@@ -122,9 +121,9 @@ function b64UrlDecodeVal(ch: u8): i32 {
   return -1;
 }
 
-export class Base64 {
+export namespace Base64 {
   @mustUse
-  static encode(bytes: Bytes): string {
+  export function encode(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
     let i: usize = 0;
@@ -145,7 +144,7 @@ export class Base64 {
   }
 
   @mustUse
-  static decode(text: string): Result<Bytes, CryptoError> {
+  export function decode(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const clean: Bytes = [];
     for (let i: usize = 0; i < (raw.length as usize); i += 1) {
@@ -198,7 +197,7 @@ export class Base64 {
   }
 
   @mustUse
-  static encodeUrl(bytes: Bytes): string {
+  export function encodeUrl(bytes: Bytes): string {
     const len = bytes.length as usize;
     const out: Bytes = [];
     let i: usize = 0;
@@ -223,7 +222,7 @@ export class Base64 {
   }
 
   @mustUse
-  static decodeUrl(text: string): Result<Bytes, CryptoError> {
+  export function decodeUrl(text: string): Result<Bytes, CryptoError> {
     const raw = stringToBytes(text);
     const clean: Bytes = [];
     for (let i: usize = 0; i < (raw.length as usize); i += 1) {
@@ -278,21 +277,4 @@ export class Base64 {
     }
     return Ok(out);
   }
-}
-
-export function secureEqual(a: Bytes, b: Bytes): boolean {
-  const lenA = a.length as usize;
-  const lenB = b.length as usize;
-  if (lenA !== lenB) {
-    return false;
-  }
-  let diff: u8 = 0;
-  for (let i: usize = 0; i < lenA; i += 1) {
-    diff = diff | (a[i] ^ b[i]);
-  }
-  return ctBarrierU8(diff) === 0;
-}
-
-export function secureEqualText(a: string, b: string): boolean {
-  return secureEqual(stringToBytes(a), stringToBytes(b));
 }

@@ -1,7 +1,6 @@
 // projects #the-standard-library: X.509 self-signed cert/CSR generation, PBES2 encrypted PEM keys, and P-521/Ed448 PKI
 import {
   CryptoError,
-  KeyKind,
   Pem,
   X509,
 } from "std/crypto";
@@ -13,12 +12,12 @@ function main(): Result<void, CryptoError> {
     dnsNames: ["service.local", "*.service.local"],
     ipAddresses: ["127.0.0.1", "::1"],
     validDays: 30,
-    keyKind: KeyKind.P256,
+    keyKind: X509.KeyKind.P256,
   });
   const p256Cert = try X509.parseCert(p256Gen.certPem);
   const p256Key = try X509.parseKey(p256Gen.keyPem);
   const p256Ok =
-    p256Cert.keyKind === KeyKind.P256 &&
+    p256Cert.keyKind === X509.KeyKind.P256 &&
     p256Cert.subjectCn === "service.local" &&
     p256Cert.hasBasicConstraints &&
     !p256Cert.isCa &&
@@ -38,12 +37,12 @@ function main(): Result<void, CryptoError> {
     commonName: "p521.example",
     dnsNames: ["p521.example"],
     isCa: true,
-    keyKind: KeyKind.P521,
+    keyKind: X509.KeyKind.P521,
   });
   const p521Cert = try X509.parseCert(p521Gen.certPem);
   const p521Key = try X509.parseKey(p521Gen.keyPem);
   const p521Ok =
-    p521Cert.keyKind === KeyKind.P521 &&
+    p521Cert.keyKind === X509.KeyKind.P521 &&
     p521Cert.isCa &&
     (p521Cert.keyUsage & 0x0020) !== 0 &&
     X509.matchesKey(p521Cert, p521Key) &&
@@ -52,12 +51,12 @@ function main(): Result<void, CryptoError> {
   const ed448Gen = try X509.createSelfSigned({
     commonName: "ed448.example",
     dnsNames: ["ed448.example"],
-    keyKind: KeyKind.Ed448,
+    keyKind: X509.KeyKind.Ed448,
   });
   const ed448Cert = try X509.parseCert(ed448Gen.certPem);
   const ed448Key = try X509.parseKey(ed448Gen.keyPem);
   const ed448Ok =
-    ed448Cert.keyKind === KeyKind.Ed448 &&
+    ed448Cert.keyKind === X509.KeyKind.Ed448 &&
     X509.matchesKey(ed448Cert, ed448Key) &&
     X509.verifySignature(ed448Cert, ed448Cert);
 

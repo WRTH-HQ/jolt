@@ -2,7 +2,7 @@ import { wrap } from "std/math";
 import { asm, Atomic, Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
 import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctEqU64, wipePtr } from "std/crypto/hw";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { Sha256 } from "std/crypto/sha256";
 import { bytesAlloc, calloc, free, memcpy } from "std/sys/libc";
 
@@ -2894,7 +2894,7 @@ function p256GeneratePrivateKey(): Result<Bytes, CryptoError> {
   let d: Array<u64, 4> = [0, 0, 0, 0];
   const dP = Pointer.of(d[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
-    const cand = randomBytes(32);
+    const cand = Crypto.randomBytes(32);
     limbsFromBe32(dP, cand.pointer(), 32);
     if (!feIsZero(dP) && cmpLimbs4(dP, N0, N1, N2, N3) < 0) {
       wipePtr(unsafe dP.cast<u8>(), 32);
@@ -2967,7 +2967,7 @@ function p256SignDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoE
   let kNonce: Array<u64, 4> = [0, 0, 0, 0];
   const kP = Pointer.of(kNonce[0]);
   for (let attempt: i32 = 0; attempt < 64; attempt += 1) {
-    const rnd = randomBytes(32);
+    const rnd = Crypto.randomBytes(32);
     limbsFromBe32(kP, rnd.pointer(), 32);
     wipePtr(rnd.pointer(), 32);
     if (feIsZero(kP) || cmpLimbs4(kP, N0, N1, N2, N3) >= 0) {
@@ -3140,46 +3140,46 @@ function p256VerifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): bo
   return false;
 }
 
-export type P256KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
+export namespace P256 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
 
-export class P256 {
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     return p256PublicKey(privateKey);
   }
 
   @mustUse
-  static generate(): Result<P256KeyPair, CryptoError> {
+  export function generate(): Result<KeyPair, CryptoError> {
     const priv = try p256GeneratePrivateKey();
     const pub = try p256PublicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     return p256SharedSecret(privateKey, peerPublicKey);
   }
 
   @mustUse
-  static signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
+  export function signDigest(privateKey: Bytes, digest: Bytes): Result<Bytes, CryptoError> {
     return p256SignDigest(privateKey, digest);
   }
 
   @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+  export function sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     return p256SignDigest(privateKey, Sha256.bytes(message));
   }
 
   @mustUse
-  static verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
+  export function verifyDigest(publicKey: Bytes, digest: Bytes, signature: Bytes): boolean {
     return p256VerifyDigest(publicKey, digest, signature);
   }
 
   @mustUse
-  static verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
+  export function verify(publicKey: Bytes, message: Bytes, signature: Bytes): boolean {
     return p256VerifyDigest(publicKey, Sha256.bytes(message), signature);
   }
 }

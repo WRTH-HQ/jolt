@@ -8,9 +8,6 @@ import {
   Hex,
   P256,
   Rsa,
-  RsaCrtPrivateKey,
-  RsaHash,
-  RsaPublicKey,
   Sha256,
   Sha512,
   X25519,
@@ -635,7 +632,7 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
 
   if (mode === "rsa2048_sign" || mode === "rsa2048_verify") {
     const pk = try X509.parseKey(try readPem(certsDir, "srv_rsa2048.key"));
-    const priv: RsaCrtPrivateKey = {
+    const priv: Rsa.CrtPrivateKey = {
       n: pk.rsaN.clone(),
       e: pk.rsaE.clone(),
       d: pk.rsaD.clone(),
@@ -645,15 +642,15 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
       dq: pk.rsaDq.clone(),
       qinv: pk.rsaQinv.clone(),
     };
-    const pub: RsaPublicKey = { n: pk.rsaN.clone(), e: pk.rsaE.clone() };
-    const sig = try Rsa.signPssCrt(priv, RsaHash.Sha256, msg);
+    const pub: Rsa.PublicKey = { n: pk.rsaN.clone(), e: pk.rsaE.clone() };
+    const sig = try Rsa.signPssCrt(priv, Rsa.Hash.Sha256, msg);
     if (mode === "rsa2048_sign") {
       const iters: i32 = 40;
       let okCount: i32 = 0;
       const t0 = Time.monotonicMs();
       const lat = new LatencyRecorder(iters, t0);
       for (let i: i32 = 0; i < iters; i += 1) {
-        const s = try Rsa.signPssCrt(priv, RsaHash.Sha256, msg);
+        const s = try Rsa.signPssCrt(priv, Rsa.Hash.Sha256, msg);
         if (s.length === 256) {
           okCount += 1;
         }
@@ -672,7 +669,7 @@ function benchAsymmetric(certsDir: string, mode: string): Result<void, CryptoErr
       const t0 = Time.monotonicMs();
       const lat = new LatencyRecorder(iters, t0);
       for (let i: i32 = 0; i < iters; i += 1) {
-        if (Rsa.verifyPss(pub, RsaHash.Sha256, msg, sig)) {
+        if (Rsa.verifyPss(pub, Rsa.Hash.Sha256, msg, sig)) {
           okCount += 1;
         }
         lat.tick();

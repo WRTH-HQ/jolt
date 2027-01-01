@@ -205,9 +205,9 @@ function incBe128(ctr: Pointer<u8>): void {
   }
 }
 
-export class AesCtr {
+export namespace AesCtr {
   @mustUse
-  static encrypt(key: Bytes, iv: Bytes, data: Bytes): Result<Bytes, CryptoError> {
+  export function encrypt(key: Bytes, iv: Bytes, data: Bytes): Result<Bytes, CryptoError> {
     if (iv.length !== 16) {
       return Err(new CryptoError("AES-CTR IV must be 16 bytes"));
     }
@@ -240,14 +240,14 @@ export class AesCtr {
   }
 
   @mustUse
-  static decrypt(key: Bytes, iv: Bytes, data: Bytes): Result<Bytes, CryptoError> {
-    return AesCtr.encrypt(key, iv, data);
+  export function decrypt(key: Bytes, iv: Bytes, data: Bytes): Result<Bytes, CryptoError> {
+    return encrypt(key, iv, data);
   }
 }
 
-export class AesCbc {
+export namespace AesCbc {
   @mustUse
-  static encryptRaw(key: Bytes, iv: Bytes, plaintext: Bytes): Result<Bytes, CryptoError> {
+  export function encryptRaw(key: Bytes, iv: Bytes, plaintext: Bytes): Result<Bytes, CryptoError> {
     if (iv.length !== 16) {
       return Err(new CryptoError("AES-CBC IV must be 16 bytes"));
     }
@@ -279,7 +279,7 @@ export class AesCbc {
   }
 
   @mustUse
-  static decryptRaw(key: Bytes, iv: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
+  export function decryptRaw(key: Bytes, iv: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
     if (iv.length !== 16) {
       return Err(new CryptoError("AES-CBC IV must be 16 bytes"));
     }
@@ -311,7 +311,7 @@ export class AesCbc {
   }
 
   @mustUse
-  static encrypt(key: Bytes, iv: Bytes, plaintext: Bytes): Result<Bytes, CryptoError> {
+  export function encrypt(key: Bytes, iv: Bytes, plaintext: Bytes): Result<Bytes, CryptoError> {
     const len = plaintext.length as usize;
     const padLen: usize = 16 - (len % 16);
     const padded = bytesAlloc(len + padLen);
@@ -323,18 +323,18 @@ export class AesCbc {
         padded.pointer().add(len + i).write(padLen as u8);
       }
     }
-    const res = AesCbc.encryptRaw(key, iv, padded);
+    const res = encryptRaw(key, iv, padded);
     wipePtr(padded.pointer(), len + padLen);
     return res;
   }
 
   @mustUse
-  static decrypt(key: Bytes, iv: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
+  export function decrypt(key: Bytes, iv: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
     const len = ciphertext.length as usize;
     if (len === 0 || (len % 16) !== 0) {
       return Err(new CryptoError("AES-CBC ciphertext must be a non-empty multiple of 16 bytes"));
     }
-    const plain = try AesCbc.decryptRaw(key, iv, ciphertext);
+    const plain = try decryptRaw(key, iv, ciphertext);
     const padVal = plain[len - 1] as usize;
     // Constant-time PKCS#7 padding check over the final 16 bytes.
     let bad: u8 = padVal === 0 || padVal > 16 ? 1 : 0;

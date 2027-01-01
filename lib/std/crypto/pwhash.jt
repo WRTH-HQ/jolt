@@ -1,27 +1,11 @@
 import { wrap } from "std/math";
 import { Pointer } from "std/mem";
 import { blake2bRawPtr } from "std/crypto/blake";
-import { Base64, CryptoError, secureEqual } from "std/crypto/encoding";
+import { Base64, CryptoError } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
 import { Pbkdf2 } from "std/crypto/kdf";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { bytesAlloc, calloc, free, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
-
-export type Argon2Options = {
-  memoryKiB: number?;
-  timeCost: number?;
-  parallelism: number?;
-  hashLength: number?;
-  secret: Bytes?;
-  associatedData: Bytes?;
-};
-
-export type ScryptOptions = {
-  cost: number?;
-  blockSize: number?;
-  parallelism: number?;
-  length: number?;
-};
 
 function rotr64(x: u64, n: u64): u64 {
   return (x >> n) | (x << (64 - n));
@@ -353,12 +337,21 @@ function splitAscii(text: string, sep: u8): string[] {
   return parts;
 }
 
-export class Argon2id {
+export namespace Argon2id {
+  export type Options = {
+    memoryKiB: number?;
+    timeCost: number?;
+    parallelism: number?;
+    hashLength: number?;
+    secret: Bytes?;
+    associatedData: Bytes?;
+  };
+
   @mustUse
-  static derive(
+  export function derive(
     password: Bytes,
     salt: Bytes,
-    options: Argon2Options? = null,
+    options: Options? = null,
   ): Result<Bytes, CryptoError> {
     const mNum = options !== null && options.memoryKiB !== null ? options.memoryKiB : 19456;
     const tNum = options !== null && options.timeCost !== null ? options.timeCost : 2;
@@ -546,16 +539,16 @@ export class Argon2id {
   }
 
   @mustUse
-  static hash(password: string, options: Argon2Options? = null): Result<string, CryptoError> {
+  export function hash(password: string, options: Options? = null): Result<string, CryptoError> {
     const m = options !== null && options.memoryKiB !== null ? options.memoryKiB : 19456;
     const t = options !== null && options.timeCost !== null ? options.timeCost : 2;
     const p = options !== null && options.parallelism !== null ? options.parallelism : 1;
     const hashLength = options !== null && options.hashLength !== null ? options.hashLength : 32;
-    const salt = randomBytes(16);
+    const salt = Crypto.randomBytes(16);
     const sec: Bytes? = options !== null && options.secret !== null ? options.secret.clone() : null;
     const ad: Bytes? =
       options !== null && options.associatedData !== null ? options.associatedData.clone() : null;
-    const derived = try Argon2id.derive(stringToBytes(password), salt, {
+    const derived = try derive(stringToBytes(password), salt, {
       memoryKiB: m,
       timeCost: t,
       parallelism: p,
@@ -570,7 +563,7 @@ export class Argon2id {
   }
 
   @mustUse
-  static verify(password: string, encoded: string): Result<boolean, CryptoError> {
+  export function verify(password: string, encoded: string): Result<boolean, CryptoError> {
     const parts = splitAscii(encoded, 36); // '$'
     if (parts.length !== 6 || parts[0] !== "" || parts[1] !== "argon2id" || parts[2] !== "v=19") {
       return Err(new CryptoError("invalid Argon2id PHC string"));
@@ -594,13 +587,13 @@ export class Argon2id {
     const p = try parseUintAscii(pKv[1]);
     const salt = try b64DecodeNoPad(parts[4]);
     const expected = try b64DecodeNoPad(parts[5]);
-    const actual = try Argon2id.derive(stringToBytes(password), salt, {
+    const actual = try derive(stringToBytes(password), salt, {
       memoryKiB: m as number,
       timeCost: t as number,
       parallelism: p as number,
       hashLength: expected.length as number,
     });
-    return Ok(secureEqual(actual, expected));
+    return Ok(Crypto.secureEqual(actual, expected));
   }
 }
 
@@ -724,12 +717,19 @@ function scryptRoMix(
   }
 }
 
-export class Scrypt {
+export namespace Scrypt {
+  export type Options = {
+    cost: number?;
+    blockSize: number?;
+    parallelism: number?;
+    length: number?;
+  };
+
   @mustUse
-  static derive(
+  export function derive(
     password: Bytes,
     salt: Bytes,
-    options: ScryptOptions? = null,
+    options: Options? = null,
   ): Result<Bytes, CryptoError> {
     const nNum = options !== null && options.cost !== null ? options.cost : 16384;
     const rNum = options !== null && options.blockSize !== null ? options.blockSize : 8;

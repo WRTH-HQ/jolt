@@ -196,153 +196,6 @@ function validateBlake2bLen(length: number): Result<usize, CryptoError> {
   return Ok(length as usize);
 }
 
-export class Blake2bHasher {
-  private h: Array<u64, 8>;
-  private buf: Array<u8, 128>;
-  private bufLen: usize;
-  private t0: u64;
-  private t1: u64;
-  private outLen: usize;
-  private keyBlock: Array<u8, 128>;
-  private keyLen: usize;
-
-  private constructor(outLen: usize, key: Bytes?) {
-    this.h = Array.fill(0);
-    this.buf = Array.fill(0);
-    this.bufLen = 0;
-    this.t0 = 0;
-    this.t1 = 0;
-    this.outLen = outLen;
-    this.keyBlock = Array.fill(0);
-    const kLen = key !== null ? (key.length as usize) : 0;
-    this.keyLen = kLen;
-    if (key !== null && kLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(this.keyBlock[0]), key.pointer(), kLen);
-    }
-    this.reset();
-  }
-
-  static create(outLen: usize, key: Bytes?): Result<Blake2bHasher, CryptoError> {
-    if (outLen < 1 || outLen > 64) {
-      return Err(new CryptoError("BLAKE2b output length must be between 1 and 64 bytes"));
-    }
-    if (key !== null && (key.length as usize) > 64) {
-      return Err(new CryptoError("BLAKE2b key must be at most 64 bytes"));
-    }
-    return Ok(new Blake2bHasher(outLen, key));
-  }
-
-  reset(): void {
-    for (let i: usize = 0; i < 8; i += 1) {
-      this.h[i] = BLAKE2B_IV[i];
-    }
-    this.h[0] ^= 0x0101_0000 ^ ((this.keyLen as u64) << 8) ^ (this.outLen as u64);
-    this.t0 = 0;
-    this.t1 = 0;
-    this.buf = Array.fill(0);
-    if (this.keyLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(this.buf[0]), Pointer.of(this.keyBlock[0]), 128);
-      this.bufLen = 128;
-    } else {
-      this.bufLen = 0;
-    }
-  }
-
-  private addCounter(inc: u64): void {
-    const next = wrap.add(this.t0, inc);
-    if (next < this.t0) {
-      this.t1 = wrap.add(this.t1, 1);
-    }
-    this.t0 = next;
-  }
-
-  updatePtr(src: Pointer<u8>, len: usize): void {
-    if (len === 0) {
-      return;
-    }
-    let pos: usize = 0;
-    // Keep at least 1 byte buffered so finalize() always sets the last-block flag.
-    if (this.bufLen === 128) {
-      this.addCounter(128);
-      blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
-      this.bufLen = 0;
-    }
-    if (this.bufLen > 0 && this.bufLen + len > 128) {
-      const need = 128 - this.bufLen;
-      const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src, need);
-      this.addCounter(128);
-      blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
-      pos = need;
-      this.bufLen = 0;
-    }
-    while (len - pos > 128) {
-      this.addCounter(128);
-      blake2bCompress(Pointer.of(this.h[0]), unsafe src.add(pos), this.t0, this.t1, false);
-      pos += 128;
-    }
-    const rem = len - pos;
-    if (rem > 0) {
-      const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src.add(pos), rem);
-      this.bufLen += rem;
-    }
-  }
-
-  update(data: Bytes): void {
-    const len = data.length as usize;
-    if (len > 0) {
-      this.updatePtr(data.pointer(), len);
-    }
-  }
-
-  updateText(text: string): void {
-    const raw = stringToBytes(text);
-    const len = raw.length as usize;
-    if (len > 0) {
-      this.updatePtr(raw.pointer(), len);
-    }
-  }
-
-  digestInto(outPtr: Pointer<u8>): void {
-    let hCopy: Array<u64, 8> = [
-      this.h[0], this.h[1], this.h[2], this.h[3],
-      this.h[4], this.h[5], this.h[6], this.h[7],
-    ];
-    let tail: Array<u8, 128> = Array.fill(0);
-    if (this.bufLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(tail[0]), Pointer.of(this.buf[0]), this.bufLen);
-    }
-    let t0 = wrap.add(this.t0, this.bufLen as u64);
-    let t1 = this.t1;
-    if (t0 < this.t0) {
-      t1 = wrap.add(t1, 1);
-    }
-    blake2bCompress(Pointer.of(hCopy[0]), Pointer.of(tail[0]), t0, t1, true);
-    unsafe {
-      for (let i: usize = 0; i < this.outLen; i += 1) {
-        const w = hCopy[i >> 3];
-        outPtr.add(i).write(((w >> (((i & 7) * 8) as u64)) & 0xff) as u8);
-      }
-    }
-  }
-
-  @mustUse
-  digest(): Bytes {
-    const out = bytesAlloc(this.outLen);
-    this.digestInto(out.pointer());
-    return out;
-  }
-
-  @mustUse
-  digestHex(): string {
-    return Hex.encode(this.digest());
-  }
-
-  [Symbol.dispose](): void {
-    wipePtr(Pointer.of(this.keyBlock[0]), 128);
-    wipePtr(Pointer.of(this.buf[0]), 128);
-  }
-}
-
 export function blake2bRawPtr(
   outPtr: Pointer<u8>,
   outLen: usize,
@@ -386,15 +239,155 @@ export function blake2bRawPtr(
   }
 }
 
-export class Blake2b {
-  @mustUse
-  static hasher(length: number = 64, key: Bytes? = null): Result<Blake2bHasher, CryptoError> {
-    const outLen = try validateBlake2bLen(length);
-    return Blake2bHasher.create(outLen, key);
+export namespace Blake2b {
+  export class Hasher {
+    private h: Array<u64, 8>;
+    private buf: Array<u8, 128>;
+    private bufLen: usize;
+    private t0: u64;
+    private t1: u64;
+    private outLen: usize;
+    private keyBlock: Array<u8, 128>;
+    private keyLen: usize;
+
+    constructor(outLen: usize, key: Bytes?) {
+      this.h = Array.fill(0);
+      this.buf = Array.fill(0);
+      this.bufLen = 0;
+      this.t0 = 0;
+      this.t1 = 0;
+      this.outLen = outLen;
+      this.keyBlock = Array.fill(0);
+      const kLen = key !== null ? (key.length as usize) : 0;
+      this.keyLen = kLen;
+      if (key !== null && kLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(this.keyBlock[0]), key.pointer(), kLen);
+      }
+      this.reset();
+    }
+
+    reset(): void {
+      for (let i: usize = 0; i < 8; i += 1) {
+        this.h[i] = BLAKE2B_IV[i];
+      }
+      this.h[0] ^= 0x0101_0000 ^ ((this.keyLen as u64) << 8) ^ (this.outLen as u64);
+      this.t0 = 0;
+      this.t1 = 0;
+      this.buf = Array.fill(0);
+      if (this.keyLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(this.buf[0]), Pointer.of(this.keyBlock[0]), 128);
+        this.bufLen = 128;
+      } else {
+        this.bufLen = 0;
+      }
+    }
+
+    private addCounter(inc: u64): void {
+      const next = wrap.add(this.t0, inc);
+      if (next < this.t0) {
+        this.t1 = wrap.add(this.t1, 1);
+      }
+      this.t0 = next;
+    }
+
+    updatePtr(src: Pointer<u8>, len: usize): void {
+      if (len === 0) {
+        return;
+      }
+      let pos: usize = 0;
+      // Keep at least 1 byte buffered so finalize() always sets the last-block flag.
+      if (this.bufLen === 128) {
+        this.addCounter(128);
+        blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
+        this.bufLen = 0;
+      }
+      if (this.bufLen > 0 && this.bufLen + len > 128) {
+        const need = 128 - this.bufLen;
+        const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src, need);
+        this.addCounter(128);
+        blake2bCompress(Pointer.of(this.h[0]), Pointer.of(this.buf[0]), this.t0, this.t1, false);
+        pos = need;
+        this.bufLen = 0;
+      }
+      while (len - pos > 128) {
+        this.addCounter(128);
+        blake2bCompress(Pointer.of(this.h[0]), unsafe src.add(pos), this.t0, this.t1, false);
+        pos += 128;
+      }
+      const rem = len - pos;
+      if (rem > 0) {
+        const _c = unsafe memcpy(Pointer.of(this.buf[0]).add(this.bufLen), src.add(pos), rem);
+        this.bufLen += rem;
+      }
+    }
+
+    update(data: Bytes): void {
+      const len = data.length as usize;
+      if (len > 0) {
+        this.updatePtr(data.pointer(), len);
+      }
+    }
+
+    updateText(text: string): void {
+      const raw = stringToBytes(text);
+      const len = raw.length as usize;
+      if (len > 0) {
+        this.updatePtr(raw.pointer(), len);
+      }
+    }
+
+    digestInto(outPtr: Pointer<u8>): void {
+      let hCopy: Array<u64, 8> = [
+        this.h[0], this.h[1], this.h[2], this.h[3],
+        this.h[4], this.h[5], this.h[6], this.h[7],
+      ];
+      let tail: Array<u8, 128> = Array.fill(0);
+      if (this.bufLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(tail[0]), Pointer.of(this.buf[0]), this.bufLen);
+      }
+      let t0 = wrap.add(this.t0, this.bufLen as u64);
+      let t1 = this.t1;
+      if (t0 < this.t0) {
+        t1 = wrap.add(t1, 1);
+      }
+      blake2bCompress(Pointer.of(hCopy[0]), Pointer.of(tail[0]), t0, t1, true);
+      unsafe {
+        for (let i: usize = 0; i < this.outLen; i += 1) {
+          const w = hCopy[i >> 3];
+          outPtr.add(i).write(((w >> (((i & 7) * 8) as u64)) & 0xff) as u8);
+        }
+      }
+    }
+
+    @mustUse
+    digest(): Bytes {
+      const out = bytesAlloc(this.outLen);
+      this.digestInto(out.pointer());
+      return out;
+    }
+
+    @mustUse
+    digestHex(): string {
+      return Hex.encode(this.digest());
+    }
+
+    [Symbol.dispose](): void {
+      wipePtr(Pointer.of(this.keyBlock[0]), 128);
+      wipePtr(Pointer.of(this.buf[0]), 128);
+    }
   }
 
   @mustUse
-  static bytes(data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
+  export function hasher(length: number = 64, key: Bytes? = null): Result<Hasher, CryptoError> {
+    const outLen = try validateBlake2bLen(length);
+    if (key !== null && (key.length as usize) > 64) {
+      return Err(new CryptoError("BLAKE2b key must be at most 64 bytes"));
+    }
+    return Ok(new Hasher(outLen, key));
+  }
+
+  @mustUse
+  export function bytes(data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
     const outLen = try validateBlake2bLen(length);
     const out = bytesAlloc(outLen);
     const len = data.length as usize;
@@ -403,14 +396,14 @@ export class Blake2b {
   }
 
   @mustUse
-  static hash(text: string, length: number = 64): Result<string, CryptoError> {
-    const b = try Blake2b.bytes(stringToBytes(text), length);
+  export function hash(text: string, length: number = 64): Result<string, CryptoError> {
+    const b = try bytes(stringToBytes(text), length);
     return Ok(Hex.encode(b));
   }
 
   @mustUse
-  static keyed(key: Bytes, data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
-    const h = try Blake2b.hasher(length, key);
+  export function keyed(key: Bytes, data: Bytes, length: number = 64): Result<Bytes, CryptoError> {
+    const h = try hasher(length, key);
     h.update(data);
     return Ok(h.digest());
   }
@@ -558,39 +551,274 @@ function validateBlake3OutLen(length: number): Result<usize, CryptoError> {
   return Ok(length as usize);
 }
 
-export class Blake3Hasher {
-  private keyWords: Array<u32, 8>;
-  private flags: u32;
-  private chunkCv: Array<u32, 8>;
-  private chunkCounter: u64;
-  private buf: Array<u8, 64>;
-  private bufLen: usize;
-  private blocksCompressed: usize;
-  private cvStack: Array<u32, 432>;
-  private cvStackLen: usize;
+export namespace Blake3 {
+  export class Hasher {
+    private keyWords: Array<u32, 8>;
+    private flags: u32;
+    private chunkCv: Array<u32, 8>;
+    private chunkCounter: u64;
+    private buf: Array<u8, 64>;
+    private bufLen: usize;
+    private blocksCompressed: usize;
+    private cvStack: Array<u32, 432>;
+    private cvStackLen: usize;
 
-  private constructor(keyWords: Array<u32, 8>, flags: u32) {
-    this.keyWords = keyWords;
-    this.flags = flags;
-    this.chunkCv = Array.fill(0);
-    this.chunkCounter = 0;
-    this.buf = Array.fill(0);
-    this.bufLen = 0;
-    this.blocksCompressed = 0;
-    this.cvStack = Array.fill(0);
-    this.cvStackLen = 0;
-    this.reset();
+    constructor(keyWords: Array<u32, 8>, flags: u32) {
+      this.keyWords = keyWords;
+      this.flags = flags;
+      this.chunkCv = Array.fill(0);
+      this.chunkCounter = 0;
+      this.buf = Array.fill(0);
+      this.bufLen = 0;
+      this.blocksCompressed = 0;
+      this.cvStack = Array.fill(0);
+      this.cvStackLen = 0;
+      this.reset();
+    }
+
+    reset(): void {
+      for (let i: usize = 0; i < 8; i += 1) {
+        this.chunkCv[i] = this.keyWords[i];
+      }
+      this.chunkCounter = 0;
+      this.buf = Array.fill(0);
+      this.bufLen = 0;
+      this.blocksCompressed = 0;
+      this.cvStackLen = 0;
+    }
+
+    private chunkLen(): usize {
+      return this.blocksCompressed * 64 + this.bufLen;
+    }
+
+    private chunkStartFlag(): u32 {
+      return this.blocksCompressed === 0 ? B3_CHUNK_START : 0;
+    }
+
+    private addChunkCv(newCv: Pointer<u32>, totalChunksIn: u64): void {
+      let cv: Array<u32, 8> = Array.fill(0);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          cv[i] = newCv.add(i).read();
+        }
+      }
+      let totalChunks = totalChunksIn;
+      while ((totalChunks & 1) === 0) {
+        this.cvStackLen -= 1;
+        const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
+        blake3ParentCv(
+          leftPtr,
+          Pointer.of(cv[0]),
+          Pointer.of(this.keyWords[0]),
+          this.flags,
+          Pointer.of(cv[0]),
+        );
+        totalChunks >>= 1;
+      }
+      const dst = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          dst.add(i).write(cv[i]);
+        }
+      }
+      this.cvStackLen += 1;
+    }
+
+    private finalizeCurrentChunkCv(outCv: Pointer<u32>): void {
+      let padded: Array<u8, 64> = Array.fill(0);
+      if (this.bufLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
+      }
+      let blockWords: Array<u32, 16> = Array.fill(0);
+      blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(blockWords[0]));
+      let out16: Array<u32, 16> = Array.fill(0);
+      blake3Compress(
+        Pointer.of(this.chunkCv[0]),
+        Pointer.of(blockWords[0]),
+        this.chunkCounter,
+        this.bufLen as u32,
+        this.flags | this.chunkStartFlag() | B3_CHUNK_END,
+        Pointer.of(out16[0]),
+      );
+      unsafe {
+        for (let i: usize = 0; i < 8; i += 1) {
+          outCv.add(i).write(out16[i]);
+        }
+      }
+    }
+
+    updatePtr(src: Pointer<u8>, len: usize): void {
+      let pos: usize = 0;
+      while (pos < len) {
+        if (this.chunkLen() === 1024) {
+          let cv: Array<u32, 8> = Array.fill(0);
+          this.finalizeCurrentChunkCv(Pointer.of(cv[0]));
+          const totalChunks = this.chunkCounter + 1;
+          this.addChunkCv(Pointer.of(cv[0]), totalChunks);
+          for (let i: usize = 0; i < 8; i += 1) {
+            this.chunkCv[i] = this.keyWords[i];
+          }
+          this.chunkCounter = totalChunks;
+          this.bufLen = 0;
+          this.blocksCompressed = 0;
+        }
+
+        const want = 1024 - this.chunkLen();
+        const rem = len - pos;
+        const take = rem < want ? rem : want;
+        let chunkPos: usize = 0;
+        while (chunkPos < take) {
+          if (this.bufLen === 64) {
+            let blockWords: Array<u32, 16> = Array.fill(0);
+            blake3WordsFromBlock(Pointer.of(this.buf[0]), Pointer.of(blockWords[0]));
+            let out16: Array<u32, 16> = Array.fill(0);
+            blake3Compress(
+              Pointer.of(this.chunkCv[0]),
+              Pointer.of(blockWords[0]),
+              this.chunkCounter,
+              64,
+              this.flags | this.chunkStartFlag(),
+              Pointer.of(out16[0]),
+            );
+            for (let i: usize = 0; i < 8; i += 1) {
+              this.chunkCv[i] = out16[i];
+            }
+            this.blocksCompressed += 1;
+            this.bufLen = 0;
+          }
+          const need = 64 - this.bufLen;
+          const left = take - chunkPos;
+          const step = left < need ? left : need;
+          const _c = unsafe memcpy(
+            Pointer.of(this.buf[0]).add(this.bufLen),
+            src.add(pos + chunkPos),
+            step,
+          );
+          this.bufLen += step;
+          chunkPos += step;
+        }
+        pos += take;
+      }
+    }
+
+    update(data: Bytes): void {
+      const len = data.length as usize;
+      if (len > 0) {
+        this.updatePtr(data.pointer(), len);
+      }
+    }
+
+    updateText(text: string): void {
+      const raw = stringToBytes(text);
+      const len = raw.length as usize;
+      if (len > 0) {
+        this.updatePtr(raw.pointer(), len);
+      }
+    }
+
+    private squeezeInto(outPtr: Pointer<u8>, outLen: usize): void {
+      let outInputCv: Array<u32, 8> = [
+        this.chunkCv[0], this.chunkCv[1], this.chunkCv[2], this.chunkCv[3],
+        this.chunkCv[4], this.chunkCv[5], this.chunkCv[6], this.chunkCv[7],
+      ];
+      let padded: Array<u8, 64> = Array.fill(0);
+      if (this.bufLen > 0) {
+        const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
+      }
+      let outBlockWords: Array<u32, 16> = Array.fill(0);
+      blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(outBlockWords[0]));
+      let outCounter: u64 = this.chunkCounter;
+      let outBlockLen: u32 = this.bufLen as u32;
+      let outFlags: u32 = this.flags | this.chunkStartFlag() | B3_CHUNK_END;
+
+      let parentsRemaining = this.cvStackLen;
+      while (parentsRemaining > 0) {
+        parentsRemaining -= 1;
+        let rightOut: Array<u32, 16> = Array.fill(0);
+        blake3Compress(
+          Pointer.of(outInputCv[0]),
+          Pointer.of(outBlockWords[0]),
+          outCounter,
+          outBlockLen,
+          outFlags,
+          Pointer.of(rightOut[0]),
+        );
+        const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(parentsRemaining * 8);
+        unsafe {
+          for (let i: usize = 0; i < 8; i += 1) {
+            outInputCv[i] = this.keyWords[i];
+            outBlockWords[i] = leftPtr.add(i).read();
+            outBlockWords[i + 8] = rightOut[i];
+          }
+        }
+        outCounter = 0;
+        outBlockLen = 64;
+        outFlags = this.flags | B3_PARENT;
+      }
+
+      let written: usize = 0;
+      let blockIdx: u64 = 0;
+      let out16: Array<u32, 16> = Array.fill(0);
+      let outBlockBytes: Array<u8, 64> = Array.fill(0);
+      while (written < outLen) {
+        blake3Compress(
+          Pointer.of(outInputCv[0]),
+          Pointer.of(outBlockWords[0]),
+          blockIdx,
+          outBlockLen,
+          outFlags | B3_ROOT,
+          Pointer.of(out16[0]),
+        );
+        for (let i: usize = 0; i < 16; i += 1) {
+          storeLe32(unsafe Pointer.of(outBlockBytes[0]).add(i * 4), out16[i]);
+        }
+        const rem = outLen - written;
+        const take = rem < 64 ? rem : 64;
+        const _c = unsafe memcpy(outPtr.add(written), Pointer.of(outBlockBytes[0]), take);
+        written += take;
+        blockIdx += 1;
+      }
+    }
+
+    @mustUse
+    squeeze(length: number): Result<Bytes, CryptoError> {
+      const outLen = try validateBlake3OutLen(length);
+      const out = bytesAlloc(outLen);
+      if (outLen > 0) {
+        this.squeezeInto(out.pointer(), outLen);
+      }
+      return Ok(out);
+    }
+
+    @mustUse
+    digest(): Bytes {
+      const out = bytesAlloc(32);
+      this.squeezeInto(out.pointer(), 32);
+      return out;
+    }
+
+    @mustUse
+    digestHex(): string {
+      return Hex.encode(this.digest());
+    }
+
+    [Symbol.dispose](): void {
+      wipePtr(unsafe Pointer.of(this.keyWords[0]).cast<u8>(), 32);
+      wipePtr(Pointer.of(this.buf[0]), 64);
+    }
   }
 
-  static newDefault(): Blake3Hasher {
+  @mustUse
+  export function hasher(): Hasher {
     let iv: Array<u32, 8> = [
       BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
       BLAKE3_IV[4], BLAKE3_IV[5], BLAKE3_IV[6], BLAKE3_IV[7],
     ];
-    return new Blake3Hasher(iv, 0);
+    return new Hasher(iv, 0);
   }
 
-  static newKeyed(key: Bytes): Result<Blake3Hasher, CryptoError> {
+  @mustUse
+  export function keyedHasher(key: Bytes): Result<Hasher, CryptoError> {
     if ((key.length as usize) !== 32) {
       return Err(new CryptoError("BLAKE3 key must be 32 bytes"));
     }
@@ -599,15 +827,16 @@ export class Blake3Hasher {
     for (let i: usize = 0; i < 8; i += 1) {
       kw[i] = loadLe32(unsafe kp.add(i * 4));
     }
-    return Ok(new Blake3Hasher(kw, B3_KEYED_HASH));
+    return Ok(new Hasher(kw, B3_KEYED_HASH));
   }
 
-  static newDeriveKey(context: string): Blake3Hasher {
+  @mustUse
+  export function deriveKeyHasher(context: string): Hasher {
     let iv: Array<u32, 8> = [
       BLAKE3_IV[0], BLAKE3_IV[1], BLAKE3_IV[2], BLAKE3_IV[3],
       BLAKE3_IV[4], BLAKE3_IV[5], BLAKE3_IV[6], BLAKE3_IV[7],
     ];
-    const ctxHasher = new Blake3Hasher(iv, B3_DERIVE_KEY_CONTEXT);
+    const ctxHasher = new Hasher(iv, B3_DERIVE_KEY_CONTEXT);
     ctxHasher.updateText(context);
     const ctxKey = ctxHasher.digest();
     let kw: Array<u32, 8> = Array.fill(0);
@@ -615,285 +844,37 @@ export class Blake3Hasher {
     for (let i: usize = 0; i < 8; i += 1) {
       kw[i] = loadLe32(unsafe kp.add(i * 4));
     }
-    return new Blake3Hasher(kw, B3_DERIVE_KEY_MATERIAL);
-  }
-
-  reset(): void {
-    for (let i: usize = 0; i < 8; i += 1) {
-      this.chunkCv[i] = this.keyWords[i];
-    }
-    this.chunkCounter = 0;
-    this.buf = Array.fill(0);
-    this.bufLen = 0;
-    this.blocksCompressed = 0;
-    this.cvStackLen = 0;
-  }
-
-  private chunkLen(): usize {
-    return this.blocksCompressed * 64 + this.bufLen;
-  }
-
-  private chunkStartFlag(): u32 {
-    return this.blocksCompressed === 0 ? B3_CHUNK_START : 0;
-  }
-
-  private addChunkCv(newCv: Pointer<u32>, totalChunksIn: u64): void {
-    let cv: Array<u32, 8> = Array.fill(0);
-    unsafe {
-      for (let i: usize = 0; i < 8; i += 1) {
-        cv[i] = newCv.add(i).read();
-      }
-    }
-    let totalChunks = totalChunksIn;
-    while ((totalChunks & 1) === 0) {
-      this.cvStackLen -= 1;
-      const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
-      blake3ParentCv(
-        leftPtr,
-        Pointer.of(cv[0]),
-        Pointer.of(this.keyWords[0]),
-        this.flags,
-        Pointer.of(cv[0]),
-      );
-      totalChunks >>= 1;
-    }
-    const dst = unsafe Pointer.of(this.cvStack[0]).add(this.cvStackLen * 8);
-    unsafe {
-      for (let i: usize = 0; i < 8; i += 1) {
-        dst.add(i).write(cv[i]);
-      }
-    }
-    this.cvStackLen += 1;
-  }
-
-  private finalizeCurrentChunkCv(outCv: Pointer<u32>): void {
-    let padded: Array<u8, 64> = Array.fill(0);
-    if (this.bufLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
-    }
-    let blockWords: Array<u32, 16> = Array.fill(0);
-    blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(blockWords[0]));
-    let out16: Array<u32, 16> = Array.fill(0);
-    blake3Compress(
-      Pointer.of(this.chunkCv[0]),
-      Pointer.of(blockWords[0]),
-      this.chunkCounter,
-      this.bufLen as u32,
-      this.flags | this.chunkStartFlag() | B3_CHUNK_END,
-      Pointer.of(out16[0]),
-    );
-    unsafe {
-      for (let i: usize = 0; i < 8; i += 1) {
-        outCv.add(i).write(out16[i]);
-      }
-    }
-  }
-
-  updatePtr(src: Pointer<u8>, len: usize): void {
-    let pos: usize = 0;
-    while (pos < len) {
-      if (this.chunkLen() === 1024) {
-        let cv: Array<u32, 8> = Array.fill(0);
-        this.finalizeCurrentChunkCv(Pointer.of(cv[0]));
-        const totalChunks = this.chunkCounter + 1;
-        this.addChunkCv(Pointer.of(cv[0]), totalChunks);
-        for (let i: usize = 0; i < 8; i += 1) {
-          this.chunkCv[i] = this.keyWords[i];
-        }
-        this.chunkCounter = totalChunks;
-        this.bufLen = 0;
-        this.blocksCompressed = 0;
-      }
-
-      const want = 1024 - this.chunkLen();
-      const rem = len - pos;
-      const take = rem < want ? rem : want;
-      let chunkPos: usize = 0;
-      while (chunkPos < take) {
-        if (this.bufLen === 64) {
-          let blockWords: Array<u32, 16> = Array.fill(0);
-          blake3WordsFromBlock(Pointer.of(this.buf[0]), Pointer.of(blockWords[0]));
-          let out16: Array<u32, 16> = Array.fill(0);
-          blake3Compress(
-            Pointer.of(this.chunkCv[0]),
-            Pointer.of(blockWords[0]),
-            this.chunkCounter,
-            64,
-            this.flags | this.chunkStartFlag(),
-            Pointer.of(out16[0]),
-          );
-          for (let i: usize = 0; i < 8; i += 1) {
-            this.chunkCv[i] = out16[i];
-          }
-          this.blocksCompressed += 1;
-          this.bufLen = 0;
-        }
-        const need = 64 - this.bufLen;
-        const left = take - chunkPos;
-        const step = left < need ? left : need;
-        const _c = unsafe memcpy(
-          Pointer.of(this.buf[0]).add(this.bufLen),
-          src.add(pos + chunkPos),
-          step,
-        );
-        this.bufLen += step;
-        chunkPos += step;
-      }
-      pos += take;
-    }
-  }
-
-  update(data: Bytes): void {
-    const len = data.length as usize;
-    if (len > 0) {
-      this.updatePtr(data.pointer(), len);
-    }
-  }
-
-  updateText(text: string): void {
-    const raw = stringToBytes(text);
-    const len = raw.length as usize;
-    if (len > 0) {
-      this.updatePtr(raw.pointer(), len);
-    }
-  }
-
-  private squeezeInto(outPtr: Pointer<u8>, outLen: usize): void {
-    let outInputCv: Array<u32, 8> = [
-      this.chunkCv[0], this.chunkCv[1], this.chunkCv[2], this.chunkCv[3],
-      this.chunkCv[4], this.chunkCv[5], this.chunkCv[6], this.chunkCv[7],
-    ];
-    let padded: Array<u8, 64> = Array.fill(0);
-    if (this.bufLen > 0) {
-      const _c = unsafe memcpy(Pointer.of(padded[0]), Pointer.of(this.buf[0]), this.bufLen);
-    }
-    let outBlockWords: Array<u32, 16> = Array.fill(0);
-    blake3WordsFromBlock(Pointer.of(padded[0]), Pointer.of(outBlockWords[0]));
-    let outCounter: u64 = this.chunkCounter;
-    let outBlockLen: u32 = this.bufLen as u32;
-    let outFlags: u32 = this.flags | this.chunkStartFlag() | B3_CHUNK_END;
-
-    let parentsRemaining = this.cvStackLen;
-    while (parentsRemaining > 0) {
-      parentsRemaining -= 1;
-      let rightOut: Array<u32, 16> = Array.fill(0);
-      blake3Compress(
-        Pointer.of(outInputCv[0]),
-        Pointer.of(outBlockWords[0]),
-        outCounter,
-        outBlockLen,
-        outFlags,
-        Pointer.of(rightOut[0]),
-      );
-      const leftPtr = unsafe Pointer.of(this.cvStack[0]).add(parentsRemaining * 8);
-      unsafe {
-        for (let i: usize = 0; i < 8; i += 1) {
-          outInputCv[i] = this.keyWords[i];
-          outBlockWords[i] = leftPtr.add(i).read();
-          outBlockWords[i + 8] = rightOut[i];
-        }
-      }
-      outCounter = 0;
-      outBlockLen = 64;
-      outFlags = this.flags | B3_PARENT;
-    }
-
-    let written: usize = 0;
-    let blockIdx: u64 = 0;
-    let out16: Array<u32, 16> = Array.fill(0);
-    let outBlockBytes: Array<u8, 64> = Array.fill(0);
-    while (written < outLen) {
-      blake3Compress(
-        Pointer.of(outInputCv[0]),
-        Pointer.of(outBlockWords[0]),
-        blockIdx,
-        outBlockLen,
-        outFlags | B3_ROOT,
-        Pointer.of(out16[0]),
-      );
-      for (let i: usize = 0; i < 16; i += 1) {
-        storeLe32(unsafe Pointer.of(outBlockBytes[0]).add(i * 4), out16[i]);
-      }
-      const rem = outLen - written;
-      const take = rem < 64 ? rem : 64;
-      const _c = unsafe memcpy(outPtr.add(written), Pointer.of(outBlockBytes[0]), take);
-      written += take;
-      blockIdx += 1;
-    }
+    return new Hasher(kw, B3_DERIVE_KEY_MATERIAL);
   }
 
   @mustUse
-  squeeze(length: number): Result<Bytes, CryptoError> {
-    const outLen = try validateBlake3OutLen(length);
-    const out = bytesAlloc(outLen);
-    if (outLen > 0) {
-      this.squeezeInto(out.pointer(), outLen);
-    }
-    return Ok(out);
-  }
-
-  @mustUse
-  digest(): Bytes {
-    const out = bytesAlloc(32);
-    this.squeezeInto(out.pointer(), 32);
-    return out;
-  }
-
-  @mustUse
-  digestHex(): string {
-    return Hex.encode(this.digest());
-  }
-
-  [Symbol.dispose](): void {
-    wipePtr(unsafe Pointer.of(this.keyWords[0]).cast<u8>(), 32);
-    wipePtr(Pointer.of(this.buf[0]), 64);
-  }
-}
-
-export class Blake3 {
-  @mustUse
-  static hasher(): Blake3Hasher {
-    return Blake3Hasher.newDefault();
-  }
-
-  @mustUse
-  static keyedHasher(key: Bytes): Result<Blake3Hasher, CryptoError> {
-    return Blake3Hasher.newKeyed(key);
-  }
-
-  @mustUse
-  static deriveKeyHasher(context: string): Blake3Hasher {
-    return Blake3Hasher.newDeriveKey(context);
-  }
-
-  @mustUse
-  static bytes(data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
-    const h = Blake3.hasher();
+  export function bytes(data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
+    const h = hasher();
     h.update(data);
     return h.squeeze(length);
   }
 
   @mustUse
-  static hash(text: string): string {
-    const h = Blake3.hasher();
+  export function hash(text: string): string {
+    const h = hasher();
     h.updateText(text);
     return h.digestHex();
   }
 
   @mustUse
-  static keyed(key: Bytes, data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
-    const h = try Blake3.keyedHasher(key);
+  export function keyed(key: Bytes, data: Bytes, length: number = 32): Result<Bytes, CryptoError> {
+    const h = try keyedHasher(key);
     h.update(data);
     return h.squeeze(length);
   }
 
   @mustUse
-  static deriveKey(
+  export function deriveKey(
     context: string,
     keyMaterial: Bytes,
     length: number = 32,
   ): Result<Bytes, CryptoError> {
-    const h = Blake3.deriveKeyHasher(context);
+    const h = deriveKeyHasher(context);
     h.update(keyMaterial);
     return h.squeeze(length);
   }

@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { Hex } from "std/crypto/encoding";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { HttpError, Request, appendBytes } from "std/http/types";
 import { bytesFromPtr, stringFromPtr, stringToBytes } from "std/sys/libc";
 
@@ -279,7 +279,7 @@ export class Multipart {
   static encode(parts: MultipartPart[], boundary: string? = null): MultipartEncoded {
     const bnd = boundary !== null && boundary.byteLength > 0
       ? boundary
-      : `----JoltForm${Hex.encode(randomBytes(8))}`;
+      : `----JoltForm${Hex.encode(Crypto.randomBytes(8))}`;
     const body: Bytes = [];
     for (let i: usize = 0; i < (parts.length as usize); i += 1) {
       const part = parts[i];

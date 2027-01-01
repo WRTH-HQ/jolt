@@ -2056,9 +2056,9 @@ function chacha20Poly1305TiledAvx2(
 ): void {
 }
 
-export class ChaCha20Poly1305 {
+export namespace ChaCha20Poly1305 {
   @mustUse
-  static encrypt(
+  export function encrypt(
     key: Bytes,
     nonce: Bytes,
     plaintext: Bytes,
@@ -2072,12 +2072,12 @@ export class ChaCha20Poly1305 {
     }
     const ptLen = plaintext.length as usize;
     const out = bytesAlloc(ptLen + 16);
-    const _n = try ChaCha20Poly1305.encryptInto(key, nonce, plaintext, aad, out);
+    const _n = try encryptInto(key, nonce, plaintext, aad, out);
     return Ok(out);
   }
 
   @mustUse
-  static encryptInto(
+  export function encryptInto(
     key: Bytes,
     nonce: Bytes,
     plaintext: Bytes,
@@ -2129,7 +2129,7 @@ export class ChaCha20Poly1305 {
   }
 
   @mustUse
-  static decrypt(
+  export function decrypt(
     key: Bytes,
     nonce: Bytes,
     ciphertextAndTag: Bytes,
@@ -2262,9 +2262,9 @@ function hchacha20(key32: Pointer<u8>, nonce16: Pointer<u8>, out32: Pointer<u8>)
   writeU32Le(out32, 28, x15);
 }
 
-export class XChaCha20Poly1305 {
+export namespace XChaCha20Poly1305 {
   @mustUse
-  static encrypt(
+  export function encrypt(
     key: Bytes,
     nonce: Bytes,
     plaintext: Bytes,
@@ -2293,7 +2293,7 @@ export class XChaCha20Poly1305 {
   }
 
   @mustUse
-  static decrypt(
+  export function decrypt(
     key: Bytes,
     nonce: Bytes,
     ciphertextAndTag: Bytes,

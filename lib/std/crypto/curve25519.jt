@@ -2,7 +2,7 @@ import { wrap } from "std/math";
 import { asm, Atomic, Pointer, sizeOf } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
 import { CPU_X86_AVX2_BMI2, cpuCryptoFeatures, ctBarrierU64, ctBarrierU8, wipePtr } from "std/crypto/hw";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import { sha512MultiPtr } from "std/crypto/sha512";
 import { bytesAlloc, calloc } from "std/sys/libc";
 
@@ -2005,14 +2005,14 @@ export function ed25519VerifySoft(
   return ctBarrierU8(diff) === 0;
 }
 
-export type Ed25519KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
+export namespace Ed25519 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
 
-export class Ed25519 {
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
     }
@@ -2020,14 +2020,14 @@ export class Ed25519 {
   }
 
   @mustUse
-  static generate(): Result<Ed25519KeyPair, CryptoError> {
-    const priv = randomBytes(32);
-    const pub = try Ed25519.publicKey(priv);
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(32);
+    const pub = try publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
   @mustUse
-  static sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
+  export function sign(privateKey: Bytes, message: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("Ed25519 private key must be 32 bytes"));
     }
@@ -2035,7 +2035,7 @@ export class Ed25519 {
   }
 
   @mustUse
-  static verify(
+  export function verify(
     publicKey: Bytes,
     message: Bytes,
     signature: Bytes,
@@ -2050,14 +2050,14 @@ export class Ed25519 {
   }
 }
 
-export type X25519KeyPair = {
-  publicKey: Bytes;
-  privateKey: Bytes;
-};
+export namespace X25519 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
 
-export class X25519 {
   @mustUse
-  static publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("X25519 private key must be 32 bytes"));
     }
@@ -2065,14 +2065,14 @@ export class X25519 {
   }
 
   @mustUse
-  static generate(): Result<X25519KeyPair, CryptoError> {
-    const priv = randomBytes(32);
-    const pub = try X25519.publicKey(priv);
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(32);
+    const pub = try publicKey(priv);
     return Ok({ publicKey: pub, privateKey: priv });
   }
 
   @mustUse
-  static sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
     if (privateKey.length !== 32) {
       return Err(new CryptoError("X25519 private key must be 32 bytes"));
     }

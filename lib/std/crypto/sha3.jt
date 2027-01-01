@@ -221,14 +221,16 @@ export class KeccakHasher {
   }
 }
 
-export class Sha3_256 {
+export namespace Sha3_256 {
+  export type Hasher = KeccakHasher;
+
   @mustUse
-  static hasher(): KeccakHasher {
+  export function hasher(): Hasher {
     return new KeccakHasher(136, 0x06, 32);
   }
 
   @mustUse
-  static bytes(data: Bytes): Bytes {
+  export function bytes(data: Bytes): Bytes {
     const out = bytesAlloc(32);
     const len = data.length as usize;
     const nullPtr = Pointer.null<u8>();
@@ -237,19 +239,21 @@ export class Sha3_256 {
   }
 
   @mustUse
-  static hash(text: string): string {
-    return Hex.encode(Sha3_256.bytes(stringToBytes(text)));
+  export function hash(text: string): string {
+    return Hex.encode(bytes(stringToBytes(text)));
   }
 }
 
-export class Sha3_512 {
+export namespace Sha3_512 {
+  export type Hasher = KeccakHasher;
+
   @mustUse
-  static hasher(): KeccakHasher {
+  export function hasher(): Hasher {
     return new KeccakHasher(72, 0x06, 64);
   }
 
   @mustUse
-  static bytes(data: Bytes): Bytes {
+  export function bytes(data: Bytes): Bytes {
     const out = bytesAlloc(64);
     const len = data.length as usize;
     const nullPtr = Pointer.null<u8>();
@@ -258,19 +262,21 @@ export class Sha3_512 {
   }
 
   @mustUse
-  static hash(text: string): string {
-    return Hex.encode(Sha3_512.bytes(stringToBytes(text)));
+  export function hash(text: string): string {
+    return Hex.encode(bytes(stringToBytes(text)));
   }
 }
 
-export class Shake128 {
+export namespace Shake128 {
+  export type Hasher = KeccakHasher;
+
   @mustUse
-  static hasher(): KeccakHasher {
+  export function hasher(): Hasher {
     return new KeccakHasher(168, 0x1f, 32);
   }
 
   @mustUse
-  static bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
+  export function bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
     const outLen = try validateOutLen(length);
     const out = bytesAlloc(outLen);
     if (outLen === 0) {
@@ -283,20 +289,22 @@ export class Shake128 {
   }
 
   @mustUse
-  static hash(text: string, length: number): Result<string, CryptoError> {
-    const b = try Shake128.bytes(stringToBytes(text), length);
+  export function hash(text: string, length: number): Result<string, CryptoError> {
+    const b = try bytes(stringToBytes(text), length);
     return Ok(Hex.encode(b));
   }
 }
 
-export class Shake256 {
+export namespace Shake256 {
+  export type Hasher = KeccakHasher;
+
   @mustUse
-  static hasher(): KeccakHasher {
+  export function hasher(): Hasher {
     return new KeccakHasher(136, 0x1f, 64);
   }
 
   @mustUse
-  static bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
+  export function bytes(data: Bytes, length: number): Result<Bytes, CryptoError> {
     const outLen = try validateOutLen(length);
     const out = bytesAlloc(outLen);
     if (outLen === 0) {
@@ -309,8 +317,8 @@ export class Shake256 {
   }
 
   @mustUse
-  static hash(text: string, length: number): Result<string, CryptoError> {
-    const b = try Shake256.bytes(stringToBytes(text), length);
+  export function hash(text: string, length: number): Result<string, CryptoError> {
+    const b = try bytes(stringToBytes(text), length);
     return Ok(Hex.encode(b));
   }
 }
