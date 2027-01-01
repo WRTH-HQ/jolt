@@ -48,7 +48,7 @@ Application code may import any safe `std/*` module directly. Third-party depend
 
 | Module | Permission | Key exports |
 | --- | --- | --- |
-| [`std/http`](http.md) | `net` | `Http`, `HttpClient`, `HttpListener`, `Request`, `Response`, `Router`, `Cookie`, `Multipart`, `Static`, `WebSocket`, `HttpError` |
+| [`std/http`](http.md) | `net` | `Http`, `Request`, `Response`, `ResponseStream`, `Router`, `RouteContext`, `Cookie`, `Multipart`, `Static`, `Url`, `Ws`, `SseEvent`, `HttpError` |
 | [`std/net`](net.md) | `net` | `Dns`, `Tcp`, `Tls`, `Udp`, `Unix`, `NetError` |
 | [`std/time`](time.md) | None | `Time`, `DateTime`, `ZonedDateTime`, `TimeZone`, `AbortController`, `AbortSignal`, `TimeoutError`, `DateTimeError` |
 

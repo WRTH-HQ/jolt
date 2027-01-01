@@ -6,7 +6,8 @@ import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { AbortController, AbortSignal, Time } from "std/time";
 import {
   HttpClient,
-  HttpClientOptions,
+  HttpClientOptions as RawHttpClientOptions,
+  connectHttpClient,
   h2FetchOverTls,
   handleH2ServerConnection,
   handleH2ServerConnectionAsync,
@@ -15,14 +16,14 @@ import {
 } from "std/http/h2";
 import {
   AbortHandle,
-  FetchOptions,
+  FetchOptions as RawFetchOptions,
   HttpError,
   ParsedUrl,
   Request,
   Response,
-  ServeOptions,
+  ServeOptions as RawServeOptions,
   SseEvent,
-  TlsConfig,
+  TlsConfig as RawTlsConfig,
   Url,
   appendBytes,
   buildRequestBytes,
@@ -33,9 +34,6 @@ import {
   isRedirectStatus,
   parseHeaders,
   parseHttpUrl,
-  parseRequest,
-  readHttpMessageBytes,
-  readHttpMessageTlsBytes,
   readHttpRequestFromBuf,
   readHttpRequestTlsBytes,
   readHttpResponseDirect,
@@ -47,43 +45,32 @@ import {
   tryDecodeChunkedBytes,
   writeAllBytes,
 } from "std/http/types";
-import { Cookie, CookieOptions } from "std/http/cookie";
-import { Multipart, MultipartEncoded, MultipartPart } from "std/http/multipart";
+import { Cookie } from "std/http/cookie";
+import { Multipart } from "std/http/multipart";
 import { RouteContext, Router } from "std/http/router";
 import { Static } from "std/http/static";
 import {
   HttpContext,
   HttpListener,
   ResponseStream,
-  fetchStream,
+  bindHttpListener,
+  fetchStream as openResponseStream,
 } from "std/http/stream";
-import { WebSocket, WsMessage, WsOptions } from "std/http/ws";
+import { Ws } from "std/http/ws";
 
 export {
   Cookie,
-  CookieOptions,
-  FetchOptions,
-  HttpClient,
-  HttpClientOptions,
-  HttpContext,
   HttpError,
-  HttpListener,
   Multipart,
-  MultipartEncoded,
-  MultipartPart,
   Request,
   Response,
   ResponseStream,
   RouteContext,
   Router,
-  ServeOptions,
   SseEvent,
   Static,
-  TlsConfig,
   Url,
-  WebSocket,
-  WsMessage,
-  WsOptions,
+  Ws,
 };
 
 function decodeContentEncoding(
@@ -509,36 +496,55 @@ async function runTlsServerAsync(
   listener.close();
 }
 
-export class HttpServer {
-  public port: number;
-  private stopper: AbortHandle;
-  private loopTask: Promise<void>?;
+export namespace Http {
+  export type FetchOptions = RawFetchOptions;
+  export type ServeOptions = RawServeOptions;
+  export type TlsConfig = RawTlsConfig;
+  export type ClientOptions = RawHttpClientOptions;
+  export type Client = HttpClient;
+  export type Listener = HttpListener;
+  export type Context = HttpContext;
 
-  constructor(port: number, stopper: AbortHandle, loopTask: Promise<void>) {
-    this.port = port;
-    this.stopper = stopper;
-    this.loopTask = loopTask;
-  }
+  export class Server {
+    public port: number;
+    private stopper: AbortHandle;
+    private loopTask: Promise<void>?;
 
-  static async close(own server: HttpServer): Promise<void> {
-    await server.close();
-  }
+    constructor(port: number, stopper: AbortHandle, loopTask: Promise<void>) {
+      this.port = port;
+      this.stopper = stopper;
+      this.loopTask = loopTask;
+    }
 
-  async close(): Promise<void> {
-    this.stopper.abort("closed");
-    const task = this.loopTask.take();
-    if (task !== null) {
-      await task;
+    static async close(own server: Server): Promise<void> {
+      await server.close();
+    }
+
+    async close(): Promise<void> {
+      this.stopper.abort("closed");
+      const task = this.loopTask.take();
+      if (task !== null) {
+        await task;
+      }
+    }
+
+    [Symbol.dispose](): void {
+      this.stopper.abort("disposed");
     }
   }
 
-  [Symbol.dispose](): void {
-    this.stopper.abort("disposed");
+  export async function connect(
+    url: string,
+    options: ClientOptions? = null,
+  ): Promise<Result<Client, HttpError>> {
+    return await connectHttpClient(url, options);
   }
-}
 
-export class Http {
-  static async fetch(
+  export async function listen(options: ServeOptions): Promise<Result<Listener, HttpError>> {
+    return await bindHttpListener(options);
+  }
+
+  export async function fetch(
     url: string,
     options: FetchOptions? = null,
   ): Promise<Result<Response, HttpError>> {
@@ -570,17 +576,17 @@ export class Http {
     return await fetchWithRedirects(url, method, headers, bodyBytes, verifyCert, maxRedirects);
   }
 
-  static async fetchStream(
+  export async function fetchStream(
     url: string,
     options: FetchOptions? = null,
   ): Promise<Result<ResponseStream, HttpError>> {
-    return await fetchStream(url, options);
+    return await openResponseStream(url, options);
   }
 
-  static async serve(
+  export async function serve(
     options: ServeOptions,
     handler: (req: Request) => Response,
-  ): Promise<Result<HttpServer, HttpError>> {
+  ): Promise<Result<Server, HttpError>> {
     const host = options.host ?? "127.0.0.1";
     if (options.tls !== null) {
       const listener = await Tls.listen(host, options.port, {
@@ -594,7 +600,7 @@ export class Http {
       const stopper = AbortHandle.create();
       const signal = stopper.toSignal();
       const loopTask = runTlsServer(listener, signal, handler);
-      return Ok(new HttpServer(boundPort, stopper, loopTask));
+      return Ok(new Server(boundPort, stopper, loopTask));
     }
     const listener = await TcpBind.bind(host, options.port) catch (err) {
       return Err(new HttpError("network", err.message));
@@ -602,13 +608,13 @@ export class Http {
     const boundPort = listener.localPort();
     const stopper = AbortHandle.create();
     const loopTask = runServer(listener, stopper.retain(), handler);
-    return Ok(new HttpServer(boundPort, stopper, loopTask));
+    return Ok(new Server(boundPort, stopper, loopTask));
   }
 
-  static async serveAsync(
+  export async function serveAsync(
     options: ServeOptions,
     handler: (req: Request) => Promise<Response>,
-  ): Promise<Result<HttpServer, HttpError>> {
+  ): Promise<Result<Server, HttpError>> {
     const host = options.host ?? "127.0.0.1";
     if (options.tls !== null) {
       const listener = await Tls.listen(host, options.port, {
@@ -622,7 +628,7 @@ export class Http {
       const stopper = AbortHandle.create();
       const signal = stopper.toSignal();
       const loopTask = runTlsServerAsync(listener, signal, handler);
-      return Ok(new HttpServer(boundPort, stopper, loopTask));
+      return Ok(new Server(boundPort, stopper, loopTask));
     }
     const listener = await TcpBind.bind(host, options.port) catch (err) {
       return Err(new HttpError("network", err.message));
@@ -630,6 +636,6 @@ export class Http {
     const boundPort = listener.localPort();
     const stopper = AbortHandle.create();
     const loopTask = runServerAsync(listener, stopper.retain(), handler);
-    return Ok(new HttpServer(boundPort, stopper, loopTask));
+    return Ok(new Server(boundPort, stopper, loopTask));
   }
 }

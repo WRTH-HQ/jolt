@@ -1,15 +1,15 @@
-export type CookieOptions = {
-  path: string?;
-  domain: string?;
-  maxAge: number?;
-  expires: string?;
-  httpOnly: boolean?;
-  secure: boolean?;
-  sameSite: "Strict" | "Lax" | "None"?;
-};
+export namespace Cookie {
+  export type Options = {
+    path: string?;
+    domain: string?;
+    maxAge: number?;
+    expires: string?;
+    httpOnly: boolean?;
+    secure: boolean?;
+    sameSite: "Strict" | "Lax" | "None"?;
+  };
 
-export class Cookie {
-  static parse(header: string): Map<string, string> {
+  export function parse(header: string): Map<string, string> {
     const out = new Map<string, string>();
     if (header.trim().byteLength === 0) {
       return out;
@@ -39,10 +39,10 @@ export class Cookie {
     return out;
   }
 
-  static serialize(
+  export function serialize(
     name: string,
     value: string,
-    options: CookieOptions? = null,
+    options: Options? = null,
   ): string {
     let out = `${name}=${value}`;
     if (options === null) {

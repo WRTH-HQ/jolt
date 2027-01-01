@@ -1,7 +1,7 @@
 // ownership #2: using a resource handle after consuming static close()
 import { File } from "std/fs";
 import { Tcp } from "std/net";
-import { HttpServer } from "std/http";
+import { Http } from "std/http";
 
 function checkFile(own file: File): void {
   File.close(file);
@@ -15,8 +15,8 @@ async function checkTcp(own stream: Tcp.Stream): Promise<void> {
   const _r = await stream.read(16);
 }
 
-async function checkHttp(own server: HttpServer): Promise<void> {
-  await HttpServer.close(server);
+async function checkHttp(own server: Http.Server): Promise<void> {
+  await Http.Server.close(server);
   // error: used-after-move
   console.log(server.port);
 }

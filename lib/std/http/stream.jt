@@ -2,19 +2,16 @@ import { Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { Tls } from "std/net/tls";
 import {
-  NetError,
   TcpBind,
   TcpConn,
   tcpAcceptConnAbortable,
   tcpReadNow,
   tcpWaitReadable,
   tcpWriteNow,
-  tcpWritePtrNow,
 } from "std/net/tcp";
 import {
   bytesAppendPtr,
   bytesAppendString,
-  bytesFromPtr,
   memchr,
   memcpy,
   stringFromBytes,
@@ -49,7 +46,7 @@ import {
   statusReason,
   writeAllBytes,
 } from "std/http/types";
-import { WebSocket, computeWebSocketAccept } from "std/http/ws";
+import { Ws, computeWebSocketAccept } from "std/http/ws";
 
 function parseSseBlockBytes(buf: Bytes, start: usize, end: usize): SseEvent? {
   const base = buf.pointer();
@@ -1040,7 +1037,7 @@ export class HttpContext {
     return res;
   }
 
-  async upgrade(): Promise<Result<WebSocket, HttpError>> {
+  async upgrade(): Promise<Result<Ws.Socket, HttpError>> {
     if (this.headersSent || this.ended) {
       return Err(new HttpError("protocol", "cannot upgrade after headers have been sent"));
     }
@@ -1069,7 +1066,7 @@ export class HttpContext {
     }
     const extra = this.leftover.clone();
     this.leftover = [];
-    return Ok(WebSocket.fromAccepted(tcp, extra));
+    return Ok(new Ws.Socket(tcp, null, false, extra));
   }
 
   static close(own ctx: HttpContext): void {
@@ -1125,6 +1122,18 @@ async function runHttpListener(
   listener.close();
 }
 
+export async function bindHttpListener(options: ServeOptions): Promise<Result<HttpListener, HttpError>> {
+  const host = options.host ?? "127.0.0.1";
+  const listener = await TcpBind.bind(host, options.port) catch (err) {
+    return Err(new HttpError("network", err.message));
+  };
+  const boundPort = listener.localPort();
+  const stopper = AbortHandle.create();
+  const ch = new Channel<HttpContext>(64);
+  const loopTask = runHttpListener(listener, stopper.retain(), ch.clone());
+  return Ok(new HttpListener(boundPort, stopper, ch, loopTask));
+}
+
 export class HttpListener {
   public port: number;
   private stopper: AbortHandle;
@@ -1141,18 +1150,6 @@ export class HttpListener {
     this.stopper = stopper;
     this.exchanges = exchanges;
     this.loopTask = loopTask;
-  }
-
-  static async bind(options: ServeOptions): Promise<Result<HttpListener, HttpError>> {
-    const host = options.host ?? "127.0.0.1";
-    const listener = await TcpBind.bind(host, options.port) catch (err) {
-      return Err(new HttpError("network", err.message));
-    };
-    const boundPort = listener.localPort();
-    const stopper = AbortHandle.create();
-    const ch = new Channel<HttpContext>(64);
-    const loopTask = runHttpListener(listener, stopper.retain(), ch.clone());
-    return Ok(new HttpListener(boundPort, stopper, ch, loopTask));
   }
 
   incoming(): Channel<HttpContext> {

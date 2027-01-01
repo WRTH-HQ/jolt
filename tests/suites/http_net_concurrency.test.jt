@@ -1,15 +1,13 @@
 import { Fs } from "std/fs";
 import {
   Cookie,
-  HttpClient,
   HttpError,
-  HttpListener,
   Multipart,
   Request,
   Response,
   Router,
   Static,
-  WebSocket,
+  Ws,
   Http,
 } from "std/http";
 import { Utf8 } from "std/io";
@@ -283,8 +281,8 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
       }
     }
 
-    const h2Res = await HttpClient.connect(base, { protocol: "http2" });
-    Assert.ok(h2Res.ok, "HttpClient h2c connect should succeed");
+    const h2Res = await Http.connect(base, { protocol: "http2" });
+    Assert.ok(h2Res.ok, "Http.Client h2c connect should succeed");
     if (h2Res.ok) {
       const client = h2Res.value;
       Assert.eq(client.protocol(), "http/2");
@@ -324,7 +322,7 @@ testAsync("live HTTP/1.1 + HTTP/2 multiplexed burst and DNS/Unix IPC", async () 
   }
 });
 
-async function wsServeOne(listener: HttpListener): Promise<string> {
+async function wsServeOne(listener: Http.Listener): Promise<string> {
   const ctx = await listener.accept();
   if (ctx === null) {
     return "";
@@ -354,7 +352,7 @@ async function wsServeOne(listener: HttpListener): Promise<string> {
 }
 
 async function wsClientSession(port: number): Promise<string> {
-  const wsRes = await WebSocket.connect(`ws://127.0.0.1:${port}/ws`, null);
+  const wsRes = await Ws.connect(`ws://127.0.0.1:${port}/ws`, null);
   if (!wsRes.ok) {
     return "";
   }
@@ -374,9 +372,9 @@ async function wsClientSession(port: number): Promise<string> {
   return `${txt}|bin=${binOk}`;
 }
 
-testAsync("live WebSocket server upgrade and text/binary framing", async () => {
-  const lRes = await HttpListener.bind({ host: "127.0.0.1", port: 0, tls: null });
-  Assert.ok(lRes.ok, "HttpListener.bind should succeed");
+testAsync("live Ws.Socket server upgrade and text/binary framing", async () => {
+  const lRes = await Http.listen({ host: "127.0.0.1", port: 0, tls: null });
+  Assert.ok(lRes.ok, "Http.listen should succeed");
   if (lRes.ok) {
     const listener = lRes.value;
     const port = listener.port;

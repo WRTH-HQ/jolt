@@ -158,8 +158,8 @@ function sanitizeRelativePath(rawPath: string): string? {
   return clean.join("/");
 }
 
-export class Static {
-  static file(filePath: string, req: Request): Response {
+export namespace Static {
+  export function file(filePath: string, req: Request): Response {
     const method = req.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD") {
       const headers = new Map<string, string>();
@@ -239,7 +239,7 @@ export class Static {
     return new Response(200, headers, decodeUtf8OrEmpty(bodyBytes), bodyBytes);
   }
 
-  static dir(rootDir: string, req: Request, stripPrefix: string = ""): Response {
+  export function dir(rootDir: string, req: Request, stripPrefix: string = ""): Response {
     const sub = stripLeadingPrefix(req.path, stripPrefix);
     if (sub === null) {
       return Response.text("Not Found", 404);
@@ -257,6 +257,6 @@ export class Static {
     if (isDir(target)) {
       target = `${target}/index.html`;
     }
-    return Static.file(target, req);
+    return file(target, req);
   }
 }

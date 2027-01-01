@@ -400,18 +400,18 @@ async function main(): Promise<Result<void, HttpError>> {{
         assert p.stdout.decode().strip() == 'false 200 {"tls":"ok","path":"/secure"}'
 
         native_prog = os.path.join(tmp, "native_tls.jt")
-        open(native_prog, "w").write(f'''import {{ Http, HttpClient, HttpError, Response }} from "std/http";
+        open(native_prog, "w").write(f'''import {{ Http, HttpError, Response }} from "std/http";
 async function main(): Promise<Result<void, HttpError>> {{
   const server = try await Http.serve(
     {{ host: "127.0.0.1", port: 0, tls: {{ cert: "{cert}", key: "{key}" }} }},
     (req) => Response.text(`tls:${{req.method}}:${{req.path}}`),
   );
   const base = `https://127.0.0.1:${{server.port}}`;
-  const c2 = try await HttpClient.connect(base, {{ insecure: true }});
+  const c2 = try await Http.connect(base, {{ insecure: true }});
   const proto2 = c2.protocol();
   const rs = try await Promise.all([c2.fetch("/a"), c2.fetch("/b")]);
   await c2.close();
-  const c1 = try await HttpClient.connect(base, {{ insecure: true, protocol: "http1" }});
+  const c1 = try await Http.connect(base, {{ insecure: true, protocol: "http1" }});
   const proto1 = c1.protocol();
   const r1 = try await c1.fetch("/one");
   await c1.close();

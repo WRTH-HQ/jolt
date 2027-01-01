@@ -1738,6 +1738,54 @@ async function http1ClientPing(
   return Err(new HttpError("network", "HTTP/1.1 connection is closed"));
 }
 
+export async function connectHttpClient(
+  url: string,
+  options: HttpClientOptions? = null,
+): Promise<Result<HttpClient, HttpError>> {
+  const parsed = try parseHttpUrl(url);
+  const insecure = options !== null && options.insecure === true;
+  const mode: "auto" | "http1" | "http2" =
+    options !== null && options.protocol !== null ? options.protocol : "auto";
+  if (!parsed.tls && mode !== "http2") {
+    const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const authority = parsed.hostHeader.clone();
+    const ch = new Channel<Http1ConnState>(1);
+    const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, s, null));
+    return Ok(new HttpClient(null, ch, "http/1.1"));
+  }
+  if (parsed.tls && mode === "http1") {
+    const s = await Tls.connect(parsed.host, parsed.port, {
+      alpn: ["http/1.1"],
+      verify: !insecure,
+    }) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const authority = parsed.hostHeader.clone();
+    const ch = new Channel<Http1ConnState>(1);
+    const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, null, s));
+    return Ok(new HttpClient(null, ch, "http/1.1"));
+  }
+  const cmds = new Channel<H2ClientReqCmd>(64);
+  const readyCh = new Channel<Result<string, HttpError>>(1);
+  const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
+  const ready = await readyCh.receive();
+  if (ready === null) {
+    cmds.close();
+    await driverTask;
+    return Err(new HttpError("network", "HTTP connection failed"));
+  }
+  if (!ready.ok) {
+    cmds.close();
+    await driverTask;
+    return Err(ready.error);
+  }
+  const client = new HttpClient(cmds, null, ready.value);
+  client.attachDriver(driverTask);
+  return Ok(client);
+}
+
 export class HttpClient {
   private cmds: Channel<H2ClientReqCmd>?;
   private driverTask: Promise<void>?;
@@ -1756,56 +1804,8 @@ export class HttpClient {
     this.proto = proto;
   }
 
-  private attachDriver(own task: Promise<void>): void {
+  attachDriver(own task: Promise<void>): void {
     this.driverTask = task;
-  }
-
-  static async connect(
-    url: string,
-    options: HttpClientOptions? = null,
-  ): Promise<Result<HttpClient, HttpError>> {
-    const parsed = try parseHttpUrl(url);
-    const insecure = options !== null && options.insecure === true;
-    const mode: "auto" | "http1" | "http2" =
-      options !== null && options.protocol !== null ? options.protocol : "auto";
-    if (!parsed.tls && mode !== "http2") {
-      const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
-        return Err(new HttpError("network", err.message));
-      };
-      const authority = parsed.hostHeader.clone();
-      const ch = new Channel<Http1ConnState>(1);
-      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, s, null));
-      return Ok(new HttpClient(null, ch, "http/1.1"));
-    }
-    if (parsed.tls && mode === "http1") {
-      const s = await Tls.connect(parsed.host, parsed.port, {
-        alpn: ["http/1.1"],
-        verify: !insecure,
-      }) catch (err) {
-        return Err(new HttpError("network", err.message));
-      };
-      const authority = parsed.hostHeader.clone();
-      const ch = new Channel<Http1ConnState>(1);
-      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, null, s));
-      return Ok(new HttpClient(null, ch, "http/1.1"));
-    }
-    const cmds = new Channel<H2ClientReqCmd>(64);
-    const readyCh = new Channel<Result<string, HttpError>>(1);
-    const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
-    const ready = await readyCh.receive();
-    if (ready === null) {
-      cmds.close();
-      await driverTask;
-      return Err(new HttpError("network", "HTTP connection failed"));
-    }
-    if (!ready.ok) {
-      cmds.close();
-      await driverTask;
-      return Err(ready.error);
-    }
-    const client = new HttpClient(cmds, null, ready.value);
-    client.attachDriver(driverTask);
-    return Ok(client);
   }
 
   protocol(): string {

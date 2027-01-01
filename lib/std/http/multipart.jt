@@ -4,18 +4,6 @@ import { Crypto } from "std/crypto/random";
 import { HttpError, Request, appendBytes } from "std/http/types";
 import { bytesFromPtr, stringFromPtr, stringToBytes } from "std/sys/libc";
 
-export type MultipartPart = {
-  name: string;
-  filename: string?;
-  contentType: string?;
-  data: Bytes;
-};
-
-export type MultipartEncoded = {
-  contentType: string;
-  body: Bytes;
-};
-
 function findNeedlePtr(
   hay: Pointer<u8>,
   hayLen: usize,
@@ -173,8 +161,20 @@ function findNextBoundaryPtr(
   return -1;
 }
 
-export class Multipart {
-  static parse(req: Request): Result<MultipartPart[], HttpError> {
+export namespace Multipart {
+  export type Part = {
+    name: string;
+    filename: string?;
+    contentType: string?;
+    data: Bytes;
+  };
+
+  export type Encoded = {
+    contentType: string;
+    body: Bytes;
+  };
+
+  export function parse(req: Request): Result<Part[], HttpError> {
     const ct = req.header("content-type");
     if (ct === null || !ct.toLowerCase().includes("multipart/")) {
       return Err(new HttpError("protocol", "missing multipart Content-Type header"));
@@ -183,10 +183,10 @@ export class Multipart {
     if (boundary === null) {
       return Err(new HttpError("protocol", "missing multipart boundary parameter"));
     }
-    return Multipart.parseBytes(req.bytes(), boundary);
+    return parseBytes(req.bytes(), boundary);
   }
 
-  static parseBytes(body: Bytes, boundary: string): Result<MultipartPart[], HttpError> {
+  export function parseBytes(body: Bytes, boundary: string): Result<Part[], HttpError> {
     if (boundary.byteLength === 0) {
       return Err(new HttpError("protocol", "multipart boundary must not be empty"));
     }
@@ -201,7 +201,7 @@ export class Multipart {
       return Err(new HttpError("protocol", "multipart opening boundary not found"));
     }
 
-    const parts: MultipartPart[] = [];
+    const parts: Part[] = [];
     let pos = (first as usize) + delimLen;
 
     while (pos < bodyLen) {
@@ -276,7 +276,7 @@ export class Multipart {
     return Ok(parts);
   }
 
-  static encode(parts: MultipartPart[], boundary: string? = null): MultipartEncoded {
+  export function encode(parts: Part[], boundary: string? = null): Encoded {
     const bnd = boundary !== null && boundary.byteLength > 0
       ? boundary
       : `----JoltForm${Hex.encode(Crypto.randomBytes(8))}`;

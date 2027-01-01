@@ -1,6 +1,5 @@
 import {
   Http,
-  HttpClient,
   Request,
   Response,
 } from "std/http";
@@ -73,7 +72,7 @@ async function httpStormClient(
   reqs: number,
 ): Promise<{ errors: number; dropped: number; lats: number[] }> {
   const sizes = [64, 1024, 4096, 16384];
-  const clientRes = await HttpClient.connect(baseUrl, { protocol: "http1" });
+  const clientRes = await Http.connect(baseUrl, { protocol: "http1" });
   if (!clientRes.ok) {
     return { errors: reqs, dropped: 1, lats: [] };
   }

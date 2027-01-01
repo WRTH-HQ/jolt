@@ -1,7 +1,5 @@
 import {
   Http,
-  HttpContext,
-  HttpListener,
   Response,
 } from "std/http";
 import { Os } from "std/os";
@@ -12,7 +10,7 @@ function fmt2(v: number): string {
 }
 
 
-async function handleWsSseExchange(ctx: HttpContext): Promise<void> {
+async function handleWsSseExchange(ctx: Http.Context): Promise<void> {
   if (ctx.req.path === "/ws") {
     const wsRes = await ctx.upgrade();
     if (!wsRes.ok) {
@@ -49,7 +47,7 @@ async function handleWsSseExchange(ctx: HttpContext): Promise<void> {
   const _nf = await ctx.send(Response.text("not found", 404));
 }
 
-async function serveIncomingLoop(incoming: Channel<HttpContext>): Promise<void> {
+async function serveIncomingLoop(incoming: Channel<Http.Context>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
     const ex = await incoming.receive();
@@ -99,7 +97,7 @@ async function runSseClient(port: number): Promise<Result<void, Error>> {
 }
 
 async function benchSse(): Promise<Result<void, Error>> {
-  const listener = try await HttpListener.bind({ port: 0 });
+  const listener = try await Http.listen({ port: 0 });
   const port = listener.port;
   const serverTask = serveIncomingLoop(listener.incoming());
   const clientRes = await runSseClient(port);
