@@ -1,3 +1,5 @@
+![Jolt for Visual Studio Code](banner.jpg)
+
 # Jolt for Visual Studio Code
 
 Syntax highlighting, Language Server (`jolt lsp`), tasks, and DWARF debugging support for `.jt` files:
@@ -13,11 +15,18 @@ Syntax highlighting, Language Server (`jolt lsp`), tasks, and DWARF debugging su
 - Built-in `jolt` tasks (`build`, `build (release)`, `check`, `test`, `test --check-memory`)
 - DWARF debugging via `Jolt: Build & Debug Current File (DWARF)` (CodeLLDB / C/C++) with LLDB/GDB pretty-printers for `string` and arrays (`tools/debug/jolt_lldb.py`, `tools/debug/jolt_gdb.py`)
 
-## Setup
+## Install
 
-1. Install `jolt` and ensure it is on your `PATH` (or set `"jolt.server.path"` in VS Code Settings). Set `"jolt.stdDir"` if `lib/std` is not next to the binary.
-2. Symlink or copy `editors/vscode` into `~/.vscode/extensions/jolt` (no `npm install` or build step required).
-3. Reload VS Code and open any `.jt` file.
+1. Install the `jolt` compiler (see [jolt-lang.dev](https://jolt-lang.dev) or [WRTH-HQ/jolt](https://github.com/WRTH-HQ/jolt)) and ensure `jolt` is on your `PATH` (or set `"jolt.server.path"` in VS Code Settings). Set `"jolt.stdDir"` only if `lib/std` is not next to the binary.
+2. Install this extension from the **Visual Studio Marketplace** (`wckd.jolt`):
+
+```bash
+code --install-extension wckd.jolt
+```
+
+You can also download `jolt-vscode.vsix` from any [GitHub Release](https://github.com/WRTH-HQ/jolt/releases) and install it with `code --install-extension jolt-vscode.vsix`, or symlink `editors/vscode` into `~/.vscode/extensions/jolt` when developing locally (no `npm install` or build step required).
+
+3. Open any `.jt` file — syntax highlighting activates immediately and the extension starts `jolt lsp` automatically in the background.
 
 ## Debugging (DWARF)
 

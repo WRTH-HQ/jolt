@@ -171,6 +171,12 @@ try {
 
   Write-Host ""
   Write-Tone "    jolt --help" "Cyan"
+  if (Get-Command code -ErrorAction SilentlyContinue) {
+    Write-Host ""
+    Write-Host "  For VS Code support, run:"
+    Write-Host ""
+    Write-Tone "    code --install-extension wckd.jolt" "Cyan"
+  }
   Write-Host ""
 } finally {
   $ProgressPreference = $PrevProgressPreference

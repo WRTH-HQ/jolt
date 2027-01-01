@@ -11,6 +11,11 @@ on:
         description: "Release tag to build (defaults to newest release commit on main)"
         required: false
         default: ""
+      vscode_only:
+        description: "Only package and publish the VS Code extension (skip compiler builds)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -21,6 +26,7 @@ concurrency:
 
 jobs:
   resolve-tag:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vscode_only == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -627,4 +633,128 @@ jobs:
             gh release upload "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --clobber
           else
             gh release create "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --title "${TAG}" --notes-from-tag
+          fi
+
+  publish-vscode:
+    needs: [resolve-tag, publish]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && inputs.vscode_only == true) ||
+        (needs.resolve-tag.outputs.should_run == 'true' && needs.publish.result == 'success')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-tag.outputs.commit || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check whether editors/vscode changed since previous release
+        id: check
+        env:
+          VSCODE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.vscode_only == true }}
+          COMMIT: ${{ needs.resolve-tag.outputs.commit || github.sha }}
+        run: |
+          if [ "${VSCODE_ONLY}" = "true" ]; then
+            echo "Manual vscode_only dispatch; publishing VS Code extension"
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${COMMIT}^" 2>/dev/null || true)"
+          if [ -z "${PREV_TAG}" ]; then
+            echo "No previous release tag found; publishing VS Code extension"
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if ! git diff --quiet "${PREV_TAG}" "${COMMIT}" -- editors/vscode/ ':!editors/vscode/package.json'; then
+            echo "Detected editors/vscode changes since ${PREV_TAG}; publishing VS Code extension"
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          # Ignore the synced "version" bump in editors/vscode/package.json when checking for real changes.
+          if ! node -e '
+            const cp = require("child_process");
+            const load = (ref) => {
+              try {
+                const obj = JSON.parse(cp.execFileSync("git", ["show", `${ref}:editors/vscode/package.json`], { encoding: "utf8" }));
+                delete obj.version;
+                return JSON.stringify(obj);
+              } catch {
+                return null;
+              }
+            };
+            process.exit(load(process.argv[1]) === load(process.argv[2]) ? 0 : 1);
+          ' "${PREV_TAG}" "${COMMIT}"; then
+            echo "Detected editors/vscode/package.json metadata changes since ${PREV_TAG}; publishing VS Code extension"
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "No changes in editors/vscode/ since ${PREV_TAG}; skipping VS Code extension publish"
+          echo "should_publish=false" >> "${GITHUB_OUTPUT}"
+
+      - name: Package VS Code extension (.vsix)
+        if: steps.check.outputs.should_publish == 'true'
+        id: pkg
+        run: |
+          VERSION="$(node -p "require('./editors/vscode/package.json').version")"
+          TAG="${{ needs.resolve-tag.outputs.tag }}"
+          ASSET_REF="${TAG:-main}"
+          if [ -z "${TAG}" ]; then
+            TAG="v${VERSION}"
+          fi
+          mkdir -p artifacts
+          (
+            cd editors/vscode
+            npx --yes @vscode/vsce@4 package --no-dependencies \
+              --baseImagesUrl "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${ASSET_REF}/editors/vscode" \
+              --baseContentUrl "https://github.com/${GITHUB_REPOSITORY}/blob/${ASSET_REF}/editors/vscode" \
+              -o "../../artifacts/jolt-vscode.vsix"
+          )
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "vsix=artifacts/jolt-vscode.vsix" >> "${GITHUB_OUTPUT}"
+
+      - name: Attach .vsix to GitHub Release
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+          VSIX: ${{ steps.pkg.outputs.vsix }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${VSIX}" --clobber
+          else
+            echo "Release ${TAG} does not exist yet; skipping GitHub Release attachment"
+          fi
+
+      - name: Publish to Visual Studio Marketplace (OIDC)
+        if: steps.check.outputs.should_publish == 'true'
+        run: npx --yes @vscode/vsce@4 publish --oidc --skip-duplicate --packagePath "${{ steps.pkg.outputs.vsix }}"
+
+      - name: Publish to Open VSX (when configured)
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          OVSX_TRUSTED: ${{ vars.OVSX_TRUSTED_PUBLISHING }}
+          VSIX: ${{ steps.pkg.outputs.vsix }}
+        run: |
+          if [ -n "${OVSX_PAT}" ]; then
+            npx --yes ovsx create-namespace wckd || true
+            npx --yes ovsx publish "${VSIX}" --skip-duplicate
+          elif [ "${OVSX_TRUSTED}" = "true" ]; then
+            npx --yes ovsx publish "${VSIX}" --trusted-publishing --skip-duplicate
+          else
+            echo "Open VSX publishing not configured yet; skipping"
           fi

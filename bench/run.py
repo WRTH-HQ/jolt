@@ -2,8 +2,10 @@
 """Build and run the Jolt benchmark suite across Jolt, C, Rust, and Go."""
 
 import argparse
+import datetime
 import json
 import os
+import platform
 import shutil
 import statistics
 import subprocess
@@ -75,6 +77,85 @@ LANG_LABELS = {
 }
 
 
+def _cmd_line(cmd, env=None):
+    try:
+        out = subprocess.check_output(cmd, env=env, stderr=subprocess.STDOUT, text=True, timeout=5)
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                return line
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _detect_cpu_model():
+    try:
+        out = subprocess.check_output(["lscpu"], stderr=subprocess.DEVNULL, text=True, timeout=5)
+        for line in out.splitlines():
+            if line.lower().startswith("model name:"):
+                return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _detect_ram_gb():
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                return round(kb / (1024 * 1024), 1)
+    except Exception:
+        pass
+    return None
+
+
+def _detect_os_name():
+    os_release = Path("/etc/os-release")
+    if os_release.is_file():
+        for line in os_release.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.split("=", 1)[1].strip().strip('"')
+    return platform.platform()
+
+
+def collect_env_meta(runs, native):
+    try:
+        jolt_ver = _cmd_line([find_jolt(), "--version"], env=jolt_env())
+    except Exception:
+        jolt_ver = "unknown"
+    return {
+        "date_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "runs": runs,
+        "aggregation": "median",
+        "native_cpu": native,
+        "os": _detect_os_name(),
+        "kernel": platform.release(),
+        "arch": platform.machine(),
+        "cpu": _detect_cpu_model(),
+        "cores": os.cpu_count() or 0,
+        "ram_gb": _detect_ram_gb(),
+        "jolt_version": jolt_ver,
+        "jolt_commit": _cmd_line(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"]),
+        "gcc_version": _cmd_line(["gcc", "--version"]),
+        "rustc_version": _cmd_line(["rustc", "--version"]),
+        "go_version": _cmd_line(["go", "version"]),
+        "build_flags": {
+            "jolt": "jolt build --release --cpu native" if native else "jolt build --release (portable target)",
+            "c": "gcc -O3 -march=native -flto" if native else "gcc -O3 (no LTO)",
+            "rust": "RUSTFLAGS='-C target-cpu=native' cargo build --release (thin LTO)" if native else "cargo build --release (thin LTO)",
+            "go": "go build",
+        },
+    }
+
+
 def find_jolt():
     env_jolt = os.environ.get("JOLT")
     if env_jolt:
@@ -114,14 +195,20 @@ def bin_path(lang, tier, wl):
     return BIN_DIR / f"{lang}_{tier}_{wl}"
 
 
-def build_one(lang, tier, wl):
+def build_one(lang, tier, wl, native=False):
     src = BENCH_DIR / tier / wl / f"{wl}.{ {'jolt': 'jt', 'c': 'c', 'go': 'go', 'rust': 'rs'}[lang] }"
     out = bin_path(lang, tier, wl)
     if lang == "jolt":
-        cmd = [find_jolt(), "build", "--release", str(src), "-o", str(out)]
+        cmd = [find_jolt(), "build", "--release"]
+        if native:
+            cmd.extend(["--cpu", "native"])
+        cmd.extend([str(src), "-o", str(out)])
         p = subprocess.run(cmd, env=jolt_env(), capture_output=True, text=True)
     elif lang == "c":
-        cmd = ["gcc", "-O3", str(src), "-o", str(out)] + C_LINK_FLAGS[wl]
+        cmd = ["gcc", "-O3"]
+        if native:
+            cmd.extend(["-march=native", "-flto"])
+        cmd.extend([str(src), "-o", str(out)] + C_LINK_FLAGS[wl])
         p = subprocess.run(cmd, capture_output=True, text=True)
     elif lang == "go":
         cmd = ["go", "build", "-o", str(out), f"{tier}/{wl}/{wl}.go"]
@@ -133,7 +220,7 @@ def build_one(lang, tier, wl):
     return (lang, tier, wl, True, "")
 
 
-def build_selected(selected, langs, jobs):
+def build_selected(selected, langs, jobs, native=False):
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     ensure_probe()
     failures = []
@@ -142,12 +229,16 @@ def build_selected(selected, langs, jobs):
         cmd = ["cargo", "build", "--release"]
         for tier, wl in selected:
             cmd.extend(["--bin", f"{tier}_{wl}"])
+        rust_env = os.environ.copy()
+        if native:
+            existing = rust_env.get("RUSTFLAGS", "").strip()
+            rust_env["RUSTFLAGS"] = f"{existing} -C target-cpu=native".strip()
         print(f"Building {len(selected)} Rust binaries...", flush=True)
-        p = subprocess.run(cmd, cwd=BENCH_DIR, capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=BENCH_DIR, env=rust_env, capture_output=True, text=True)
         if p.returncode != 0:
             failures.append(("rust", "all", "cargo", (p.stderr or p.stdout).strip()))
 
-    tasks = [(lang, tier, wl) for tier, wl in selected for lang in langs if lang != "rust"]
+    tasks = [(lang, tier, wl, native) for tier, wl in selected for lang in langs if lang != "rust"]
     if tasks:
         print(f"Building {len(tasks)} Jolt/C/Go binaries (jobs={jobs})...", flush=True)
         with ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -292,9 +383,10 @@ def main():
     ap.add_argument("--lang", default="jolt,c,rust,go", help="Comma-separated languages (jolt,c,rust,go)")
     ap.add_argument("--runs", type=int, default=3, help="Measured runs per binary (median reported)")
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 8), help="Parallel build jobs")
+    ap.add_argument("--native", action="store_true", help="Target host CPU (--cpu native / -march=native -flto / target-cpu=native)")
     ap.add_argument("--build-only", action="store_true", help="Compile binaries without running them")
     ap.add_argument("--skip-build", action="store_true", help="Run existing binaries without rebuilding")
-    ap.add_argument("--json", help="Write full results JSON to this path")
+    ap.add_argument("--json", help="Write full results JSON (with machine and compiler metadata) to this path")
     args = ap.parse_args()
 
     tiers = args.tier or ["simple", "advanced", "stress"]
@@ -310,8 +402,16 @@ def main():
         print("No matching workloads.", file=sys.stderr)
         sys.exit(2)
 
+    meta = collect_env_meta(args.runs, args.native)
+    ram_str = f", {meta['ram_gb']} GB RAM" if meta["ram_gb"] is not None else ""
+    print(
+        f"Host: {meta['cpu']} ({meta['cores']} cores{ram_str}) | {meta['os']} (kernel {meta['kernel']})\n"
+        f"Toolchains: {meta['jolt_version']} ({meta['jolt_commit']}) | {meta['gcc_version']} | {meta['rustc_version']} | {meta['go_version']}",
+        flush=True,
+    )
+
     if not args.skip_build:
-        build_selected(selected, langs, args.jobs)
+        build_selected(selected, langs, args.jobs, native=args.native)
     if args.build_only:
         return
 
@@ -336,7 +436,8 @@ def main():
             )
 
     if args.json:
-        Path(args.json).write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        payload = {"meta": meta, "results": results}
+        Path(args.json).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         print(f"\nWrote {args.json}")
 
 

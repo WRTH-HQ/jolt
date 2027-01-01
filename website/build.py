@@ -195,7 +195,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "api",
         "label": "API Service",
         "title": "Full API Service (JSON + HMAC + Gzip, req / sec, higher is better)",
-        "callout": "#1 overall · 1.7× faster than C · 2.3× faster than Rust",
+        "callout": "18,260 req/s · Jolt std/* vs C (cJSON/zlib/OpenSSL), Rust (Tokio/Hyper), Go",
         "rows": [
             ("Jolt", 18260, "18,260 /s", True),
             ("C (gcc -O3)", 10677, "10,677 /s", False),
@@ -207,11 +207,11 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "json",
         "label": "JSON",
         "title": "1M-Record JSON Roundtrip (MB / sec, higher is better)",
-        "callout": "#1 overall · 1.5× faster than Rust · 4.7× faster than C",
+        "callout": "229 MB/s · Jolt std/json vs serde_json, cJSON, and encoding/json",
         "rows": [
             ("Jolt", 229.2, "229 MB/s", True),
-            ("Rust", 156.0, "156 MB/s", False),
-            ("C (gcc -O3)", 49.1, "49 MB/s", False),
+            ("Rust (serde_json)", 156.0, "156 MB/s", False),
+            ("C (cJSON)", 49.1, "49 MB/s", False),
             ("Go 1.24", 32.4, "32 MB/s", False),
         ],
     },
@@ -219,7 +219,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "map",
         "label": "HashMap",
         "title": "HashMap 100K Insert + Lookup + Delete (ops / sec, higher is better)",
-        "callout": "#1 overall · 1.6× faster than Go · 2.3× faster than Rust",
+        "callout": "29.7M ops/s · built-in SwissTable Map vs Go, C, and Rust",
         "rows": [
             ("Jolt", 29.69, "29.7M /s", True),
             ("Go 1.24", 18.75, "18.7M /s", False),
@@ -231,7 +231,7 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "arena",
         "label": "Arena Burst",
         "title": "400K Scoped Bump Arena Slice Allocations (ops / sec, higher is better)",
-        "callout": "#1 overall · faster than C & Rust · 4.1× faster than Go",
+        "callout": "8.03M ops/s · deterministic arena allocation alongside C and Rust",
         "rows": [
             ("Jolt", 8.03, "8.03M /s", True),
             ("C (gcc -O3)", 7.99, "7.99M /s", False),
@@ -243,10 +243,10 @@ HOMEPAGE_BENCHES: list[dict[str, Any]] = [
         "id": "memory",
         "label": "Memory",
         "title": "Peak Resident Memory under Concurrency (MB, lower is better)",
-        "callout": "Zero GC · 1.3× lower than Rust · 6.4× lower than Go",
+        "callout": "1.5 MB peak RSS · deterministic drops with no garbage collector",
         "rows": [
             ("Jolt", 1.46, "1.5 MB", True),
-            ("Rust", 1.93, "1.9 MB", False),
+            ("Rust (Tokio)", 1.93, "1.9 MB", False),
             ("C (gcc -O3)", 3.00, "3.0 MB", False),
             ("Go 1.24", 9.28, "9.3 MB", False),
         ],
@@ -983,6 +983,7 @@ def render_shell(
           <a href="{base}docs/"{nav_cls("docs")}>Docs</a>
           <a href="{base}benchmarks/"{nav_cls("benchmarks")}>Benchmarks</a>
           <a href="{base}changelog/"{nav_cls("changelog")}>Changelog</a>
+          <a href="{REPO_URL}/discussions" target="_blank" rel="noopener noreferrer">Discussions</a>
         </nav>
       </div>
       <div class="nav-right">
@@ -1221,7 +1222,7 @@ def build_homepage(version: str) -> str:
     <section class="hero" id="top">
       <div class="container hero-minimal">
         <h1 class="hero-h1"><span class="hero-line">TypeScript syntax.</span><span class="hero-line">Native speed.</span></h1>
-        <p class="hero-lead">A fast native language you already know how to read. Beats Rust and Go on benchmarks. No garbage collector, no lifetime annotations, one binary.</p>
+        <p class="hero-lead">A fast native language you already know how to read. Within reach of C, with compiler-inferred ownership — no garbage collector, no lifetime annotations, one binary.</p>
 
         <div class="install-flat">
           <div class="line-tabs" role="tablist" aria-label="Install method">
@@ -1250,7 +1251,7 @@ def build_homepage(version: str) -> str:
           <div class="band-kicker">01 / SPEED</div>
           <h2 class="band-h2">Fast out of the box.</h2>
           <p class="band-copy">Compiles straight to native machine code with zero garbage collection and a tiny memory footprint.</p>
-          <a class="band-link" href="benchmarks/">Full 23-workload report →</a>
+          <a class="band-link" href="benchmarks/">Full 23-workload report (wins &amp; losses) →</a>
         </div>
         <div class="band-right">
           <div class="line-tabs" role="tablist" aria-label="Benchmark workloads">
@@ -1258,7 +1259,7 @@ def build_homepage(version: str) -> str:
           </div>
           <div class="band-surface">
             {bench_views_html}
-            <div class="band-note">3-run medians across 23 workloads · Jolt vs C, Rust, and Go</div>
+            <div class="band-note">3-run medians across 23 workloads (Jolt leads 7/23; C leads the advanced tier) · Jolt vs C, Rust, and Go</div>
           </div>
         </div>
       </div>
@@ -1404,7 +1405,7 @@ def build_homepage(version: str) -> str:
 """
     return render_shell(
         title="Jolt | TypeScript syntax. Native speed.",
-        description="A fast native language you already know how to read. Beats Rust and Go on benchmarks. No garbage collector, no lifetime annotations, one binary.",
+        description="A fast native language you already know how to read. Within reach of C, with compiler-inferred ownership — no garbage collector, no lifetime annotations, one binary.",
         base="./",
         version=version,
         active_nav="home",
@@ -1586,6 +1587,66 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
         for b in bench_data["binaries"]
     )
 
+    def _workload_source_links(w: dict[str, Any]) -> str:
+        tier = w["tier"]
+        wid = w["id"]
+        slug = wid[len(tier) + 1:] if wid.startswith(f"{tier}_") else wid
+        items = [
+            ("Jolt", "jt"),
+            ("C", "c"),
+            ("Rust", "rs"),
+            ("Go", "go"),
+        ]
+        links = " · ".join(
+            f'<a href="{REPO_URL}/blob/main/bench/{html.escape(tier)}/{html.escape(slug)}/{html.escape(slug)}.{ext}" '
+            f'target="_blank" rel="noopener noreferrer">{label}</a>'
+            for label, ext in items
+        )
+        return f'<span class="explorer-sources-label">Source:</span> {links}'
+
+    default_sources_html = _workload_source_links(default_w)
+
+    meta = bench_data.get("meta", {})
+    env_items: list[tuple[str, str]] = []
+    if meta.get("cpu"):
+        cores_str = f" ({meta['cores']} cores)" if meta.get("cores") else ""
+        ram_str = f" · {meta['ram_gb']} GB RAM" if meta.get("ram_gb") else ""
+        env_items.append(("Machine", f"{meta['cpu']}{cores_str}{ram_str}"))
+    if meta.get("os") or meta.get("kernel"):
+        os_str = str(meta.get("os", "")).strip()
+        kern_str = f"kernel {meta['kernel']}" if meta.get("kernel") else ""
+        env_items.append(("OS / Kernel", " · ".join(p for p in [os_str, kern_str] if p)))
+    if meta.get("date_utc"):
+        env_items.append(("Run date (UTC)", str(meta["date_utc"])))
+    if meta.get("jolt_version") or meta.get("jolt_commit"):
+        jv = " ".join(p for p in [str(meta.get("jolt_version", "")).strip(), f"({meta['jolt_commit']})" if meta.get("jolt_commit") else ""] if p)
+        env_items.append(("Jolt", jv))
+    if meta.get("gcc_version"):
+        env_items.append(("C compiler", str(meta["gcc_version"])))
+    if meta.get("rustc_version"):
+        env_items.append(("Rust compiler", str(meta["rustc_version"])))
+    if meta.get("go_version"):
+        env_items.append(("Go compiler", str(meta["go_version"])))
+
+    env_rows_html = "".join(
+        f'<tr><td>{html.escape(k)}</td><td><code>{html.escape(v)}</code></td></tr>'
+        for k, v in env_items
+    )
+    if not env_rows_html:
+        env_rows_html = (
+            '<tr><td>Methodology</td><td>'
+            f'{html.escape(str(meta.get("runs", 3)))}-run medians · '
+            f'{html.escape(str(meta.get("leak_audit_passed", tier_counts["all"])))} / {tier_counts["all"]} leak-audited · '
+            'machine, kernel, and compiler versions are recorded automatically by <code>bench/run.py --json</code>.'
+            '</td></tr>'
+        )
+
+    build_flags = meta.get("build_flags") if isinstance(meta.get("build_flags"), dict) else {}
+    jolt_flags = str(build_flags.get("jolt", meta.get("jolt_build", "jolt build --release (default portable target)")))
+    c_flags = str(build_flags.get("c", "gcc -O3 (no LTO, portable target)"))
+    rust_flags = str(build_flags.get("rust", "cargo build --release (opt-level = 3, lto = \"thin\", portable target)"))
+    go_flags = str(build_flags.get("go", "go build"))
+
     body = f"""
   <main class="page-wrap">
     <div class="container">
@@ -1620,6 +1681,7 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
                 <span id="exp-meta" class="explorer-meta">{html.escape(default_w["tier"])}</span>
               </div>
               <p id="exp-desc" class="explorer-desc">{html.escape(default_w["description"])}</p>
+              <div id="exp-sources" class="explorer-sources">{default_sources_html}</div>
             </div>
 
             <div class="explorer-bars-wrap">
@@ -1693,6 +1755,35 @@ def build_benchmarks_page(version: str, bench_data: dict[str, Any]) -> str:
             {binary_rows_html}
           </tbody>
         </table>
+      </div>
+
+      <h2 class="bench-section-title">Methodology, Libraries &amp; Reproduce</h2>
+      <div class="bench-method">
+        <p><strong>What is actually being compared:</strong> Every workload is implemented four times under <a href="{REPO_URL}/tree/main/bench" target="_blank" rel="noopener noreferrer"><code>bench/</code></a>. The Rust suite uses Tokio, Hyper, <code>serde_json</code>, <code>flate2</code>, and <code>regex</code>; the C suite uses <code>libwebsockets</code>, <code>nghttp2</code>, <code>cJSON</code>, OpenSSL, PCRE2, and <code>zlib</code>; Go uses its standard library and <code>x/net</code>; Jolt uses its built-in <code>std/*</code> modules. Networking, HTTP, JSON, regex, and crypto results therefore compare standard libraries and ecosystems as much as raw language codegen. All 23 workloads—including where C, Rust, or Go lead—are shown above.</p>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {env_rows_html}
+              <tr><td>Jolt build flags</td><td><code>{html.escape(jolt_flags)}</code></td></tr>
+              <tr><td>C build flags</td><td><code>{html.escape(c_flags)}</code></td></tr>
+              <tr><td>Rust build flags</td><td><code>{html.escape(rust_flags)}</code></td></tr>
+              <tr><td>Go build flags</td><td><code>{html.escape(go_flags)}</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>Reproduce locally:</strong> Clone <a href="{REPO_URL}" target="_blank" rel="noopener noreferrer"><code>WRTH-HQ/jolt</code></a> and run:</p>
+        <pre><code>python3 bench/run.py --tier advanced
+# Or run all 23 workloads with native CPU flags (-march=native / --cpu native):
+python3 bench/run.py --native --json bench-results.json</code></pre>
+        <p><strong>Help improve the C, Rust, and Go implementations:</strong> If you spot an unidiomatic or slower implementation in any language, open a PR or join <a href="{REPO_URL}/discussions" target="_blank" rel="noopener noreferrer">GitHub Discussions</a>—faster baselines make the suite more useful for everyone.</p>
       </div>
     </div>
   </main>

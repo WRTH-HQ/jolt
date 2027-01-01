@@ -1,6 +1,9 @@
-# GitHub does not know Jolt. Its syntax is TypeScript's, so that colouring
-# fits, and the files stay out of the repository's language count.
-*.jolt linguist-language=TypeScript linguist-detectable=false
+# GitHub does not know Jolt yet. Its syntax matches TypeScript, so that
+# colouring fits while keeping .jt files out of the TypeScript count.
+*.jt linguist-language=TypeScript linguist-detectable=false
 
-# These tests are about carriage returns, which must stay as written.
-tests/programs/**/*carriage-return*.jolt -text
+# Benchmark harnesses in C, Rust, and Go should not skew the repo language bar.
+bench/** linguist-vendored
+
+# These tests check carriage returns and must keep their original line endings.
+tests/programs/**/*carriage-return*.jt -text

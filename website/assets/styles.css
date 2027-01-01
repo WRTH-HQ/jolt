@@ -1809,6 +1809,59 @@ body.page-docs .site-header {
   color: var(--text-muted);
 }
 
+.explorer-sources {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.explorer-sources-label {
+  margin-right: 4px;
+}
+
+.explorer-sources a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.explorer-sources a:hover {
+  text-decoration: underline;
+}
+
+.bench-method {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+.bench-method p {
+  margin: 0;
+}
+
+.bench-method strong {
+  color: var(--text);
+}
+
+.bench-method a {
+  color: var(--accent);
+}
+
+.bench-method pre {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  color: var(--text);
+}
+
 .explorer-bars-wrap {
   padding: 18px 24px 20px;
   border-bottom: 1px solid var(--border);
