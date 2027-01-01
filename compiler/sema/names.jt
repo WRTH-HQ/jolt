@@ -1393,15 +1393,6 @@ class Resolver {
       }
     }
     if (!it.exported) { return; }
-    if (it.kind === ItemKind.Function) {
-      const fn = this.tree.fnNode(it.a);
-      if (!fn.hasName) { return; }
-      const entry = emptyExported();
-      entry.hasValue = true;
-      entry.value = defFunction(it.a);
-      this.names.exportEntry(library, fn.name.symbol, entry);
-      return;
-    }
     if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
       const clsText = this.tree.text(it.name.symbol);
       if (isJsonLib) {
@@ -1429,42 +1420,54 @@ class Resolver {
           }
         }
       }
+    }
+    this.exportItem(library, stmtId, it, false);
+  }
+
+  exportItem(scopeKey: string, stmtId: StmtId, it: ItemNode, createVarBindings: boolean): void {
+    if (it.kind === ItemKind.Function) {
+      const fn = this.tree.fnNode(it.a);
+      if (!fn.hasName) { return; }
+      const entry = emptyExported();
+      entry.hasValue = true;
+      entry.value = defFunction(it.a);
+      this.names.exportEntry(scopeKey, fn.name.symbol, entry);
+      return;
+    }
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum || it.kind === ItemKind.Namespace) {
       const entry = emptyExported();
       entry.hasValue = true;
       entry.value = defItem(stmtId);
       entry.hasType = true;
       entry.ty = typeDefItem(stmtId);
-      this.names.exportEntry(library, it.name.symbol, entry);
+      this.names.exportEntry(scopeKey, it.name.symbol, entry);
       return;
     }
     if (it.kind === ItemKind.Interface || it.kind === ItemKind.TypeAlias) {
       const entry = emptyExported();
       entry.hasType = true;
       entry.ty = typeDefItem(stmtId);
-      this.names.exportEntry(library, it.name.symbol, entry);
-      return;
-    }
-    if (it.kind === ItemKind.Namespace) {
-      const entry = emptyExported();
-      entry.hasValue = true;
-      entry.value = defItem(stmtId);
-      entry.hasType = true;
-      entry.ty = typeDefItem(stmtId);
-      this.names.exportEntry(library, it.name.symbol, entry);
+      this.names.exportEntry(scopeKey, it.name.symbol, entry);
       return;
     }
     if (it.kind === ItemKind.Variable) {
+      const isConst = it.flags === (VariableKind.Const as u8);
       for (let i: u32 = 0; i < it.b; i += 1) {
         const d = this.tree.extraDeclarators[(it.a + i) as usize].clone();
         const pat = this.tree.pattern(d.pattern);
         if (pat.kind === PatternKind.Name) {
           const n = this.tree.extraNames[pat.a as usize].clone();
-          const v = this.names.binding(d.pattern);
+          let v = this.names.binding(d.pattern);
+          if (v === null && createVarBindings) {
+            const added = this.names.addVariable({ name: n.clone(), isConst, isResult: false });
+            this.names.bindings.set(d.pattern, added);
+            v = added;
+          }
           if (v !== null) {
             const entry = emptyExported();
             entry.hasValue = true;
             entry.value = defVariable(v);
-            this.names.exportEntry(library.clone(), n.symbol, entry);
+            this.names.exportEntry(scopeKey.clone(), n.symbol, entry);
           }
         }
       }
@@ -1607,46 +1610,8 @@ class Resolver {
       if (!childIt.exported) {
         continue;
       }
-      if (childIt.kind === ItemKind.Function) {
-        const fn = this.tree.fnNode(childIt.a);
-        if (!fn.hasName) { continue; }
-        const entry = emptyExported();
-        entry.hasValue = true;
-        entry.value = defFunction(childIt.a);
-        this.names.exportEntry(nsKey.clone(), fn.name.symbol, entry);
-      } else if (childIt.kind === ItemKind.Class || childIt.kind === ItemKind.Enum) {
-        if (childIt.kind === ItemKind.Class) {
-          this.registerStaticMethods(childStmtId, childIt.clone());
-        }
-        const entry = emptyExported();
-        entry.hasValue = true;
-        entry.value = defItem(childStmtId);
-        entry.hasType = true;
-        entry.ty = typeDefItem(childStmtId);
-        this.names.exportEntry(nsKey.clone(), childIt.name.symbol, entry);
-      } else if (childIt.kind === ItemKind.Interface || childIt.kind === ItemKind.TypeAlias) {
-        const entry = emptyExported();
-        entry.hasType = true;
-        entry.ty = typeDefItem(childStmtId);
-        this.names.exportEntry(nsKey.clone(), childIt.name.symbol, entry);
-      } else if (childIt.kind === ItemKind.Variable) {
-        const isConst = childIt.flags === (VariableKind.Const as u8);
-        for (let i: u32 = 0; i < childIt.b; i += 1) {
-          const d = this.tree.extraDeclarators[(childIt.a + i) as usize].clone();
-          const pat = this.tree.pattern(d.pattern);
-          if (pat.kind === PatternKind.Name) {
-            const n = this.tree.extraNames[pat.a as usize].clone();
-            const existing = this.names.binding(d.pattern);
-            const v = existing !== null
-              ? existing
-              : this.names.addVariable({ name: n.clone(), isConst, isResult: false });
-            this.names.bindings.set(d.pattern, v);
-            const entry = emptyExported();
-            entry.hasValue = true;
-            entry.value = defVariable(v);
-            this.names.exportEntry(nsKey.clone(), n.symbol, entry);
-          }
-        }
+      if (childIt.kind === ItemKind.Class) {
+        this.registerStaticMethods(childStmtId, childIt.clone());
       } else if (childIt.kind === ItemKind.Namespace) {
         const childKey = `ns#${childStmtId}`;
         const childShown = `${shownPrefix}.${this.tree.text(childIt.name.symbol)}`;
@@ -1654,13 +1619,8 @@ class Resolver {
           this.names.namespaces.set(childStmtId, { module: childKey.clone(), shown: childShown.clone() });
           this.registerNamespaceExports(childKey, childShown, childIt.clone());
         }
-        const entry = emptyExported();
-        entry.hasValue = true;
-        entry.value = defItem(childStmtId);
-        entry.hasType = true;
-        entry.ty = typeDefItem(childStmtId);
-        this.names.exportEntry(nsKey.clone(), childIt.name.symbol, entry);
       }
+      this.exportItem(nsKey.clone(), childStmtId, childIt, true);
     }
   }
 

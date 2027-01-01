@@ -1040,52 +1040,6 @@ export namespace Tls {
     [Symbol.dispose](): void {
       this.close();
     }
-
-    static async exchangeBytes(
-      host: string,
-      port: number,
-      request: Bytes,
-      verifyCert: boolean,
-    ): Promise<Result<Bytes, string>> {
-      const stream = await connect(host, port, {
-        verify: verifyCert,
-      }) catch (err) {
-        return Err(err.message);
-      };
-      const wrote = await stream.writeBytes(request);
-      if (!wrote.ok) {
-        stream.close();
-        return Err(wrote.error.message);
-      }
-      const resp: Bytes = [];
-      while (true) {
-        const chunkRes = await stream.readBytes(16384);
-        if (!chunkRes.ok || chunkRes.value.length === 0) {
-          break;
-        }
-        bytesAppend(resp, chunkRes.value);
-      }
-      stream.close();
-      return Ok(resp);
-    }
-
-    static async exchange(
-      host: string,
-      port: number,
-      request: string,
-      verifyCert: boolean,
-    ): Promise<Result<string, string>> {
-      const raw = try await Stream.exchangeBytes(
-        host,
-        port,
-        stringToBytes(request),
-        verifyCert,
-      );
-      if (!isValidUtf8Bytes(raw)) {
-        return Err("HTTPS response bytes are not valid UTF-8");
-      }
-      return Ok(stringFromBytes(raw));
-    }
   }
 
   function allocRawCopy(b: Bytes): Pointer<u8> {
