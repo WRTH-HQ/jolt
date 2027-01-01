@@ -85,7 +85,7 @@ def package_vsix(ext_dir: pathlib.Path, output: pathlib.Path | None, publisher: 
     pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
     name = str(pkg.get("name", "jolt"))
     version = str(pkg.get("version", "0.0.0"))
-    resolved_publisher = publisher if publisher else str(pkg.get("publisher", "wckd"))
+    resolved_publisher = publisher if publisher else str(pkg.get("publisher", "wrth-hq"))
     out_path = output if output is not None else ext_dir.parent.parent / "build" / f"{name}-{version}.vsix"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 

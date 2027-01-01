@@ -273,6 +273,6 @@ INSTALLED_VER="$("${INSTALL_DIR}/bin/jolt" --version 2>/dev/null || echo "jolt $
 printf '\n%s✓%s %s%s%s was installed successfully!\n' "$C_GREEN" "$C_RESET" "$C_BOLD" "$INSTALLED_VER" "$C_RESET"
 configure_shell_path
 if command -v code >/dev/null 2>&1; then
-  printf '\n  For VS Code support, run:\n\n    %scode --install-extension wckd.jolt%s\n' "$C_CYAN" "$C_RESET"
+  printf '\n  For VS Code support, run:\n\n    %scode --install-extension wrth-hq.jolt%s\n' "$C_CYAN" "$C_RESET"
 fi
 printf '\n'

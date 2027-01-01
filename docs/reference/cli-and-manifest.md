@@ -183,7 +183,7 @@ Single canonical layout with zero configuration:
 
 Built-in JSON-RPC Language Server over stdio with in-memory module overlays, hot stdlib source cache, and export-signature fingerprinting. Provides syntax/semantic tokens, live error/lint/`@deprecated` diagnostics, hover types with `///` docs, inlay type/ownership hints, signature help, go-to-definition, find references, workspace rename, document/workspace symbols, quick-fix and stdlib auto-import actions, completions, and format-on-save.
 
-You do not normally run `jolt lsp` by hand — editors launch and stop it automatically (for VS Code, install `code --install-extension wckd.jolt`).
+You do not normally run `jolt lsp` by hand — editors launch and stop it automatically (for VS Code, install `code --install-extension wrth-hq.jolt`).
 
 ## Environment variables
 

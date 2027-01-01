@@ -175,7 +175,7 @@ try {
     Write-Host ""
     Write-Host "  For VS Code support, run:"
     Write-Host ""
-    Write-Tone "    code --install-extension wckd.jolt" "Cyan"
+    Write-Tone "    code --install-extension wrth-hq.jolt" "Cyan"
   }
   Write-Host ""
 } finally {

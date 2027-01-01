@@ -1,7 +1,7 @@
 {
   "name": "jolt",
   "displayName": "Jolt",
-  "publisher": "wckd",
+  "publisher": "wrth-hq",
   "description": "Language support (syntax highlighting, diagnostics, hover, definition, references, rename, quick-fixes, symbols, formatting, completions) for Jolt",
   "version": "0.8.15",
   "license": "MIT",
