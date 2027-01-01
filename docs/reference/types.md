@@ -43,7 +43,7 @@ const whole: i32 = Math.floor(ratio) as i32;
 - Every numeric type has `T.parse(text: string): T?` (strict: rejects leading/trailing whitespace or trailing characters). Integer types also accept an optional radix from `2` to `36` (`u8.parse("ff", 16)` returns `255`); an out-of-range radix traps with `invalid-base`.
 - Formatting methods: `n.toString(radix?)` (bases 2 to 36) and `n.toFixed(digits)` (0 to 100 digits, halves away from zero, no scientific notation).
 - Built-in `Number` constants and checks: `NaN`, `POSITIVE_INFINITY`, `NEGATIVE_INFINITY`, `MAX_SAFE_INTEGER`, `MIN_SAFE_INTEGER`, `EPSILON`, `MAX_VALUE`, `MIN_VALUE`, `isNaN(n)`, `isFinite(n)`, `isInteger(n)`.
-- Built-in `Math` (deterministic): `PI`, `E`, `floor`, `ceil`, `round` (halves toward `+Infinity`), `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, `max`.
+- Built-in `Math` (deterministic, no import needed): constants `PI`, `E`, `LN2`, `LN10`, `LOG2E`, `LOG10E`, `SQRT2`, `SQRT1_2`, and functions `floor`, `ceil`, `round` (halves toward `+Infinity`), `trunc`, `abs`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `min`, `max`. For extra `Float`/`Int` helpers, `BigInt`, and overflow-mode integer arithmetic, see [`std/math`](std/math.md).
 
 ## Strings (`string`) and `StringPos`
 

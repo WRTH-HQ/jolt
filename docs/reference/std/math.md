@@ -1,6 +1,8 @@
 # Module `std/math`
 
-IEEE 754 floating-point constants and functions (`Float`), unsigned integer helpers (`Int`), arbitrary-precision integers (`BigInt`), and explicit overflow-mode integer arithmetic (`wrap`, `clamp`, `safe`). No dependency permission required.
+Extended math namespaces (`Float`, `Int`), arbitrary-precision integers (`BigInt`), and explicit overflow-mode integer arithmetic (`wrap`, `clamp`, `safe`). No dependency permission required.
+
+Everyday floating-point operations (`Math.PI`, `Math.floor`, `Math.sqrt`, `Math.sin`, `Math.min`, `Math.max`, and related functions) are already available through the global `Math` prelude with no import needed; see [Types & Collections](../types.md#parsing-formatting-number-and-math). Import `std/math` when you need the additional `Float` or `Int` helpers, `BigInt`, or checked/wrapping/saturating integer arithmetic.
 
 ## Import
 
@@ -17,14 +19,14 @@ import {
 } from "std/math";
 ```
 
-## Constants & Functions (`Float`)
+## `Float` namespace
 
 - **Constants (`number` / `f64`):** `Float.PI`, `Float.TAU`, `Float.E`, `Float.LN2`, `Float.LN10`, `Float.LOG2E`, `Float.LOG10E`, `Float.SQRT2`, `Float.SQRT1_2`, `Float.EPSILON`, `Float.INFINITY`, `Float.NEG_INFINITY`, `Float.NAN`.
 - **General math:** `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `fract`, `sign`, `sqrt`, `cbrt`, `pow`, `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `mulAdd(a, b, c)` (fused multiply-add), `copysign(magnitude, sign)`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `inverseLerp(a, b, value)`, `smoothstep(edge0, edge1, x)`.
 - **Classification (`boolean`):** `Float.isNaN(x)`, `Float.isFinite(x)`, `Float.isInfinite(x)`.
 - **Trigonometry & hyperbolic (radians):** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `hypot(x, y)`, `degToRad(deg)`, `radToDeg(rad)`.
 
-## Integer helpers (`Int`)
+## `Int` namespace
 
 | Signature | Description |
 | --- | --- |
