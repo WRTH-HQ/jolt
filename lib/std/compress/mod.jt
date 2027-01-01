@@ -1,5 +1,5 @@
 import { Atomic, Pointer, sizeOf } from "std/mem";
-import { adler32, crc32 } from "std/compress/checksum";
+import { Checksum } from "std/compress/checksum";
 import {
   CompressError,
   deflate as pureDeflate,
@@ -15,7 +15,7 @@ import {
 } from "std/sys/libc";
 import { platformDynOpen, platformDynSym, platformZlibLibNames } from "std/sys/platform";
 
-export { CompressError };
+export { Checksum, CompressError };
 
 @layout("C")
 type NativeZlib = {
@@ -373,22 +373,6 @@ function nativeInflateWindow(
   }
 }
 
-function deflate(data: Bytes): Bytes {
-  const native = nativeDeflateWindow(data, -15);
-  if (native !== null) {
-    return native;
-  }
-  return pureDeflate(data);
-}
-
-function inflate(data: Bytes): Result<Bytes, CompressError> {
-  const native = nativeInflateWindow(data, -15, false);
-  if (native !== null) {
-    return native;
-  }
-  return pureInflate(data);
-}
-
 function err(message: string): CompressError {
   return { message };
 }
@@ -423,79 +407,6 @@ function pushU32LE(mut out: Bytes, v: u32): void {
   out.push(((v >> 24) & 0xff) as u8);
 }
 
-function zlib(data: Bytes): Bytes {
-  const native = nativeDeflateWindow(data, 15);
-  if (native !== null) {
-    return native;
-  }
-  const body = pureDeflate(data);
-  const checksum = adler32(data);
-  const out: Bytes = [0x78, 0x9c];
-  const bodyLen = body.length as usize;
-  for (let i: usize = 0; i < bodyLen; i += 1) {
-    out.push(body[i]);
-  }
-  pushU32BE(out, checksum);
-  return out;
-}
-
-function unzlib(data: Bytes): Result<Bytes, CompressError> {
-  const native = nativeInflateWindow(data, 15, false);
-  if (native !== null) {
-    return native;
-  }
-  const len = data.length as usize;
-  if (len < 6) {
-    return Err(err("zlib stream is too short"));
-  }
-  const cmf = data[0] as u32;
-  const flg = data[1] as u32;
-  if ((cmf & 0x0f) !== 8) {
-    return Err(err("unsupported zlib compression method"));
-  }
-  if ((cmf >> 4) > 7) {
-    return Err(err("invalid zlib window size"));
-  }
-  if (((cmf << 8) + flg) % 31 !== 0) {
-    return Err(err("invalid zlib header checksum"));
-  }
-  if ((flg & 0x20) !== 0) {
-    return Err(err("preset zlib dictionaries are not supported"));
-  }
-  const inflatedRes = inflateRawSlice(data, 2, len - 4);
-  if (!inflatedRes.ok) {
-    return Err(inflatedRes.error);
-  }
-  const trailerPos = 2 + inflatedRes.value.consumed;
-  if (trailerPos + 4 > len) {
-    return Err(err("truncated zlib trailer"));
-  }
-  const expected = readU32BE(data, trailerPos);
-  const actual = adler32(inflatedRes.value.data);
-  if (expected !== actual) {
-    return Err(err("zlib adler32 checksum mismatch"));
-  }
-  return Ok(inflatedRes.value.data);
-}
-
-function gzip(data: Bytes): Bytes {
-  const native = nativeDeflateWindow(data, 15 + 16);
-  if (native !== null) {
-    return native;
-  }
-  const body = pureDeflate(data);
-  const crc = crc32(data);
-  const isize = (data.length as u32) & 0xffffffff;
-  const out: Bytes = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff];
-  const bodyLen = body.length as usize;
-  for (let i: usize = 0; i < bodyLen; i += 1) {
-    out.push(body[i]);
-  }
-  pushU32LE(out, crc);
-  pushU32LE(out, isize);
-  return out;
-}
-
 function skipCString(data: Bytes, start: usize, len: usize): Result<usize, CompressError> {
   let pos = start;
   while (pos < len) {
@@ -508,135 +419,190 @@ function skipCString(data: Bytes, start: usize, len: usize): Result<usize, Compr
   return Err(err("unterminated gzip header string"));
 }
 
-function gunzip(data: Bytes): Result<Bytes, CompressError> {
-  const native = nativeInflateWindow(data, 15 + 16, true);
-  if (native !== null) {
-    return native;
+export namespace Deflate {
+  export function compress(data: Bytes): Bytes {
+    const native = nativeDeflateWindow(data, -15);
+    if (native !== null) {
+      return native;
+    }
+    return pureDeflate(data);
   }
-  const len = data.length as usize;
-  if (len < 18) {
-    return Err(err("gzip stream is too short"));
+
+  export function decompress(data: Bytes): Result<Bytes, CompressError> {
+    const native = nativeInflateWindow(data, -15, false);
+    if (native !== null) {
+      return native;
+    }
+    return pureInflate(data);
   }
-  const out: Bytes = [];
-  let pos: usize = 0;
+}
 
-  while (pos < len) {
-    if (pos + 18 > len) {
-      return Err(err("truncated gzip member"));
+export namespace Zlib {
+  export function compress(data: Bytes): Bytes {
+    const native = nativeDeflateWindow(data, 15);
+    if (native !== null) {
+      return native;
     }
-    if (data[pos] !== 0x1f || data[pos + 1] !== 0x8b) {
-      return Err(err("invalid gzip magic bytes"));
+    const body = pureDeflate(data);
+    const checksum = Checksum.adler32(data);
+    const out: Bytes = [0x78, 0x9c];
+    const bodyLen = body.length as usize;
+    for (let i: usize = 0; i < bodyLen; i += 1) {
+      out.push(body[i]);
     }
-    if (data[pos + 2] !== 0x08) {
-      return Err(err("unsupported gzip compression method"));
-    }
-    const flg = data[pos + 3];
-    if ((flg & 0xe0) !== 0) {
-      return Err(err("invalid gzip header flags"));
-    }
-    pos += 10;
+    pushU32BE(out, checksum);
+    return out;
+  }
 
-    if ((flg & 0x04) !== 0) {
-      if (pos + 2 > len) {
-        return Err(err("truncated gzip extra field"));
-      }
-      const xlen = (data[pos] as usize) | ((data[pos + 1] as usize) << 8);
-      pos += 2;
-      if (pos + xlen > len) {
-        return Err(err("truncated gzip extra payload"));
-      }
-      pos += xlen;
+  export function decompress(data: Bytes): Result<Bytes, CompressError> {
+    const native = nativeInflateWindow(data, 15, false);
+    if (native !== null) {
+      return native;
     }
-    if ((flg & 0x08) !== 0) {
-      const nextPos = skipCString(data, pos, len);
-      if (!nextPos.ok) {
-        return Err(nextPos.error);
-      }
-      pos = nextPos.value;
+    const len = data.length as usize;
+    if (len < 6) {
+      return Err(err("zlib stream is too short"));
     }
-    if ((flg & 0x10) !== 0) {
-      const nextPos = skipCString(data, pos, len);
-      if (!nextPos.ok) {
-        return Err(nextPos.error);
-      }
-      pos = nextPos.value;
+    const cmf = data[0] as u32;
+    const flg = data[1] as u32;
+    if ((cmf & 0x0f) !== 8) {
+      return Err(err("unsupported zlib compression method"));
     }
-    if ((flg & 0x02) !== 0) {
-      if (pos + 2 > len) {
-        return Err(err("truncated gzip header crc"));
-      }
-      pos += 2;
+    if ((cmf >> 4) > 7) {
+      return Err(err("invalid zlib window size"));
     }
-
-    if (pos + 8 > len) {
-      return Err(err("truncated gzip payload"));
+    if (((cmf << 8) + flg) % 31 !== 0) {
+      return Err(err("invalid zlib header checksum"));
     }
-    const inflatedRes = inflateRawSlice(data, pos, len - 8);
+    if ((flg & 0x20) !== 0) {
+      return Err(err("preset zlib dictionaries are not supported"));
+    }
+    const inflatedRes = inflateRawSlice(data, 2, len - 4);
     if (!inflatedRes.ok) {
       return Err(inflatedRes.error);
     }
-    const memberBytes = inflatedRes.value.data;
-    pos += inflatedRes.value.consumed;
-    if (pos + 8 > len) {
-      return Err(err("truncated gzip trailer"));
+    const trailerPos = 2 + inflatedRes.value.consumed;
+    if (trailerPos + 4 > len) {
+      return Err(err("truncated zlib trailer"));
     }
-    const expectedCrc = readU32LE(data, pos);
-    const expectedSize = readU32LE(data, pos + 4);
-    pos += 8;
-
-    const actualCrc = crc32(memberBytes);
-    if (expectedCrc !== actualCrc) {
-      return Err(err("gzip crc32 checksum mismatch"));
+    const expected = readU32BE(data, trailerPos);
+    const actual = Checksum.adler32(inflatedRes.value.data);
+    if (expected !== actual) {
+      return Err(err("zlib adler32 checksum mismatch"));
     }
-    const actualSize = (memberBytes.length as u32) & 0xffffffff;
-    if (expectedSize !== actualSize) {
-      return Err(err("gzip uncompressed size mismatch"));
-    }
-    const memberLen = memberBytes.length as usize;
-    for (let i: usize = 0; i < memberLen; i += 1) {
-      out.push(memberBytes[i]);
-    }
-  }
-
-  return Ok(out);
-}
-
-export class Gzip {
-  static compress(data: Bytes): Bytes {
-    return gzip(data);
-  }
-
-  static decompress(data: Bytes): Result<Bytes, CompressError> {
-    return gunzip(data);
+    return Ok(inflatedRes.value.data);
   }
 }
 
-export class Zlib {
-  static compress(data: Bytes): Bytes {
-    return zlib(data);
+export namespace Gzip {
+  export function compress(data: Bytes): Bytes {
+    const native = nativeDeflateWindow(data, 15 + 16);
+    if (native !== null) {
+      return native;
+    }
+    const body = pureDeflate(data);
+    const crc = Checksum.crc32(data);
+    const isize = (data.length as u32) & 0xffffffff;
+    const out: Bytes = [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff];
+    const bodyLen = body.length as usize;
+    for (let i: usize = 0; i < bodyLen; i += 1) {
+      out.push(body[i]);
+    }
+    pushU32LE(out, crc);
+    pushU32LE(out, isize);
+    return out;
   }
 
-  static decompress(data: Bytes): Result<Bytes, CompressError> {
-    return unzlib(data);
-  }
-}
+  export function decompress(data: Bytes): Result<Bytes, CompressError> {
+    const native = nativeInflateWindow(data, 15 + 16, true);
+    if (native !== null) {
+      return native;
+    }
+    const len = data.length as usize;
+    if (len < 18) {
+      return Err(err("gzip stream is too short"));
+    }
+    const out: Bytes = [];
+    let pos: usize = 0;
 
-export class Deflate {
-  static compress(data: Bytes): Bytes {
-    return deflate(data);
-  }
+    while (pos < len) {
+      if (pos + 18 > len) {
+        return Err(err("truncated gzip member"));
+      }
+      if (data[pos] !== 0x1f || data[pos + 1] !== 0x8b) {
+        return Err(err("invalid gzip magic bytes"));
+      }
+      if (data[pos + 2] !== 0x08) {
+        return Err(err("unsupported gzip compression method"));
+      }
+      const flg = data[pos + 3];
+      if ((flg & 0xe0) !== 0) {
+        return Err(err("invalid gzip header flags"));
+      }
+      pos += 10;
 
-  static decompress(data: Bytes): Result<Bytes, CompressError> {
-    return inflate(data);
-  }
-}
+      if ((flg & 0x04) !== 0) {
+        if (pos + 2 > len) {
+          return Err(err("truncated gzip extra field"));
+        }
+        const xlen = (data[pos] as usize) | ((data[pos + 1] as usize) << 8);
+        pos += 2;
+        if (pos + xlen > len) {
+          return Err(err("truncated gzip extra payload"));
+        }
+        pos += xlen;
+      }
+      if ((flg & 0x08) !== 0) {
+        const nextPos = skipCString(data, pos, len);
+        if (!nextPos.ok) {
+          return Err(nextPos.error);
+        }
+        pos = nextPos.value;
+      }
+      if ((flg & 0x10) !== 0) {
+        const nextPos = skipCString(data, pos, len);
+        if (!nextPos.ok) {
+          return Err(nextPos.error);
+        }
+        pos = nextPos.value;
+      }
+      if ((flg & 0x02) !== 0) {
+        if (pos + 2 > len) {
+          return Err(err("truncated gzip header crc"));
+        }
+        pos += 2;
+      }
 
-export class Checksum {
-  static crc32(data: Bytes): u32 {
-    return crc32(data);
-  }
+      if (pos + 8 > len) {
+        return Err(err("truncated gzip payload"));
+      }
+      const inflatedRes = inflateRawSlice(data, pos, len - 8);
+      if (!inflatedRes.ok) {
+        return Err(inflatedRes.error);
+      }
+      const memberBytes = inflatedRes.value.data;
+      pos += inflatedRes.value.consumed;
+      if (pos + 8 > len) {
+        return Err(err("truncated gzip trailer"));
+      }
+      const expectedCrc = readU32LE(data, pos);
+      const expectedSize = readU32LE(data, pos + 4);
+      pos += 8;
 
-  static adler32(data: Bytes): u32 {
-    return adler32(data);
+      const actualCrc = Checksum.crc32(memberBytes);
+      if (expectedCrc !== actualCrc) {
+        return Err(err("gzip crc32 checksum mismatch"));
+      }
+      const actualSize = (memberBytes.length as u32) & 0xffffffff;
+      if (expectedSize !== actualSize) {
+        return Err(err("gzip uncompressed size mismatch"));
+      }
+      const memberLen = memberBytes.length as usize;
+      for (let i: usize = 0; i < memberLen; i += 1) {
+        out.push(memberBytes[i]);
+      }
+    }
+
+    return Ok(out);
   }
 }

@@ -1,4 +1,4 @@
-import { Atomic, Pointer, sizeOf } from "std/mem";
+import { Atomic, Pointer } from "std/mem";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import {
   ERR_EINTR,
@@ -33,6 +33,18 @@ function errnoToIoError(errnum: i32): IoError {
   return new IoError(kind, errnoMessage(errnum));
 }
 
+function writeStreamFd(fd: i32, text: string): Result<void, IoError> {
+  const slot = unsafe Pointer.of(text).cast<u8>();
+  const len = stringViewLen(slot);
+  if (len === 0) {
+    return Ok();
+  }
+  if (!writeAllFd(fd, stringViewPtr(slot), len)) {
+    return Err(errnoToIoError(errnoValue()));
+  }
+  return Ok();
+}
+
 const STDIN_BUF_CAP: usize = 4096;
 const STDIN_POS_OFF: usize = 0;
 const STDIN_LEN_OFF: usize = 8;
@@ -55,8 +67,8 @@ function getStdinState(): Pointer<u8> {
   return unsafe Pointer.fromAddress<u8>(STDIN_STATE_PTR.load());
 }
 
-export class Stdin {
-  static readLine(): Result<string?, IoError> {
+export namespace Stdin {
+  export function readLine(): Result<string?, IoError> {
     const st = getStdinState();
     if (st.isNull()) {
       return Err(new IoError("other", "out of memory"));
@@ -113,7 +125,7 @@ export class Stdin {
     return Ok(stringFromBytes(out));
   }
 
-  static readAllBytes(): Result<Bytes, IoError> {
+  export function readAllBytes(): Result<Bytes, IoError> {
     const out: Bytes = [];
     const cur = STDIN_STATE_PTR.load();
     if (cur !== 0) {
@@ -148,8 +160,8 @@ export class Stdin {
     return Ok(out);
   }
 
-  static readAll(): Result<string, IoError> {
-    const bytes = try Stdin.readAllBytes();
+  export function readAll(): Result<string, IoError> {
+    const bytes = try readAllBytes();
     if (!isValidUtf8Bytes(bytes)) {
       return Err(new IoError("not-text", "stdin contains invalid UTF-8"));
     }
@@ -157,36 +169,14 @@ export class Stdin {
   }
 }
 
-export class Stdout {
-  static write(text: string): Result<void, IoError> {
-    const slot = unsafe Pointer.of(text).cast<u8>();
-    const len = stringViewLen(slot);
-    if (len === 0) {
-      return Ok();
-    }
-    if (!writeAllFd(1, stringViewPtr(slot), len)) {
-      return Err(errnoToIoError(errnoValue()));
-    }
-    return Ok();
+export namespace Stdout {
+  export function write(text: string): Result<void, IoError> {
+    return writeStreamFd(1, text);
   }
 }
 
-export class Stderr {
-  static write(text: string): Result<void, IoError> {
-    const slot = unsafe Pointer.of(text).cast<u8>();
-    const len = stringViewLen(slot);
-    if (len === 0) {
-      return Ok();
-    }
-    if (!writeAllFd(2, stringViewPtr(slot), len)) {
-      return Err(errnoToIoError(errnoValue()));
-    }
-    return Ok();
+export namespace Stderr {
+  export function write(text: string): Result<void, IoError> {
+    return writeStreamFd(2, text);
   }
 }
-
-export function readLine(): Result<string?, IoError> { return Stdin.readLine(); }
-export function readAllBytes(): Result<Bytes, IoError> { return Stdin.readAllBytes(); }
-export function readAll(): Result<string, IoError> { return Stdin.readAll(); }
-export function writeStdout(text: string): Result<void, IoError> { return Stdout.write(text); }
-export function writeStderr(text: string): Result<void, IoError> { return Stderr.write(text); }

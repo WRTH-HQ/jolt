@@ -10,20 +10,20 @@ export class TimeoutError implements Error {
   public message: string = "timed out";
 }
 
-export class Time {
-  static nowMs(): number {
+export namespace Time {
+  export function nowMs(): number {
     return platformNowMs();
   }
 
-  static monotonicMs(): number {
+  export function monotonicMs(): number {
     return platformMonotonicMs();
   }
 
-  static sleep(milliseconds: number): Promise<void> {
+  export function sleep(milliseconds: number): Promise<void> {
     return jolt_time_sleep(milliseconds);
   }
 
-  static async timeout<T>(
+  export async function timeout<T>(
     milliseconds: number,
     own task: Promise<T>,
   ): Promise<Result<T, TimeoutError>> {

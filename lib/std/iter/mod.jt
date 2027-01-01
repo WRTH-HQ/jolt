@@ -374,9 +374,9 @@ export class RepeatIter<T extends Clone> implements Iterator<T> {
 }
 
 /// `Noun.verb` entry points for lazy iterators.
-export class Iter {
+export namespace Iter {
   /// Create a lazy half-open integer range `[start, end)` advancing by `step`.
-  static range(start: i64, end: i64, step: i64 = 1): RangeIter {
+  export function range(start: i64, end: i64, step: i64 = 1): RangeIter {
     return new RangeIter(start, end, step);
   }
 }

@@ -10,22 +10,22 @@
 //   sizeOf<T>()    — compile-time size of `T` in bytes (`usize`)
 //   alignOf<T>()   — compile-time alignment of `T` in bytes (`usize`)
 
-export class Mem {
-  static isAligned(address: usize, align: usize): boolean {
+export namespace Mem {
+  export function isAligned(address: usize, align: usize): boolean {
     if (align === 0 || (align & (align - 1)) !== 0) {
       return false;
     }
     return (address & (align - 1)) === 0;
   }
 
-  static alignDown(address: usize, align: usize): usize {
+  export function alignDown(address: usize, align: usize): usize {
     if (align <= 1) {
       return address;
     }
     return address & ~(align - 1);
   }
 
-  static alignUp(address: usize, align: usize): usize {
+  export function alignUp(address: usize, align: usize): usize {
     if (align <= 1) {
       return address;
     }

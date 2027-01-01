@@ -281,63 +281,6 @@ function formatSockaddr(addr: Pointer<u8>): string {
   return "";
 }
 
-export function tcpConnectBlockingFd(host: string, port: i32): Result<
-  i32,
-  NetError,
-> {
-  platformNetInit();
-  const cHost = cstrBytes(host);
-  const cPort = cstrBytes(`${port}`);
-  let hints: AddrInfo = {
-    flags: 0,
-    family: AF_UNSPEC,
-    socktype: SOCK_STREAM,
-    protocol: 0,
-    addrlen: 0,
-    pad0: 0,
-    addr: Pointer.null<u8>(),
-    canonname: Pointer.null<u8>(),
-    next: Pointer.null<u8>(),
-  };
-  let listPtr = Pointer.null<u8>();
-  const gai = platformGetaddrinfo(
-    cHost.pointer(),
-    cPort.pointer(),
-    unsafe Pointer.of(hints).cast<u8>(),
-    Pointer.of(listPtr),
-  );
-  if (gai !== 0) {
-    return Err(new NetError("other", platformGaiStrerror(gai)));
-  }
-  let cur = listPtr;
-  let lastErr: i32 = platformErrEconnrefused();
-  let connectedFd: i32 = -1;
-  while (!cur.isNull()) {
-    const info = unsafe cur.cast<AddrInfo>().read();
-    const sockAddr = platformAddrInfoAddr(cur);
-    const fd = platformSocket(info.family, info.socktype, info.protocol);
-    if (fd >= 0) {
-      if (platformConnect(fd, sockAddr, info.addrlen) === 0) {
-        const _nd = platformSetTcpNoDelay(fd, true);
-        connectedFd = fd;
-        break;
-      }
-      lastErr = platformSocketErrno();
-      const _c = platformCloseSocket(fd);
-    } else {
-      lastErr = platformSocketErrno();
-    }
-    cur = info.next;
-  }
-  if (!listPtr.isNull()) {
-    platformFreeaddrinfo(listPtr);
-  }
-  if (connectedFd < 0) {
-    return Err(netErrorFromErrno(lastErr));
-  }
-  return Ok(connectedFd);
-}
-
 export async function tcpReadChunk(
   fd: i32,
   maxBytes: number,

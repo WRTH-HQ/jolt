@@ -781,13 +781,6 @@ function runCapturesAnchored(
   return { found: matched, slots: bestSlots };
 }
 
-function bytesPtr(b: Bytes): Pointer<u8> {
-  if (b.length === 0) {
-    return Pointer.null<u8>();
-  }
-  return b.pointer();
-}
-
 function runRegexPtrFrom(
   prog: CompiledProgram,
   ptr: Pointer<u8>,
@@ -822,10 +815,6 @@ function runRegexPtrFrom(
     return { found: true, slots };
   }
   return runCapturesAnchored(prog, ptr, inputLen, span.start, span.end);
-}
-
-export function runRegexFrom(prog: CompiledProgram, input: Bytes, startPos: usize): RawMatch {
-  return runRegexPtrFrom(prog, bytesPtr(input), input.length as usize, startPos);
 }
 
 export function testRegex(prog: CompiledProgram, text: string): boolean {

@@ -1,96 +1,101 @@
-import { createDir, createTempDir, readDir, removeDir, walk } from "std/fs/dir";
 import {
-  File,
+  createDir as dirCreate,
+  createTempDir as dirCreateTemp,
+  readDir as dirRead,
+  removeDir as dirRemove,
+  walk as dirWalk,
+} from "std/fs/dir";
+import {
   FileInfo,
   IoError,
-  appendBytes,
-  appendText,
-  copyFile,
-  exists,
-  isDir,
-  isFile,
-  readBytes,
-  readText,
-  removeFile,
-  rename,
-  stat,
-  writeBytes,
-  writeText,
+  appendBytes as fileAppendBytes,
+  appendText as fileAppendText,
+  copyFile as fileCopy,
+  exists as fileExists,
+  isDir as fileIsDir,
+  isFile as fileIsFile,
+  readBytes as fileReadBytes,
+  readText as fileReadText,
+  removeFile as fileRemove,
+  rename as fileRename,
+  stat as fileStat,
+  writeBytes as fileWriteBytes,
+  writeText as fileWriteText,
 } from "std/fs/file";
 
 export { File, FileInfo, IoError } from "std/fs/file";
 export { Symlink } from "std/fs/symlink";
 
-export class Fs {
-  static readText(path: string): Result<string, IoError> {
-    return readText(path);
+export namespace Fs {
+  export function readText(path: string): Result<string, IoError> {
+    return fileReadText(path);
   }
 
-  static writeText(path: string, text: string): Result<void, IoError> {
-    return writeText(path, text);
+  export function writeText(path: string, text: string): Result<void, IoError> {
+    return fileWriteText(path, text);
   }
 
-  static appendText(path: string, text: string): Result<void, IoError> {
-    return appendText(path, text);
+  export function appendText(path: string, text: string): Result<void, IoError> {
+    return fileAppendText(path, text);
   }
 
-  static readBytes(path: string): Result<Bytes, IoError> {
-    return readBytes(path);
+  export function readBytes(path: string): Result<Bytes, IoError> {
+    return fileReadBytes(path);
   }
 
-  static writeBytes(path: string, data: Bytes): Result<void, IoError> {
-    return writeBytes(path, data);
+  export function writeBytes(path: string, data: Bytes): Result<void, IoError> {
+    return fileWriteBytes(path, data);
   }
 
-  static appendBytes(path: string, data: Bytes): Result<void, IoError> {
-    return appendBytes(path, data);
+  export function appendBytes(path: string, data: Bytes): Result<void, IoError> {
+    return fileAppendBytes(path, data);
   }
 
-  static copy(fromPath: string, toPath: string): Result<void, IoError> {
-    return copyFile(fromPath, toPath);
+  export function copy(fromPath: string, toPath: string): Result<void, IoError> {
+    return fileCopy(fromPath, toPath);
   }
 
-  static remove(path: string): Result<void, IoError> {
-    return removeFile(path);
+  export function remove(path: string): Result<void, IoError> {
+    return fileRemove(path);
   }
 
-  static rename(fromPath: string, toPath: string): Result<void, IoError> {
-    return rename(fromPath, toPath);
+  export function rename(fromPath: string, toPath: string): Result<void, IoError> {
+    return fileRename(fromPath, toPath);
   }
 
-  static stat(path: string): Result<FileInfo, IoError> {
-    return stat(path);
+  export function stat(path: string): Result<FileInfo, IoError> {
+    return fileStat(path);
   }
 
-  static exists(path: string): boolean {
-    return exists(path);
+  export function exists(path: string): boolean {
+    return fileExists(path);
   }
 
-  static isFile(path: string): boolean {
-    return isFile(path);
+  export function isFile(path: string): boolean {
+    return fileIsFile(path);
   }
 
-  static isDir(path: string): boolean {
-    return isDir(path);
+  export function isDir(path: string): boolean {
+    return fileIsDir(path);
   }
 
-  static createDir(path: string): Result<void, IoError> {
-    return createDir(path);
+  export function createDir(path: string): Result<void, IoError> {
+    return dirCreate(path);
   }
 
-  static createTempDir(prefix: string = "jolt-"): Result<string, IoError> {
-    return createTempDir(prefix);
+  export function createTempDir(prefix: string = "jolt-"): Result<string, IoError> {
+    return dirCreateTemp(prefix);
   }
 
-  static readDir(path: string): Result<string[], IoError> {
-    return readDir(path);
+  export function readDir(path: string): Result<string[], IoError> {
+    return dirRead(path);
   }
 
-  static removeDir(path: string): Result<void, IoError> {
-    return removeDir(path);
+  export function removeDir(path: string): Result<void, IoError> {
+    return dirRemove(path);
   }
 
-  static walk(path: string): Result<string[], IoError> {
-    return walk(path);
+  export function walk(path: string): Result<string[], IoError> {
+    return dirWalk(path);
   }
 }
