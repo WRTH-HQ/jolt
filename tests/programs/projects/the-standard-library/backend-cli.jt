@@ -2,7 +2,7 @@
 import { Ansi, Cli } from "std/cli";
 import { Fs } from "std/fs";
 import { Cookie, Request, Response, Router } from "std/http";
-import { LogLevel, Logger, Log } from "std/log";
+import { Log } from "std/log";
 import { Path } from "std/path";
 
 function main() {
@@ -19,13 +19,13 @@ function main() {
   // prints: ansi:ok
   console.log(`ansi:${Ansi.strip(Ansi.green("ok"))}`);
 
-  const log = new Logger({ level: LogLevel.Debug, format: "json", name: "api" });
+  const log = new Log.Logger({ level: Log.Level.Debug, format: "json", name: "api" });
   const reqLog = log.withFields([Log.field("reqId", "42")]);
-  const jsonLine = reqLog.formatEntry(LogLevel.Info, "started", [Log.field("port", "8080")]);
+  const jsonLine = reqLog.formatEntry(Log.Level.Info, "started", [Log.field("port", "8080")]);
   // prints: logJson:true:true:true
   console.log(`logJson:${jsonLine.includes('"level":"info"')}:${jsonLine.includes('"reqId":"42"')}:${jsonLine.includes('"port":"8080"')}`);
   // prints: logLvl:true
-  console.log(`logLvl:${Log.parseLevel("WARN") === LogLevel.Warn}`);
+  console.log(`logLvl:${Log.parseLevel("WARN") === Log.Level.Warn}`);
 
   const cookies = Cookie.parse("session=abc=123; theme=dark");
   const setCookie = Cookie.serialize("session", "xyz", {

@@ -3,71 +3,6 @@ import { Env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
 import { DateTime } from "std/time";
 
-export enum LogLevel {
-  Debug,
-  Info,
-  Warn,
-  Error,
-  Off,
-}
-
-export type LogField = {
-  key: string;
-  value: string;
-};
-
-export type LogOptions = {
-  level: LogLevel?;
-  format: "text" | "json"?;
-  name: string?;
-};
-
-export class Log {
-  static field(key: string, value: string): LogField {
-    return { key, value };
-  }
-
-  static parseLevel(raw: string): LogLevel? {
-    const lower = raw.trim().toLowerCase();
-    if (lower === "debug") {
-      return LogLevel.Debug;
-    }
-    if (lower === "info") {
-      return LogLevel.Info;
-    }
-    if (lower === "warn" || lower === "warning") {
-      return LogLevel.Warn;
-    }
-    if (lower === "error") {
-      return LogLevel.Error;
-    }
-    if (lower === "off" || lower === "none") {
-      return LogLevel.Off;
-    }
-    return null;
-  }
-}
-
-function levelRank(level: LogLevel): u8 {
-  switch (level) {
-    case LogLevel.Debug: return 0;
-    case LogLevel.Info: return 1;
-    case LogLevel.Warn: return 2;
-    case LogLevel.Error: return 3;
-    case LogLevel.Off: return 4;
-  }
-}
-
-function levelLabel(level: LogLevel): string {
-  switch (level) {
-    case LogLevel.Debug: return "DEBUG";
-    case LogLevel.Info: return "INFO";
-    case LogLevel.Warn: return "WARN";
-    case LogLevel.Error: return "ERROR";
-    case LogLevel.Off: return "OFF";
-  }
-}
-
 function escapeJsonString(text: string): string {
   const raw = stringToBytes(text);
   const out: Bytes = [];
@@ -99,131 +34,196 @@ function formatTextValue(val: string): string {
   return val.clone();
 }
 
-export class Logger {
-  private level: LogLevel;
-  private jsonMode: boolean;
-  private name: string?;
-  private baseFields: LogField[];
+export namespace Log {
+  export enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+    Off,
+  }
 
-  constructor(
-    options: LogOptions = { level: null, format: null, name: null },
-    baseFields: LogField[] = [],
-  ) {
-    let resolved = LogLevel.Info;
-    if (options.level !== null) {
-      resolved = options.level;
-    } else {
-      const envLevel = Env.get("JOLT_LOG");
-      if (envLevel !== null) {
-        const parsed = Log.parseLevel(envLevel);
-        if (parsed !== null) {
-          resolved = parsed;
+  export type Field = {
+    key: string;
+    value: string;
+  };
+
+  export type Options = {
+    level: Level?;
+    format: "text" | "json"?;
+    name: string?;
+  };
+
+  export function field(key: string, value: string): Field {
+    return { key, value };
+  }
+
+  export function parseLevel(raw: string): Level? {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "debug") {
+      return Level.Debug;
+    }
+    if (lower === "info") {
+      return Level.Info;
+    }
+    if (lower === "warn" || lower === "warning") {
+      return Level.Warn;
+    }
+    if (lower === "error") {
+      return Level.Error;
+    }
+    if (lower === "off" || lower === "none") {
+      return Level.Off;
+    }
+    return null;
+  }
+
+  function levelRank(level: Level): u8 {
+    switch (level) {
+      case Level.Debug: return 0;
+      case Level.Info: return 1;
+      case Level.Warn: return 2;
+      case Level.Error: return 3;
+      case Level.Off: return 4;
+    }
+  }
+
+  function levelLabel(level: Level): string {
+    switch (level) {
+      case Level.Debug: return "DEBUG";
+      case Level.Info: return "INFO";
+      case Level.Warn: return "WARN";
+      case Level.Error: return "ERROR";
+      case Level.Off: return "OFF";
+    }
+  }
+
+  export class Logger {
+    private level: Level;
+    private jsonMode: boolean;
+    private name: string?;
+    private baseFields: Field[];
+
+    constructor(
+      options: Options = { level: null, format: null, name: null },
+      baseFields: Field[] = [],
+    ) {
+      let resolved = Level.Info;
+      if (options.level !== null) {
+        resolved = options.level;
+      } else {
+        const envLevel = Env.get("JOLT_LOG");
+        if (envLevel !== null) {
+          const parsed = parseLevel(envLevel);
+          if (parsed !== null) {
+            resolved = parsed;
+          }
         }
       }
-    }
-    this.level = resolved;
-    this.jsonMode = options.format !== null && options.format === "json";
-    this.name = options.name !== null ? options.name.clone() : null;
-    this.baseFields = [];
-    for (let i: usize = 0; i < (baseFields.length as usize); i += 1) {
-      this.baseFields.push({
-        key: baseFields[i].key.clone(),
-        value: baseFields[i].value.clone(),
-      });
-    }
-  }
-
-  setLevel(level: LogLevel): void {
-    this.level = level;
-  }
-
-  getLevel(): LogLevel {
-    return this.level;
-  }
-
-  withFields(fields: LogField[]): Logger {
-    const merged: LogField[] = [];
-    for (let i: usize = 0; i < (this.baseFields.length as usize); i += 1) {
-      merged.push({
-        key: this.baseFields[i].key.clone(),
-        value: this.baseFields[i].value.clone(),
-      });
-    }
-    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-      merged.push({
-        key: fields[i].key.clone(),
-        value: fields[i].value.clone(),
-      });
-    }
-    return new Logger(
-      {
-        level: this.level,
-        format: this.jsonMode ? "json" : "text",
-        name: this.name !== null ? this.name.clone() : null,
-      },
-      merged,
-    );
-  }
-
-  formatEntry(level: LogLevel, message: string, fields: LogField[] = []): string {
-    const ts = DateTime.now().toIso();
-    const lbl = levelLabel(level);
-    if (this.jsonMode) {
-      const parts: string[] = [
-        `"ts":"${escapeJsonString(ts)}"`,
-        `"level":"${lbl.toLowerCase()}"`,
-      ];
-      if (this.name !== null) {
-        parts.push(`"logger":"${escapeJsonString(this.name)}"`);
+      this.level = resolved;
+      this.jsonMode = options.format !== null && options.format === "json";
+      this.name = options.name !== null ? options.name.clone() : null;
+      this.baseFields = [];
+      for (let i: usize = 0; i < (baseFields.length as usize); i += 1) {
+        this.baseFields.push({
+          key: baseFields[i].key.clone(),
+          value: baseFields[i].value.clone(),
+        });
       }
-      parts.push(`"msg":"${escapeJsonString(message)}"`);
+    }
+
+    setLevel(level: Level): void {
+      this.level = level;
+    }
+
+    getLevel(): Level {
+      return this.level;
+    }
+
+    withFields(fields: Field[]): Logger {
+      const merged: Field[] = [];
       for (let i: usize = 0; i < (this.baseFields.length as usize); i += 1) {
-        parts.push(
-          `"${escapeJsonString(this.baseFields[i].key)}":"${escapeJsonString(this.baseFields[i].value)}"`,
-        );
+        merged.push({
+          key: this.baseFields[i].key.clone(),
+          value: this.baseFields[i].value.clone(),
+        });
       }
       for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-        parts.push(
-          `"${escapeJsonString(fields[i].key)}":"${escapeJsonString(fields[i].value)}"`,
-        );
+        merged.push({
+          key: fields[i].key.clone(),
+          value: fields[i].value.clone(),
+        });
       }
-      return `{${parts.join(",")}}`;
+      return new Logger(
+        {
+          level: this.level,
+          format: this.jsonMode ? "json" : "text",
+          name: this.name !== null ? this.name.clone() : null,
+        },
+        merged,
+      );
     }
-    let line = `${ts} ${lbl}`;
-    if (this.name !== null) {
-      line += ` [${this.name}]`;
+
+    formatEntry(level: Level, message: string, fields: Field[] = []): string {
+      const ts = DateTime.now().toIso();
+      const lbl = levelLabel(level);
+      if (this.jsonMode) {
+        const parts: string[] = [
+          `"ts":"${escapeJsonString(ts)}"`,
+          `"level":"${lbl.toLowerCase()}"`,
+        ];
+        if (this.name !== null) {
+          parts.push(`"logger":"${escapeJsonString(this.name)}"`);
+        }
+        parts.push(`"msg":"${escapeJsonString(message)}"`);
+        for (let i: usize = 0; i < (this.baseFields.length as usize); i += 1) {
+          parts.push(
+            `"${escapeJsonString(this.baseFields[i].key)}":"${escapeJsonString(this.baseFields[i].value)}"`,
+          );
+        }
+        for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+          parts.push(
+            `"${escapeJsonString(fields[i].key)}":"${escapeJsonString(fields[i].value)}"`,
+          );
+        }
+        return `{${parts.join(",")}}`;
+      }
+      let line = `${ts} ${lbl}`;
+      if (this.name !== null) {
+        line += ` [${this.name}]`;
+      }
+      line += ` ${message}`;
+      for (let i: usize = 0; i < (this.baseFields.length as usize); i += 1) {
+        line += ` ${this.baseFields[i].key}=${formatTextValue(this.baseFields[i].value)}`;
+      }
+      for (let i: usize = 0; i < (fields.length as usize); i += 1) {
+        line += ` ${fields[i].key}=${formatTextValue(fields[i].value)}`;
+      }
+      return line;
     }
-    line += ` ${message}`;
-    for (let i: usize = 0; i < (this.baseFields.length as usize); i += 1) {
-      line += ` ${this.baseFields[i].key}=${formatTextValue(this.baseFields[i].value)}`;
+
+    log(level: Level, message: string, fields: Field[] = []): void {
+      if (level === Level.Off || levelRank(level) < levelRank(this.level)) {
+        return;
+      }
+      const line = `${this.formatEntry(level, message, fields)}\n`;
+      Stderr.write(line) catch {};
     }
-    for (let i: usize = 0; i < (fields.length as usize); i += 1) {
-      line += ` ${fields[i].key}=${formatTextValue(fields[i].value)}`;
+
+    debug(message: string, fields: Field[] = []): void {
+      this.log(Level.Debug, message, fields);
     }
-    return line;
-  }
 
-  log(level: LogLevel, message: string, fields: LogField[] = []): void {
-    if (level === LogLevel.Off || levelRank(level) < levelRank(this.level)) {
-      return;
+    info(message: string, fields: Field[] = []): void {
+      this.log(Level.Info, message, fields);
     }
-    const line = `${this.formatEntry(level, message, fields)}\n`;
-    Stderr.write(line) catch {};
-  }
 
-  debug(message: string, fields: LogField[] = []): void {
-    this.log(LogLevel.Debug, message, fields);
-  }
+    warn(message: string, fields: Field[] = []): void {
+      this.log(Level.Warn, message, fields);
+    }
 
-  info(message: string, fields: LogField[] = []): void {
-    this.log(LogLevel.Info, message, fields);
-  }
-
-  warn(message: string, fields: LogField[] = []): void {
-    this.log(LogLevel.Warn, message, fields);
-  }
-
-  error(message: string, fields: LogField[] = []): void {
-    this.log(LogLevel.Error, message, fields);
+    error(message: string, fields: Field[] = []): void {
+      this.log(Level.Error, message, fields);
+    }
   }
 }

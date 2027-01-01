@@ -1393,31 +1393,44 @@ class Resolver {
       }
     }
     if (!it.exported) { return; }
-    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum || it.kind === ItemKind.Namespace) {
       const clsText = this.tree.text(it.name.symbol);
-      if (isJsonLib) {
+      if (isJsonLib && (it.kind === ItemKind.Class || it.kind === ItemKind.Enum)) {
         if (clsText === "JsonError") { this.names.jsonErrorStmt = stmtId; }
         else if (clsText === "JsonValue") { this.names.jsonValueStmt = stmtId; }
       }
-      if (it.kind === ItemKind.Class) {
-        const isOsClass = library === "std/os" && clsText === "Os";
-        const isTimeClass = (library === "std/time" || library.startsWith("std/time/")) && clsText === "Time";
-        const isJsonClass = isJsonLib && clsText === "Json";
-        if (isOsClass || isTimeClass || isJsonClass) {
-          for (let i: u32 = 0; i < it.f; i += 1) {
-            const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
-            if (
-              m.kind === ClassMemberKind.Method &&
-              m.modifiers.isStatic &&
-              m.name.kind === PropertyNameKind.Name
-            ) {
-              const mText = this.tree.text(m.name.id);
-              if (isOsClass && mText === "exit") { this.names.osExitFn = m.a; }
-              else if (isTimeClass && mText === "timeout") { this.names.timeTimeoutFn = m.a; }
-              else if (isJsonClass && mText === "parse") { this.names.jsonClassParseFn = m.a; }
-              else if (isJsonClass && mText === "stringify") { this.names.jsonClassStringifyFn = m.a; }
-            }
+      const isOs = library === "std/os" && clsText === "Os";
+      const isTime = (library === "std/time" || library.startsWith("std/time/")) && clsText === "Time";
+      const isJson = isJsonLib && clsText === "Json";
+      if (it.kind === ItemKind.Class && (isOs || isTime || isJson)) {
+        for (let i: u32 = 0; i < it.f; i += 1) {
+          const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+          if (
+            m.kind === ClassMemberKind.Method &&
+            m.modifiers.isStatic &&
+            m.name.kind === PropertyNameKind.Name
+          ) {
+            const mText = this.tree.text(m.name.id);
+            if (isOs && mText === "exit") { this.names.osExitFn = m.a; }
+            else if (isTime && mText === "timeout") { this.names.timeTimeoutFn = m.a; }
+            else if (isJson && mText === "parse") { this.names.jsonClassParseFn = m.a; }
+            else if (isJson && mText === "stringify") { this.names.jsonClassStringifyFn = m.a; }
           }
+        }
+      } else if (it.kind === ItemKind.Namespace && (isOs || isTime || isJson)) {
+        for (let i: u32 = 0; i < it.b; i += 1) {
+          const childStmtId = this.tree.extraIds[(it.a + i) as usize];
+          const childSt = this.tree.stmt(childStmtId);
+          if (childSt.kind !== StmtKind.Item) { continue; }
+          const childIt = this.tree.itemNode(childSt.a);
+          if (!childIt.exported || childIt.kind !== ItemKind.Function) { continue; }
+          const fn = this.tree.fnNode(childIt.a);
+          if (!fn.hasName) { continue; }
+          const mText = this.tree.text(fn.name.symbol);
+          if (isOs && mText === "exit") { this.names.osExitFn = childIt.a; }
+          else if (isTime && mText === "timeout") { this.names.timeTimeoutFn = childIt.a; }
+          else if (isJson && mText === "parse") { this.names.jsonClassParseFn = childIt.a; }
+          else if (isJson && mText === "stringify") { this.names.jsonClassStringifyFn = childIt.a; }
         }
       }
     }

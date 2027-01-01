@@ -4,7 +4,7 @@ import { Fs, IoError } from "std/fs";
 import { Http, Request, Response } from "std/http";
 import { Stderr, Stdin, Stdout, Utf8 } from "std/io";
 import { Json, JsonError } from "std/json";
-import { Log, LogLevel } from "std/log";
+import { Log } from "std/log";
 import { Float, Int } from "std/math";
 import { Mem } from "std/mem";
 import { Env, Os, Signal } from "std/os";
@@ -143,7 +143,7 @@ describe("Noun.verb standard library APIs", () => {
 
     const lf = Log.field("req", "42");
     Assert.eq(lf.key, "req");
-    Assert.eq(Log.parseLevel("warn"), LogLevel.Warn);
+    Assert.eq(Log.parseLevel("warn"), Log.Level.Warn);
 
     Assert.ok(Float.PI > 3.14 && Float.PI < 3.15);
     Assert.ok(Float.TAU > 6.28 && Float.TAU < 6.29);

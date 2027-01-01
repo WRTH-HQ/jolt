@@ -1,5 +1,5 @@
 // projects #the-standard-library: `std/os` handles `SIGINT`, `SIGTERM`, and `SIGHUP` via `onShutdown` and `onSignal`
-import { OsSignal, Signal } from "std/os";
+import { Signal } from "std/os";
 import { Command, Process } from "std/process";
 import { Time } from "std/time";
 

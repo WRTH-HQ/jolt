@@ -763,8 +763,6 @@ function stdNounEntries(): StdNounEntry[] {
     { name: "Cli", module: "std/cli" },
     { name: "Ansi", module: "std/cli" },
     { name: "Log", module: "std/log" },
-    { name: "Logger", module: "std/log" },
-    { name: "LogLevel", module: "std/log" },
     { name: "Float", module: "std/math" },
     { name: "Int", module: "std/math" },
     { name: "BigInt", module: "std/math" },
