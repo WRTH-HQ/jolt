@@ -1,7 +1,7 @@
 # Releases
 
 Each release is the git tag of the same name. The newest is first. The
-version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
+version numbers are explained in [the roadmap](docs/explanation/architecture-and-roadmap.md#versions).
 
 ## v0.8.15
 

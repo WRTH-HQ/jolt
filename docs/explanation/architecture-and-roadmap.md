@@ -1,6 +1,6 @@
 # Architecture and Roadmap
 
-Jolt is **fully self-hosted** on **LLVM 21** (currently in the `0.8.x` series, at `0.8.8`) with standalone prebuilt toolchains for Linux, macOS, and Windows. Understanding how the compiler is structured explains why diagnostics stay consistent across the CLI and IDE, how Jolt compiles itself without external runtimes, and what remains before `v1.0.0`.
+Jolt is **fully self-hosted** on **LLVM 21** (currently in the `0.8.x` series) with standalone prebuilt toolchains for Linux, macOS, and Windows. Understanding how the compiler is structured explains why diagnostics stay consistent across the CLI and IDE, how Jolt compiles itself without external runtimes, and what remains before `v1.0.0`.
 
 > **Pre-`v1.0.0` stability notice:** Jolt is in active `0.x` development. Until `v1.0.0` is released, language features, CLI flags, and standard library APIs **may break between releases**. Deprecated APIs are annotated with `@deprecated` where practical, and breaking changes are called out in [`CHANGELOG.md`](../../CHANGELOG.md).
 
@@ -81,7 +81,7 @@ Self-hosting (`0.7.x`) and core performance and tooling (`0.8.x`) make Jolt capa
 Pre-`1.0` releases use three numbers, `0.M.R`:
 
 - **`M`** identifies the milestone matching the table above (`0.7.x` self-hosting, `0.8.x` performance and tooling, `0.9.x` stabilization, and so on).
-- **`R`** increments with each release inside that milestone (`0.8.0`, `0.8.1`, ..., `0.8.8`) with no upper bound.
+- **`R`** increments with each release inside that milestone (`0.8.0`, `0.8.1`, `0.8.2`, ...) with no upper bound.
 - **Pre-`1.0.0` compatibility:** Until `v1.0.0`, breaking changes to syntax, standard library signatures, and CLI flags are permitted between releases.
 - **`v1.0.0`** will be cut once the language specification, ownership rules, and standard library APIs are ready for long-term stability guarantees.
 - Each release corresponds to a git tag (`v0.M.R`) matching `jolt --version`, with full notes in [`CHANGELOG.md`](../../CHANGELOG.md).
