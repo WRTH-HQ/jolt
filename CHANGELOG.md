@@ -3,6 +3,63 @@
 Each release is the git tag of the same name. The newest is first. The
 version numbers are explained in [the roadmap](docs/spec/roadmap.md#versions).
 
+## v0.8.15
+
+Release v0.8.15 includes 12 features, 2 fixes, 1 performance improvement, 12 refactors: add namespace declarations; add 1-2 GiB streaming and one-shot benchmarks vs OpenSSL; measure latency, CPU, RAM, and footprint vs OpenSSL.
+
+feat:
+- **compiler:** add namespace declarations ([`5a6e18d`](https://github.com/WRTH-HQ/jolt/commit/5a6e18d9f5f2baa9f8826ad7873a9e47619e9bbc23ea345928fb835357f29967))
+- **bench:** add 1-2 GiB streaming and one-shot benchmarks vs OpenSSL ([`ccd918e`](https://github.com/WRTH-HQ/jolt/commit/ccd918ee9445b9c000dbb00556c3bf3a433d8c716172e47a80d46c7042894acd))
+- **bench:** measure latency, CPU, RAM, and footprint vs OpenSSL ([`4a427a9`](https://github.com/WRTH-HQ/jolt/commit/4a427a99ef129547fa829efc0aa31c714e41978d4a13fffcff9499b26a2e84b3))
+- **cli:** add docs link footer to main help ([`a270399`](https://github.com/WRTH-HQ/jolt/commit/a270399f1e009045b5f654fd4311f10f5afb361ecdcc14a3ca62cb7375b4cdb0))
+- **cli:** redesign help, flags, tips, and project defaults ([`e77849b`](https://github.com/WRTH-HQ/jolt/commit/e77849bccd617c1a9cf1c1a71758a23651df1bd0660b07edc083688f73c449c6))
+- **crypto:** mark Ed25519, X25519, and secureEqual @mustUse ([`12e151a`](https://github.com/WRTH-HQ/jolt/commit/12e151a41eee6bf09a322279c64e24a61a8bfddda2cbd929fa0419a26285a5f1))
+- **tls:** add P-521/X448/Ed448, SNI, TLS 1.2 tickets, 0-RTT, QUIC ([`494a2b5`](https://github.com/WRTH-HQ/jolt/commit/494a2b521bedcdf0d6e0add5f679bd0ceda721dd6cb60efbba68dd9302a37cdf))
+- **x509:** add PKI checks, PBES2, cert gen, macOS roots ([`1517e9d`](https://github.com/WRTH-HQ/jolt/commit/1517e9d74e6527916aac0b073632eb4181ce0f7d30b9c94dc993a6c64703e124))
+- **crypto:** add P-521, secp256k1, X448, and Ed448 ([`312f0b9`](https://github.com/WRTH-HQ/jolt/commit/312f0b99b922d48683c47af0ef691da63a2ec904989dd4a13170c057b27d0f61))
+- **crypto:** add XChaCha20-Poly1305, AES-CTR/CBC, RSA-OAEP, and RSA keygen ([`670d379`](https://github.com/WRTH-HQ/jolt/commit/670d37964e7f88579051c97ceb03d5eefcba5c80c0a272e10cc119cf7f226990))
+- **crypto:** add streaming hashers, HMAC, BLAKE2b/3, Argon2id, and Scrypt ([`534a92e`](https://github.com/WRTH-HQ/jolt/commit/534a92eb91dc599846bf3420c78a8ab781838d3f9b1e31a271cb4aa26dff10de))
+- **compiler:** allow multiline templates in asm(...) ([`92fcbe2`](https://github.com/WRTH-HQ/jolt/commit/92fcbe268158f466abd7fc85f92e34671b4a84060ed5cfb4b9b035fa3eb04c2b))
+
+fix:
+- **install:** silence PowerShell progress bar on Windows ([`922d415`](https://github.com/WRTH-HQ/jolt/commit/922d4159f8b34a9e47771d8c68e8afa277f249857fd36aedc41316a71b45d0a0))
+- **windows:** enable UTF-8 console and fix jolt upgrade SHA256SUMS ([`6a828f6`](https://github.com/WRTH-HQ/jolt/commit/6a828f6f8bfe5ba04295ac59268341a48be0eb95c20718a065c3078c9b095c02))
+
+perf:
+- **crypto:** stitch AVX2 ChaCha20 with scalar BMI2 Poly1305 ([`e7b07be`](https://github.com/WRTH-HQ/jolt/commit/e7b07bee6497fa6657b733efb8fde14b1ff9a21980b575e37db045ead07b0777))
+
+refactor:
+- **std/time:** group calendar, timezone, and abort APIs under Time and Abort namespaces ([`3af6e41`](https://github.com/WRTH-HQ/jolt/commit/3af6e41cf5fdbe9c891a897d59f8f581b77bfa114e7c689bc8f339c163b30532))
+- **std:** convert remaining utility classes to namespaces and drop dead code ([`98cebca`](https://github.com/WRTH-HQ/jolt/commit/98cebca9d6648f0adfd67adac6d29c46d72ca3a53fa032c37d4c7d7e686a2531))
+- **std/math:** convert Float and Int to namespaces without wrappers ([`7d7b92b`](https://github.com/WRTH-HQ/jolt/commit/7d7b92b6062cf3f613051c8e5680b06e43cbcaa98da59960e23536a34dc1249e))
+- **std:** remove dead helpers, unused imports, and Rsa.generate wrapper ([`f54b718`](https://github.com/WRTH-HQ/jolt/commit/f54b71803d309e2ea7f0f8a949b31b8a28e769cb0c8b5141b8b4e8f349f4d8be))
+- **std:** convert std/log, std/os, and std/cli to namespaces ([`1387632`](https://github.com/WRTH-HQ/jolt/commit/13876329457dfdda375485457f9bea6ed41a3867f1ba9cc91c795bf77dd6ddcd))
+- **std/http:** group Http, Ws, Cookie, and Multipart under namespaces ([`f1cfc62`](https://github.com/WRTH-HQ/jolt/commit/f1cfc6272da6e12ba3b7f4a0c955841797c2abc7d5b7f3c8c70a8c71df42ccfc))
+- **std/crypto:** group algorithms and types under namespaces ([`fceb200`](https://github.com/WRTH-HQ/jolt/commit/fceb2000bf672894a58c9535f6ebbc08cc92b26fa303d12a5794e274fbb29016))
+- **std/net:** group Tcp, Udp, Unix, and Dns under protocol namespaces ([`9d2fd03`](https://github.com/WRTH-HQ/jolt/commit/9d2fd03bc61213629d72aae9a9be56cba0c775bacb2904aa0f762dc0e702c55e))
+- **std:** group std/net and std/crypto/tls APIs under Tls namespaces ([`2e891ec`](https://github.com/WRTH-HQ/jolt/commit/2e891ec4dd5dd882ad07a4e4570b3bbbaf23492bc63632bf02bf2cfc72b75ae6))
+- **net:** remove deprecated TlsStream and TlsListener wrappers ([`456e198`](https://github.com/WRTH-HQ/jolt/commit/456e198d03d18503fcde604e115a64f53b994e641f9686494349c651623d849d))
+- **crypto:** deduplicate software AES-GCM and prune dead helpers ([`7a7ebad`](https://github.com/WRTH-HQ/jolt/commit/7a7ebad0bac4e20337b51ec202f2fe7df3f3213578d88fad11c18ec5dc31b0c0))
+- **crypto:** deduplicate hot paths and flatten wrappers ([`c3b7c14`](https://github.com/WRTH-HQ/jolt/commit/c3b7c14d20dabe84b44388fa53111d34de2c38b61bbed6bc7355174fd2cd17da))
+
+test:
+- **net:** switch net-udp-and-tls to Tls.connect ([`a649ca2`](https://github.com/WRTH-HQ/jolt/commit/a649ca20ccc3845a5ab1796a8badf0259879b4193a50599882c5b57c4ee5510b))
+
+docs:
+- **time:** complete ZoneOffset, TimeZone, and ZonedDateTime reference ([`d751cb3`](https://github.com/WRTH-HQ/jolt/commit/d751cb358baba9d73a00c92ff44c8dcc011f364388a666a4edde1908924ef523))
+- **math:** clarify global Math prelude vs std/math namespaces ([`72a8630`](https://github.com/WRTH-HQ/jolt/commit/72a8630c3f2323d080519ad886d63563971412f2d54100c8c52a76c63858ba52))
+- sync std/net, std/crypto index, and bench/tls README ([`b760ef8`](https://github.com/WRTH-HQ/jolt/commit/b760ef8d5c9072bf023ada6cb213c2692ed80a70a681303b4ff44697c8a55947))
+- **std:** add unaudited crypto and TLS security notice ([`672be2f`](https://github.com/WRTH-HQ/jolt/commit/672be2ff0d83bcf5baebd20cca15d2d1faa05226541e4c38f7f8a79816865b6f))
+- **std:** document pure-Jolt crypto, X.509, TLS, and QUIC APIs ([`985c7ce`](https://github.com/WRTH-HQ/jolt/commit/985c7ce491a595a3dc80002c50e93dc9f23ce50a412fbb2ad3aa92816a97844f))
+
+chore:
+- drop dead TLS exchange helpers, dedupe exportItem, highlight namespace ([`090392a`](https://github.com/WRTH-HQ/jolt/commit/090392a3e426a076ed7aa065bffa0d0fa9a304602fd8201efa6a98d3f4d91ec9))
+
+other:
+- **crypto:** format inline asm blocks as multiline templates ([`7836ddb`](https://github.com/WRTH-HQ/jolt/commit/7836ddb04dbf9717c71d0c11cad894c9eb5672c0bc35645e7a2036ac11600101))
+
+**Full Changelog**: [`v0.8.13...v0.8.15`](https://github.com/WRTH-HQ/jolt/compare/v0.8.13...v0.8.15)
+
 ## v0.8.13
 
 Release v0.8.13 includes 11 features, 2 fixes, 14 performance improvements, 2 refactors: add @simd layout and AVX2/ARM64 SHA intrinsics; add AEAD-only TLS 1.2, TLS 1.3 PSK resumption, and fix ML-KEM modQ; add pure-Jolt TLS 1.3 with X25519MLKEM768 PQC and replace libssl.
