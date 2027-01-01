@@ -1,9 +1,30 @@
 {
   "name": "jolt",
   "displayName": "Jolt",
+  "publisher": "wckd",
   "description": "Language support (syntax highlighting, diagnostics, hover, definition, references, rename, quick-fixes, symbols, formatting, completions) for Jolt",
   "version": "0.8.15",
   "license": "MIT",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#120f15",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WRTH-HQ/jolt.git"
+  },
+  "homepage": "https://jolt-lang.dev",
+  "bugs": {
+    "url": "https://github.com/WRTH-HQ/jolt/issues"
+  },
+  "keywords": [
+    "jolt",
+    "jt",
+    "language",
+    "compiler",
+    "lsp"
+  ],
   "engines": {
     "vscode": "^1.75.0"
   },
@@ -14,6 +35,14 @@
     "onLanguage:jolt"
   ],
   "main": "./extension.js",
+  "files": [
+    "extension.js",
+    "icon.png",
+    "language-configuration.json",
+    "LICENSE",
+    "README.md",
+    "syntaxes/**"
+  ],
   "contributes": {
     "languages": [
       {

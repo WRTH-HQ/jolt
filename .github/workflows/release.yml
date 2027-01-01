@@ -11,6 +11,11 @@ on:
         description: "Release tag to build (defaults to newest release commit on main)"
         required: false
         default: ""
+      vscode_only:
+        description: "Only package and publish the VS Code extension (skip compiler builds)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -21,6 +26,7 @@ concurrency:
 
 jobs:
   resolve-tag:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vscode_only == true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -627,4 +633,69 @@ jobs:
             gh release upload "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --clobber
           else
             gh release create "${TAG}" artifacts/jolt-* artifacts/SHA256SUMS --title "${TAG}" --notes-from-tag
+          fi
+
+  publish-vscode:
+    needs: [resolve-tag, publish]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && inputs.vscode_only == true) ||
+        (needs.resolve-tag.outputs.should_run == 'true' && needs.publish.result == 'success')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve-tag.outputs.commit || github.sha }}
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Package VS Code extension (.vsix)
+        id: pkg
+        run: |
+          VERSION="$(node -p "require('./editors/vscode/package.json').version")"
+          TAG="${{ needs.resolve-tag.outputs.tag }}"
+          if [ -z "${TAG}" ]; then
+            TAG="v${VERSION}"
+          fi
+          mkdir -p artifacts
+          (cd editors/vscode && npx --yes @vscode/vsce@4 package --no-dependencies -o "../../artifacts/jolt-vscode.vsix")
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "vsix=artifacts/jolt-vscode.vsix" >> "${GITHUB_OUTPUT}"
+
+      - name: Attach .vsix to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.pkg.outputs.tag }}
+          VSIX: ${{ steps.pkg.outputs.vsix }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${VSIX}" --clobber
+          else
+            echo "Release ${TAG} does not exist yet; skipping GitHub Release attachment"
+          fi
+
+      - name: Publish to Visual Studio Marketplace (OIDC)
+        run: npx --yes @vscode/vsce@4 publish --oidc --skip-duplicate --packagePath "${{ steps.pkg.outputs.vsix }}"
+
+      - name: Publish to Open VSX (when configured)
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          OVSX_TRUSTED: ${{ vars.OVSX_TRUSTED_PUBLISHING }}
+          VSIX: ${{ steps.pkg.outputs.vsix }}
+        run: |
+          if [ -n "${OVSX_PAT}" ]; then
+            npx --yes ovsx create-namespace wckd || true
+            npx --yes ovsx publish "${VSIX}" --skip-duplicate
+          elif [ "${OVSX_TRUSTED}" = "true" ]; then
+            npx --yes ovsx publish "${VSIX}" --trusted-publishing --skip-duplicate
+          else
+            echo "Open VSX publishing not configured yet; skipping"
           fi

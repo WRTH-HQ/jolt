@@ -34,6 +34,12 @@ powershell -c "irm https://raw.githubusercontent.com/WRTH-HQ/jolt/main/scripts/i
 
 Linux and Windows releases bundle LLVM and LLD. macOS uses Xcode Command Line Tools (`xcode-select --install`).
 
+VS Code extension (syntax highlighting + `jolt lsp`):
+
+```bash
+code --install-extension wckd.jolt
+```
+
 ## Example
 
 ```ts
