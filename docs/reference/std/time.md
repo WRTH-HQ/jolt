@@ -24,11 +24,11 @@ import {
 | --- | --- |
 | `TimeoutError` | Implements `Error`; returned by `Time.timeout` when the deadline expires |
 | `DateTimeError` | Implements `Error`; returned by `DateTime.fromUtc`, `DateTime.parse`, and timezone lookups |
-| `ZoneOffset` | Timezone offset details (`offsetMinutes`, `isDst`, `abbreviation`) |
+| `ZoneOffset` | Timezone offset details (`offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`) |
 
 ## Functions & Methods
 
-### `Time`
+### `Time` namespace
 
 | Signature | Description |
 | --- | --- |
@@ -52,8 +52,8 @@ Fields: `year`, `month` (1..12), `day` (1..31), `hour` (0..23), `minute` (0..59)
 
 | Type | Members |
 | --- | --- |
-| `TimeZone` | `TimeZone.utc()`, `TimeZone.fixed(offsetMinutes, name?)`, `TimeZone.local()`, `TimeZone.named(ianaName)` (reads system IANA TZif v2/v3 from `$TZDIR` or `/usr/share/zoneinfo/` with POSIX TZ fallback) |
-| `ZonedDateTime` | `ZonedDateTime.fromLocal(tz, y, m, d, ...)`, `toIso()` (`±HH:MM`), `toIsoZoned()` (`±HH:MM[Zone/Name]`), `offsetMinutes`, `isDst`, `abbreviation`, `toUtc(): DateTime` |
+| `TimeZone` | Constructors: `TimeZone.utc()`, `TimeZone.fixed(offsetMinutes, name?): Result<TimeZone, DateTimeError>`, `TimeZone.local()`, `TimeZone.named(ianaName): Result<TimeZone, DateTimeError>` (reads system IANA TZif v2/v3 from `$TZDIR` or `/usr/share/zoneinfo/` with POSIX TZ fallback). Instance: `name`, `offsetAt(utcSeconds): ZoneOffset`, `offsetSecondsAt(utcSeconds)`, `offsetMinutesAt(utcSeconds)`, `isDstAt(utcSeconds)`, `abbreviationAt(utcSeconds)` |
+| `ZonedDateTime` | Constructors: `ZonedDateTime.now(tz)`, `ZonedDateTime.fromMs(utcMs, tz)`, `ZonedDateTime.fromUtc(dt, tz)`, `ZonedDateTime.fromLocal(tz, y, m, d, h = 0, min = 0, s = 0, ms = 0): Result<ZonedDateTime, DateTimeError>`. Fields: `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`, `timeZoneName`. Methods: `toIso()` (`±HH:MM`), `toIsoZoned()` (`±HH:MM[Zone/Name]`), `toUtc(): DateTime`, `toMs()`, `toSeconds()`, `weekday()`, `dayOfYear()`, `startOfDay()`, `inZone(tz)`, `addMs`, `addSeconds`, `addDays`, `addMonths`, `addYears` |
 
 ### `AbortController` and `AbortSignal`
 
