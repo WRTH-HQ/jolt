@@ -3,7 +3,7 @@ import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
 import { Tls } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
-import { bytesAppendPtr, bytesAppendString, stringFromBytes, stringToBytes } from "std/sys/libc";
+import { bytesAppendPtr, bytesAppendString, stringToBytes } from "std/sys/libc";
 import { AbortSignal } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
 import {
@@ -239,23 +239,6 @@ function appendDataFrames(
   }
 }
 
-function encodeHeaderFrames(
-  streamId: u32,
-  headers: HpackHeader[],
-  endStream: boolean,
-  maxFrameSize: usize,
-): Bytes {
-  const out: Bytes = [];
-  appendHeaderFrames(out, streamId, headers, endStream, maxFrameSize);
-  return out;
-}
-
-function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Bytes {
-  const out: Bytes = [];
-  appendDataFrames(out, streamId, body, maxFrameSize);
-  return out;
-}
-
 function stripDataPayload(frame: H2Frame): Result<Bytes, HttpError> {
   const len = frame.payload.length as usize;
   if ((frame.flags & FLAG_PADDED) === 0) {
@@ -480,29 +463,6 @@ function tryPopH2Frame(mut buf: Bytes): H2Frame? {
   }
   consumeBytes(buf, popped.nextOff);
   return popped.frame;
-}
-
-async function readH2FrameTcp(
-  tcp: TcpConn,
-  mut buf: Bytes,
-): Promise<Result<H2Frame?, HttpError>> {
-  while (true) {
-    const ready = tryPopH2Frame(buf);
-    if (ready !== null) {
-      return Ok(ready);
-    }
-    const res = await tcp.readBytes(16384);
-    if (!res.ok) {
-      return Err(new HttpError("network", res.error.message));
-    }
-    if (res.value.length === 0) {
-      if (buf.length > 0) {
-        return Err(new HttpError("protocol", "truncated HTTP/2 frame payload"));
-      }
-      return Ok(null);
-    }
-    appendBytes(buf, res.value);
-  }
 }
 
 async function readH2FrameTls(
@@ -1896,30 +1856,6 @@ function findServerStream(streams: H2ServerStream[], streamId: u32): i64 {
     }
   }
   return -1;
-}
-
-function takeServerStream(mut streams: H2ServerStream[], idx: usize): H2ServerStream? {
-  let found: H2ServerStream? = null;
-  const kept: H2ServerStream[] = [];
-  let pos: usize = 0;
-  while (streams.length > 0) {
-    const item = streams.shift();
-    if (item !== null) {
-      if (pos === idx) {
-        found = item;
-      } else {
-        kept.push(item);
-      }
-    }
-    pos += 1;
-  }
-  while (kept.length > 0) {
-    const item = kept.shift();
-    if (item !== null) {
-      streams.push(item);
-    }
-  }
-  return found;
 }
 
 class H2ServerReply {

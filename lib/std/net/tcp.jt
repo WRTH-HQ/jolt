@@ -9,7 +9,6 @@ import {
   POLLOUT,
   SOCK_STREAM,
   bytesAdvance,
-  bytesAppendPtr,
   bytesFromPtr,
   bytesReserveTail,
   cstrBytes,

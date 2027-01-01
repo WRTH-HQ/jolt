@@ -869,11 +869,6 @@ export namespace Rsa {
     return { n: priv.n.clone(), e: priv.e.clone() };
   }
 
-  @mustUse
-  export function generate(bits: number = 2048): Result<CrtPrivateKey, CryptoError> {
-    return rsaGenerateKey(bits);
-  }
-
   function buildPssEm(modBytes: Bytes, hash: Hash, digest: Bytes): Result<Bytes, CryptoError> {
     const hLen = hashLen(hash);
     if ((digest.length as usize) !== hLen) {
@@ -1196,7 +1191,8 @@ export namespace Rsa {
     return Err(new CryptoError("RSA prime generation exceeded maximum attempts"));
   }
 
-  function rsaGenerateKey(bits: number): Result<CrtPrivateKey, CryptoError> {
+  @mustUse
+  export function generate(bits: number = 2048): Result<CrtPrivateKey, CryptoError> {
     if (bits !== 2048 && bits !== 3072 && bits !== 4096) {
       return Err(new CryptoError("RSA key size must be 2048, 3072, or 4096 bits"));
     }
