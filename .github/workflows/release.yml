@@ -692,7 +692,7 @@ jobs:
           VSIX: ${{ steps.pkg.outputs.vsix }}
         run: |
           if [ -n "${OVSX_PAT}" ]; then
-            npx --yes ovsx create-namespace wrth-hq || true
+            npx --yes ovsx create-namespace wckd || true
             npx --yes ovsx publish "${VSIX}" --skip-duplicate
           elif [ "${OVSX_TRUSTED}" = "true" ]; then
             npx --yes ovsx publish "${VSIX}" --trusted-publishing --skip-duplicate

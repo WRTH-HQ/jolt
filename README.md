@@ -37,7 +37,7 @@ Linux and Windows releases bundle LLVM and LLD. macOS uses Xcode Command Line To
 VS Code extension (syntax highlighting + `jolt lsp`):
 
 ```bash
-code --install-extension wrth-hq.jolt
+code --install-extension wckd.jolt
 ```
 
 ## Example
