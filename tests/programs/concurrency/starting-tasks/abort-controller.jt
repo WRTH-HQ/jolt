@@ -1,14 +1,14 @@
-// concurrency #starting-tasks: `AbortController` and `AbortSignal` cancel tasks cooperatively and wake `untilAborted`
-import { AbortController, AbortSignal, Time } from "std/time";
+// concurrency #starting-tasks: `Abort.Controller` and `Abort.Signal` cancel tasks cooperatively and wake `untilAborted`
+import { Abort, Time } from "std/time";
 
-async function pollWorker(signal: AbortSignal): Promise<string> {
+async function pollWorker(signal: Abort.Signal): Promise<string> {
   while (!signal.aborted) {
     await Time.sleep(5);
   }
   return signal.reason ?? "none";
 }
 
-async function waitWorker(signal: AbortSignal): Promise<string> {
+async function waitWorker(signal: Abort.Signal): Promise<string> {
   await signal.untilAborted();
   return signal.reason ?? "none";
 }
@@ -18,13 +18,13 @@ async function sleepDone(): Promise<string> {
   return "done";
 }
 
-async function waitAborted(signal: AbortSignal): Promise<string> {
+async function waitAborted(signal: Abort.Signal): Promise<string> {
   await signal.untilAborted();
   return "aborted";
 }
 
 async function main() {
-  const controller = new AbortController();
+  const controller = new Abort.Controller();
   const s1 = controller.signal;
   const s2 = controller.signal;
   // prints: false null
@@ -41,7 +41,7 @@ async function main() {
   // prints: shutdown shutdown true
   console.log(r1, r2, controller.signal.aborted);
 
-  const unused = new AbortController();
+  const unused = new Abort.Controller();
   const winner = await Promise.race([sleepDone(), waitAborted(unused.signal)]);
   // prints: done false
   console.log(winner, unused.signal.aborted);

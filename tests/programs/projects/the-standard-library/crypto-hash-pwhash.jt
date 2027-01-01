@@ -1,0 +1,195 @@
+// projects #the-standard-library: streaming hashers/HMAC, BLAKE2b, BLAKE3, Argon2id, and Scrypt
+import {
+  Argon2id,
+  Blake2b,
+  Blake3,
+  Crypto,
+  CryptoError,
+  Hex,
+  Hmac,
+  Scrypt,
+  Sha256,
+  Sha384,
+  Sha3_256,
+  Sha3_512,
+  Sha512,
+  Shake128,
+  Shake256,
+} from "std/crypto";
+import { Utf8 } from "std/io";
+
+function makeSeq(len: usize): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push((i % 251) as u8);
+  }
+  return out;
+}
+
+function makeFill(len: usize, val: u8): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(val);
+  }
+  return out;
+}
+
+function slicePart(src: Bytes, start: usize, end: usize): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = start; i < end; i += 1) {
+    out.push(src[i]);
+  }
+  return out;
+}
+
+function main(): Result<void, CryptoError> {
+  // 1. Streaming SHA-2 & SHA-3/SHAKE match one-shot across multi-block boundaries
+  const payload = makeSeq(400);
+  const h256 = Sha256.hasher();
+  const h384 = Sha384.hasher();
+  const h512 = Sha512.hasher();
+  const h3_256 = Sha3_256.hasher();
+  const h3_512 = Sha3_512.hasher();
+  const hs128 = Shake128.hasher();
+  const hs256 = Shake256.hasher();
+  let off: usize = 0;
+  while (off < 400) {
+    const end = off + 37 < 400 ? off + 37 : 400;
+    const chunk = slicePart(payload, off, end);
+    h256.update(chunk);
+    h384.update(chunk);
+    h512.update(chunk);
+    h3_256.update(chunk);
+    h3_512.update(chunk);
+    hs128.update(chunk);
+    hs256.update(chunk);
+    off = end;
+  }
+  const s128Stream = try hs128.squeeze(48);
+  const s128One = try Shake128.bytes(payload, 48);
+  const s256Stream = try hs256.squeeze(48);
+  const s256One = try Shake256.bytes(payload, 48);
+  h256.reset();
+  h256.updateText("abc");
+  const streamShaOk =
+    Crypto.secureEqual(h256.digest(), Sha256.bytes(Utf8.encode("abc"))) &&
+    Crypto.secureEqual(h384.digest(), Sha384.bytes(payload)) &&
+    Crypto.secureEqual(h512.digest(), Sha512.bytes(payload)) &&
+    Crypto.secureEqual(h3_256.digest(), Sha3_256.bytes(payload)) &&
+    Crypto.secureEqual(h3_512.digest(), Sha3_512.bytes(payload)) &&
+    Crypto.secureEqual(s128Stream, s128One) &&
+    Crypto.secureEqual(s256Stream, s256One);
+
+  // 2. Streaming HMAC (SHA-256, SHA-384, SHA-512)
+  const key = Utf8.encode("streaming-hmac-key-0123456789");
+  const m256 = Hmac.sha256(key);
+  const m384 = Hmac.sha384(key);
+  const m512 = Hmac.sha512(key);
+  m256.update(slicePart(payload, 0, 123));
+  m256.update(slicePart(payload, 123, 400));
+  m384.update(slicePart(payload, 0, 200));
+  m384.update(slicePart(payload, 200, 400));
+  m512.update(slicePart(payload, 0, 55));
+  m512.update(slicePart(payload, 55, 400));
+  const hmacOk =
+    m256.verify(Sha256.hmacBytes(key, payload)) &&
+    m384.verify(Sha384.hmacBytes(key, payload)) &&
+    m512.verify(Sha512.hmacBytes(key, payload)) &&
+    !m256.verify(Sha256.bytes(payload));
+
+  // 3. BLAKE2b (RFC 7693 + OpenSSL/Python hashlib vectors + streaming)
+  const b2Empty = try Blake2b.hash("", 64);
+  const b2Abc64 = try Blake2b.hash("abc", 64);
+  const b2Abc32 = try Blake2b.hash("abc", 32);
+  const b2Keyed = try Blake2b.keyed(Utf8.encode("secret-key"), Utf8.encode("hello jolt"), 32);
+  const seq200 = makeSeq(200);
+  const b2Seq = try Blake2b.bytes(seq200, 64);
+  const b2Stream = try Blake2b.hasher(64);
+  b2Stream.update(slicePart(seq200, 0, 128));
+  b2Stream.update(slicePart(seq200, 128, 200));
+  const blake2Ok =
+    b2Empty ===
+      "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce" &&
+    b2Abc64 ===
+      "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923" &&
+    b2Abc32 === "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319" &&
+    Hex.encode(b2Keyed) === "b6ac56a88556243c08871ebb0542ce1d590a3f60920979b4046bc7b7a897d9d6" &&
+    Hex.encode(b2Seq) ===
+      "fb3c1f0f56a56f8e316fdf5d853c8c872c39635d083634c3904fc3ac07d1b578e85ff0e480e92d44ade33b62e893ee32343e79ddf6ef292e89b582d312502314" &&
+    Crypto.secureEqual(b2Stream.digest(), b2Seq);
+
+  // 4. BLAKE3 (official BLAKE3 spec test vectors: empty, 3 B, 2048 B multi-chunk, keyed, deriveKey, XOF)
+  const b3Empty = Blake3.hash("");
+  const b3Three = try Blake3.bytes(makeSeq(3), 32);
+  const seq2048 = makeSeq(2048);
+  const b3Chunk2 = try Blake3.bytes(seq2048, 32);
+  const b3Stream = Blake3.hasher();
+  let b3Off: usize = 0;
+  while (b3Off < 2048) {
+    const end = b3Off + 113 < 2048 ? b3Off + 113 : 2048;
+    b3Stream.update(slicePart(seq2048, b3Off, end));
+    b3Off = end;
+  }
+  const b3Key = Utf8.encode("whats the Elvish word for friend");
+  const b3Keyed = try Blake3.keyed(b3Key, makeSeq(3), 32);
+  const b3Derived = try Blake3.deriveKey(
+    "BLAKE3 2019-12-27 16:29:52 test vectors context",
+    makeSeq(3),
+    32,
+  );
+  const b3Xof = try Blake3.bytes(makeSeq(3), 131);
+  const blake3Ok =
+    b3Empty === "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" &&
+    Hex.encode(b3Three) === "e1be4d7a8ab5560aa4199eea339849ba8e293d55ca0a81006726d184519e647f" &&
+    Hex.encode(b3Chunk2) === "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a" &&
+    Crypto.secureEqual(b3Stream.digest(), b3Chunk2) &&
+    Hex.encode(b3Keyed) === "39e67b76b5a007d4921969779fe666da67b5213b096084ab674742f0d5ec62b9" &&
+    Hex.encode(b3Derived) === "440aba35cb006b61fc17c0529255de438efc06a8c9ebf3f2ddac3b5a86705797" &&
+    b3Xof.length === 131 &&
+    Crypto.secureEqual(slicePart(b3Xof, 0, 32), b3Three);
+
+  // 5. Argon2id (RFC 9106 Section 5.3 KAT + PHC hash/verify)
+  const a2Kat = try Argon2id.derive(makeFill(32, 0x01), makeFill(16, 0x02), {
+    memoryKiB: 32,
+    timeCost: 3,
+    parallelism: 4,
+    hashLength: 32,
+    secret: makeFill(8, 0x03),
+    associatedData: makeFill(12, 0x04),
+  });
+  const phc = try Argon2id.hash("correct-horse-battery-staple", {
+    memoryKiB: 1024,
+    timeCost: 2,
+    parallelism: 1,
+    hashLength: 32,
+  });
+  const phcGood = try Argon2id.verify("correct-horse-battery-staple", phc);
+  const phcBad = try Argon2id.verify("wrong-password", phc);
+  const argon2Ok =
+    Hex.encode(a2Kat) === "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659" &&
+    phcGood &&
+    !phcBad;
+
+  // 6. Scrypt (RFC 7914 KAT #1 and #2)
+  const sc1 = try Scrypt.derive(Utf8.encode(""), Utf8.encode(""), {
+    cost: 16,
+    blockSize: 1,
+    parallelism: 1,
+    length: 64,
+  });
+  const sc2 = try Scrypt.derive(Utf8.encode("password"), Utf8.encode("NaCl"), {
+    cost: 1024,
+    blockSize: 8,
+    parallelism: 16,
+    length: 64,
+  });
+  const scryptOk =
+    Hex.encode(sc1) ===
+      "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906" &&
+    Hex.encode(sc2) ===
+      "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640";
+
+  // prints: true true true true true true
+  console.log(streamShaOk, hmacOk, blake2Ok, blake3Ok, argon2Ok, scryptOk);
+  return Ok();
+}

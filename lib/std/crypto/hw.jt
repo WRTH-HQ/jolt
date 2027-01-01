@@ -1,3 +1,4 @@
+import { wrap } from "std/math";
 import { Atomic, Pointer } from "std/mem";
 
 declare function jolt_ct_barrier_u64(x: u64): u64;
@@ -10,8 +11,6 @@ declare function jolt_x86_cpuid(leaf: u32, subleaf: u32, out: Pointer<u32>): voi
 export declare function jolt_v128_load(p: Pointer<u8>): u128;
 export declare function jolt_v128_store(p: Pointer<u8>, v: u128): void;
 export declare function jolt_v128_xor(a: u128, b: u128): u128;
-export declare function jolt_v128_and(a: u128, b: u128): u128;
-export declare function jolt_v128_or(a: u128, b: u128): u128;
 export declare function jolt_v128_add32(a: u128, b: u128): u128;
 export declare function jolt_v128_add64(a: u128, b: u128): u128;
 export declare function jolt_v128_bswap(a: u128): u128;
@@ -37,24 +36,6 @@ export declare function jolt_v128_shr32(a: u128, n: u32): u128;
 export declare function jolt_v128_shl64(a: u128, n: u32): u128;
 export declare function jolt_v128_shr64(a: u128, n: u32): u128;
 export declare function jolt_v128_alignr(hi: u128, lo: u128, n: u32): u128;
-
-@simd
-export type V256 = { a: u64; b: u64; c: u64; d: u64 };
-export declare function jolt_v256_pair(lo: u128, hi: u128): V256;
-export declare function jolt_v256_dup128(a: u128): V256;
-export declare function jolt_v256_load(p: Pointer<u8>): V256;
-export declare function jolt_v256_store(p: Pointer<u8>, v: V256): void;
-export declare function jolt_v256_xor(a: V256, b: V256): V256;
-export declare function jolt_v256_add32(a: V256, b: V256): V256;
-export declare function jolt_v256_add64(a: V256, b: V256): V256;
-export declare function jolt_v256_shl32(a: V256, n: u32): V256;
-export declare function jolt_v256_shr32(a: V256, n: u32): V256;
-export declare function jolt_v256_shl64(a: V256, n: u32): V256;
-export declare function jolt_v256_shr64(a: V256, n: u32): V256;
-export declare function jolt_v256_bswap32(a: V256): V256;
-export declare function jolt_v256_bswap64(a: V256): V256;
-export declare function jolt_v256_alignr128(hi: V256, lo: V256, n: u32): V256;
-export declare function jolt_v256_shuf32_128(a: V256, i0: u32, i1: u32, i2: u32, i3: u32): V256;
 
 @target("x86_64")
 export declare function jolt_x86_aesenc(state: u128, rk: u128): u128;
@@ -101,7 +82,6 @@ export const CPU_ARM_SHA2: u32 = 8;
 export const CPU_X86_AVX_AES_PCLMUL: u32 = 16;
 export const CPU_X86_AVX2_BMI2: u32 = 32;
 export const CPU_ARM_SHA512: u32 = 64;
-export const CPU_X86_ADX: u32 = 128;
 
 const CPU_INIT_FLAG: u32 = 0x8000_0000;
 const CPU_FEATURES_CACHE: Atomic<u32> = new Atomic<u32>(0);
@@ -112,6 +92,12 @@ export function ctBarrierU64(x: u64): u64 {
 
 export function ctBarrierU8(x: u8): u8 {
   return jolt_ct_barrier_u8(x);
+}
+
+export function ctEqU64(a: u64, b: u64): u64 {
+  const x = ctBarrierU64(a ^ b);
+  const nz = (x | wrap.sub(0 as u64, x)) >> 63;
+  return nz ^ 1;
 }
 
 export function wipePtr(ptr: Pointer<u8>, len: usize): void {
@@ -152,12 +138,8 @@ function detectCpuFeaturesRaw(): u32 {
         const hasBmi1 = (ebx & (1 << 3)) !== 0;
         const hasAvx2 = (ebx & (1 << 5)) !== 0;
         const hasBmi2 = (ebx & (1 << 8)) !== 0;
-        const hasAdx = (ebx & (1 << 19)) !== 0;
         if (hasAvx && hasOsxsave && hasAvx2 && hasBmi1 && hasBmi2) {
           flags |= CPU_X86_AVX2_BMI2;
-        }
-        if (hasAdx) {
-          flags |= CPU_X86_ADX;
         }
       }
     }

@@ -92,16 +92,14 @@ export function writtenType(
       return tyError();
     case AstTypeKind.Name: {
       const pathLen = tn.b as usize;
-      if (pathLen !== 1 && pathLen !== 2) {
-        return c.unbuilt(span, "types from an imported module");
-      }
-      const defn = names.typeDefinition(id);
-      if (pathLen === 2 && defn === null) {
+      if (pathLen === 0) {
         return tyError();
       }
-      const name = pathLen === 1
-        ? tree.extraNames[tn.a as usize].clone()
-        : tree.extraNames[(tn.a as usize) + 1].clone();
+      const defn = names.typeDefinition(id);
+      if (pathLen > 1 && defn === null) {
+        return tyError();
+      }
+      const name = tree.extraNames[(tn.a as usize) + pathLen - 1].clone();
       const text = tree.text(name.symbol);
       const args: TypeId[] = [];
       for (let i: usize = 0; i < (tn.d as usize); i += 1) {
@@ -126,6 +124,17 @@ export function writtenType(
       }
       if (defn.kind === TypeDefKind.Item) {
         const stmt = defn.id;
+        if (names.namespaceModule(stmt) !== null) {
+          c.diagnostics.push(
+            new Diagnostic(
+              ErrorName.UnknownType,
+              `\`${text}\` is a namespace, not a type`,
+              span,
+              "namespaces cannot be used as types",
+            ),
+          );
+          return tyError();
+        }
         const st = tree.stmt(stmt);
         if (st.kind === StmtKind.Item) {
           const item = tree.itemNode(st.a);

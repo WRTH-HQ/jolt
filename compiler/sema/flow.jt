@@ -927,8 +927,9 @@ export function readFlows(
   effects: Map<ExprId, Effect>,
 ): Flows {
   const allFns: FunctionId[] = [];
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const st = tree.stmt(tree.root[i]);
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const st = tree.stmt(topStmts[i]);
     if (st.kind === StmtKind.Item) {
       const it = tree.itemNode(st.a);
       if (it.kind === ItemKind.Function && it.flags === 0) {

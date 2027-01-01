@@ -1,6 +1,6 @@
 // projects #the-standard-library: pure-Jolt TLS 1.3 (PQC + mTLS + PSK) and AEAD TLS 1.2
 import { Crypto, CryptoError, X509 } from "std/crypto";
-import { Tls, TlsConn } from "std/crypto/tls";
+import { Tls } from "std/crypto/tls";
 
 const CA_CERT_PEM =
   "-----BEGIN CERTIFICATE-----\n" +
@@ -50,7 +50,7 @@ const CLI_KEY_PEM =
   "MC4CAQAwBQYDK2VwBCIEICoZmu+edOz87p9aqLQ74MXKbIdRMsTmXZYQzoo/KiZ5\n" +
   "-----END PRIVATE KEY-----\n";
 
-function drive(c: TlsConn, s: TlsConn): Result<void, CryptoError> {
+function drive(c: Tls.Conn, s: Tls.Conn): Result<void, CryptoError> {
   for (let round: i32 = 0; round < 10; round += 1) {
     const c2s = c.takeOutbound();
     if (c2s.length > 0) {

@@ -78,12 +78,12 @@ export function isValidUtf8Ptr(ptr: Pointer<u8>, len: usize): boolean {
   return true;
 }
 
-export class Utf8 {
-  static encode(text: string): Bytes {
+export namespace Utf8 {
+  export function encode(text: string): Bytes {
     return stringToBytes(text);
   }
 
-  static decode(bytes: Bytes): Result<string, Utf8Error> {
+  export function decode(bytes: Bytes): Result<string, Utf8Error> {
     if (!isValidUtf8Bytes(bytes)) {
       return Err(new Utf8Error("invalid UTF-8 sequence"));
     }

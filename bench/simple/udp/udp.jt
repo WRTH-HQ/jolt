@@ -1,5 +1,5 @@
 import { Utf8 } from "std/io";
-import { UdpSocket } from "std/net";
+import { Udp } from "std/net";
 import { Os } from "std/os";
 import { Time } from "std/time";
 
@@ -63,7 +63,7 @@ function printLatencyJson(
 }
 
 
-async function udpEchoLoop(sock: UdpSocket, expected: number): Promise<void> {
+async function udpEchoLoop(sock: Udp.Socket, expected: number): Promise<void> {
   for (let i = 0; i < expected; i += 1) {
     const r = await sock.recv(1024);
     if (!r.ok) {
@@ -76,7 +76,7 @@ async function udpEchoLoop(sock: UdpSocket, expected: number): Promise<void> {
 }
 
 async function runUdpClient(port: number, warmup: number, total: number): Promise<void> {
-  const cli = await UdpSocket.bind("127.0.0.1", 0) catch (_err) {
+  const cli = await Udp.bind("127.0.0.1", 0) catch (_err) {
     console.log("udp client bind err");
     Os.exit(1);
     return;
@@ -116,7 +116,7 @@ async function runUdpClient(port: number, warmup: number, total: number): Promis
 }
 
 async function benchUdp(): Promise<void> {
-  const srv = await UdpSocket.bind("127.0.0.1", 0) catch (_err) {
+  const srv = await Udp.bind("127.0.0.1", 0) catch (_err) {
     console.log("udp server bind err");
     Os.exit(1);
     return;

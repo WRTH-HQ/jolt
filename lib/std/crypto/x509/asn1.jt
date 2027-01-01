@@ -199,3 +199,210 @@ export function derParseTime(buf: Bytes, tag: u8, start: usize, end: usize): i64
   const days = daysFromCivil(year, month, day);
   return days * 86400 + hour * 3600 + min * 60 + sec;
 }
+
+function derConcat(parts: Bytes[]): Bytes {
+  let total: usize = 0;
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    total += parts[i].length as usize;
+  }
+  const out = bytesAlloc(total);
+  let off: usize = 0;
+  for (let i: usize = 0; i < (parts.length as usize); i += 1) {
+    const n = parts[i].length as usize;
+    if (n > 0) {
+      const _c = unsafe memcpy(out.pointer().add(off), parts[i].pointer(), n);
+      off += n;
+    }
+  }
+  return out;
+}
+
+export function derTlv(tag: u8, body: Bytes): Bytes {
+  const len = body.length as usize;
+  let hdrLen: usize = 2;
+  if (len >= 128) {
+    if (len < 256) {
+      hdrLen = 3;
+    } else if (len < 65536) {
+      hdrLen = 4;
+    } else {
+      hdrLen = 5;
+    }
+  }
+  const out = bytesAlloc(hdrLen + len);
+  unsafe {
+    const p = out.pointer();
+    p.write(tag);
+    if (len < 128) {
+      p.add(1).write(len as u8);
+    } else if (len < 256) {
+      p.add(1).write(0x81);
+      p.add(2).write(len as u8);
+    } else if (len < 65536) {
+      p.add(1).write(0x82);
+      p.add(2).write(((len >> 8) & 0xff) as u8);
+      p.add(3).write((len & 0xff) as u8);
+    } else {
+      p.add(1).write(0x83);
+      p.add(2).write(((len >> 16) & 0xff) as u8);
+      p.add(3).write(((len >> 8) & 0xff) as u8);
+      p.add(4).write((len & 0xff) as u8);
+    }
+    if (len > 0) {
+      const _c = memcpy(p.add(hdrLen), body.pointer(), len);
+    }
+  }
+  return out;
+}
+
+export function derSeq(parts: Bytes[]): Bytes {
+  return derTlv(0x30, derConcat(parts));
+}
+
+export function derSet(parts: Bytes[]): Bytes {
+  return derTlv(0x31, derConcat(parts));
+}
+
+export function derOid(oidBytes: u8[]): Bytes {
+  const n = oidBytes.length as usize;
+  const body = bytesAlloc(n);
+  unsafe {
+    for (let i: usize = 0; i < n; i += 1) {
+      body.pointer().add(i).write(oidBytes[i]);
+    }
+  }
+  return derTlv(0x06, body);
+}
+
+export function derIntBytes(unsignedBe: Bytes): Bytes {
+  const len = unsignedBe.length as usize;
+  let start: usize = 0;
+  unsafe {
+    while (start + 1 < len && unsignedBe.pointer().add(start).read() === 0) {
+      start += 1;
+    }
+    const rem = len > start ? len - start : 0;
+    if (rem === 0) {
+      const z = bytesAlloc(1);
+      z.pointer().write(0);
+      return derTlv(0x02, z);
+    }
+    const needPad = (unsignedBe.pointer().add(start).read() & 0x80) !== 0;
+    const body = bytesAlloc(rem + (needPad ? 1 : 0));
+    let dst: usize = 0;
+    if (needPad) {
+      body.pointer().write(0);
+      dst = 1;
+    }
+    const _c = memcpy(body.pointer().add(dst), unsignedBe.pointer().add(start), rem);
+    return derTlv(0x02, body);
+  }
+}
+
+export function derIntU64(val: u64): Bytes {
+  if (val === 0) {
+    const z = bytesAlloc(1);
+    unsafe z.pointer().write(0);
+    return derTlv(0x02, z);
+  }
+  const raw: Bytes = [];
+  let v = val;
+  while (v > 0) {
+    raw.push((v & 0xff) as u8);
+    v >>= 8;
+  }
+  const be = bytesAlloc(raw.length as usize);
+  unsafe {
+    const n = raw.length as usize;
+    for (let i: usize = 0; i < n; i += 1) {
+      be.pointer().add(i).write(raw[n - 1 - i]);
+    }
+  }
+  return derIntBytes(be);
+}
+
+export function derBitString(raw: Bytes): Bytes {
+  const len = raw.length as usize;
+  const body = bytesAlloc(1 + len);
+  unsafe {
+    body.pointer().write(0);
+    if (len > 0) {
+      const _c = memcpy(body.pointer().add(1), raw.pointer(), len);
+    }
+  }
+  return derTlv(0x03, body);
+}
+
+export function derOctetString(raw: Bytes): Bytes {
+  return derTlv(0x04, raw);
+}
+
+export function derNull(): Bytes {
+  return derTlv(0x05, []);
+}
+
+export function derBool(val: boolean): Bytes {
+  const b = bytesAlloc(1);
+  unsafe b.pointer().write(val ? 0xff : 0x00);
+  return derTlv(0x01, b);
+}
+
+function write2Digits(dst: Pointer<u8>, off: usize, val: i64): void {
+  const v = val < 0 ? 0 : val;
+  const hi = (Math.floor((v as f64) / 10.0) as i64) % 10;
+  const lo = v % 10;
+  unsafe {
+    dst.add(off).write((48 + hi) as u8);
+    dst.add(off + 1).write((48 + lo) as u8);
+  }
+}
+
+// RFC 5280 §4.1.2.5: UTCTime for 1950..2049, GeneralizedTime for >= 2050.
+export function derFormatTime(unixSec: i64): Bytes {
+  const z = (Math.floor((unixSec as f64) / 86400.0) as i64) + 719468;
+  const remDay = unixSec - (z - 719468) * 86400;
+  const hour = Math.floor((remDay as f64) / 3600.0) as i64;
+  const remHour = remDay - hour * 3600;
+  const min = Math.floor((remHour as f64) / 60.0) as i64;
+  const sec = remHour - min * 60;
+
+  const era = Math.floor(((z >= 0 ? z : z - 146096) as f64) / 146097.0) as i64;
+  const doe = z - era * 146097;
+  const yoe = Math.floor(
+    ((doe - (Math.floor((doe as f64) / 1460.0) as i64) + (Math.floor((doe as f64) / 36524.0) as i64) - (Math.floor((doe as f64) / 146096.0) as i64)) as f64) / 365.0,
+  ) as i64;
+  let y = yoe + era * 400;
+  const doy =
+    doe -
+    (365 * yoe + (Math.floor((yoe as f64) / 4.0) as i64) - (Math.floor((yoe as f64) / 100.0) as i64));
+  const mp = Math.floor(((5 * doy + 2) as f64) / 153.0) as i64;
+  const day = doy - (Math.floor(((153 * mp + 2) as f64) / 5.0) as i64) + 1;
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  if (month <= 2) {
+    y += 1;
+  }
+
+  if (y >= 1950 && y <= 2049) {
+    const body = bytesAlloc(13);
+    const p = body.pointer();
+    write2Digits(p, 0, y % 100);
+    write2Digits(p, 2, month);
+    write2Digits(p, 4, day);
+    write2Digits(p, 6, hour);
+    write2Digits(p, 8, min);
+    write2Digits(p, 10, sec);
+    unsafe p.add(12).write(90); // 'Z'
+    return derTlv(0x17, body);
+  }
+  const body = bytesAlloc(15);
+  const p = body.pointer();
+  write2Digits(p, 0, Math.floor((y as f64) / 100.0) as i64);
+  write2Digits(p, 2, y % 100);
+  write2Digits(p, 4, month);
+  write2Digits(p, 6, day);
+  write2Digits(p, 8, hour);
+  write2Digits(p, 10, min);
+  write2Digits(p, 12, sec);
+  unsafe p.add(14).write(90); // 'Z'
+  return derTlv(0x18, body);
+}

@@ -171,8 +171,8 @@ export class BufReader {
   }
 }
 
-export class Io {
-  static copy<R extends Reader, W extends Writer>(
+export namespace Io {
+  export function copy<R extends Reader, W extends Writer>(
     dst: W,
     src: R,
     chunkSize: number = 65536,
@@ -190,7 +190,7 @@ export class Io {
     return Ok(total);
   }
 
-  static readAll<R extends Reader>(
+  export function readAll<R extends Reader>(
     src: R,
     chunkSize: number = 65536,
   ): Result<Bytes, IoError> {
@@ -206,16 +206,16 @@ export class Io {
     return Ok(out);
   }
 
-  static readText<R extends Reader>(src: R): Result<string, IoError> {
-    const bytes = try Io.readAll(src);
+  export function readText<R extends Reader>(src: R): Result<string, IoError> {
+    const bytes = try readAll(src);
     if (!isValidUtf8Bytes(bytes)) {
       return Err(new IoError("not-text", "stream contains invalid UTF-8"));
     }
     return Ok(stringFromBytes(bytes));
   }
 
-  static readLines<R extends Reader>(src: R): Result<string[], IoError> {
-    const buf = try Io.readAll(src);
+  export function readLines<R extends Reader>(src: R): Result<string[], IoError> {
+    const buf = try readAll(src);
     const len = buf.length as usize;
     if (len === 0) {
       return Ok([]);
@@ -243,7 +243,7 @@ export class Io {
     return Ok(lines);
   }
 
-  static readLine<R extends Reader>(
+  export function readLine<R extends Reader>(
     mut reader: BufReader,
     mut src: R,
   ): Result<string?, IoError> {
@@ -264,14 +264,14 @@ export class Io {
     }
   }
 
-  static forEachLine<R extends Reader>(
+  export function forEachLine<R extends Reader>(
     mut src: R,
     onLine: (line: string) => void,
     chunkSize: number = 65536,
   ): Result<void, IoError> {
     const reader = new BufReader(chunkSize);
     while (true) {
-      const line = try Io.readLine(reader, src);
+      const line = try readLine(reader, src);
       if (line === null) {
         return Ok();
       }

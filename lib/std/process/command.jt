@@ -317,14 +317,14 @@ export class Command {
   [Symbol.dispose](): void {}
 }
 
-export class Process {
-  static run(program: string, args: string[]): Result<Output, ProcessError> {
+export namespace Process {
+  export function run(program: string, args: string[]): Result<Output, ProcessError> {
     const cmd = new Command(program);
     cmd.args(args);
     return cmd.output();
   }
 
-  static cwd(): Result<string, ProcessError> {
+  export function cwd(): Result<string, ProcessError> {
     let buf: Array<u8, 4096> = Array.fill(0);
     const res = platformCwd(Pointer.of(buf[0]), 4096);
     if (res === null) {
@@ -334,7 +334,7 @@ export class Process {
     return Ok(stringFromPtr(res, len));
   }
 
-  static setCwd(dir: string): Result<void, ProcessError> {
+  export function setCwd(dir: string): Result<void, ProcessError> {
     const cdir = cstrBytes(dir);
     if (platformSetCwd(cdir.pointer()) !== 0) {
       return Err(procErrorFromErrno(errnoValue(), ""));
@@ -342,12 +342,7 @@ export class Process {
     return Ok();
   }
 
-  static pid(): number {
+  export function pid(): number {
     return platformPid() as number;
   }
 }
-
-export function run(program: string, args: string[]): Result<Output, ProcessError> { return Process.run(program, args); }
-export function cwd(): Result<string, ProcessError> { return Process.cwd(); }
-export function setCwd(dir: string): Result<void, ProcessError> { return Process.setCwd(dir); }
-export function pid(): number { return Process.pid(); }

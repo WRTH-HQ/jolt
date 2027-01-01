@@ -109,13 +109,13 @@ function fillTls13Nonce(dst: Pointer<u8>, iv: Bytes, seq: u64): void {
   }
 }
 
-export function tls13RecordNonce(iv: Bytes, seq: u64): Bytes {
+function tls13RecordNonce(iv: Bytes, seq: u64): Bytes {
   const nonce = bytesAlloc(12);
   fillTls13Nonce(nonce.pointer(), iv, seq);
   return nonce;
 }
 
-export function aeadEncryptSuite(
+function aeadEncryptSuite(
   suite: u16,
   key: Bytes,
   nonce: Bytes,
@@ -134,7 +134,7 @@ export function aeadEncryptSuite(
   return Err(new CryptoError("unsupported TLS 1.3 cipher suite"));
 }
 
-export function aeadDecryptSuite(
+function aeadDecryptSuite(
   suite: u16,
   key: Bytes,
   nonce: Bytes,
@@ -189,7 +189,7 @@ function writeRecordHeader(dst: Pointer<u8>, ctLen: usize): void {
   }
 }
 
-export function tls13EncryptChunk(
+function tls13EncryptChunk(
   state: TlsTrafficState,
   innerType: u8,
   payload: Bytes,

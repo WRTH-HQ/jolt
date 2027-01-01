@@ -1,10 +1,10 @@
 import { Deflate, Gzip, Zlib } from "std/compress";
 import { isValidUtf8Ptr } from "std/io/utf8";
 import { Pointer } from "std/mem";
-import { Tls, TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
-import { bytesAppendPtr, bytesAppendString, stringFromBytes, stringToBytes } from "std/sys/libc";
-import { AbortSignal } from "std/time";
+import { bytesAppendPtr, bytesAppendString, stringToBytes } from "std/sys/libc";
+import { Abort } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
 import {
   FetchOptions,
@@ -239,23 +239,6 @@ function appendDataFrames(
   }
 }
 
-function encodeHeaderFrames(
-  streamId: u32,
-  headers: HpackHeader[],
-  endStream: boolean,
-  maxFrameSize: usize,
-): Bytes {
-  const out: Bytes = [];
-  appendHeaderFrames(out, streamId, headers, endStream, maxFrameSize);
-  return out;
-}
-
-function encodeDataFrames(streamId: u32, body: Bytes, maxFrameSize: usize): Bytes {
-  const out: Bytes = [];
-  appendDataFrames(out, streamId, body, maxFrameSize);
-  return out;
-}
-
 function stripDataPayload(frame: H2Frame): Result<Bytes, HttpError> {
   const len = frame.payload.length as usize;
   if ((frame.flags & FLAG_PADDED) === 0) {
@@ -482,31 +465,8 @@ function tryPopH2Frame(mut buf: Bytes): H2Frame? {
   return popped.frame;
 }
 
-async function readH2FrameTcp(
-  tcp: TcpConn,
-  mut buf: Bytes,
-): Promise<Result<H2Frame?, HttpError>> {
-  while (true) {
-    const ready = tryPopH2Frame(buf);
-    if (ready !== null) {
-      return Ok(ready);
-    }
-    const res = await tcp.readBytes(16384);
-    if (!res.ok) {
-      return Err(new HttpError("network", res.error.message));
-    }
-    if (res.value.length === 0) {
-      if (buf.length > 0) {
-        return Err(new HttpError("protocol", "truncated HTTP/2 frame payload"));
-      }
-      return Ok(null);
-    }
-    appendBytes(buf, res.value);
-  }
-}
-
 async function readH2FrameTls(
-  tls: TlsStream,
+  tls: Tls.Stream,
   mut buf: Bytes,
 ): Promise<Result<H2Frame?, HttpError>> {
   while (true) {
@@ -539,7 +499,7 @@ async function writeH2RawTcp(tcp: TcpConn, data: Bytes): Promise<Result<void, Ht
   return Ok();
 }
 
-async function writeH2RawTls(tls: TlsStream, data: Bytes): Promise<Result<void, HttpError>> {
+async function writeH2RawTls(tls: Tls.Stream, data: Bytes): Promise<Result<void, HttpError>> {
   if (data.length === 0) {
     return Ok();
   }
@@ -551,7 +511,7 @@ async function writeH2RawTls(tls: TlsStream, data: Bytes): Promise<Result<void, 
 }
 
 export async function h2FetchOverTls(
-  tls: TlsStream,
+  tls: Tls.Stream,
   parsed: ParsedUrl,
   method: string,
   headers: Map<string, string>?,
@@ -874,7 +834,7 @@ type Http1ClientReply = {
 
 async function readHttp1ClientResponse(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   mut buf: Bytes,
 ): Promise<Result<Http1ClientReply, HttpError>> {
   let sep = findHeaderEnd(buf);
@@ -1106,7 +1066,7 @@ async function httpClientDriver(
   const scheme = parsed.tls ? "https" : "http";
   const authority = parsed.hostHeader.clone();
   let tcp: TcpConn? = null;
-  let tls: TlsStream? = null;
+  let tls: Tls.Stream? = null;
   let useH2 = false;
 
   if (parsed.tls) {
@@ -1632,7 +1592,7 @@ class Http1ConnState {
   public authority: string;
   public insecure: boolean;
   public tcp: TcpConn?;
-  public tls: TlsStream?;
+  public tls: Tls.Stream?;
   public buf: Bytes = [];
   public connected: boolean = true;
 
@@ -1641,7 +1601,7 @@ class Http1ConnState {
     authority: string,
     insecure: boolean,
     own tcp: TcpConn?,
-    own tls: TlsStream?,
+    own tls: Tls.Stream?,
   ) {
     this.parsed = parsed;
     this.authority = authority;
@@ -1738,6 +1698,54 @@ async function http1ClientPing(
   return Err(new HttpError("network", "HTTP/1.1 connection is closed"));
 }
 
+export async function connectHttpClient(
+  url: string,
+  options: HttpClientOptions? = null,
+): Promise<Result<HttpClient, HttpError>> {
+  const parsed = try parseHttpUrl(url);
+  const insecure = options !== null && options.insecure === true;
+  const mode: "auto" | "http1" | "http2" =
+    options !== null && options.protocol !== null ? options.protocol : "auto";
+  if (!parsed.tls && mode !== "http2") {
+    const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const authority = parsed.hostHeader.clone();
+    const ch = new Channel<Http1ConnState>(1);
+    const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, s, null));
+    return Ok(new HttpClient(null, ch, "http/1.1"));
+  }
+  if (parsed.tls && mode === "http1") {
+    const s = await Tls.connect(parsed.host, parsed.port, {
+      alpn: ["http/1.1"],
+      verify: !insecure,
+    }) catch (err) {
+      return Err(new HttpError("network", err.message));
+    };
+    const authority = parsed.hostHeader.clone();
+    const ch = new Channel<Http1ConnState>(1);
+    const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, null, s));
+    return Ok(new HttpClient(null, ch, "http/1.1"));
+  }
+  const cmds = new Channel<H2ClientReqCmd>(64);
+  const readyCh = new Channel<Result<string, HttpError>>(1);
+  const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
+  const ready = await readyCh.receive();
+  if (ready === null) {
+    cmds.close();
+    await driverTask;
+    return Err(new HttpError("network", "HTTP connection failed"));
+  }
+  if (!ready.ok) {
+    cmds.close();
+    await driverTask;
+    return Err(ready.error);
+  }
+  const client = new HttpClient(cmds, null, ready.value);
+  client.attachDriver(driverTask);
+  return Ok(client);
+}
+
 export class HttpClient {
   private cmds: Channel<H2ClientReqCmd>?;
   private driverTask: Promise<void>?;
@@ -1756,56 +1764,8 @@ export class HttpClient {
     this.proto = proto;
   }
 
-  private attachDriver(own task: Promise<void>): void {
+  attachDriver(own task: Promise<void>): void {
     this.driverTask = task;
-  }
-
-  static async connect(
-    url: string,
-    options: HttpClientOptions? = null,
-  ): Promise<Result<HttpClient, HttpError>> {
-    const parsed = try parseHttpUrl(url);
-    const insecure = options !== null && options.insecure === true;
-    const mode: "auto" | "http1" | "http2" =
-      options !== null && options.protocol !== null ? options.protocol : "auto";
-    if (!parsed.tls && mode !== "http2") {
-      const s = await TcpConn.connect(parsed.host, parsed.port) catch (err) {
-        return Err(new HttpError("network", err.message));
-      };
-      const authority = parsed.hostHeader.clone();
-      const ch = new Channel<Http1ConnState>(1);
-      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, s, null));
-      return Ok(new HttpClient(null, ch, "http/1.1"));
-    }
-    if (parsed.tls && mode === "http1") {
-      const s = await Tls.connect(parsed.host, parsed.port, {
-        alpn: ["http/1.1"],
-        verify: !insecure,
-      }) catch (err) {
-        return Err(new HttpError("network", err.message));
-      };
-      const authority = parsed.hostHeader.clone();
-      const ch = new Channel<Http1ConnState>(1);
-      const _put = ch.sendNow(new Http1ConnState(parsed, authority, insecure, null, s));
-      return Ok(new HttpClient(null, ch, "http/1.1"));
-    }
-    const cmds = new Channel<H2ClientReqCmd>(64);
-    const readyCh = new Channel<Result<string, HttpError>>(1);
-    const driverTask = httpClientDriver(parsed, insecure, mode, cmds.clone(), readyCh.clone());
-    const ready = await readyCh.receive();
-    if (ready === null) {
-      cmds.close();
-      await driverTask;
-      return Err(new HttpError("network", "HTTP connection failed"));
-    }
-    if (!ready.ok) {
-      cmds.close();
-      await driverTask;
-      return Err(ready.error);
-    }
-    const client = new HttpClient(cmds, null, ready.value);
-    client.attachDriver(driverTask);
-    return Ok(client);
   }
 
   protocol(): string {
@@ -1898,30 +1858,6 @@ function findServerStream(streams: H2ServerStream[], streamId: u32): i64 {
   return -1;
 }
 
-function takeServerStream(mut streams: H2ServerStream[], idx: usize): H2ServerStream? {
-  let found: H2ServerStream? = null;
-  const kept: H2ServerStream[] = [];
-  let pos: usize = 0;
-  while (streams.length > 0) {
-    const item = streams.shift();
-    if (item !== null) {
-      if (pos === idx) {
-        found = item;
-      } else {
-        kept.push(item);
-      }
-    }
-    pos += 1;
-  }
-  while (kept.length > 0) {
-    const item = kept.shift();
-    if (item !== null) {
-      streams.push(item);
-    }
-  }
-  return found;
-}
-
 class H2ServerReply {
   constructor(
     public streamId: u32,
@@ -1950,7 +1886,7 @@ async function waitH2Reply(ch: Channel<H2ServerReply>): Promise<H2ServerEvent> {
   return { kind: "reply", chunk: null, reply: r };
 }
 
-async function waitH2Abort(signal: AbortSignal): Promise<H2ServerEvent> {
+async function waitH2Abort(signal: Abort.Signal): Promise<H2ServerEvent> {
   await signal.untilAborted();
   return { kind: "abort", chunk: null, reply: null };
 }
@@ -1982,7 +1918,7 @@ async function runH2AsyncHandler(
 
 async function writeH2ServerRaw(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   data: Bytes,
 ): Promise<Result<void, HttpError>> {
   if (tls !== null) {
@@ -1996,9 +1932,9 @@ async function writeH2ServerRaw(
 
 export async function handleH2ServerConnection(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   initial: Bytes,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   stopHandle: usize,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -2216,9 +2152,9 @@ export async function handleH2ServerConnection(
 
 export async function handleH2ServerConnectionAsync(
   tcp: TcpConn?,
-  tls: TlsStream?,
+  tls: Tls.Stream?,
   initial: Bytes,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
   const buf = sliceBytes(initial, 24, initial.length as usize);

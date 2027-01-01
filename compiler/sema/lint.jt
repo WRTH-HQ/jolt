@@ -259,8 +259,9 @@ function lintUnusedVariables(
   }
 
   // Skip exported top-level variables and enum variants.
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const st = tree.stmt(tree.root[i]);
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const st = tree.stmt(topStmts[i]);
     if (st.kind !== StmtKind.Item) {
       continue;
     }
@@ -335,8 +336,9 @@ function lintDeadFunctions(
   mut out: Diagnostic[],
 ): void {
   const used = collectUsedFunctions(tree, names, types, hasMain, mainFn);
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stId = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stId = topStmts[i];
     const st = tree.stmt(stId);
     if (st.kind !== StmtKind.Item) {
       continue;
@@ -630,7 +632,8 @@ function lintDeprecated(
       it.kind === ItemKind.Class ||
       it.kind === ItemKind.Interface ||
       it.kind === ItemKind.TypeAlias ||
-      it.kind === ItemKind.Enum
+      it.kind === ItemKind.Enum ||
+      it.kind === ItemKind.Namespace
     ) {
       depItems.set(i as StmtId, msg);
     } else if (it.kind === ItemKind.Variable) {

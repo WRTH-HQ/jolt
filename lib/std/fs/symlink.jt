@@ -1,4 +1,3 @@
-import { Pointer } from "std/mem";
 import { FileInfo, IoError, fileInfoFromStat, fsErrorFromErrno } from "std/fs/file";
 import { isValidUtf8Bytes } from "std/io/utf8";
 import { cstrBytes, errnoValue, free, malloc, stringFromPtr } from "std/sys/libc";
@@ -63,16 +62,16 @@ function symlinkReadImpl(linkPath: string): Result<string, IoError> {
   return Err(new IoError("other", "symlink target exceeds maximum path length", linkPath));
 }
 
-export class Symlink {
-  static create(target: string, linkPath: string): Result<void, IoError> {
+export namespace Symlink {
+  export function create(target: string, linkPath: string): Result<void, IoError> {
     return symlinkCreateImpl(target, linkPath);
   }
 
-  static read(linkPath: string): Result<string, IoError> {
+  export function read(linkPath: string): Result<string, IoError> {
     return symlinkReadImpl(linkPath);
   }
 
-  static stat(linkPath: string): Result<FileInfo, IoError> {
+  export function stat(linkPath: string): Result<FileInfo, IoError> {
     const cLink = cstrBytes(linkPath);
     const st = platformLstatInfo(cLink.pointer());
     if (!st.ok) {

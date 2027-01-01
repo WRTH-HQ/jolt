@@ -11,6 +11,7 @@ import {
   NO_ID,
   PatternKind,
   PropertyNameKind,
+  StmtId,
   StmtKind,
   Tree,
   Visibility,
@@ -278,18 +279,15 @@ function slugifyPath(path: string): string {
   return clean.replaceAll("/", "_").replaceAll("\\", "_").replaceAll(".", "_");
 }
 
-function extractModule(path: string): DocModule? {
-  const rd = Fs.readText(path);
-  if (!rd.ok) {
-    return null;
-  }
-  const source = new SourceFile(path.clone(), rd.value);
-  const parsed = parse(source);
-  const tree = parsed.tree;
-  const items: DocItem[] = [];
-
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmtId = tree.root[i];
+function collectDocItems(
+  source: SourceFile,
+  tree: Tree,
+  stmts: StmtId[],
+  prefix: string,
+  mut items: DocItem[],
+): void {
+  for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+    const stmtId = stmts[i];
     const st = tree.stmt(stmtId);
     if (st.kind !== StmtKind.Item) {
       continue;
@@ -305,16 +303,18 @@ function extractModule(path: string): DocModule? {
     if (it.kind === ItemKind.Function) {
       const fn = tree.fnNode(it.a);
       if (!fn.hasName) { continue; }
+      const rawName = tree.text(fn.name.symbol);
       items.push({
         kind: "function",
-        name: tree.text(fn.name.symbol),
+        name: `${prefix}${rawName}`,
         signature: fnSignatureText(source, tree, it.a, false),
         doc,
         deprecated: dep,
         members: [],
       });
     } else if (it.kind === ItemKind.Class) {
-      const clsName = tree.text(it.name.symbol);
+      const rawName = tree.text(it.name.symbol);
+      const clsName = `${prefix}${rawName}`;
       let sig = `class ${clsName}`;
       if (it.b > 0) {
         const tpParts: string[] = [];
@@ -370,7 +370,7 @@ function extractModule(path: string): DocModule? {
         members,
       });
     } else if (it.kind === ItemKind.Interface) {
-      const iName = tree.text(it.name.symbol);
+      const iName = `${prefix}${tree.text(it.name.symbol)}`;
       items.push({
         kind: "interface",
         name: iName,
@@ -380,7 +380,7 @@ function extractModule(path: string): DocModule? {
         members: [],
       });
     } else if (it.kind === ItemKind.TypeAlias) {
-      const tName = tree.text(it.name.symbol);
+      const tName = `${prefix}${tree.text(it.name.symbol)}`;
       const rhs = it.c !== NO_ID ? source.slice(tree.typeSpan(it.c)).trim() : "";
       const sig = rhs.byteLength > 0 && rhs.byteLength <= 120
         ? `type ${tName} = ${rhs}`
@@ -394,7 +394,7 @@ function extractModule(path: string): DocModule? {
         members: [],
       });
     } else if (it.kind === ItemKind.Enum) {
-      const eName = tree.text(it.name.symbol);
+      const eName = `${prefix}${tree.text(it.name.symbol)}`;
       const members: DocMember[] = [];
       for (let m: u32 = 0; m < it.c; m += 1) {
         const em = tree.extraEnumMembers[(it.b + m) as usize];
@@ -420,7 +420,7 @@ function extractModule(path: string): DocModule? {
         const decl = tree.extraDeclarators[(it.a + d) as usize];
         const pat = tree.pattern(decl.pattern);
         if (pat.kind === PatternKind.Name) {
-          const vName = tree.text(tree.extraNames[pat.a as usize].symbol);
+          const vName = `${prefix}${tree.text(tree.extraNames[pat.a as usize].symbol)}`;
           let sig = `const ${vName}`;
           if (decl.ty !== NO_ID) {
             sig += `: ${source.slice(tree.typeSpan(decl.ty)).trim()}`;
@@ -435,8 +435,35 @@ function extractModule(path: string): DocModule? {
           });
         }
       }
+    } else if (it.kind === ItemKind.Namespace) {
+      const nsName = `${prefix}${tree.text(it.name.symbol)}`;
+      items.push({
+        kind: "namespace",
+        name: nsName.clone(),
+        signature: `namespace ${nsName}`,
+        doc,
+        deprecated: dep,
+        members: [],
+      });
+      const body: StmtId[] = [];
+      for (let k: u32 = 0; k < it.b; k += 1) {
+        body.push(tree.extraIds[(it.a + k) as usize]);
+      }
+      collectDocItems(source, tree, body, `${nsName}.`, items);
     }
   }
+}
+
+function extractModule(path: string): DocModule? {
+  const rd = Fs.readText(path);
+  if (!rd.ok) {
+    return null;
+  }
+  const source = new SourceFile(path.clone(), rd.value);
+  const parsed = parse(source);
+  const tree = parsed.tree;
+  const items: DocItem[] = [];
+  collectDocItems(source, tree, tree.root, "", items);
 
   if (items.length === 0) {
     return null;

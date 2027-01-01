@@ -2,7 +2,6 @@ import { Gzip } from "std/compress";
 import { Sha256 } from "std/crypto";
 import {
   Http,
-  HttpClient,
   Request,
   Response,
 } from "std/http";
@@ -93,7 +92,7 @@ async function apiClientWorker(
   workerId: number,
   reqCount: number,
 ): Promise<{ errors: number; dropped: number; lats: number[] }> {
-  const clientRes = await HttpClient.connect(baseUrl, { protocol: "http1" });
+  const clientRes = await Http.connect(baseUrl, { protocol: "http1" });
   if (!clientRes.ok) {
     return { errors: reqCount, dropped: 1, lats: [] };
   }

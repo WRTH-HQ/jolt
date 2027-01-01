@@ -186,3 +186,20 @@ export function styleCyan(text: string, color: boolean): string {
 export function styleBoldCyan(text: string, color: boolean): string {
   return wrapAnsi("1;36", text, color);
 }
+
+export function styleBrightYellow(text: string, color: boolean): string {
+  return wrapAnsi("93", text, color);
+}
+
+export function styleBrightBlue(text: string, color: boolean): string {
+  return wrapAnsi("94", text, color);
+}
+
+export function styleBrightMagenta(text: string, color: boolean): string {
+  return wrapAnsi("95", text, color);
+}
+
+export function styleBrightCyan(text: string, color: boolean): string {
+  return wrapAnsi("96", text, color);
+}
+

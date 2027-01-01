@@ -1,0 +1,97 @@
+// projects #the-standard-library: XChaCha20-Poly1305, AES-CTR/CBC, RSA-OAEP, and RSA key generation
+import {
+  AesCbc,
+  AesCtr,
+  Crypto,
+  CryptoError,
+  Hex,
+  Rsa,
+  XChaCha20Poly1305,
+} from "std/crypto";
+import { Utf8 } from "std/io";
+
+function rangeBytes(start: u8, len: usize): Bytes {
+  const out: Bytes = [];
+  for (let i: usize = 0; i < len; i += 1) {
+    out.push(((start as usize) + i) as u8);
+  }
+  return out;
+}
+
+function main(): Result<void, CryptoError> {
+  // 1. XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha Section A.3.1 KAT)
+  const xKey = try Hex.decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+  const xNonce = try Hex.decode("404142434445464748494a4b4c4d4e4f5051525354555657");
+  const xAad = try Hex.decode("50515253c0c1c2c3c4c5c6c7");
+  const xPt = Utf8.encode("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
+  const xSealed = try XChaCha20Poly1305.encrypt(xKey, xNonce, xPt, xAad);
+  const xOpened = try XChaCha20Poly1305.decrypt(xKey, xNonce, xSealed, xAad);
+  let xBad = xSealed.clone();
+  xBad[0] = xBad[0] ^ 1;
+  const xchachaOk =
+    Hex.encode(xSealed) ===
+      "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52ec0875924c1c7987947deafd8780acf49" &&
+    Crypto.secureEqual(xOpened, xPt) &&
+    !XChaCha20Poly1305.decrypt(xKey, xNonce, xBad, xAad).ok;
+
+  // 2. AES-128-CTR & AES-256-CTR (OpenSSL bit-identical)
+  const k16 = rangeBytes(0, 16);
+  const k32 = rangeBytes(0, 32);
+  const iv = rangeBytes(0x10, 16);
+  const msg = Utf8.encode("Hello Jolt AES modes! Testing multi-block CTR & CBC.");
+  const ctr128 = try AesCtr.encrypt(k16, iv, msg);
+  const ctr256 = try AesCtr.encrypt(k32, iv, msg);
+  const ctr128Dec = try AesCtr.decrypt(k16, iv, ctr128);
+  const ctr256Dec = try AesCtr.decrypt(k32, iv, ctr256);
+  const aesCtrOk =
+    Hex.encode(ctr128) ===
+      "4f9b83188ef54901fc7ace50cbc7b2fefda6a077f92cd667350d140cecd9b37da655514a578997c80eb6c978f3f51b5a13b0259a" &&
+    Hex.encode(ctr256) ===
+      "a1a683e6dd1419899c00bc9773b488e396a52ee9dab49084c586f92d3a0b5da64a6c153f55a8801c8e3c35a67e1df52524fbf410" &&
+    Crypto.secureEqual(ctr128Dec, msg) &&
+    Crypto.secureEqual(ctr256Dec, msg);
+
+  // 3. AES-128-CBC & AES-256-CBC (OpenSSL PKCS#7 bit-identical + tamper rejection)
+  const cbc128 = try AesCbc.encrypt(k16, iv, msg);
+  const cbc256 = try AesCbc.encrypt(k32, iv, msg);
+  const cbc128Dec = try AesCbc.decrypt(k16, iv, cbc128);
+  const cbc256Dec = try AesCbc.decrypt(k32, iv, cbc256);
+  let cbcBad = cbc256.clone();
+  cbcBad[cbcBad.length - 1] = cbcBad[cbcBad.length - 1] ^ 0xff;
+  const aesCbcOk =
+    Hex.encode(cbc128) ===
+      "fc7edd6ac369d161a5a63cba7d0bc49262eefd831ae52aa60cebc286a5b582bd04d1c943a852a97d3475bdb74fc53fffa0b427593d0a067d9f4b66bbc1ba871e" &&
+    Hex.encode(cbc256) ===
+      "44549380f0537614d320b119ba0480a15a93fedc17894c14caf957980f750b92faabe4d184868481f5b7e2dc558d49a726cab6a2f3e0ed315142da9ab2a575a7" &&
+    Crypto.secureEqual(cbc128Dec, msg) &&
+    Crypto.secureEqual(cbc256Dec, msg) &&
+    !AesCbc.decrypt(k32, iv, cbcBad).ok;
+
+  // 4. RSA-2048 keygen + OAEP (SHA-256/SHA-384 + label) + PSS + PKCS#1 v1.5
+  const rsaPriv = try Rsa.generate(2048);
+  const rsaPub = Rsa.publicKey(rsaPriv);
+  const oaepMsg = Utf8.encode("secret session key material");
+  const oaepLabel = Utf8.encode("jolt-oaep-label");
+  const ct256 = try Rsa.encryptOaep(rsaPub, Rsa.Hash.Sha256, oaepMsg, oaepLabel);
+  const pt256Crt = try Rsa.decryptOaepCrt(rsaPriv, Rsa.Hash.Sha256, ct256, oaepLabel);
+  const pt256Raw = try Rsa.decryptOaep(
+    { n: rsaPriv.n.clone(), e: rsaPriv.e.clone(), d: rsaPriv.d.clone() },
+    Rsa.Hash.Sha256,
+    ct256,
+    oaepLabel,
+  );
+  const wrongLabelFail = !Rsa.decryptOaepCrt(rsaPriv, Rsa.Hash.Sha256, ct256, Utf8.encode("wrong")).ok;
+  const pssSig = try Rsa.signPssCrt(rsaPriv, Rsa.Hash.Sha256, msg);
+  const pkcs1Sig = try Rsa.signPkcs1Crt(rsaPriv, Rsa.Hash.Sha256, msg);
+  const rsaOk =
+    rsaPriv.n.length === 256 &&
+    Crypto.secureEqual(pt256Crt, oaepMsg) &&
+    Crypto.secureEqual(pt256Raw, oaepMsg) &&
+    wrongLabelFail &&
+    Rsa.verifyPss(rsaPub, Rsa.Hash.Sha256, msg, pssSig) &&
+    Rsa.verifyPkcs1(rsaPub, Rsa.Hash.Sha256, msg, pkcs1Sig);
+
+  // prints: true true true true
+  console.log(xchachaOk, aesCtrOk, aesCbcOk, rsaOk);
+  return Ok();
+}

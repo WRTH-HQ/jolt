@@ -1,0 +1,805 @@
+import { Pointer } from "std/mem";
+import {
+  bnCmp,
+  bnCmov,
+  bnCopy,
+  bnIsZero,
+  bnModAdd,
+  bnModSub,
+  bnMontExp,
+  bnMontMul,
+  bnMontReduce,
+  bnZero,
+} from "std/crypto/bigint";
+import { CryptoError } from "std/crypto/encoding";
+import { ctBarrierU8, wipePtr } from "std/crypto/hw";
+import { Crypto } from "std/crypto/random";
+import { Shake256 } from "std/crypto/sha3";
+import { bytesAlloc, memcpy } from "std/sys/libc";
+
+// Curve448 / Ed448 (RFC 7748 & RFC 8032): Goldilocks prime p = 2^448 - 2^224 - 1 (7 x u64 limbs).
+const C448_P: Array<u64, 7> = [
+  0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_fffe_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_ffff_ffff_ffff,
+];
+const C448_PN0: u64 = 1;
+const C448_PR: Array<u64, 7> = [1, 0, 0, 0x0000_0001_0000_0000, 0, 0, 0];
+const C448_PR2: Array<u64, 7> = [2, 0, 0, 0x0000_0003_0000_0000, 0, 0, 0];
+const C448_D_MONT: Array<u64, 7> = [
+  0xffff_ffff_ffff_6756, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_6755_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_ffff_ffff_ffff,
+];
+const C448_A24_MONT: Array<u64, 7> = [
+  0x0000_0000_0000_98a9, 0, 0, 0x0000_98a9_0000_0000, 0, 0, 0,
+];
+const C448_FIVE_MONT: Array<u64, 7> = [5, 0, 0, 0x0000_0005_0000_0000, 0, 0, 0];
+const C448_GX_MONT: Array<u64, 7> = [
+  0x6d35_bf93_b17a_a383, 0x65fa_b7bc_2914_f8fe, 0x7e9b_28e4_4cd3_7ab7,
+  0x9be8_86a7_f2ed_152a, 0xc729_5e6e_b444_d6fb, 0x6ef0_905d_88b9_ee96,
+  0x4206_85f0_ea88_36d1,
+];
+const C448_GY_MONT: Array<u64, 7> = [
+  0x04ac_119c_79a9_9632, 0x5486_da8e_9ac2_3c21, 0xa98a_bb41_6ef2_59fc,
+  0x0122_3250_6ee0_0948, 0xe6ac_af94_714f_a9dd, 0xf768_7a33_ab50_a1f0,
+  0xd81f_4fba_1841_7765,
+];
+const C448_P_MINUS_2: Array<u64, 7> = [
+  0xffff_ffff_ffff_fffd, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_fffe_ffff_ffff, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0xffff_ffff_ffff_ffff,
+];
+const C448_P_PLUS_1_DIV_4: Array<u64, 7> = [
+  0, 0, 0, 0xffff_ffff_c000_0000, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0x3fff_ffff_ffff_ffff,
+];
+
+const C448_L: Array<u64, 7> = [
+  0x2378_c292_ab58_44f3, 0x216c_c272_8dc5_8f55, 0xc44e_db49_aed6_3690,
+  0xffff_ffff_7cca_23e9, 0xffff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
+  0x3fff_ffff_ffff_ffff,
+];
+const C448_LN0: u64 = 0x03bd_440f_ae91_8bc5;
+const C448_LR: Array<u64, 7> = [
+  0x721c_f5b5_529e_ec34, 0x7a4c_f635_c8e9_c2ab, 0xeec4_92d9_44a7_25bf,
+  0x0000_0002_0cd7_7058, 0, 0, 0,
+];
+const C448_LR2: Array<u64, 7> = [
+  0xe353_9257_049b_9b60, 0x7af3_2c4b_c1b1_95d9, 0x0d66_de23_88ea_1859,
+  0xae17_cf72_5ee4_d838, 0x1a9c_c14b_a3c4_7c44, 0x2052_bcb7_e4d0_70af,
+  0x3402_a939_f823_b729,
+];
+
+function bnFromLeBytes(out: Pointer<u64>, k: usize, src: Pointer<u8>, byteLen: usize): void {
+  bnZero(out, k);
+  unsafe {
+    for (let i: usize = 0; i < byteLen; i += 1) {
+      const limb = i >> 3;
+      if (limb < k) {
+        const shift = ((i & 7) * 8) as u64;
+        out.add(limb).write(out.add(limb).read() | ((src.add(i).read() as u64) << shift));
+      }
+    }
+  }
+}
+
+function bnToLeBytes(src: Pointer<u64>, k: usize, dst: Pointer<u8>, byteLen: usize): void {
+  unsafe {
+    for (let i: usize = 0; i < byteLen; i += 1) {
+      const limb = i >> 3;
+      const v: u64 = limb < k ? src.add(limb).read() : 0;
+      dst.add(i).write(((v >> (((i & 7) * 8) as u64)) & 0xff) as u8);
+    }
+  }
+}
+
+function feCswap(a: Pointer<u64>, b: Pointer<u64>, swap: u64): void {
+  let tmp: Array<u64, 7> = Array.fill(0);
+  const tp = Pointer.of(tmp[0]);
+  bnCopy(tp, a, 7);
+  bnCmov(a, b, 7, swap);
+  bnCmov(b, tp, 7, swap);
+}
+
+function feInvMont(outMont: Pointer<u64>, aMont: Pointer<u64>): void {
+  let p = C448_P;
+  let r1 = C448_PR;
+  let exp = C448_P_MINUS_2;
+  bnMontExp(outMont, aMont, Pointer.of(exp[0]), 448, Pointer.of(p[0]), Pointer.of(r1[0]), C448_PN0, 7, true);
+}
+
+function x448Ladder(scalar56: Bytes, uMontIn: Pointer<u64>): Bytes {
+  let p = C448_P;
+  let r1 = C448_PR;
+  let a24 = C448_A24_MONT;
+  const pP = Pointer.of(p[0]);
+  const r1P = Pointer.of(r1[0]);
+  const a24P = Pointer.of(a24[0]);
+
+  let kBytes: Array<u8, 56> = Array.fill(0);
+  const _ck = unsafe memcpy(Pointer.of(kBytes[0]), scalar56.pointer(), 56);
+  kBytes[0] &= 252;
+  kBytes[55] |= 128;
+
+  let x1: Array<u64, 7> = Array.fill(0);
+  let x2: Array<u64, 7> = Array.fill(0);
+  let z2: Array<u64, 7> = Array.fill(0);
+  let x3: Array<u64, 7> = Array.fill(0);
+  let z3: Array<u64, 7> = Array.fill(0);
+  bnCopy(Pointer.of(x1[0]), uMontIn, 7);
+  bnCopy(Pointer.of(x2[0]), r1P, 7);
+  bnCopy(Pointer.of(x3[0]), uMontIn, 7);
+  bnCopy(Pointer.of(z3[0]), r1P, 7);
+
+  let a: Array<u64, 7> = Array.fill(0);
+  let aa: Array<u64, 7> = Array.fill(0);
+  let b: Array<u64, 7> = Array.fill(0);
+  let bb: Array<u64, 7> = Array.fill(0);
+  let e: Array<u64, 7> = Array.fill(0);
+  let c: Array<u64, 7> = Array.fill(0);
+  let d: Array<u64, 7> = Array.fill(0);
+  let da: Array<u64, 7> = Array.fill(0);
+  let cb: Array<u64, 7> = Array.fill(0);
+  let t: Array<u64, 7> = Array.fill(0);
+
+  const x1P = Pointer.of(x1[0]);
+  const x2P = Pointer.of(x2[0]);
+  const z2P = Pointer.of(z2[0]);
+  const x3P = Pointer.of(x3[0]);
+  const z3P = Pointer.of(z3[0]);
+  const aP = Pointer.of(a[0]);
+  const aaP = Pointer.of(aa[0]);
+  const bP = Pointer.of(b[0]);
+  const bbP = Pointer.of(bb[0]);
+  const eP = Pointer.of(e[0]);
+  const cP = Pointer.of(c[0]);
+  const dP = Pointer.of(d[0]);
+  const daP = Pointer.of(da[0]);
+  const cbP = Pointer.of(cb[0]);
+  const tP = Pointer.of(t[0]);
+
+  let swap: u64 = 0;
+  let bit: usize = 448;
+  while (bit > 0) {
+    bit -= 1;
+    const kt: u64 = ((kBytes[bit >> 3] >> ((bit & 7) as u8)) & 1) as u64;
+    swap ^= kt;
+    feCswap(x2P, x3P, swap);
+    feCswap(z2P, z3P, swap);
+    swap = kt;
+
+    bnModAdd(aP, x2P, z2P, pP, 7);
+    bnMontMul(aaP, aP, aP, pP, C448_PN0, 7);
+    bnModSub(bP, x2P, z2P, pP, 7);
+    bnMontMul(bbP, bP, bP, pP, C448_PN0, 7);
+    bnModSub(eP, aaP, bbP, pP, 7);
+    bnModAdd(cP, x3P, z3P, pP, 7);
+    bnModSub(dP, x3P, z3P, pP, 7);
+    bnMontMul(daP, dP, aP, pP, C448_PN0, 7);
+    bnMontMul(cbP, cP, bP, pP, C448_PN0, 7);
+
+    bnModAdd(tP, daP, cbP, pP, 7);
+    bnMontMul(x3P, tP, tP, pP, C448_PN0, 7);
+    bnModSub(tP, daP, cbP, pP, 7);
+    bnMontMul(tP, tP, tP, pP, C448_PN0, 7);
+    bnMontMul(z3P, x1P, tP, pP, C448_PN0, 7);
+
+    bnMontMul(x2P, aaP, bbP, pP, C448_PN0, 7);
+    bnMontMul(tP, a24P, eP, pP, C448_PN0, 7);
+    bnModAdd(tP, aaP, tP, pP, 7);
+    bnMontMul(z2P, eP, tP, pP, C448_PN0, 7);
+  }
+  feCswap(x2P, x3P, swap);
+  feCswap(z2P, z3P, swap);
+  wipePtr(Pointer.of(kBytes[0]), 56);
+
+  let zInv: Array<u64, 7> = Array.fill(0);
+  let resMont: Array<u64, 7> = Array.fill(0);
+  let resRaw: Array<u64, 7> = Array.fill(0);
+  feInvMont(Pointer.of(zInv[0]), z2P);
+  bnMontMul(Pointer.of(resMont[0]), x2P, Pointer.of(zInv[0]), pP, C448_PN0, 7);
+  bnMontReduce(Pointer.of(resRaw[0]), Pointer.of(resMont[0]), pP, C448_PN0, 7);
+
+  const out = bytesAlloc(56);
+  bnToLeBytes(Pointer.of(resRaw[0]), 7, out.pointer(), 56);
+  return out;
+}
+
+export namespace X448 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
+
+  @mustUse
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 56) {
+      return Err(new CryptoError("X448 private key must be 56 bytes"));
+    }
+    let five = C448_FIVE_MONT;
+    return Ok(x448Ladder(privateKey, Pointer.of(five[0])));
+  }
+
+  @mustUse
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(56);
+    const pub = try publicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  @mustUse
+  export function sharedSecret(privateKey: Bytes, peerPublicKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 56) {
+      return Err(new CryptoError("X448 private key must be 56 bytes"));
+    }
+    if (peerPublicKey.length !== 56) {
+      return Err(new CryptoError("X448 peer public key must be 56 bytes"));
+    }
+    let p = C448_P;
+    let r2 = C448_PR2;
+    let uRaw: Array<u64, 7> = Array.fill(0);
+    let uMont: Array<u64, 7> = Array.fill(0);
+    const pP = Pointer.of(p[0]);
+    const uRawP = Pointer.of(uRaw[0]);
+    bnFromLeBytes(uRawP, 7, peerPublicKey.pointer(), 56);
+    if (bnCmp(uRawP, pP, 7) >= 0) {
+      bnModSub(uRawP, uRawP, pP, pP, 7);
+    }
+    bnMontMul(Pointer.of(uMont[0]), uRawP, Pointer.of(r2[0]), pP, C448_PN0, 7);
+    const secret = x448Ladder(privateKey, Pointer.of(uMont[0]));
+
+    let acc: u8 = 0;
+    unsafe {
+      const sp = secret.pointer();
+      for (let i: usize = 0; i < 56; i += 1) {
+        acc |= sp.add(i).read();
+      }
+    }
+    if (ctBarrierU8(acc) === 0) {
+      return Err(new CryptoError("X448 shared secret derivation failed"));
+    }
+    return Ok(secret);
+  }
+}
+
+// Ed448 untwisted Edwards projective arithmetic (RFC 8032 Section 5.2.4).
+function ed448Add(
+  ox: Pointer<u64>,
+  oy: Pointer<u64>,
+  oz: Pointer<u64>,
+  x1: Pointer<u64>,
+  y1: Pointer<u64>,
+  z1: Pointer<u64>,
+  x2: Pointer<u64>,
+  y2: Pointer<u64>,
+  z2: Pointer<u64>,
+): void {
+  let p = C448_P;
+  let d = C448_D_MONT;
+  const pP = Pointer.of(p[0]);
+  const dP = Pointer.of(d[0]);
+
+  let a: Array<u64, 7> = Array.fill(0);
+  let b: Array<u64, 7> = Array.fill(0);
+  let c: Array<u64, 7> = Array.fill(0);
+  let dd: Array<u64, 7> = Array.fill(0);
+  let e: Array<u64, 7> = Array.fill(0);
+  let f: Array<u64, 7> = Array.fill(0);
+  let g: Array<u64, 7> = Array.fill(0);
+  let h: Array<u64, 7> = Array.fill(0);
+  let t1: Array<u64, 7> = Array.fill(0);
+  let t2: Array<u64, 7> = Array.fill(0);
+
+  const aP = Pointer.of(a[0]);
+  const bP = Pointer.of(b[0]);
+  const cP = Pointer.of(c[0]);
+  const ddP = Pointer.of(dd[0]);
+  const eP = Pointer.of(e[0]);
+  const fP = Pointer.of(f[0]);
+  const gP = Pointer.of(g[0]);
+  const hP = Pointer.of(h[0]);
+  const t1P = Pointer.of(t1[0]);
+  const t2P = Pointer.of(t2[0]);
+
+  bnMontMul(aP, z1, z2, pP, C448_PN0, 7);
+  bnMontMul(bP, aP, aP, pP, C448_PN0, 7);
+  bnMontMul(cP, x1, x2, pP, C448_PN0, 7);
+  bnMontMul(ddP, y1, y2, pP, C448_PN0, 7);
+  bnMontMul(eP, cP, ddP, pP, C448_PN0, 7);
+  bnMontMul(eP, dP, eP, pP, C448_PN0, 7);
+  bnModSub(fP, bP, eP, pP, 7);
+  bnModAdd(gP, bP, eP, pP, 7);
+  bnModAdd(t1P, x1, y1, pP, 7);
+  bnModAdd(t2P, x2, y2, pP, 7);
+  bnMontMul(hP, t1P, t2P, pP, C448_PN0, 7);
+  bnModSub(hP, hP, cP, pP, 7);
+  bnModSub(hP, hP, ddP, pP, 7);
+
+  bnMontMul(t1P, aP, fP, pP, C448_PN0, 7);
+  bnMontMul(ox, t1P, hP, pP, C448_PN0, 7);
+
+  bnModSub(t2P, ddP, cP, pP, 7);
+  bnMontMul(t1P, aP, gP, pP, C448_PN0, 7);
+  bnMontMul(oy, t1P, t2P, pP, C448_PN0, 7);
+
+  bnMontMul(oz, fP, gP, pP, C448_PN0, 7);
+}
+
+function ed448ScalarMul(
+  ox: Pointer<u64>,
+  oy: Pointer<u64>,
+  oz: Pointer<u64>,
+  bx: Pointer<u64>,
+  by: Pointer<u64>,
+  bz: Pointer<u64>,
+  scalarBytes: Pointer<u8>,
+  scalarLen: usize,
+  constantTime: boolean,
+): void {
+  let r1 = C448_PR;
+  let rx: Array<u64, 7> = Array.fill(0);
+  let ry: Array<u64, 7> = Array.fill(0);
+  let rz: Array<u64, 7> = Array.fill(0);
+  let tx: Array<u64, 7> = Array.fill(0);
+  let ty: Array<u64, 7> = Array.fill(0);
+  let tz: Array<u64, 7> = Array.fill(0);
+  const rxP = Pointer.of(rx[0]);
+  const ryP = Pointer.of(ry[0]);
+  const rzP = Pointer.of(rz[0]);
+  const txP = Pointer.of(tx[0]);
+  const tyP = Pointer.of(ty[0]);
+  const tzP = Pointer.of(tz[0]);
+
+  bnCopy(ryP, Pointer.of(r1[0]), 7);
+  bnCopy(rzP, Pointer.of(r1[0]), 7);
+
+  let bit = scalarLen * 8;
+  while (bit > 0) {
+    bit -= 1;
+    ed448Add(rxP, ryP, rzP, rxP, ryP, rzP, rxP, ryP, rzP);
+    const b: u64 = ((unsafe scalarBytes.add(bit >> 3).read() >> ((bit & 7) as u8)) & 1) as u64;
+    if (constantTime) {
+      ed448Add(txP, tyP, tzP, rxP, ryP, rzP, bx, by, bz);
+      bnCmov(rxP, txP, 7, b);
+      bnCmov(ryP, tyP, 7, b);
+      bnCmov(rzP, tzP, 7, b);
+    } else if (b !== 0) {
+      ed448Add(rxP, ryP, rzP, rxP, ryP, rzP, bx, by, bz);
+    }
+  }
+  bnCopy(ox, rxP, 7);
+  bnCopy(oy, ryP, 7);
+  bnCopy(oz, rzP, 7);
+}
+
+function ed448EncodePoint(xMont: Pointer<u64>, yMont: Pointer<u64>, zMont: Pointer<u64>): Bytes {
+  let p = C448_P;
+  const pP = Pointer.of(p[0]);
+  let zInv: Array<u64, 7> = Array.fill(0);
+  let ax: Array<u64, 7> = Array.fill(0);
+  let ay: Array<u64, 7> = Array.fill(0);
+  feInvMont(Pointer.of(zInv[0]), zMont);
+  bnMontMul(Pointer.of(ax[0]), xMont, Pointer.of(zInv[0]), pP, C448_PN0, 7);
+  bnMontReduce(Pointer.of(ax[0]), Pointer.of(ax[0]), pP, C448_PN0, 7);
+  bnMontMul(Pointer.of(ay[0]), yMont, Pointer.of(zInv[0]), pP, C448_PN0, 7);
+  bnMontReduce(Pointer.of(ay[0]), Pointer.of(ay[0]), pP, C448_PN0, 7);
+
+  const out = bytesAlloc(57);
+  bnToLeBytes(Pointer.of(ay[0]), 7, out.pointer(), 56);
+  unsafe out.pointer().add(56).write(((ax[0] & 1) << 7) as u8);
+  return out;
+}
+
+function ed448DecodePoint(
+  encoded: Bytes,
+  outXMont: Pointer<u64>,
+  outYMont: Pointer<u64>,
+): boolean {
+  if (encoded.length !== 57) {
+    return false;
+  }
+  const top = unsafe encoded.pointer().add(56).read();
+  if ((top & 0x7f) !== 0) {
+    return false;
+  }
+  const xSign: u64 = (top >> 7) as u64;
+
+  let p = C448_P;
+  let r1 = C448_PR;
+  let r2 = C448_PR2;
+  let d = C448_D_MONT;
+  let sqExp = C448_P_PLUS_1_DIV_4;
+  const pP = Pointer.of(p[0]);
+  const r1P = Pointer.of(r1[0]);
+  const r2P = Pointer.of(r2[0]);
+  const dP = Pointer.of(d[0]);
+
+  let yRaw: Array<u64, 7> = Array.fill(0);
+  bnFromLeBytes(Pointer.of(yRaw[0]), 7, encoded.pointer(), 56);
+  if (bnCmp(Pointer.of(yRaw[0]), pP, 7) >= 0) {
+    return false;
+  }
+  bnMontMul(outYMont, Pointer.of(yRaw[0]), r2P, pP, C448_PN0, 7);
+
+  // x^2 = (y^2 - 1) / (d * y^2 - 1) mod p
+  let y2: Array<u64, 7> = Array.fill(0);
+  let u: Array<u64, 7> = Array.fill(0);
+  let v: Array<u64, 7> = Array.fill(0);
+  let vInv: Array<u64, 7> = Array.fill(0);
+  let x2: Array<u64, 7> = Array.fill(0);
+  let check: Array<u64, 7> = Array.fill(0);
+  let xRaw: Array<u64, 7> = Array.fill(0);
+
+  bnMontMul(Pointer.of(y2[0]), outYMont, outYMont, pP, C448_PN0, 7);
+  bnModSub(Pointer.of(u[0]), Pointer.of(y2[0]), r1P, pP, 7);
+  bnMontMul(Pointer.of(v[0]), dP, Pointer.of(y2[0]), pP, C448_PN0, 7);
+  bnModSub(Pointer.of(v[0]), Pointer.of(v[0]), r1P, pP, 7);
+  if (bnIsZero(Pointer.of(v[0]), 7)) {
+    return false;
+  }
+  feInvMont(Pointer.of(vInv[0]), Pointer.of(v[0]));
+  bnMontMul(Pointer.of(x2[0]), Pointer.of(u[0]), Pointer.of(vInv[0]), pP, C448_PN0, 7);
+
+  bnMontExp(outXMont, Pointer.of(x2[0]), Pointer.of(sqExp[0]), 448, pP, r1P, C448_PN0, 7, false);
+  bnMontMul(Pointer.of(check[0]), outXMont, outXMont, pP, C448_PN0, 7);
+  if (bnCmp(Pointer.of(check[0]), Pointer.of(x2[0]), 7) !== 0) {
+    return false;
+  }
+
+  bnMontReduce(Pointer.of(xRaw[0]), outXMont, pP, C448_PN0, 7);
+  if (bnIsZero(Pointer.of(xRaw[0]), 7)) {
+    return xSign === 0;
+  }
+  if ((xRaw[0] & 1) !== xSign) {
+    let zero: Array<u64, 7> = Array.fill(0);
+    bnModSub(outXMont, Pointer.of(zero[0]), outXMont, pP, 7);
+  }
+  return true;
+}
+
+// Reduce a 114-byte little-endian integer modulo L into Montgomery form (x * R mod L).
+function reduce114ModLToMont(outMont: Pointer<u64>, src114: Pointer<u8>): void {
+  let lMod = C448_L;
+  let lR2 = C448_LR2;
+  const lP = Pointer.of(lMod[0]);
+  const r2P = Pointer.of(lR2[0]);
+
+  // Split 114 bytes into 3 chunks of <= 55 bytes (each < L since L ~ 2^446 > 2^440):
+  // val = c0 + c1 * 2^440 + c2 * 2^880; in Montgomery base R = 2^448, 2^440 = R * 2^-8,
+  // or split cleanly into 3 chunks of 56 bytes (aligned to R = 2^448):
+  // chunk0 = bytes[0..56], chunk1 = bytes[56..112], chunk2 = bytes[112..114].
+  // Since chunk0/chunk1 can be >= L (448 bits vs 446-bit L), convert each 56-byte chunk
+  // by splitting into 32-byte (256-bit < L) pieces? Even simpler: 3 chunks of 55 bytes -> use R = 2^448?
+  // Best: 4 chunks of 32 bytes? No: 256-bit base! Let's use 56-byte chunks reduced mod L (at most 3 subtractions).
+  let c0: Array<u64, 7> = Array.fill(0);
+  let c1: Array<u64, 7> = Array.fill(0);
+  let c2: Array<u64, 7> = Array.fill(0);
+  bnFromLeBytes(Pointer.of(c0[0]), 7, src114, 56);
+  bnFromLeBytes(Pointer.of(c1[0]), 7, unsafe src114.add(56), 56);
+  bnFromLeBytes(Pointer.of(c2[0]), 7, unsafe src114.add(112), 2);
+  while (bnCmp(Pointer.of(c0[0]), lP, 7) >= 0) {
+    bnModSub(Pointer.of(c0[0]), Pointer.of(c0[0]), lP, lP, 7);
+  }
+  while (bnCmp(Pointer.of(c1[0]), lP, 7) >= 0) {
+    bnModSub(Pointer.of(c1[0]), Pointer.of(c1[0]), lP, lP, 7);
+  }
+
+  // Now value = ((c2 * R + c1) * R + c0) mod L, and we want value * R mod L:
+  // acc = c2 * R2 (= c2 * R in Mont); acc = (acc + c1) * R2? Careful:
+  // toMont(x) = montMul(x, R2) = x * R mod L.
+  // mulByR(xMont) = montMul(xMont, R2) = x * R^2 mod L.
+  let acc: Array<u64, 7> = Array.fill(0);
+  let t: Array<u64, 7> = Array.fill(0);
+  bnMontMul(Pointer.of(acc[0]), Pointer.of(c2[0]), r2P, lP, C448_LN0, 7); // c2 * R
+  bnMontMul(Pointer.of(acc[0]), Pointer.of(acc[0]), r2P, lP, C448_LN0, 7); // c2 * R^2
+  bnMontMul(Pointer.of(t[0]), Pointer.of(c1[0]), r2P, lP, C448_LN0, 7); // c1 * R
+  bnModAdd(Pointer.of(acc[0]), Pointer.of(acc[0]), Pointer.of(t[0]), lP, 7); // (c2*R + c1) * R
+  bnMontMul(Pointer.of(acc[0]), Pointer.of(acc[0]), r2P, lP, C448_LN0, 7); // (c2*R + c1) * R^2
+  bnMontMul(Pointer.of(t[0]), Pointer.of(c0[0]), r2P, lP, C448_LN0, 7); // c0 * R
+  bnModAdd(outMont, Pointer.of(acc[0]), Pointer.of(t[0]), lP, 7); // (c2*R^2 + c1*R + c0) * R
+}
+
+function ed448Dom4(context: Bytes?): Result<Bytes, CryptoError> {
+  const ctxLen: usize = context !== null ? (context.length as usize) : 0;
+  if (ctxLen > 255) {
+    return Err(new CryptoError("Ed448 context must be at most 255 bytes"));
+  }
+  const out = bytesAlloc(10 + ctxLen);
+  unsafe {
+    const p = out.pointer();
+    // "SigEd448"
+    p.add(0).write(0x53);
+    p.add(1).write(0x69);
+    p.add(2).write(0x67);
+    p.add(3).write(0x45);
+    p.add(4).write(0x64);
+    p.add(5).write(0x34);
+    p.add(6).write(0x34);
+    p.add(7).write(0x38);
+    p.add(8).write(0x00); // phflag = 0
+    p.add(9).write(ctxLen as u8);
+    if (context !== null && ctxLen > 0) {
+      const _c = memcpy(p.add(10), context.pointer(), ctxLen);
+    }
+  }
+  return Ok(out);
+}
+
+export namespace Ed448 {
+  export type KeyPair = {
+    publicKey: Bytes;
+    privateKey: Bytes;
+  };
+
+  @mustUse
+  export function publicKey(privateKey: Bytes): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 57) {
+      return Err(new CryptoError("Ed448 private key must be 57 bytes"));
+    }
+    const h = try Shake256.bytes(privateKey, 114);
+    unsafe {
+      const hp = h.pointer();
+      hp.write(hp.read() & 0xfc);
+      hp.add(55).write(hp.add(55).read() | 0x80);
+      hp.add(56).write(0);
+    }
+    let gx = C448_GX_MONT;
+    let gy = C448_GY_MONT;
+    let r1 = C448_PR;
+    let rx: Array<u64, 7> = Array.fill(0);
+    let ry: Array<u64, 7> = Array.fill(0);
+    let rz: Array<u64, 7> = Array.fill(0);
+    ed448ScalarMul(
+      Pointer.of(rx[0]),
+      Pointer.of(ry[0]),
+      Pointer.of(rz[0]),
+      Pointer.of(gx[0]),
+      Pointer.of(gy[0]),
+      Pointer.of(r1[0]),
+      h.pointer(),
+      56,
+      true,
+    );
+    wipePtr(h.pointer(), 114);
+    return Ok(ed448EncodePoint(Pointer.of(rx[0]), Pointer.of(ry[0]), Pointer.of(rz[0])));
+  }
+
+  @mustUse
+  export function generate(): Result<KeyPair, CryptoError> {
+    const priv = Crypto.randomBytes(57);
+    const pub = try publicKey(priv);
+    return Ok({ publicKey: pub, privateKey: priv });
+  }
+
+  @mustUse
+  export function sign(
+    privateKey: Bytes,
+    message: Bytes,
+    context: Bytes? = null,
+  ): Result<Bytes, CryptoError> {
+    if (privateKey.length !== 57) {
+      return Err(new CryptoError("Ed448 private key must be 57 bytes"));
+    }
+    const dom = try ed448Dom4(context);
+    const h = try Shake256.bytes(privateKey, 114);
+    unsafe {
+      const hp = h.pointer();
+      hp.write(hp.read() & 0xfc);
+      hp.add(55).write(hp.add(55).read() | 0x80);
+      hp.add(56).write(0);
+    }
+
+    let gx = C448_GX_MONT;
+    let gy = C448_GY_MONT;
+    let r1 = C448_PR;
+    let ax: Array<u64, 7> = Array.fill(0);
+    let ay: Array<u64, 7> = Array.fill(0);
+    let az: Array<u64, 7> = Array.fill(0);
+    ed448ScalarMul(
+      Pointer.of(ax[0]),
+      Pointer.of(ay[0]),
+      Pointer.of(az[0]),
+      Pointer.of(gx[0]),
+      Pointer.of(gy[0]),
+      Pointer.of(r1[0]),
+      h.pointer(),
+      56,
+      true,
+    );
+    const pubBytes = ed448EncodePoint(Pointer.of(ax[0]), Pointer.of(ay[0]), Pointer.of(az[0]));
+
+    const rHasher = Shake256.hasher();
+    rHasher.update(dom);
+    const prefix = bytesAlloc(57);
+    const _cp = unsafe memcpy(prefix.pointer(), h.pointer().add(57), 57);
+    rHasher.update(prefix);
+    rHasher.update(message);
+    const rHash = try rHasher.squeeze(114);
+    wipePtr(prefix.pointer(), 57);
+
+    let lMod = C448_L;
+    let lR2 = C448_LR2;
+    const lP = Pointer.of(lMod[0]);
+    const lR2P = Pointer.of(lR2[0]);
+
+    let rMont: Array<u64, 7> = Array.fill(0);
+    let rRaw: Array<u64, 7> = Array.fill(0);
+    reduce114ModLToMont(Pointer.of(rMont[0]), rHash.pointer());
+    bnMontReduce(Pointer.of(rRaw[0]), Pointer.of(rMont[0]), lP, C448_LN0, 7);
+    let rScalarBytes: Array<u8, 56> = Array.fill(0);
+    bnToLeBytes(Pointer.of(rRaw[0]), 7, Pointer.of(rScalarBytes[0]), 56);
+
+    let rx: Array<u64, 7> = Array.fill(0);
+    let ry: Array<u64, 7> = Array.fill(0);
+    let rz: Array<u64, 7> = Array.fill(0);
+    ed448ScalarMul(
+      Pointer.of(rx[0]),
+      Pointer.of(ry[0]),
+      Pointer.of(rz[0]),
+      Pointer.of(gx[0]),
+      Pointer.of(gy[0]),
+      Pointer.of(r1[0]),
+      Pointer.of(rScalarBytes[0]),
+      56,
+      true,
+    );
+    const rEnc = ed448EncodePoint(Pointer.of(rx[0]), Pointer.of(ry[0]), Pointer.of(rz[0]));
+
+    const kHasher = Shake256.hasher();
+    kHasher.update(dom);
+    kHasher.update(rEnc);
+    kHasher.update(pubBytes);
+    kHasher.update(message);
+    const kHash = try kHasher.squeeze(114);
+
+    let kMont: Array<u64, 7> = Array.fill(0);
+    reduce114ModLToMont(Pointer.of(kMont[0]), kHash.pointer());
+
+    let sRaw: Array<u64, 7> = Array.fill(0);
+    bnFromLeBytes(Pointer.of(sRaw[0]), 7, h.pointer(), 56);
+    while (bnCmp(Pointer.of(sRaw[0]), lP, 7) >= 0) {
+      bnModSub(Pointer.of(sRaw[0]), Pointer.of(sRaw[0]), lP, lP, 7);
+    }
+    let sMont: Array<u64, 7> = Array.fill(0);
+    bnMontMul(Pointer.of(sMont[0]), Pointer.of(sRaw[0]), lR2P, lP, C448_LN0, 7);
+
+    let ksMont: Array<u64, 7> = Array.fill(0);
+    let sigSMont: Array<u64, 7> = Array.fill(0);
+    let sigSRaw: Array<u64, 7> = Array.fill(0);
+    bnMontMul(Pointer.of(ksMont[0]), Pointer.of(kMont[0]), Pointer.of(sMont[0]), lP, C448_LN0, 7);
+    bnModAdd(Pointer.of(sigSMont[0]), Pointer.of(rMont[0]), Pointer.of(ksMont[0]), lP, 7);
+    bnMontReduce(Pointer.of(sigSRaw[0]), Pointer.of(sigSMont[0]), lP, C448_LN0, 7);
+
+    const sig = bytesAlloc(114);
+    unsafe {
+      const _c1 = memcpy(sig.pointer(), rEnc.pointer(), 57);
+      bnToLeBytes(Pointer.of(sigSRaw[0]), 7, sig.pointer().add(57), 56);
+      sig.pointer().add(113).write(0);
+    }
+    wipePtr(h.pointer(), 114);
+    wipePtr(rHash.pointer(), 114);
+    wipePtr(Pointer.of(rScalarBytes[0]), 56);
+    return Ok(sig);
+  }
+
+  @mustUse
+  export function verify(
+    publicKey: Bytes,
+    message: Bytes,
+    signature: Bytes,
+    context: Bytes? = null,
+  ): Result<boolean, CryptoError> {
+    if (publicKey.length !== 57) {
+      return Err(new CryptoError("Ed448 public key must be 57 bytes"));
+    }
+    if (signature.length !== 114) {
+      return Err(new CryptoError("Ed448 signature must be 114 bytes"));
+    }
+    const dom = try ed448Dom4(context);
+
+    let ax: Array<u64, 7> = Array.fill(0);
+    let ay: Array<u64, 7> = Array.fill(0);
+    if (!ed448DecodePoint(publicKey, Pointer.of(ax[0]), Pointer.of(ay[0]))) {
+      return Ok(false);
+    }
+
+    const rEnc = bytesAlloc(57);
+    const _cr = unsafe memcpy(rEnc.pointer(), signature.pointer(), 57);
+    let rx: Array<u64, 7> = Array.fill(0);
+    let ry: Array<u64, 7> = Array.fill(0);
+    if (!ed448DecodePoint(rEnc, Pointer.of(rx[0]), Pointer.of(ry[0]))) {
+      return Ok(false);
+    }
+
+    if (unsafe signature.pointer().add(113).read() !== 0) {
+      return Ok(false);
+    }
+    let lMod = C448_L;
+    const lP = Pointer.of(lMod[0]);
+    let sRaw: Array<u64, 7> = Array.fill(0);
+    bnFromLeBytes(Pointer.of(sRaw[0]), 7, unsafe signature.pointer().add(57), 56);
+    if (bnCmp(Pointer.of(sRaw[0]), lP, 7) >= 0) {
+      return Ok(false);
+    }
+
+    const kHasher = Shake256.hasher();
+    kHasher.update(dom);
+    kHasher.update(rEnc);
+    kHasher.update(publicKey);
+    kHasher.update(message);
+    const kHash = try kHasher.squeeze(114);
+    let kMont: Array<u64, 7> = Array.fill(0);
+    let kRaw: Array<u64, 7> = Array.fill(0);
+    reduce114ModLToMont(Pointer.of(kMont[0]), kHash.pointer());
+    bnMontReduce(Pointer.of(kRaw[0]), Pointer.of(kMont[0]), lP, C448_LN0, 7);
+    let kBytes: Array<u8, 56> = Array.fill(0);
+    bnToLeBytes(Pointer.of(kRaw[0]), 7, Pointer.of(kBytes[0]), 56);
+
+    let gx = C448_GX_MONT;
+    let gy = C448_GY_MONT;
+    let r1 = C448_PR;
+    const r1P = Pointer.of(r1[0]);
+
+    // LHS = [4 * S]B; RHS = [4](R + [k]A) per RFC 8032 Section 5.2.7.
+    let lx: Array<u64, 7> = Array.fill(0);
+    let ly: Array<u64, 7> = Array.fill(0);
+    let lz: Array<u64, 7> = Array.fill(0);
+    ed448ScalarMul(
+      Pointer.of(lx[0]),
+      Pointer.of(ly[0]),
+      Pointer.of(lz[0]),
+      Pointer.of(gx[0]),
+      Pointer.of(gy[0]),
+      r1P,
+      unsafe signature.pointer().add(57),
+      56,
+      false,
+    );
+    ed448Add(Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]), Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]), Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]));
+    ed448Add(Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]), Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]), Pointer.of(lx[0]), Pointer.of(ly[0]), Pointer.of(lz[0]));
+
+    let kx: Array<u64, 7> = Array.fill(0);
+    let ky: Array<u64, 7> = Array.fill(0);
+    let kz: Array<u64, 7> = Array.fill(0);
+    ed448ScalarMul(
+      Pointer.of(kx[0]),
+      Pointer.of(ky[0]),
+      Pointer.of(kz[0]),
+      Pointer.of(ax[0]),
+      Pointer.of(ay[0]),
+      r1P,
+      Pointer.of(kBytes[0]),
+      56,
+      false,
+    );
+    let rhsX: Array<u64, 7> = Array.fill(0);
+    let rhsY: Array<u64, 7> = Array.fill(0);
+    let rhsZ: Array<u64, 7> = Array.fill(0);
+    ed448Add(
+      Pointer.of(rhsX[0]),
+      Pointer.of(rhsY[0]),
+      Pointer.of(rhsZ[0]),
+      Pointer.of(rx[0]),
+      Pointer.of(ry[0]),
+      r1P,
+      Pointer.of(kx[0]),
+      Pointer.of(ky[0]),
+      Pointer.of(kz[0]),
+    );
+    ed448Add(Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]), Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]), Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]));
+    ed448Add(Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]), Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]), Pointer.of(rhsX[0]), Pointer.of(rhsY[0]), Pointer.of(rhsZ[0]));
+
+    let p = C448_P;
+    const pP = Pointer.of(p[0]);
+    let t1: Array<u64, 7> = Array.fill(0);
+    let t2: Array<u64, 7> = Array.fill(0);
+    let t3: Array<u64, 7> = Array.fill(0);
+    let t4: Array<u64, 7> = Array.fill(0);
+    bnMontMul(Pointer.of(t1[0]), Pointer.of(lx[0]), Pointer.of(rhsZ[0]), pP, C448_PN0, 7);
+    bnMontMul(Pointer.of(t2[0]), Pointer.of(rhsX[0]), Pointer.of(lz[0]), pP, C448_PN0, 7);
+    bnMontMul(Pointer.of(t3[0]), Pointer.of(ly[0]), Pointer.of(rhsZ[0]), pP, C448_PN0, 7);
+    bnMontMul(Pointer.of(t4[0]), Pointer.of(rhsY[0]), Pointer.of(lz[0]), pP, C448_PN0, 7);
+    return Ok(bnCmp(Pointer.of(t1[0]), Pointer.of(t2[0]), 7) === 0 && bnCmp(Pointer.of(t3[0]), Pointer.of(t4[0]), 7) === 0);
+  }
+}

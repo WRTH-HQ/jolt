@@ -3,7 +3,6 @@ import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
 import {
   bytesAppendPtr,
   calloc,
-  free,
   stringFromBytes,
   stringFromPtr,
   stringViewLen,

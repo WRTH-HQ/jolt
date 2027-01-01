@@ -1,8 +1,6 @@
-import { exists, readBytes } from "std/fs/file";
-import { Symlink } from "std/fs/symlink";
 import { cstrBytes, getenv, stringFromBytes, stringFromPtr, stringToBytes, strlen } from "std/sys/libc";
 
-function readEnv(name: string): string? {
+export function readEnv(name: string): string? {
   const c = cstrBytes(name);
   const p = unsafe getenv(c.pointer());
   if (p === null) {
@@ -17,14 +15,14 @@ export class DateTimeError implements Error {
   constructor(public message: string) {}
 }
 
-export type ZoneOffset = {
+export type RawOffset = {
   offsetSeconds: number;
   offsetMinutes: number;
   isDst: boolean;
   abbreviation: string;
 };
 
-function makeZoneOffset(offsetSeconds: i32, isDst: boolean, abbreviation: string): ZoneOffset {
+export function makeOffset(offsetSeconds: i32, isDst: boolean, abbreviation: string): RawOffset {
   return {
     offsetSeconds: offsetSeconds as number,
     offsetMinutes: (offsetSeconds as number) / 60.0,
@@ -47,7 +45,7 @@ type PosixRuleDate = {
   secondsOfDay: i32;
 };
 
-type PosixTzRule = {
+export type PosixTzRule = {
   stdAbbr: string;
   stdOffsetSec: i32;
   hasDst: boolean;
@@ -136,7 +134,7 @@ function readCString(bytes: Bytes, start: usize, limit: usize): string {
   return stringFromBytes(out);
 }
 
-function formatOffsetName(offsetMinutes: i32): string {
+export function formatOffsetName(offsetMinutes: i32): string {
   if (offsetMinutes === 0) {
     return "UTC";
   }
@@ -149,7 +147,7 @@ function formatOffsetName(offsetMinutes: i32): string {
   return `UTC${sign}${hStr}:${mStr}`;
 }
 
-function formatOffsetAbbr(offsetSeconds: i32): string {
+export function formatOffsetAbbr(offsetSeconds: i32): string {
   if (offsetSeconds === 0) {
     return "UTC";
   }
@@ -303,7 +301,7 @@ function parsePosixRuleDate(raw: Bytes, mut p: ParsePos): PosixRuleDate? {
   return { kind, month, week, day, secondsOfDay };
 }
 
-function parsePosixTz(text: string): PosixTzRule? {
+export function parsePosixTz(text: string): PosixTzRule? {
   const trimmed = text.trim();
   if (trimmed.byteLength === 0) {
     return null;
@@ -413,9 +411,9 @@ function transitionUtcSeconds(year: i64, rule: PosixRuleDate, prevOffsetSec: i32
   return dayDays * 86400 + (rule.secondsOfDay as i64) - (prevOffsetSec as i64);
 }
 
-function evalPosixRule(rule: PosixTzRule, utcSec: i64): ZoneOffset {
+export function evalPosixRule(rule: PosixTzRule, utcSec: i64): RawOffset {
   if (!rule.hasDst) {
-    return makeZoneOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
+    return makeOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
   }
   const year = yearFromUtcSeconds(utcSec);
   const startUtc = transitionUtcSeconds(year, rule.dstStart, rule.stdOffsetSec);
@@ -424,8 +422,8 @@ function evalPosixRule(rule: PosixTzRule, utcSec: i64): ZoneOffset {
     ? (utcSec >= startUtc && utcSec < endUtc)
     : (utcSec >= startUtc || utcSec < endUtc);
   return inDst
-    ? makeZoneOffset(rule.dstOffsetSec, true, rule.dstAbbr.clone())
-    : makeZoneOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
+    ? makeOffset(rule.dstOffsetSec, true, rule.dstAbbr.clone())
+    : makeOffset(rule.stdOffsetSec, false, rule.stdAbbr.clone());
 }
 
 function hasTzifMagic(bytes: Bytes, off: usize): boolean {
@@ -438,7 +436,19 @@ function hasTzifMagic(bytes: Bytes, off: usize): boolean {
   );
 }
 
-function parseTzif(name: string, bytes: Bytes): Result<TimeZone, DateTimeError> {
+export type TzifData = {
+  name: string;
+  fixedOffsetSec: i32;
+  fixedAbbr: string;
+  transitions: i64[];
+  typeIndices: u8[];
+  ttOffsets: i32[];
+  ttIsDst: boolean[];
+  ttAbbrs: string[];
+  posixRule: PosixTzRule?;
+};
+
+export function parseTzifData(name: string, bytes: Bytes): Result<TzifData, DateTimeError> {
   const len = bytes.length as usize;
   if (!hasTzifMagic(bytes, 0)) {
     return Err(new DateTimeError(`invalid TZif header for timezone '${name}'`));
@@ -541,20 +551,20 @@ function parseTzif(name: string, bytes: Bytes): Result<TimeZone, DateTimeError> 
     }
   }
 
-  return Ok(new TimeZone(
+  return Ok({
     name,
-    ttOffsets[0],
-    ttAbbrs[0].clone(),
+    fixedOffsetSec: ttOffsets[0],
+    fixedAbbr: ttAbbrs[0].clone(),
     transitions,
     typeIndices,
     ttOffsets,
     ttIsDst,
     ttAbbrs,
     posixRule,
-  ));
+  });
 }
 
-function isSafeZoneName(name: string): boolean {
+export function isSafeZoneName(name: string): boolean {
   if (name.byteLength === 0 || name.startsWith("/") || name.includes("..") || name.includes("\\")) {
     return false;
   }
@@ -568,10 +578,16 @@ function isSafeZoneName(name: string): boolean {
   return true;
 }
 
-function tryParseFixedName(name: string): TimeZone? {
+export type FixedZoneSpec = {
+  isUtc: boolean;
+  offsetMinutes: number;
+  label: string;
+};
+
+export function parseFixedZoneName(name: string): FixedZoneSpec? {
   const trimmed = name.trim();
   if (trimmed === "UTC" || trimmed === "Etc/UTC" || trimmed === "GMT" || trimmed === "Etc/GMT" || trimmed === "Z") {
-    return TimeZone.utc();
+    return { isUtc: true, offsetMinutes: 0, label: "UTC" };
   }
   const hasOffsetPrefix =
     trimmed.startsWith("UTC+") ||
@@ -589,12 +605,10 @@ function tryParseFixedName(name: string): TimeZone? {
     return null;
   }
   const min = Math.floor((offSec as number) / 60.0);
-  return TimeZone.fixed(min, trimmed) catch {
-    return null;
-  };
+  return { isUtc: false, offsetMinutes: min, label: trimmed };
 }
 
-function zoneinfoDirs(): string[] {
+export function zoneinfoDirs(): string[] {
   const dirs: string[] = [];
   const tzDir = readEnv("TZDIR");
   if (tzDir !== null && tzDir.byteLength > 0) {
@@ -606,7 +620,7 @@ function zoneinfoDirs(): string[] {
   return dirs;
 }
 
-function extractIanaNameFromLink(target: string): string? {
+export function extractIanaNameFromLink(target: string): string? {
   const idx = target.indexOf("/zoneinfo/");
   if (idx === null) {
     return null;
@@ -619,176 +633,3 @@ function extractIanaNameFromLink(target: string): string? {
   return rest.byteLength > 0 ? rest : null;
 }
 
-export class TimeZone {
-  public name: string;
-  private fixedOffsetSec: i32;
-  private fixedAbbr: string;
-  private transitions: i64[];
-  private typeIndices: u8[];
-  private ttOffsets: i32[];
-  private ttIsDst: boolean[];
-  private ttAbbrs: string[];
-  private posixRule: PosixTzRule?;
-
-  constructor(
-    name: string,
-    fixedOffsetSec: i32,
-    fixedAbbr: string,
-    own transitions: i64[],
-    own typeIndices: u8[],
-    own ttOffsets: i32[],
-    own ttIsDst: boolean[],
-    own ttAbbrs: string[],
-    own posixRule: PosixTzRule?,
-  ) {
-    this.name = name;
-    this.fixedOffsetSec = fixedOffsetSec;
-    this.fixedAbbr = fixedAbbr;
-    this.transitions = transitions;
-    this.typeIndices = typeIndices;
-    this.ttOffsets = ttOffsets;
-    this.ttIsDst = ttIsDst;
-    this.ttAbbrs = ttAbbrs;
-    this.posixRule = posixRule;
-  }
-
-  static utc(): TimeZone {
-    return new TimeZone("UTC", 0, "UTC", [], [], [], [], [], null);
-  }
-
-  static fixed(offsetMinutes: number, name: string? = null): Result<TimeZone, DateTimeError> {
-    const mins = Math.trunc(offsetMinutes) as i32;
-    if (mins < -1080 || mins > 1080) {
-      return Err(new DateTimeError("timezone offset must be between -1080 and +1080 minutes"));
-    }
-    const sec = mins * 60;
-    const label = name ?? formatOffsetName(mins);
-    const abbr = name ?? formatOffsetAbbr(sec);
-    return Ok(new TimeZone(label, sec, abbr, [], [], [], [], [], null));
-  }
-
-  static named(ianaName: string): Result<TimeZone, DateTimeError> {
-    const fixed = tryParseFixedName(ianaName);
-    if (fixed !== null) {
-      return Ok(fixed);
-    }
-    if (!isSafeZoneName(ianaName)) {
-      return Err(new DateTimeError(`invalid timezone name '${ianaName}'`));
-    }
-    const dirs = zoneinfoDirs();
-    for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
-      const candidate = `${dirs[i]}/${ianaName}`;
-      if (!exists(candidate)) {
-        continue;
-      }
-      const bytes = readBytes(candidate) catch {
-        continue;
-      };
-      return parseTzif(ianaName, bytes);
-    }
-    const rule = parsePosixTz(ianaName);
-    if (rule !== null) {
-      return Ok(new TimeZone(
-        ianaName,
-        rule.stdOffsetSec,
-        rule.stdAbbr.clone(),
-        [],
-        [],
-        [],
-        [],
-        [],
-        rule,
-      ));
-    }
-    return Err(new DateTimeError(`unknown timezone '${ianaName}'`));
-  }
-
-  static local(): TimeZone {
-    const tzEnv = readEnv("TZ");
-    if (tzEnv !== null && tzEnv.byteLength > 0) {
-      const cleaned = tzEnv.startsWith(":") ? tzEnv.slice(tzEnv.next(tzEnv.start), tzEnv.end) : tzEnv;
-      const named = TimeZone.named(cleaned);
-      if (named.ok) {
-        return named.value;
-      }
-    }
-    if (exists("/etc/localtime")) {
-      const linkTarget = Symlink.read("/etc/localtime") catch "";
-      const label = extractIanaNameFromLink(linkTarget) ?? "Local";
-      const bytes = readBytes("/etc/localtime") catch {
-        return TimeZone.utc();
-      };
-      return parseTzif(label, bytes) catch TimeZone.utc();
-    }
-    return TimeZone.utc();
-  }
-
-  private offsetForType(idx: usize): ZoneOffset {
-    return makeZoneOffset(this.ttOffsets[idx], this.ttIsDst[idx], this.ttAbbrs[idx].clone());
-  }
-
-  offsetAt(utcSeconds: number): ZoneOffset {
-    const sec = Math.floor(utcSeconds) as i64;
-    const tCount = this.transitions.length as usize;
-    if (tCount === 0) {
-      return this.posixRule !== null
-        ? evalPosixRule(this.posixRule, sec)
-        : makeZoneOffset(this.fixedOffsetSec, false, this.fixedAbbr.clone());
-    }
-    if (sec >= this.transitions[tCount - 1] && this.posixRule !== null) {
-      return evalPosixRule(this.posixRule, sec);
-    }
-    if (sec < this.transitions[0]) {
-      let idx: usize = 0;
-      for (let i: usize = 0; i < (this.ttIsDst.length as usize); i += 1) {
-        if (!this.ttIsDst[i]) {
-          idx = i;
-          break;
-        }
-      }
-      return this.offsetForType(idx);
-    }
-    let lo: usize = 0;
-    let hi: usize = tCount;
-    while (lo + 1 < hi) {
-      const mid = lo + ((hi - lo) >> 1);
-      if (this.transitions[mid] <= sec) {
-        lo = mid;
-      } else {
-        hi = mid;
-      }
-    }
-    return this.offsetForType(this.typeIndices[lo] as usize);
-  }
-
-  offsetSecondsAt(utcSeconds: number): number {
-    return this.offsetAt(utcSeconds).offsetSeconds;
-  }
-
-  offsetMinutesAt(utcSeconds: number): number {
-    return this.offsetAt(utcSeconds).offsetMinutes;
-  }
-
-  isDstAt(utcSeconds: number): boolean {
-    return this.offsetAt(utcSeconds).isDst;
-  }
-
-  abbreviationAt(utcSeconds: number): string {
-    return this.offsetAt(utcSeconds).abbreviation;
-  }
-
-  clone(): TimeZone {
-    const rule = this.posixRule !== null ? this.posixRule.clone() : null;
-    return new TimeZone(
-      this.name.clone(),
-      this.fixedOffsetSec,
-      this.fixedAbbr.clone(),
-      this.transitions.clone(),
-      this.typeIndices.clone(),
-      this.ttOffsets.clone(),
-      this.ttIsDst.clone(),
-      this.ttAbbrs.clone(),
-      rule,
-    );
-  }
-}

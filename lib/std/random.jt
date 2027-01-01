@@ -6,8 +6,8 @@ const RNG_LOCK: Atomic<u8> = new Atomic<u8>(0);
 const RNG_S0: Atomic<u64> = new Atomic<u64>(0);
 const RNG_S1: Atomic<u64> = new Atomic<u64>(0);
 
-export class Random {
-  static float(): number {
+export namespace Random {
+  export function float(): number {
     while (!RNG_LOCK.compareExchange(0, 1)) {}
     let s0 = RNG_S0.load();
     let s1 = RNG_S1.load();
@@ -34,15 +34,15 @@ export class Random {
     return ((sum >> 11) as number) / 9007199254740992.0;
   }
 
-  static bool(): boolean {
-    return Random.float() >= 0.5;
+  export function bool(): boolean {
+    return float() >= 0.5;
   }
 
-  static int(min: i64, max: i64): i64 {
+  export function int(min: i64, max: i64): i64 {
     if (max <= min) {
       return min;
     }
     const span = (max - min) as number;
-    return min + (Math.floor(Random.float() * span) as i64);
+    return min + (Math.floor(float() * span) as i64);
   }
 }

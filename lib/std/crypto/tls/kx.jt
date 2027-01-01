@@ -1,16 +1,22 @@
-import { P256, P384 } from "std/crypto/ec/weierstrass";
-import { Ed25519 } from "std/crypto/ed25519";
+import { Ed25519, X25519 } from "std/crypto/curve25519";
+import { Ed448, X448 } from "std/crypto/curve448";
+import { P256 } from "std/crypto/ec/p256";
+import { P384, P521 } from "std/crypto/ec/weierstrass";
 import { CryptoError } from "std/crypto/encoding";
 import { X25519MlKem768 } from "std/crypto/mlkem";
-import { Rsa, RsaHash } from "std/crypto/rsa";
+import { Rsa } from "std/crypto/rsa";
 import {
   GROUP_SECP256R1,
   GROUP_SECP384R1,
+  GROUP_SECP521R1,
   GROUP_X25519,
+  GROUP_X448,
   GROUP_X25519MLKEM768,
   SIG_ECDSA_SECP256R1_SHA256,
   SIG_ECDSA_SECP384R1_SHA384,
+  SIG_ECDSA_SECP521R1_SHA512,
   SIG_ED25519,
+  SIG_ED448,
   SIG_RSA_PKCS1_SHA256,
   SIG_RSA_PKCS1_SHA384,
   SIG_RSA_PKCS1_SHA512,
@@ -18,8 +24,7 @@ import {
   SIG_RSA_PSS_RSAE_SHA384,
   SIG_RSA_PSS_RSAE_SHA512,
 } from "std/crypto/tls/wire";
-import { X25519 } from "std/crypto/x25519";
-import { Cert, KeyKind, PrivateKey } from "std/crypto/x509/x509";
+import { X509 } from "std/crypto/x509/x509";
 
 export type TlsClientKxShare = {
   group: u16;
@@ -52,6 +57,15 @@ export function kxClientGenerate(group: u16): Result<TlsClientKxShare, CryptoErr
       x25519PrivateKey: [],
     });
   }
+  if (group === GROUP_X448) {
+    const kp = try X448.generate();
+    return Ok({
+      group,
+      clientShare: kp.publicKey.clone(),
+      privateKey: kp.privateKey.clone(),
+      x25519PrivateKey: [],
+    });
+  }
   if (group === GROUP_SECP256R1) {
     const kp = try P256.generate();
     return Ok({
@@ -63,6 +77,15 @@ export function kxClientGenerate(group: u16): Result<TlsClientKxShare, CryptoErr
   }
   if (group === GROUP_SECP384R1) {
     const kp = try P384.generate();
+    return Ok({
+      group,
+      clientShare: kp.publicKey.clone(),
+      privateKey: kp.privateKey.clone(),
+      x25519PrivateKey: [],
+    });
+  }
+  if (group === GROUP_SECP521R1) {
+    const kp = try P521.generate();
     return Ok({
       group,
       clientShare: kp.publicKey.clone(),
@@ -87,11 +110,17 @@ export function kxClientDerive(
   if (share.group === GROUP_X25519) {
     return X25519.sharedSecret(share.privateKey, serverShare);
   }
+  if (share.group === GROUP_X448) {
+    return X448.sharedSecret(share.privateKey, serverShare);
+  }
   if (share.group === GROUP_SECP256R1) {
     return P256.sharedSecret(share.privateKey, serverShare);
   }
   if (share.group === GROUP_SECP384R1) {
     return P384.sharedSecret(share.privateKey, serverShare);
+  }
+  if (share.group === GROUP_SECP521R1) {
+    return P521.sharedSecret(share.privateKey, serverShare);
   }
   return Err(new CryptoError("unsupported TLS key exchange group"));
 }
@@ -112,6 +141,11 @@ export function kxServerAgree(
     const ss = try X25519.sharedSecret(kp.privateKey, clientShare);
     return Ok({ serverShare: kp.publicKey, sharedSecret: ss });
   }
+  if (group === GROUP_X448) {
+    const kp = try X448.generate();
+    const ss = try X448.sharedSecret(kp.privateKey, clientShare);
+    return Ok({ serverShare: kp.publicKey, sharedSecret: ss });
+  }
   if (group === GROUP_SECP256R1) {
     const kp = try P256.generate();
     const ss = try P256.sharedSecret(kp.privateKey, clientShare);
@@ -120,6 +154,11 @@ export function kxServerAgree(
   if (group === GROUP_SECP384R1) {
     const kp = try P384.generate();
     const ss = try P384.sharedSecret(kp.privateKey, clientShare);
+    return Ok({ serverShare: kp.publicKey, sharedSecret: ss });
+  }
+  if (group === GROUP_SECP521R1) {
+    const kp = try P521.generate();
+    const ss = try P521.sharedSecret(kp.privateKey, clientShare);
     return Ok({ serverShare: kp.publicKey, sharedSecret: ss });
   }
   return Err(new CryptoError("unsupported TLS key exchange group"));
@@ -135,20 +174,26 @@ function listHasU16(arr: u16[], val: u16): boolean {
 }
 
 export function selectSigScheme(
-  priv: PrivateKey,
+  priv: X509.PrivateKey,
   peerSchemes: u16[],
   allowPkcs1: boolean,
 ): u16 {
-  if (priv.kind === KeyKind.Ed25519) {
+  if (priv.kind === X509.KeyKind.Ed25519) {
     return listHasU16(peerSchemes, SIG_ED25519) ? SIG_ED25519 : 0;
   }
-  if (priv.kind === KeyKind.P256) {
+  if (priv.kind === X509.KeyKind.Ed448) {
+    return listHasU16(peerSchemes, SIG_ED448) ? SIG_ED448 : 0;
+  }
+  if (priv.kind === X509.KeyKind.P256) {
     return listHasU16(peerSchemes, SIG_ECDSA_SECP256R1_SHA256) ? SIG_ECDSA_SECP256R1_SHA256 : 0;
   }
-  if (priv.kind === KeyKind.P384) {
+  if (priv.kind === X509.KeyKind.P384) {
     return listHasU16(peerSchemes, SIG_ECDSA_SECP384R1_SHA384) ? SIG_ECDSA_SECP384R1_SHA384 : 0;
   }
-  if (priv.kind === KeyKind.Rsa) {
+  if (priv.kind === X509.KeyKind.P521) {
+    return listHasU16(peerSchemes, SIG_ECDSA_SECP521R1_SHA512) ? SIG_ECDSA_SECP521R1_SHA512 : 0;
+  }
+  if (priv.kind === X509.KeyKind.Rsa) {
     if (listHasU16(peerSchemes, SIG_RSA_PSS_RSAE_SHA256)) {
       return SIG_RSA_PSS_RSAE_SHA256;
     }
@@ -174,20 +219,26 @@ export function selectSigScheme(
 }
 
 export function tlsSignMessage(
-  priv: PrivateKey,
+  priv: X509.PrivateKey,
   scheme: u16,
   message: Bytes,
 ): Result<Bytes, CryptoError> {
-  if (scheme === SIG_ED25519 && priv.kind === KeyKind.Ed25519) {
+  if (scheme === SIG_ED25519 && priv.kind === X509.KeyKind.Ed25519) {
     return Ed25519.sign(priv.rawKey, message);
   }
-  if (scheme === SIG_ECDSA_SECP256R1_SHA256 && priv.kind === KeyKind.P256) {
+  if (scheme === SIG_ED448 && priv.kind === X509.KeyKind.Ed448) {
+    return Ed448.sign(priv.rawKey, message);
+  }
+  if (scheme === SIG_ECDSA_SECP256R1_SHA256 && priv.kind === X509.KeyKind.P256) {
     return P256.sign(priv.rawKey, message);
   }
-  if (scheme === SIG_ECDSA_SECP384R1_SHA384 && priv.kind === KeyKind.P384) {
+  if (scheme === SIG_ECDSA_SECP384R1_SHA384 && priv.kind === X509.KeyKind.P384) {
     return P384.sign(priv.rawKey, message);
   }
-  if (priv.kind === KeyKind.Rsa) {
+  if (scheme === SIG_ECDSA_SECP521R1_SHA512 && priv.kind === X509.KeyKind.P521) {
+    return P521.sign(priv.rawKey, message);
+  }
+  if (priv.kind === X509.KeyKind.Rsa) {
     if (
       priv.rsaP.length > 0 &&
       priv.rsaQ.length > 0 &&
@@ -206,42 +257,42 @@ export function tlsSignMessage(
         qinv: priv.rsaQinv.clone(),
       };
       if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
-        return Rsa.signPssCrt(rkc, RsaHash.Sha256, message);
+        return Rsa.signPssCrt(rkc, Rsa.Hash.Sha256, message);
       }
       if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
-        return Rsa.signPssCrt(rkc, RsaHash.Sha384, message);
+        return Rsa.signPssCrt(rkc, Rsa.Hash.Sha384, message);
       }
       if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
-        return Rsa.signPssCrt(rkc, RsaHash.Sha512, message);
+        return Rsa.signPssCrt(rkc, Rsa.Hash.Sha512, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA256) {
-        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha256, message);
+        return Rsa.signPkcs1Crt(rkc, Rsa.Hash.Sha256, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA384) {
-        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha384, message);
+        return Rsa.signPkcs1Crt(rkc, Rsa.Hash.Sha384, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA512) {
-        return Rsa.signPkcs1Crt(rkc, RsaHash.Sha512, message);
+        return Rsa.signPkcs1Crt(rkc, Rsa.Hash.Sha512, message);
       }
     } else {
       const rk = { n: priv.rsaN.clone(), e: priv.rsaE.clone(), d: priv.rsaD.clone() };
       if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
-        return Rsa.signPss(rk, RsaHash.Sha256, message);
+        return Rsa.signPss(rk, Rsa.Hash.Sha256, message);
       }
       if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
-        return Rsa.signPss(rk, RsaHash.Sha384, message);
+        return Rsa.signPss(rk, Rsa.Hash.Sha384, message);
       }
       if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
-        return Rsa.signPss(rk, RsaHash.Sha512, message);
+        return Rsa.signPss(rk, Rsa.Hash.Sha512, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA256) {
-        return Rsa.signPkcs1(rk, RsaHash.Sha256, message);
+        return Rsa.signPkcs1(rk, Rsa.Hash.Sha256, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA384) {
-        return Rsa.signPkcs1(rk, RsaHash.Sha384, message);
+        return Rsa.signPkcs1(rk, Rsa.Hash.Sha384, message);
       }
       if (scheme === SIG_RSA_PKCS1_SHA512) {
-        return Rsa.signPkcs1(rk, RsaHash.Sha512, message);
+        return Rsa.signPkcs1(rk, Rsa.Hash.Sha512, message);
       }
     }
   }
@@ -249,40 +300,47 @@ export function tlsSignMessage(
 }
 
 export function tlsVerifySignature(
-  cert: Cert,
+  cert: X509.Cert,
   scheme: u16,
   message: Bytes,
   signature: Bytes,
 ): boolean {
-  if (scheme === SIG_ED25519 && cert.keyKind === KeyKind.Ed25519) {
+  if (scheme === SIG_ED25519 && cert.keyKind === X509.KeyKind.Ed25519) {
     const r = Ed25519.verify(cert.publicKey, message, signature);
     return r.ok && r.value;
   }
-  if (scheme === SIG_ECDSA_SECP256R1_SHA256 && cert.keyKind === KeyKind.P256) {
+  if (scheme === SIG_ED448 && cert.keyKind === X509.KeyKind.Ed448) {
+    const r = Ed448.verify(cert.publicKey, message, signature);
+    return r.ok && r.value;
+  }
+  if (scheme === SIG_ECDSA_SECP256R1_SHA256 && cert.keyKind === X509.KeyKind.P256) {
     return P256.verify(cert.publicKey, message, signature);
   }
-  if (scheme === SIG_ECDSA_SECP384R1_SHA384 && cert.keyKind === KeyKind.P384) {
+  if (scheme === SIG_ECDSA_SECP384R1_SHA384 && cert.keyKind === X509.KeyKind.P384) {
     return P384.verify(cert.publicKey, message, signature);
   }
-  if (cert.keyKind === KeyKind.Rsa) {
+  if (scheme === SIG_ECDSA_SECP521R1_SHA512 && cert.keyKind === X509.KeyKind.P521) {
+    return P521.verify(cert.publicKey, message, signature);
+  }
+  if (cert.keyKind === X509.KeyKind.Rsa) {
     const pub = { n: cert.rsaN.clone(), e: cert.rsaE.clone() };
     if (scheme === SIG_RSA_PSS_RSAE_SHA256) {
-      return Rsa.verifyPss(pub, RsaHash.Sha256, message, signature);
+      return Rsa.verifyPss(pub, Rsa.Hash.Sha256, message, signature);
     }
     if (scheme === SIG_RSA_PSS_RSAE_SHA384) {
-      return Rsa.verifyPss(pub, RsaHash.Sha384, message, signature);
+      return Rsa.verifyPss(pub, Rsa.Hash.Sha384, message, signature);
     }
     if (scheme === SIG_RSA_PSS_RSAE_SHA512) {
-      return Rsa.verifyPss(pub, RsaHash.Sha512, message, signature);
+      return Rsa.verifyPss(pub, Rsa.Hash.Sha512, message, signature);
     }
     if (scheme === SIG_RSA_PKCS1_SHA256) {
-      return Rsa.verifyPkcs1(pub, RsaHash.Sha256, message, signature);
+      return Rsa.verifyPkcs1(pub, Rsa.Hash.Sha256, message, signature);
     }
     if (scheme === SIG_RSA_PKCS1_SHA384) {
-      return Rsa.verifyPkcs1(pub, RsaHash.Sha384, message, signature);
+      return Rsa.verifyPkcs1(pub, Rsa.Hash.Sha384, message, signature);
     }
     if (scheme === SIG_RSA_PKCS1_SHA512) {
-      return Rsa.verifyPkcs1(pub, RsaHash.Sha512, message, signature);
+      return Rsa.verifyPkcs1(pub, Rsa.Hash.Sha512, message, signature);
     }
   }
   return false;

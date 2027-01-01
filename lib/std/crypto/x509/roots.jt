@@ -126,6 +126,94 @@ function loadWindowsRootDers(): Result<Bytes[], CryptoError> {
   return Err(new CryptoError("not on Windows"));
 }
 
+@target("macos")
+function loadMacosKeychainRootDers(): Result<Bytes[], CryptoError> {
+  const secPath = cstrBytes("/System/Library/Frameworks/Security.framework/Security");
+  const cfPath = cstrBytes("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
+  const secLib = platformDynOpen(secPath.pointer());
+  const cfLib = platformDynOpen(cfPath.pointer());
+  if (secLib === null || cfLib === null) {
+    return Err(new CryptoError("macOS Security/CoreFoundation frameworks unavailable"));
+  }
+  const copyAnchorsName = cstrBytes("SecTrustCopyAnchorCertificates");
+  const copyTrustName = cstrBytes("SecTrustSettingsCopyCertificates");
+  const certCopyDataName = cstrBytes("SecCertificateCopyData");
+  const arrCountName = cstrBytes("CFArrayGetCount");
+  const arrValName = cstrBytes("CFArrayGetValueAtIndex");
+  const dataPtrName = cstrBytes("CFDataGetBytePtr");
+  const dataLenName = cstrBytes("CFDataGetLength");
+  const cfReleaseName = cstrBytes("CFRelease");
+
+  const copyAnchors = platformDynSym(secLib, copyAnchorsName.pointer());
+  const copyTrust = platformDynSym(secLib, copyTrustName.pointer());
+  const certCopyData = platformDynSym(secLib, certCopyDataName.pointer());
+  const arrCount = platformDynSym(cfLib, arrCountName.pointer());
+  const arrVal = platformDynSym(cfLib, arrValName.pointer());
+  const dataPtr = platformDynSym(cfLib, dataPtrName.pointer());
+  const dataLen = platformDynSym(cfLib, dataLenName.pointer());
+  const cfRelease = platformDynSym(cfLib, cfReleaseName.pointer());
+  if (
+    copyAnchors === null ||
+    certCopyData === null ||
+    arrCount === null ||
+    arrVal === null ||
+    dataPtr === null ||
+    dataLen === null ||
+    cfRelease === null
+  ) {
+    return Err(new CryptoError("macOS Security framework symbols unavailable"));
+  }
+
+  const out: Bytes[] = [];
+  const collectCfArray = (arrRef: Pointer<u8>): void => {
+    const count = unsafe arrCount.call<isize>(arrRef);
+    for (let i: isize = 0; i < count; i += 1) {
+      const certRef = unsafe arrVal.call<Pointer<u8>>(arrRef, i);
+      if (certRef.isNull()) {
+        continue;
+      }
+      const cfData = unsafe certCopyData.call<Pointer<u8>>(certRef);
+      if (cfData.isNull()) {
+        continue;
+      }
+      const len = unsafe dataLen.call<isize>(cfData);
+      const ptr = unsafe dataPtr.call<Pointer<u8>>(cfData);
+      if (len > 0 && !ptr.isNull()) {
+        const der = bytesAlloc(len as usize);
+        const _c = unsafe memcpy(der.pointer(), ptr, len as usize);
+        out.push(der);
+      }
+      const _r = unsafe cfRelease.call<usize>(cfData);
+    }
+    const _ra = unsafe cfRelease.call<usize>(arrRef);
+  };
+
+  let anchorArr = Pointer.null<u8>();
+  const status = unsafe copyAnchors.call<i32>(Pointer.of(anchorArr));
+  if (status === 0 && !anchorArr.isNull()) {
+    collectCfArray(anchorArr);
+  }
+  if (copyTrust !== null) {
+    // Include custom user (0) and admin (1) Keychain root certificates.
+    for (let domain: u32 = 0; domain <= 1; domain += 1) {
+      let domArr = Pointer.null<u8>();
+      const st = unsafe copyTrust.call<i32>(domain, Pointer.of(domArr));
+      if (st === 0 && !domArr.isNull()) {
+        collectCfArray(domArr);
+      }
+    }
+  }
+  if (out.length === 0) {
+    return Err(new CryptoError("no root certificates found in macOS Keychain"));
+  }
+  return Ok(out);
+}
+
+@target("!macos")
+function loadMacosKeychainRootDers(): Result<Bytes[], CryptoError> {
+  return Err(new CryptoError("not on macOS"));
+}
+
 @target("macos", "ios")
 function defaultCaBundlePaths(): string[] {
   return ["/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem"];
@@ -154,6 +242,11 @@ export function loadSystemRootDers(): Result<Bytes[], CryptoError> {
     if (txt !== null) {
       return extractCertDersFromPem(txt);
     }
+  }
+
+  const macRoots = loadMacosKeychainRootDers();
+  if (macRoots.ok && macRoots.value.length > 0) {
+    return macRoots;
   }
 
   const paths = defaultCaBundlePaths();

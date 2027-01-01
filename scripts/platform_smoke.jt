@@ -2,7 +2,7 @@ import { Hex, Sha256, Crypto } from "std/crypto";
 import {
   Fs,
 } from "std/fs";
-import { TcpListener, TcpStream } from "std/net";
+import { Tcp } from "std/net";
 import { Os } from "std/os";
 import { Command, Process } from "std/process";
 import { RegExp } from "std/regex";
@@ -16,7 +16,7 @@ function check(name: string, ok: boolean): void {
 }
 
 async function checkTcp(): Promise<void> {
-  const listener = await TcpListener.bind("127.0.0.1", 0) catch (e) {
+  const listener = await Tcp.listen("127.0.0.1", 0) catch (e) {
     console.error(`FAIL: tcp bind: ${e.message}`);
     Os.exit(1);
     return;
@@ -37,7 +37,7 @@ async function checkTcp(): Promise<void> {
     s.close();
     listener.close();
   });
-  const client = await TcpStream.connect("127.0.0.1", port) catch (e) {
+  const client = await Tcp.connect("127.0.0.1", port) catch (e) {
     await server;
     console.error(`FAIL: tcp connect: ${e.message}`);
     Os.exit(1);

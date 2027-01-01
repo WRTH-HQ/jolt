@@ -27,9 +27,9 @@ function toPosixSlashes(path: string): string {
   return path;
 }
 
-export class Path {
+export namespace Path {
   @mustUse
-  static isAbsolute(path: string): boolean {
+  export function isAbsolute(path: string): boolean {
     if (IS_WINDOWS) {
       const clean = path.replaceAll("\\", "/");
       if (clean.startsWith("/")) {
@@ -45,7 +45,7 @@ export class Path {
   }
 
   @mustUse
-  static normalize(path: string): string {
+  export function normalize(path: string): string {
     if (path === "") {
       return ".";
     }
@@ -93,19 +93,19 @@ export class Path {
   }
 
   @mustUse
-  static join(base: string, part: string): string {
+  export function join(base: string, part: string): string {
     if (part === "") {
-      return Path.normalize(base);
+      return normalize(base);
     }
-    if (Path.isAbsolute(part) || base === "") {
-      return Path.normalize(part);
+    if (isAbsolute(part) || base === "") {
+      return normalize(part);
     }
-    return Path.normalize(base + "/" + part);
+    return normalize(base + "/" + part);
   }
 
   @mustUse
-  static basename(path: string): string {
-    const clean = Path.normalize(path);
+  export function basename(path: string): string {
+    const clean = normalize(path);
     if (clean === "/" || clean === ".") {
       return clean;
     }
@@ -114,8 +114,8 @@ export class Path {
   }
 
   @mustUse
-  static dirname(path: string): string {
-    const clean = Path.normalize(path);
+  export function dirname(path: string): string {
+    const clean = normalize(path);
     if (clean === "/") {
       return "/";
     }
@@ -155,8 +155,8 @@ export class Path {
   }
 
   @mustUse
-  static ext(path: string): string {
-    const name = Path.basename(path);
+  export function ext(path: string): string {
+    const name = basename(path);
     if (name === "." || name === ".." || name === "/") {
       return "";
     }

@@ -1,5 +1,6 @@
 import { Atomic, Pointer } from "std/mem";
-import { bytesAlloc, malloc, stringFromPtr } from "std/sys/libc";
+import { ctBarrierU8 } from "std/crypto/hw";
+import { bytesAlloc, malloc, stringFromPtr, stringToBytes } from "std/sys/libc";
 import { platformFillRandom } from "std/sys/platform";
 
 const UUID_BATCH_BYTES: usize = 2048;
@@ -40,41 +41,62 @@ function fillUuidBytes(dst: Pointer<u8>): void {
   UUID_LOCK.store(0);
 }
 
-export function randomBytes(count: number): Bytes {
-  if (count !== count || count <= 0) {
-    return [];
-  }
-  const n = Math.floor(count) as usize;
-  if (n === 0) {
-    return [];
-  }
-  const out = bytesAlloc(n);
-  const filled = platformFillRandom(out.pointer(), n);
-  if (filled < n) {
-    unsafe {
-      for (let i: usize = filled; i < n; i += 1) {
-        out.pointer().add(i).write(0);
+export namespace Crypto {
+  export function randomBytes(count: number): Bytes {
+    if (count !== count || count <= 0) {
+      return [];
+    }
+    const n = Math.floor(count) as usize;
+    if (n === 0) {
+      return [];
+    }
+    const out = bytesAlloc(n);
+    const filled = platformFillRandom(out.pointer(), n);
+    if (filled < n) {
+      unsafe {
+        for (let i: usize = filled; i < n; i += 1) {
+          out.pointer().add(i).write(0);
+        }
       }
     }
+    return out;
   }
-  return out;
-}
 
-export function uuid(): string {
-  let raw: Array<u8, 16> = Array.fill(0);
-  fillUuidBytes(Pointer.of(raw[0]));
-  raw[6] = ((raw[6] & 0x0f) | 0x40) as u8;
-  raw[8] = ((raw[8] & 0x3f) | 0x80) as u8;
-  let out: Array<u8, 36> = Array.fill(45);
-  let p: usize = 0;
-  for (let i: usize = 0; i < 16; i += 1) {
-    if (i === 4 || i === 6 || i === 8 || i === 10) {
-      p += 1;
+  export function uuid(): string {
+    let raw: Array<u8, 16> = Array.fill(0);
+    fillUuidBytes(Pointer.of(raw[0]));
+    raw[6] = ((raw[6] & 0x0f) | 0x40) as u8;
+    raw[8] = ((raw[8] & 0x3f) | 0x80) as u8;
+    let out: Array<u8, 36> = Array.fill(45);
+    let p: usize = 0;
+    for (let i: usize = 0; i < 16; i += 1) {
+      if (i === 4 || i === 6 || i === 8 || i === 10) {
+        p += 1;
+      }
+      const b = raw[i];
+      out[p] = HEX_DIGITS[((b >> 4) & 0x0f) as usize];
+      out[p + 1] = HEX_DIGITS[(b & 0x0f) as usize];
+      p += 2;
     }
-    const b = raw[i];
-    out[p] = HEX_DIGITS[((b >> 4) & 0x0f) as usize];
-    out[p + 1] = HEX_DIGITS[(b & 0x0f) as usize];
-    p += 2;
+    return stringFromPtr(Pointer.of(out[0]), 36);
   }
-  return stringFromPtr(Pointer.of(out[0]), 36);
+
+  @mustUse
+  export function secureEqual(a: Bytes, b: Bytes): boolean {
+    const lenA = a.length as usize;
+    const lenB = b.length as usize;
+    if (lenA !== lenB) {
+      return false;
+    }
+    let diff: u8 = 0;
+    for (let i: usize = 0; i < lenA; i += 1) {
+      diff = diff | (a[i] ^ b[i]);
+    }
+    return ctBarrierU8(diff) === 0;
+  }
+
+  @mustUse
+  export function secureEqualText(a: string, b: string): boolean {
+    return secureEqual(stringToBytes(a), stringToBytes(b));
+  }
 }

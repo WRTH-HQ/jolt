@@ -42,14 +42,20 @@ import { asm } from "std/mem";
 
 function addRegs(a: u64, b: u64): u64 {
   unsafe asm("nop");
-  return unsafe asm<u64>("add {b}, {a}", {
-    in: { a, b },
-    out: "a",
-    clobbers: ["cc"],
-  });
+  return unsafe asm<u64>(
+    [
+      "add {b}, {a}",
+    ],
+    {
+      in: { a, b },
+      out: "a",
+      clobbers: ["cc"],
+    },
+  );
 }
 ```
 
+- The template accepts a string literal, a plain multiline backtick string (without `${...}` interpolations), or an array of string literals (joined with `\n`).
 - Named placeholders (`{name}`) bind to keys in `in` and the `out` operand.
 - Optional `clobbers` array lists clobbered registers, `"memory"`, or `"cc"`.
 

@@ -1,6 +1,6 @@
 import { Utf8 } from "std/io";
 import { Diagnostic, ErrorName } from "../../syntax/diagnostic.jt";
-import { decodeStringLiteral, parseWholeLiteral } from "../../syntax/literal.jt";
+import { decodeStringLiteral, decodeTemplatePiece, parseWholeLiteral } from "../../syntax/literal.jt";
 import { Span, decodeUtf8Lossy, makeSpan } from "../../syntax/source.jt";
 import { isMetaAttr } from "../../syntax/target.jt";
 import {
@@ -2063,6 +2063,91 @@ function decodeStringExpr(tree: Tree, expr: ExprId): string? {
   return decoded.ok ? decoded.value : null;
 }
 
+function decodePlainTemplateExpr(tree: Tree, expr: ExprId): string? {
+  const e = tree.expr(expr);
+  if (e.kind !== ExprKind.Template || e.d !== 0) {
+    return null;
+  }
+  if (e.b === 0) {
+    return "";
+  }
+  const piece = tree.extraNames[e.a as usize].clone();
+  const decoded = decodeTemplatePiece(tree.text(piece.symbol));
+  return decoded.ok ? decoded.value : null;
+}
+
+function decodeAsmTemplateExpr(mut c: TypeState, tree: Tree, expr: ExprId): string? {
+  const e = tree.expr(expr);
+  if (e.kind === ExprKind.String) {
+    const decoded = decodeStringExpr(tree, expr);
+    if (decoded !== null) {
+      return decoded;
+    }
+  } else if (e.kind === ExprKind.Template) {
+    if (e.d !== 0) {
+      c.diagnostics.push(new Diagnostic(
+        ErrorName.InvalidOperand,
+        "`asm` template cannot contain `${...}` interpolations",
+        tree.exprSpan(expr),
+        "use `{name}` placeholders bound in `{ in: { ... }, out: \"...\" }` instead",
+      ));
+      return null;
+    }
+    const decoded = decodePlainTemplateExpr(tree, expr);
+    if (decoded !== null) {
+      return decoded;
+    }
+  } else if (e.kind === ExprKind.Array) {
+    const lines: string[] = [];
+    for (let j: u32 = 0; j < e.b; j += 1) {
+      const item = tree.extraArgs[(e.a + j) as usize].clone();
+      if (item.spread) {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidOperand,
+          "`asm` template array cannot contain spread elements",
+          tree.exprSpan(item.value),
+          "expected a string literal or plain template string",
+        ));
+        return null;
+      }
+      const itemNode = tree.expr(item.value);
+      let line: string? = null;
+      if (itemNode.kind === ExprKind.String) {
+        line = decodeStringExpr(tree, item.value);
+      } else if (itemNode.kind === ExprKind.Template) {
+        if (itemNode.d !== 0) {
+          c.diagnostics.push(new Diagnostic(
+            ErrorName.InvalidOperand,
+            "`asm` template cannot contain `${...}` interpolations",
+            tree.exprSpan(item.value),
+            "use `{name}` placeholders bound in `{ in: { ... }, out: \"...\" }` instead",
+          ));
+          return null;
+        }
+        line = decodePlainTemplateExpr(tree, item.value);
+      }
+      if (line === null) {
+        c.diagnostics.push(new Diagnostic(
+          ErrorName.InvalidOperand,
+          "each `asm` template line must be a string literal",
+          tree.exprSpan(item.value),
+          "expected a string literal or plain template string",
+        ));
+        return null;
+      }
+      lines.push(line);
+    }
+    return lines.join("\n");
+  }
+  c.diagnostics.push(new Diagnostic(
+    ErrorName.InvalidOperand,
+    "`asm` template must be a string literal, plain template string, or array of string literals",
+    tree.exprSpan(expr),
+    "expected a string literal, backtick string without `${...}`, or `[...]` of string literals",
+  ));
+  return null;
+}
+
 function rewriteAsmTemplate(raw: string, placeholders: Map<string, usize>): Result<string, string> {
   const bytes = Utf8.encode(raw);
   const len = bytes.length as usize;
@@ -2179,14 +2264,8 @@ export function asmCall(
     ));
     return tyError();
   }
-  const rawTemplate = decodeStringExpr(tree, args[0].value);
+  const rawTemplate = decodeAsmTemplateExpr(c, tree, args[0].value);
   if (rawTemplate === null) {
-    c.diagnostics.push(new Diagnostic(
-      ErrorName.InvalidOperand,
-      "`asm` template must be a string literal",
-      tree.exprSpan(args[0].value),
-      "expected a string literal",
-    ));
     return tyError();
   }
 

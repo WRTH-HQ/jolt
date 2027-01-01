@@ -58,8 +58,8 @@ export function expect<T extends Equatable>(value: T): Expectation<T> {
   return value;
 }
 
-export class Assert {
-  static ok(condition: boolean, message: string = "expected condition to be true"): void {
+export namespace Assert {
+  export function ok(condition: boolean, message: string = "expected condition to be true"): void {
     if (condition) {
       return;
     }
@@ -67,12 +67,12 @@ export class Assert {
     console.log("  assertion failed:", message);
   }
 
-  static fail(message: string): void {
+  export function fail(message: string): void {
     jolt_test_fail();
     console.log("  failed:", message);
   }
 
-  static eq<T extends Equatable>(actual: T, expected: T, message: string = ""): void {
+  export function eq<T extends Equatable>(actual: T, expected: T, message: string = ""): void {
     if (actual === expected) {
       return;
     }
@@ -84,7 +84,7 @@ export class Assert {
     console.log("  received:", actual);
   }
 
-  static ne<T extends Equatable>(actual: T, unexpected: T, message: string = ""): void {
+  export function ne<T extends Equatable>(actual: T, unexpected: T, message: string = ""): void {
     if (actual !== unexpected) {
       return;
     }
@@ -95,7 +95,7 @@ export class Assert {
     console.log("  expected value not to equal:", unexpected);
   }
 
-  static gt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+  export function gt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
     if (actual > bound) {
       return;
     }
@@ -107,7 +107,7 @@ export class Assert {
     console.log("  received:  ", actual);
   }
 
-  static gte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+  export function gte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
     if (actual >= bound) {
       return;
     }
@@ -119,7 +119,7 @@ export class Assert {
     console.log("  received:   ", actual);
   }
 
-  static lt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+  export function lt<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
     if (actual < bound) {
       return;
     }
@@ -131,7 +131,7 @@ export class Assert {
     console.log("  received:  ", actual);
   }
 
-  static lte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
+  export function lte<T extends Comparable>(actual: T, bound: T, message: string = ""): void {
     if (actual <= bound) {
       return;
     }
@@ -143,7 +143,7 @@ export class Assert {
     console.log("  received:   ", actual);
   }
 
-  static closeTo(
+  export function closeTo(
     actual: number,
     expected: number,
     tolerance: number = 0.000001,
@@ -161,7 +161,7 @@ export class Assert {
     console.log("  received:", actual);
   }
 
-  static contains(haystack: string, needle: string, message: string = ""): void {
+  export function contains(haystack: string, needle: string, message: string = ""): void {
     if (haystack.includes(needle)) {
       return;
     }
@@ -173,7 +173,7 @@ export class Assert {
     console.log("  received:           ", haystack);
   }
 
-  static isOk<T, E>(result: Result<T, E>, message: string = "expected Ok result"): void {
+  export function isOk<T, E>(result: Result<T, E>, message: string = "expected Ok result"): void {
     if (result.ok) {
       return;
     }
@@ -181,7 +181,7 @@ export class Assert {
     console.log("  assertion failed:", message);
   }
 
-  static isErr<T, E>(result: Result<T, E>, message: string = "expected Err result"): void {
+  export function isErr<T, E>(result: Result<T, E>, message: string = "expected Err result"): void {
     if (!result.ok) {
       return;
     }
@@ -189,7 +189,7 @@ export class Assert {
     console.log("  assertion failed:", message);
   }
 
-  static isNull<T>(value: T?, message: string = "expected null"): void {
+  export function isNull<T>(value: T?, message: string = "expected null"): void {
     if (value === null) {
       return;
     }
@@ -197,7 +197,7 @@ export class Assert {
     console.log("  assertion failed:", message);
   }
 
-  static notNull<T>(value: T?, message: string = "expected non-null value"): void {
+  export function notNull<T>(value: T?, message: string = "expected non-null value"): void {
     if (value !== null) {
       return;
     }
@@ -205,7 +205,7 @@ export class Assert {
     console.log("  assertion failed:", message);
   }
 
-  static panics(body: () => void, expectedSubstring: string = ""): void {
+  export function panics(body: () => void, expectedSubstring: string = ""): void {
     const outcome = isolate(body);
     if (outcome.ok) {
       jolt_test_fail();
@@ -346,20 +346,20 @@ export function bench(name: string, body: () => void, minMs: number = 100): void
   console.log(`bench ${name}  ${iters} iters  ${nsPerOp.toFixed(1)} ns/op  ${opsPerSec.toFixed(0)} ops/s`);
 }
 
-export class Test {
-  static isDeterministic(): boolean {
+export namespace Test {
+  export function isDeterministic(): boolean {
     return jolt_sched_is_deterministic() !== 0;
   }
 
-  static seed(): u64 {
+  export function seed(): u64 {
     return jolt_sched_det_seed();
   }
 
-  static setDeterministic(enabled: boolean, seed: u64 = 1): void {
+  export function setDeterministic(enabled: boolean, seed: u64 = 1): void {
     jolt_sched_set_deterministic(enabled ? 1 : 0, seed);
   }
 
-  static async schedule(seed: u64, body: () => Promise<void>): Promise<void> {
+  export async function schedule(seed: u64, body: () => Promise<void>): Promise<void> {
     const prevEnabled = jolt_sched_is_deterministic();
     const prevSeed = jolt_sched_det_seed();
     jolt_sched_set_deterministic(1, seed);
@@ -367,7 +367,7 @@ export class Test {
     jolt_sched_set_deterministic(prevEnabled, prevSeed);
   }
 
-  static async explore(seeds: u64, body: (seed: u64) => Promise<void>): Promise<void> {
+  export async function explore(seeds: u64, body: (seed: u64) => Promise<void>): Promise<void> {
     const prevEnabled = jolt_sched_is_deterministic();
     const prevSeed = jolt_sched_det_seed();
     for (let s: u64 = 1; s <= seeds; s += 1) {

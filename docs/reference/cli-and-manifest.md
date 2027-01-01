@@ -5,12 +5,15 @@ This page documents every `jolt` CLI subcommand and flag, the `jolt.json` manife
 ## Global flags
 
 ```bash
-jolt [--color auto|always|never] <command> [args...]
-jolt --version
+jolt <command> [...options] [...args]
+jolt <file.jt> [...args]
+jolt -v
 ```
 
-- `--color auto|always|never`: Controls ANSI diagnostic colors. `auto` (default) enables color on interactive terminals, disables when piped or when `NO_COLOR` is set, and forces color when `CLICOLOR_FORCE` or `FORCE_COLOR` is set.
-- `--version`: Prints the compiler version and exits.
+- `--color auto|always|never`: Controls ANSI diagnostic colors (accepted before or after the subcommand, stopping at `--` or a `run` program path). `auto` (default) enables color on interactive terminals, disables when piped or when `NO_COLOR` is set, and forces color when `CLICOLOR_FORCE` or `FORCE_COLOR` is set.
+- `-h`, `--help`: Prints help and exits with status `0` (running bare `jolt` with no arguments prints the same help).
+- `-v`, `-V`, `--version`, `jolt version`: Prints the compiler version and exits.
+- `jolt <file.jt> [args...]`: Shorthand for `jolt run <file.jt> [args...]`, forwarding trailing arguments to `Os.args()`.
 
 ## CLI subcommands
 
@@ -52,13 +55,15 @@ jolt --version
 
 | Command | Flags & Arguments | Purpose |
 | --- | --- | --- |
-| `jolt test` | `[-p <pkg>] [-k\|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address\|undefined] [--no-cache] [--fail-fast] [--check-memory] [--deterministic] [--seed <n>] [--bench] [--release] [--timing] [path]...` | Discovers and runs `*.test.jt` suites (and `///` doc-tests with `--doc`, supporting `no_run`, `ignore`, and `compile_fail` fence tags) |
-| `jolt bench` | `[-p <pkg>] [-k\|--filter <pat>] [--save <file>] [--compare <file>] [path]...` | Runs `*.bench.jt` or `bench(...)` benchmarks in `--release` mode; prints `ns/op` and `ops/s` |
-| `jolt doc` | `[-o\|--out <dir>] [--format html\|md] [path]...` | Generates HTML (default) or Markdown API documentation from `///` and `/** ... */` comments into `docs-api/` or `<dir>` |
+| `jolt test` | `[-p <pkg>] [-k\|--filter <pat>] [--doc] [--list] [--failed] [--slowest <n>] [--coverage] [--sanitize address\|undefined] [--no-cache] [--fail-fast] [--check-memory] [--deterministic] [--seed <n>] [--bench] [--release] [--timing] [<path>...]` | Discovers and runs `*.test.jt` suites (and `///` doc-tests with `--doc`, supporting `no_run`, `ignore`, and `compile_fail` fence tags); defaults to the enclosing `jolt.json` project when no paths are given |
+| `jolt bench` | `[-p <pkg>] [-k\|--filter <pat>] [--save <file>] [--compare <file>] [<path>...]` | Runs `*.bench.jt` or `bench(...)` benchmarks in `--release` mode; prints `ns/op` and `ops/s`; defaults to the enclosing `jolt.json` project |
+| `jolt doc` | `[-o\|--out <dir>] [--format html\|md] [<path>...]` | Generates HTML (default) or Markdown API documentation from `///` and `/** ... */` comments into `docs-api/` or `<dir>`; defaults to the enclosing `jolt.json` project |
 | `jolt watch` | `[--once] <check\|test\|run> [args...]` | Watches `.jt` and `jolt.json` files and re-runs the command on changes |
-| `jolt fmt` | `[--check] <file>...` | Rewrites files in Jolt's single canonical layout (`--check` exits non-zero if any file would change) |
+| `jolt fmt` | `[--check] [<path>...]` | Rewrites files in Jolt's single canonical layout (`--check` exits non-zero if any file would change); defaults to all `.jt` files in the enclosing `jolt.json` project |
 | `jolt lsp` | *(none)* | Starts the built-in JSON-RPC Language Server on stdio |
 | `jolt upgrade` | `[--version <tag>] [--force] [--dry-run]` | Upgrades the `jolt` toolchain to the latest or specified release tag |
+| `jolt version` | *(none)* | Prints the compiler version (alias for `-v`, `-V`, `--version`) |
+| `jolt help` | `[<command>]` | Displays general or per-command help |
 
 ## Manifest schema (`jolt.json`)
 

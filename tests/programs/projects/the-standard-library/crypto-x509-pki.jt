@@ -1,0 +1,79 @@
+// projects #the-standard-library: X.509 self-signed cert/CSR generation, PBES2 encrypted PEM keys, and P-521/Ed448 PKI
+import {
+  CryptoError,
+  Pem,
+  X509,
+} from "std/crypto";
+
+function main(): Result<void, CryptoError> {
+  // 1. Generate self-signed P-256, P-521, and Ed448 certificates with SANs, KeyUsage, and EKU
+  const p256Gen = try X509.createSelfSigned({
+    commonName: "service.local",
+    dnsNames: ["service.local", "*.service.local"],
+    ipAddresses: ["127.0.0.1", "::1"],
+    validDays: 30,
+    keyKind: X509.KeyKind.P256,
+  });
+  const p256Cert = try X509.parseCert(p256Gen.certPem);
+  const p256Key = try X509.parseKey(p256Gen.keyPem);
+  const p256Ok =
+    p256Cert.keyKind === X509.KeyKind.P256 &&
+    p256Cert.subjectCn === "service.local" &&
+    p256Cert.hasBasicConstraints &&
+    !p256Cert.isCa &&
+    p256Cert.hasKeyUsage &&
+    (p256Cert.keyUsage & 0x0001) !== 0 &&
+    p256Cert.hasEku &&
+    p256Cert.ekuServerAuth &&
+    p256Cert.ekuClientAuth &&
+    X509.matchesKey(p256Cert, p256Key) &&
+    X509.verifySignature(p256Cert, p256Cert) &&
+    X509.matchesHost(p256Cert, "api.service.local") &&
+    X509.matchesHost(p256Cert, "127.0.0.1") &&
+    X509.matchesHost(p256Cert, "::1") &&
+    !X509.matchesHost(p256Cert, "other.local");
+
+  const p521Gen = try X509.createSelfSigned({
+    commonName: "p521.example",
+    dnsNames: ["p521.example"],
+    isCa: true,
+    keyKind: X509.KeyKind.P521,
+  });
+  const p521Cert = try X509.parseCert(p521Gen.certPem);
+  const p521Key = try X509.parseKey(p521Gen.keyPem);
+  const p521Ok =
+    p521Cert.keyKind === X509.KeyKind.P521 &&
+    p521Cert.isCa &&
+    (p521Cert.keyUsage & 0x0020) !== 0 &&
+    X509.matchesKey(p521Cert, p521Key) &&
+    X509.verifySignature(p521Cert, p521Cert);
+
+  const ed448Gen = try X509.createSelfSigned({
+    commonName: "ed448.example",
+    dnsNames: ["ed448.example"],
+    keyKind: X509.KeyKind.Ed448,
+  });
+  const ed448Cert = try X509.parseCert(ed448Gen.certPem);
+  const ed448Key = try X509.parseKey(ed448Gen.keyPem);
+  const ed448Ok =
+    ed448Cert.keyKind === X509.KeyKind.Ed448 &&
+    X509.matchesKey(ed448Cert, ed448Key) &&
+    X509.verifySignature(ed448Cert, ed448Cert);
+
+  // 2. PBES2 encrypted PKCS#8 PEM key round-trip + wrong-password rejection
+  const encPem = try X509.encryptKeyPem(p256Key, "s3cr3t-passphrase!");
+  const decKey = try X509.parseEncryptedKey(encPem, "s3cr3t-passphrase!");
+  const badPw = X509.parseEncryptedKey(encPem, "wrong-password");
+  const pbes2Ok =
+    X509.matchesKey(p256Cert, decKey) &&
+    !badPw.ok;
+
+  // 3. PKCS#10 CSR generation
+  const csrPem = try X509.createCsr("csr.example.com", p256Key, ["csr.example.com", "www.csr.example.com"]);
+  const csrBlk = try Pem.decode(csrPem, "CERTIFICATE REQUEST");
+  const csrOk = csrBlk.label === "CERTIFICATE REQUEST" && csrBlk.der.length > 100;
+
+  // prints: true true true true true
+  console.log(p256Ok, p521Ok, ed448Ok, pbes2Ok, csrOk);
+  return Ok();
+}

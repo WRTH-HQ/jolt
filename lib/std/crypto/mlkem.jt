@@ -2,14 +2,14 @@ import { wrap } from "std/math";
 import { Pointer } from "std/mem";
 import { CryptoError } from "std/crypto/encoding";
 import { ctBarrierU8, wipePtr } from "std/crypto/hw";
-import { randomBytes } from "std/crypto/random";
+import { Crypto } from "std/crypto/random";
 import {
   keccakAbsorbChunk,
   keccakF1600,
   keccakFinalize,
   keccakMultiPtr,
 } from "std/crypto/sha3";
-import { X25519 } from "std/crypto/x25519";
+import { X25519 } from "std/crypto/curve25519";
 import { bytesAlloc, memcpy } from "std/sys/libc";
 
 const Q: u64 = 3329;
@@ -37,27 +37,6 @@ const GAMMAS: Array<u16, 128> = [
   2804, 525, 1092, 2237, 403, 2926, 1026, 2303, 1143, 2186, 2150, 1179, 2775, 554, 886, 2443,
   1722, 1607, 1212, 2117, 1874, 1455, 1029, 2300, 2110, 1219, 2935, 394, 885, 2444, 2154, 1175,
 ];
-
-export type MlKem768KeyPair = {
-  encapsulationKey: Bytes;
-  decapsulationKey: Bytes;
-};
-
-export type MlKem768Encapsulation = {
-  ciphertext: Bytes;
-  sharedSecret: Bytes;
-};
-
-export type X25519MlKem768KeyPair = {
-  clientShare: Bytes;
-  mlkemDecapsulationKey: Bytes;
-  x25519PrivateKey: Bytes;
-};
-
-export type X25519MlKem768Encapsulation = {
-  serverShare: Bytes;
-  sharedSecret: Bytes;
-};
 
 function modQ(x: u64): u16 {
   const q = (x * BARRETT_M_FLOOR) >> 35;
@@ -383,9 +362,19 @@ function kpkeDecrypt(dkPke: Pointer<u8>, ct: Pointer<u8>, mOut32: Pointer<u8>): 
   wipePtr(unsafe accPtr.cast<u8>(), 512);
 }
 
-export class MlKem768 {
+export namespace MlKem768 {
+  export type KeyPair = {
+    encapsulationKey: Bytes;
+    decapsulationKey: Bytes;
+  };
+
+  export type Encapsulation = {
+    ciphertext: Bytes;
+    sharedSecret: Bytes;
+  };
+
   @mustUse
-  static generateFromSeed(seed64: Bytes): Result<MlKem768KeyPair, CryptoError> {
+  export function generateFromSeed(seed64: Bytes): Result<KeyPair, CryptoError> {
     if (seed64.length !== 64) {
       return Err(new CryptoError("ML-KEM-768 seed must be 64 bytes"));
     }
@@ -437,18 +426,18 @@ export class MlKem768 {
   }
 
   @mustUse
-  static generate(): Result<MlKem768KeyPair, CryptoError> {
-    const seed = randomBytes(64);
-    const res = MlKem768.generateFromSeed(seed);
+  export function generate(): Result<KeyPair, CryptoError> {
+    const seed = Crypto.randomBytes(64);
+    const res = generateFromSeed(seed);
     wipePtr(seed.pointer(), 64);
     return res;
   }
 
   @mustUse
-  static encapsulateDeterministic(
+  export function encapsulateDeterministic(
     encapsulationKey: Bytes,
     m32: Bytes,
-  ): Result<MlKem768Encapsulation, CryptoError> {
+  ): Result<Encapsulation, CryptoError> {
     if (encapsulationKey.length !== 1184) {
       return Err(new CryptoError("ML-KEM-768 encapsulation key must be 1184 bytes"));
     }
@@ -479,15 +468,15 @@ export class MlKem768 {
   }
 
   @mustUse
-  static encapsulate(encapsulationKey: Bytes): Result<MlKem768Encapsulation, CryptoError> {
-    const m = randomBytes(32);
-    const res = MlKem768.encapsulateDeterministic(encapsulationKey, m);
+  export function encapsulate(encapsulationKey: Bytes): Result<Encapsulation, CryptoError> {
+    const m = Crypto.randomBytes(32);
+    const res = encapsulateDeterministic(encapsulationKey, m);
     wipePtr(m.pointer(), 32);
     return res;
   }
 
   @mustUse
-  static decapsulate(decapsulationKey: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
+  export function decapsulate(decapsulationKey: Bytes, ciphertext: Bytes): Result<Bytes, CryptoError> {
     if (decapsulationKey.length !== 2400) {
       return Err(new CryptoError("ML-KEM-768 decapsulation key must be 2400 bytes"));
     }
@@ -538,9 +527,20 @@ export class MlKem768 {
   }
 }
 
-export class X25519MlKem768 {
+export namespace X25519MlKem768 {
+  export type KeyPair = {
+    clientShare: Bytes;
+    mlkemDecapsulationKey: Bytes;
+    x25519PrivateKey: Bytes;
+  };
+
+  export type Encapsulation = {
+    serverShare: Bytes;
+    sharedSecret: Bytes;
+  };
+
   @mustUse
-  static generate(): Result<X25519MlKem768KeyPair, CryptoError> {
+  export function generate(): Result<KeyPair, CryptoError> {
     const mk = try MlKem768.generate();
     const xk = try X25519.generate();
     const share = bytesAlloc(1216);
@@ -556,7 +556,7 @@ export class X25519MlKem768 {
   }
 
   @mustUse
-  static encapsulate(clientShare: Bytes): Result<X25519MlKem768Encapsulation, CryptoError> {
+  export function encapsulate(clientShare: Bytes): Result<Encapsulation, CryptoError> {
     if (clientShare.length !== 1216) {
       return Err(new CryptoError("X25519MLKEM768 client share must be 1216 bytes"));
     }
@@ -582,7 +582,7 @@ export class X25519MlKem768 {
   }
 
   @mustUse
-  static decapsulate(
+  export function decapsulate(
     mlkemDecapsulationKey: Bytes,
     x25519PrivateKey: Bytes,
     serverShare: Bytes,

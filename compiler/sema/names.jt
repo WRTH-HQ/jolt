@@ -1042,13 +1042,15 @@ class Scope {
   types: Map<SymbolId, ScopeTypeEntry>;
   typeKeys: SymbolId[];
   startsFunction: boolean;
+  isModule: boolean;
 
-  constructor(startsFunction: boolean) {
+  constructor(startsFunction: boolean, isModule: boolean) {
     this.values = new Map<SymbolId, ScopeValue>();
     this.valueKeys = [];
     this.types = new Map<SymbolId, ScopeTypeEntry>();
     this.typeKeys = [];
     this.startsFunction = startsFunction;
+    this.isModule = isModule;
   }
 }
 
@@ -1072,11 +1074,15 @@ class Scopes {
   }
 
   push(): void {
-    this.stack.push(new Scope(false));
+    this.stack.push(new Scope(false, this.stack.length === 0));
+  }
+
+  pushNamespace(): void {
+    this.stack.push(new Scope(false, true));
   }
 
   pushFunction(): void {
-    this.stack.push(new Scope(true));
+    this.stack.push(new Scope(true, false));
   }
 
   pop(): void {
@@ -1142,7 +1148,7 @@ class Scopes {
       i -= 1;
       const v = this.stack[i].values.get(sym);
       if (v !== null) {
-        const isModule = i === 0;
+        const isModule = this.stack[i].isModule;
         if (v.declared || (leftFn && isModule)) {
           return { kind: FoundKind.Value, definition: v.definition.clone(), span: v.span.clone() };
         }
@@ -1161,7 +1167,7 @@ class Scopes {
     while (i > 0) {
       i -= 1;
       if (this.stack[i].values.get(sym) !== null) {
-        return i === 0 ? 0 : fns;
+        return this.stack[i].isModule ? 0 : fns;
       }
       if (this.stack[i].startsFunction) {
         fns += 1;
@@ -1387,69 +1393,94 @@ class Resolver {
       }
     }
     if (!it.exported) { return; }
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum || it.kind === ItemKind.Namespace) {
+      const clsText = this.tree.text(it.name.symbol);
+      if (isJsonLib && (it.kind === ItemKind.Class || it.kind === ItemKind.Enum)) {
+        if (clsText === "JsonError") { this.names.jsonErrorStmt = stmtId; }
+        else if (clsText === "JsonValue") { this.names.jsonValueStmt = stmtId; }
+      }
+      const isOs = library === "std/os" && clsText === "Os";
+      const isTime = (library === "std/time" || library.startsWith("std/time/")) && clsText === "Time";
+      const isJson = isJsonLib && clsText === "Json";
+      if (it.kind === ItemKind.Class && (isOs || isTime || isJson)) {
+        for (let i: u32 = 0; i < it.f; i += 1) {
+          const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+          if (
+            m.kind === ClassMemberKind.Method &&
+            m.modifiers.isStatic &&
+            m.name.kind === PropertyNameKind.Name
+          ) {
+            const mText = this.tree.text(m.name.id);
+            if (isOs && mText === "exit") { this.names.osExitFn = m.a; }
+            else if (isTime && mText === "timeout") { this.names.timeTimeoutFn = m.a; }
+            else if (isJson && mText === "parse") { this.names.jsonClassParseFn = m.a; }
+            else if (isJson && mText === "stringify") { this.names.jsonClassStringifyFn = m.a; }
+          }
+        }
+      } else if (it.kind === ItemKind.Namespace && (isOs || isTime || isJson)) {
+        for (let i: u32 = 0; i < it.b; i += 1) {
+          const childStmtId = this.tree.extraIds[(it.a + i) as usize];
+          const childSt = this.tree.stmt(childStmtId);
+          if (childSt.kind !== StmtKind.Item) { continue; }
+          const childIt = this.tree.itemNode(childSt.a);
+          if (!childIt.exported || childIt.kind !== ItemKind.Function) { continue; }
+          const fn = this.tree.fnNode(childIt.a);
+          if (!fn.hasName) { continue; }
+          const mText = this.tree.text(fn.name.symbol);
+          if (isOs && mText === "exit") { this.names.osExitFn = childIt.a; }
+          else if (isTime && mText === "timeout") { this.names.timeTimeoutFn = childIt.a; }
+          else if (isJson && mText === "parse") { this.names.jsonClassParseFn = childIt.a; }
+          else if (isJson && mText === "stringify") { this.names.jsonClassStringifyFn = childIt.a; }
+        }
+      }
+    }
+    this.exportItem(library, stmtId, it, false);
+  }
+
+  exportItem(scopeKey: string, stmtId: StmtId, it: ItemNode, createVarBindings: boolean): void {
     if (it.kind === ItemKind.Function) {
       const fn = this.tree.fnNode(it.a);
       if (!fn.hasName) { return; }
       const entry = emptyExported();
       entry.hasValue = true;
       entry.value = defFunction(it.a);
-      this.names.exportEntry(library, fn.name.symbol, entry);
+      this.names.exportEntry(scopeKey, fn.name.symbol, entry);
       return;
     }
-    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum) {
-      const clsText = this.tree.text(it.name.symbol);
-      if (isJsonLib) {
-        if (clsText === "JsonError") { this.names.jsonErrorStmt = stmtId; }
-        else if (clsText === "JsonValue") { this.names.jsonValueStmt = stmtId; }
-      }
-      if (it.kind === ItemKind.Class) {
-        const isOsClass = library === "std/os" && clsText === "Os";
-        const isTimeClass = (library === "std/time" || library.startsWith("std/time/")) && clsText === "Time";
-        const isJsonClass = isJsonLib && clsText === "Json";
-        if (isOsClass || isTimeClass || isJsonClass) {
-          for (let i: u32 = 0; i < it.f; i += 1) {
-            const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
-            if (
-              m.kind === ClassMemberKind.Method &&
-              m.modifiers.isStatic &&
-              m.name.kind === PropertyNameKind.Name
-            ) {
-              const mText = this.tree.text(m.name.id);
-              if (isOsClass && mText === "exit") { this.names.osExitFn = m.a; }
-              else if (isTimeClass && mText === "timeout") { this.names.timeTimeoutFn = m.a; }
-              else if (isJsonClass && mText === "parse") { this.names.jsonClassParseFn = m.a; }
-              else if (isJsonClass && mText === "stringify") { this.names.jsonClassStringifyFn = m.a; }
-            }
-          }
-        }
-      }
+    if (it.kind === ItemKind.Class || it.kind === ItemKind.Enum || it.kind === ItemKind.Namespace) {
       const entry = emptyExported();
       entry.hasValue = true;
       entry.value = defItem(stmtId);
       entry.hasType = true;
       entry.ty = typeDefItem(stmtId);
-      this.names.exportEntry(library, it.name.symbol, entry);
+      this.names.exportEntry(scopeKey, it.name.symbol, entry);
       return;
     }
     if (it.kind === ItemKind.Interface || it.kind === ItemKind.TypeAlias) {
       const entry = emptyExported();
       entry.hasType = true;
       entry.ty = typeDefItem(stmtId);
-      this.names.exportEntry(library, it.name.symbol, entry);
+      this.names.exportEntry(scopeKey, it.name.symbol, entry);
       return;
     }
     if (it.kind === ItemKind.Variable) {
+      const isConst = it.flags === (VariableKind.Const as u8);
       for (let i: u32 = 0; i < it.b; i += 1) {
         const d = this.tree.extraDeclarators[(it.a + i) as usize].clone();
         const pat = this.tree.pattern(d.pattern);
         if (pat.kind === PatternKind.Name) {
           const n = this.tree.extraNames[pat.a as usize].clone();
-          const v = this.names.binding(d.pattern);
+          let v = this.names.binding(d.pattern);
+          if (v === null && createVarBindings) {
+            const added = this.names.addVariable({ name: n.clone(), isConst, isResult: false });
+            this.names.bindings.set(d.pattern, added);
+            v = added;
+          }
           if (v !== null) {
             const entry = emptyExported();
             entry.hasValue = true;
             entry.value = defVariable(v);
-            this.names.exportEntry(library.clone(), n.symbol, entry);
+            this.names.exportEntry(scopeKey.clone(), n.symbol, entry);
           }
         }
       }
@@ -1542,26 +1573,67 @@ class Resolver {
       this.declare(it.name.clone(), defItem(stmtId), true);
       this.declareType(it.name.clone(), typeDefItem(stmtId));
       if (it.kind === ItemKind.Class) {
-        for (let i: u32 = 0; i < it.f; i += 1) {
-          const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
-          if (
-            m.kind === ClassMemberKind.Method &&
-            m.modifiers.isStatic &&
-            m.name.kind === PropertyNameKind.Name
-          ) {
-            this.names.addMethod(this.tree, {
-              method: m.a,
-              classStmt: stmtId,
-              hasStaticName: true,
-              staticName: m.name.id,
-            });
-          }
-        }
+        this.registerStaticMethods(stmtId, it);
       }
       return;
     }
     if (it.kind === ItemKind.Interface || it.kind === ItemKind.TypeAlias) {
       this.declareType(it.name.clone(), typeDefItem(stmtId));
+      return;
+    }
+    if (it.kind === ItemKind.Namespace) {
+      this.declare(it.name.clone(), defItem(stmtId), true);
+      this.declareType(it.name.clone(), typeDefItem(stmtId));
+      if (this.names.namespaceModule(stmtId) === null) {
+        const nsKey = `ns#${stmtId}`;
+        const shown = this.tree.text(it.name.symbol);
+        this.names.namespaces.set(stmtId, { module: nsKey.clone(), shown: shown.clone() });
+        this.registerNamespaceExports(nsKey, shown, it);
+      }
+    }
+  }
+
+  registerStaticMethods(stmtId: StmtId, it: ItemNode): void {
+    for (let i: u32 = 0; i < it.f; i += 1) {
+      const m = this.tree.extraClassMembers[(it.e + i) as usize].clone();
+      if (
+        m.kind === ClassMemberKind.Method &&
+        m.modifiers.isStatic &&
+        m.name.kind === PropertyNameKind.Name &&
+        this.names.staticMethod(stmtId, m.name.id) === null
+      ) {
+        this.names.addMethod(this.tree, {
+          method: m.a,
+          classStmt: stmtId,
+          hasStaticName: true,
+          staticName: m.name.id,
+        });
+      }
+    }
+  }
+
+  registerNamespaceExports(nsKey: string, shownPrefix: string, it: ItemNode): void {
+    for (let k: u32 = 0; k < it.b; k += 1) {
+      const childStmtId = this.tree.extraIds[(it.a + k) as usize];
+      const childSt = this.tree.stmt(childStmtId);
+      if (childSt.kind !== StmtKind.Item) {
+        continue;
+      }
+      const childIt = this.tree.itemNode(childSt.a);
+      if (!childIt.exported) {
+        continue;
+      }
+      if (childIt.kind === ItemKind.Class) {
+        this.registerStaticMethods(childStmtId, childIt.clone());
+      } else if (childIt.kind === ItemKind.Namespace) {
+        const childKey = `ns#${childStmtId}`;
+        const childShown = `${shownPrefix}.${this.tree.text(childIt.name.symbol)}`;
+        if (this.names.namespaceModule(childStmtId) === null) {
+          this.names.namespaces.set(childStmtId, { module: childKey.clone(), shown: childShown.clone() });
+          this.registerNamespaceExports(childKey, childShown, childIt.clone());
+        }
+      }
+      this.exportItem(nsKey.clone(), childStmtId, childIt, true);
     }
   }
 
@@ -1708,7 +1780,10 @@ class Resolver {
     const pat = this.tree.pattern(patId);
     if (pat.kind === PatternKind.Name) {
       const n = this.tree.extraNames[pat.a as usize].clone();
-      const v = this.names.addVariable({ name: n.clone(), isConst, isResult: false });
+      const existing = this.names.binding(patId);
+      const v = existing !== null
+        ? existing
+        : this.names.addVariable({ name: n.clone(), isConst, isResult: false });
       this.names.bindings.set(patId, v);
       this.declareBinding(n, v, declared);
     } else if (pat.kind === PatternKind.Object) {
@@ -1850,6 +1925,17 @@ class Resolver {
         const it = this.tree.itemNode(st.a);
         if (it.exported && !atTop) {
           this.exportInsideBlock(id);
+        }
+        if (it.kind === ItemKind.Namespace && !atTop) {
+          this.names.diagnostics.push(
+            new Diagnostic(
+              ErrorName.TopLevelStatement,
+              "a namespace must be declared at the top of a module or another namespace",
+              this.tree.stmtSpan(id),
+              "not allowed inside a block",
+            ),
+          );
+          break;
         }
         this.item(id, it);
         break;
@@ -2059,6 +2145,31 @@ class Resolver {
             this.expr(m.value);
           }
           this.declareVariable(m.name, true, true);
+        }
+        this.scopes.pop();
+        break;
+      }
+      case ItemKind.Namespace: {
+        const body = this.readIds(it.a, it.b);
+        this.scopes.pushNamespace();
+        this.declareAhead(body.clone());
+        for (let i: usize = 0; i < (body.length as usize); i += 1) {
+          const childId = body[i];
+          const childSt = this.tree.stmt(childId);
+          if (childSt.kind === StmtKind.Import || childSt.kind === StmtKind.ExportList) {
+            this.names.diagnostics.push(
+              new Diagnostic(
+                ErrorName.TopLevelStatement,
+                "imports and export lists belong at the top of a module, not inside a namespace",
+                this.tree.stmtSpan(childId),
+                "not allowed inside a namespace",
+              ),
+            );
+            continue;
+          }
+          this.checkTopLevel(childId);
+          this.atTopLevel = true;
+          this.stmt(childId);
         }
         this.scopes.pop();
         break;
@@ -2322,34 +2433,52 @@ class Resolver {
     if (pathRange.len === 0) { return; }
     const first = this.tree.extraNames[pathRange.start as usize].clone();
     if (pathRange.len > 1) {
-      if (pathRange.len === 2) {
-        const member = this.tree.extraNames[(pathRange.start + 1) as usize].clone();
-        const def = this.value(first);
-        if (def !== null && def.kind === DefKind.Item) {
-          const mod = this.names.namespaceModule(def.id);
-          if (mod !== null) {
-            const exp = this.names.exported(this.tree, mod.clone(), member.symbol);
-            if (exp !== null && exp.hasType) {
-              this.names.typeUses.set(id, exp.ty);
-            } else {
-              const shownOpt = this.names.namespaceShown(def.id);
-              const shown = shownOpt !== null ? shownOpt : mod;
-              const text = this.tree.text(member.symbol);
-              this.names.diagnostics.push(
-                new Diagnostic(
-                  ErrorName.UnknownType,
-                  `\`${shown}\` has no type named \`${text}\``,
-                  member.span,
-                  `not a type exported by \`${shown}\``,
-                ),
-              );
-            }
-            return;
-          }
+      let curDef = this.value(first);
+      let curIdx: u32 = 1;
+      while (curDef !== null && curDef.kind === DefKind.Item && curIdx < pathRange.len) {
+        const mod = this.names.namespaceModule(curDef.id);
+        if (mod === null) {
+          break;
         }
-        return;
+        const seg = this.tree.extraNames[(pathRange.start + curIdx) as usize].clone();
+        const exp = this.names.exported(this.tree, mod.clone(), seg.symbol);
+        const isLast = curIdx + 1 === pathRange.len;
+        if (isLast) {
+          if (exp !== null && exp.hasType) {
+            this.names.typeUses.set(id, exp.ty);
+          } else {
+            const shownOpt = this.names.namespaceShown(curDef.id);
+            const shown = shownOpt !== null ? shownOpt : mod;
+            const text = this.tree.text(seg.symbol);
+            this.names.diagnostics.push(
+              new Diagnostic(
+                ErrorName.UnknownType,
+                `\`${shown}\` has no type named \`${text}\``,
+                seg.span,
+                `not a type exported by \`${shown}\``,
+              ),
+            );
+          }
+          return;
+        }
+        if (exp !== null && exp.hasValue) {
+          curDef = exp.value;
+        } else {
+          const shownOpt = this.names.namespaceShown(curDef.id);
+          const shown = shownOpt !== null ? shownOpt : mod;
+          const text = this.tree.text(seg.symbol);
+          this.names.diagnostics.push(
+            new Diagnostic(
+              ErrorName.UnknownType,
+              `\`${shown}\` has no \`${text}\``,
+              seg.span,
+              `not exported by \`${shown}\``,
+            ),
+          );
+          return;
+        }
+        curIdx += 1;
       }
-      this.value(first);
       return;
     }
     const text = this.tree.text(first.symbol);
@@ -2577,7 +2706,7 @@ class Resolver {
               this.names.diagnostics.push(
                 new Diagnostic(
                   ErrorName.NeverNull,
-                  "`?.` reads a field unless the object is `null`, and an imported module is never `null`",
+                  "`?.` reads a field unless the object is `null`, and a namespace is never `null`",
                   this.tree.exprSpan(e.a),
                   "this is never `null`",
                 ),

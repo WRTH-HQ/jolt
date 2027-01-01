@@ -1,0 +1,60 @@
+@extern("C")
+export declare function fabs(x: f64): f64;
+@extern("C")
+export declare function floor(x: f64): f64;
+@extern("C")
+export declare function ceil(x: f64): f64;
+@extern("C")
+export declare function trunc(x: f64): f64;
+@extern("C")
+export declare function sqrt(x: f64): f64;
+@extern("C")
+export declare function cbrt(x: f64): f64;
+@extern("C")
+export declare function pow(x: f64, y: f64): f64;
+@extern("C")
+export declare function exp(x: f64): f64;
+@extern("C")
+export declare function exp2(x: f64): f64;
+@extern("C")
+export declare function expm1(x: f64): f64;
+@extern("C")
+export declare function log(x: f64): f64;
+@extern("C")
+export declare function log2(x: f64): f64;
+@extern("C")
+export declare function log10(x: f64): f64;
+@extern("C")
+export declare function log1p(x: f64): f64;
+@extern("C")
+export declare function copysign(x: f64, y: f64): f64;
+@extern("C")
+export declare function fma(x: f64, y: f64, z: f64): f64;
+@extern("C")
+export declare function sin(x: f64): f64;
+@extern("C")
+export declare function cos(x: f64): f64;
+@extern("C")
+export declare function tan(x: f64): f64;
+@extern("C")
+export declare function asin(x: f64): f64;
+@extern("C")
+export declare function acos(x: f64): f64;
+@extern("C")
+export declare function atan(x: f64): f64;
+@extern("C")
+export declare function atan2(y: f64, x: f64): f64;
+@extern("C")
+export declare function sinh(x: f64): f64;
+@extern("C")
+export declare function cosh(x: f64): f64;
+@extern("C")
+export declare function tanh(x: f64): f64;
+@extern("C")
+export declare function asinh(x: f64): f64;
+@extern("C")
+export declare function acosh(x: f64): f64;
+@extern("C")
+export declare function atanh(x: f64): f64;
+@extern("C")
+export declare function hypot(x: f64, y: f64): f64;

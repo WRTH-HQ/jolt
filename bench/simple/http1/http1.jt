@@ -1,6 +1,5 @@
 import {
   Http,
-  HttpClient,
   Request,
   Response,
 } from "std/http";
@@ -84,7 +83,7 @@ function handleHttpBench(req: Request): Response {
 async function benchHttp1(): Promise<Result<void, Error>> {
   const server = try await Http.serve({ port: 0 }, handleHttpBench);
   const base = `http://127.0.0.1:${server.port}`;
-  const client = try await HttpClient.connect(base, { protocol: "http1" });
+  const client = try await Http.connect(base, { protocol: "http1" });
 
   for (let i = 0; i < 100; i += 1) {
     const _w = try await client.fetch(`/echo?i=${i}`);

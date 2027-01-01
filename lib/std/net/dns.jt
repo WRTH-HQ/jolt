@@ -37,12 +37,22 @@ function formatIpFromSockaddr(addr: Pointer<u8>): string {
   let ipBuf: Array<u8, 64> = Array.fill(0);
   const afInet6 = platformAfInet6();
   if (family === AF_INET) {
-    const res = platformInetNtop(AF_INET, unsafe addr.add(4), Pointer.of(ipBuf[0]), 64);
+    const res = platformInetNtop(
+      AF_INET,
+      unsafe addr.add(4),
+      Pointer.of(ipBuf[0]),
+      64,
+    );
     if (res !== null) {
       return stringFromPtr(res, unsafe strlen(res));
     }
   } else if (family === afInet6) {
-    const res = platformInetNtop(afInet6, unsafe addr.add(8), Pointer.of(ipBuf[0]), 64);
+    const res = platformInetNtop(
+      afInet6,
+      unsafe addr.add(8),
+      Pointer.of(ipBuf[0]),
+      64,
+    );
     if (res !== null) {
       return stringFromPtr(res, unsafe strlen(res));
     }
@@ -50,7 +60,10 @@ function formatIpFromSockaddr(addr: Pointer<u8>): string {
   return "";
 }
 
-function resolveWithFamily(host: string, family: i32): Result<string[], NetError> {
+function resolveWithFamily(host: string, family: i32): Result<
+  string[],
+  NetError,
+> {
   if (host.byteLength === 0) {
     return Err(new NetError("other", "host must not be empty"));
   }
@@ -105,16 +118,16 @@ function resolveWithFamily(host: string, family: i32): Result<string[], NetError
   return Ok(out);
 }
 
-export class Dns {
-  static lookup(host: string): Result<string[], NetError> {
+export namespace Dns {
+  export function lookup(host: string): Result<string[], NetError> {
     return resolveWithFamily(host, AF_UNSPEC);
   }
 
-  static lookup4(host: string): Result<string[], NetError> {
+  export function lookup4(host: string): Result<string[], NetError> {
     return resolveWithFamily(host, AF_INET);
   }
 
-  static lookup6(host: string): Result<string[], NetError> {
+  export function lookup6(host: string): Result<string[], NetError> {
     return resolveWithFamily(host, platformAfInet6());
   }
 }

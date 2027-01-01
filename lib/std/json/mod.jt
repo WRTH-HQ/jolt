@@ -268,30 +268,26 @@ function readJsonValue(reader: usize): JsonValue? {
   return null;
 }
 
-function parseValue(raw: string): Result<JsonValue, JsonError> {
-  const reader = jsonReaderNew(raw);
-  const value = readJsonValue(reader);
-  if (value === null || !jsonReaderEof(reader)) {
-    const message = jsonReaderError(reader);
-    const offset = jsonReaderErrorOffset(reader);
-    jsonReaderFree(reader);
-    return Err(new JsonError(message, offset));
-  }
-  jsonReaderFree(reader);
-  return Ok(value);
-}
-
-export class Json {
-  static parse<T>(raw: string): Result<T, JsonError> {
+export namespace Json {
+  export function parse<T>(raw: string): Result<T, JsonError> {
     panic("Json.parse is lowered by the compiler");
   }
 
-  static stringify<T>(value: T): string {
+  export function stringify<T>(value: T): string {
     panic("Json.stringify is lowered by the compiler");
   }
 
   @mustUse
-  static parseValue(raw: string): Result<JsonValue, JsonError> {
-    return parseValue(raw);
+  export function parseValue(raw: string): Result<JsonValue, JsonError> {
+    const reader = jsonReaderNew(raw);
+    const value = readJsonValue(reader);
+    if (value === null || !jsonReaderEof(reader)) {
+      const message = jsonReaderError(reader);
+      const offset = jsonReaderErrorOffset(reader);
+      jsonReaderFree(reader);
+      return Err(new JsonError(message, offset));
+    }
+    jsonReaderFree(reader);
+    return Ok(value);
   }
 }

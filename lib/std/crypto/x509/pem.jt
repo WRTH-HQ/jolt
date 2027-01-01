@@ -1,11 +1,6 @@
 import { Base64, CryptoError } from "std/crypto/encoding";
 import { bytesAlloc, memcpy, stringFromBytes, stringToBytes } from "std/sys/libc";
 
-export type PemBlock = {
-  label: string;
-  der: Bytes;
-};
-
 function sliceAscii(b: Bytes, start: usize, end: usize): string {
   const len = end > start ? end - start : 0;
   const out = bytesAlloc(len);
@@ -15,10 +10,15 @@ function sliceAscii(b: Bytes, start: usize, end: usize): string {
   return stringFromBytes(out);
 }
 
-export class Pem {
+export namespace Pem {
+  export type Block = {
+    label: string;
+    der: Bytes;
+  };
+
   @mustUse
-  static decodeAll(text: string): Result<PemBlock[], CryptoError> {
-    const blocks: PemBlock[] = [];
+  export function decodeAll(text: string): Result<Block[], CryptoError> {
+    const blocks: Block[] = [];
     const lines = text.split("\n");
     let inBlock = false;
     let currentLabel = "";
@@ -49,8 +49,8 @@ export class Pem {
   }
 
   @mustUse
-  static decode(text: string, expectedLabel: string? = null): Result<PemBlock, CryptoError> {
-    const all = try Pem.decodeAll(text);
+  export function decode(text: string, expectedLabel: string? = null): Result<Block, CryptoError> {
+    const all = try decodeAll(text);
     for (let i: usize = 0; i < (all.length as usize); i += 1) {
       if (expectedLabel === null || all[i].label === expectedLabel) {
         return Ok({ label: all[i].label.clone(), der: all[i].der.clone() });
@@ -60,7 +60,7 @@ export class Pem {
   }
 
   @mustUse
-  static encode(label: string, der: Bytes): string {
+  export function encode(label: string, der: Bytes): string {
     const b64 = stringToBytes(Base64.encode(der));
     const out: string[] = [`-----BEGIN ${label}-----`];
     let pos: usize = 0;

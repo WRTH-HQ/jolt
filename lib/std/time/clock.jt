@@ -1,9 +1,0 @@
-import { platformMonotonicMs, platformNowMs } from "std/sys/platform";
-
-export function nowMs(): number {
-  return platformNowMs();
-}
-
-export function monotonicMs(): number {
-  return platformMonotonicMs();
-}

@@ -862,7 +862,7 @@ class Parser {
       if (w === "async" || w === "declare") {
         return tokenIsKeyword(nxt, Keyword.Function) && !nxt.newlineBefore;
       }
-      if (w === "interface" || w === "type") {
+      if (w === "interface" || w === "type" || w === "namespace") {
         return nxt.tag === TokenTag.Ident && !nxt.newlineBefore;
       }
     }
@@ -931,6 +931,8 @@ class Parser {
         itemId = this.parseFunctionItem(exported, attrRange, false, true);
       } else if (w === "interface") {
         itemId = this.parseInterfaceItem(exported, attrRange);
+      } else if (w === "namespace") {
+        itemId = this.parseNamespaceItem(exported, attrRange);
       } else {
         itemId = this.parseTypeAliasItem(exported, attrRange);
       }
@@ -1390,6 +1392,76 @@ class Parser {
       e: 0,
       f: 0,
     });
+  }
+
+  parseNamespaceItem(exported: boolean, attrs: Range): u32 {
+    const names: Name[] = [this.parseName("a namespace name")];
+    while (this.eat(Punct.Dot)) {
+      names.push(this.parseName("a namespace name"));
+    }
+    const bodyStart = this.start();
+    const cl = this.closer();
+    const body: StmtId[] = [];
+    if (this.expect(Punct.LBrace)) {
+      while (!this.at(Punct.RBrace) && !this.atEof()) {
+        if (this.eat(Punct.Semicolon)) {
+          continue;
+        }
+        const before = this.position;
+        const st = this.parseItem();
+        if (this.recovering) {
+          this.synchronize();
+          if (this.position === before) {
+            this.bump();
+          }
+        }
+        body.push(st);
+      }
+      if (!this.recovering && !this.eat(Punct.RBrace)) {
+        this.unexpected("`}`");
+      }
+      this.skipPast(cl);
+    }
+    const bodyEnd = this.spanFrom(bodyStart).end;
+    const sr = this.tree.pushIds(body);
+    let idx: usize = (names.length as usize) - 1;
+    let itemId = this.tree.addItem({
+      kind: ItemKind.Namespace,
+      exported: names.length === 1 ? exported : true,
+      flags: 0,
+      attributes: names.length === 1 ? attrs.clone() : emptyRange(),
+      name: names[idx].clone(),
+      a: sr.start,
+      b: sr.len,
+      c: 0,
+      d: 0,
+      e: 0,
+      f: 0,
+    });
+    while (idx > 0) {
+      const innerSpan = makeSpan(names[idx].span.start, bodyEnd);
+      const innerStmt = this.tree.addStmt(
+        { kind: StmtKind.Item, flags: 0 as u8, a: itemId, b: 0 as u32, c: 0 as u32, d: 0 as u32 },
+        innerSpan,
+      );
+      const wrapRange = this.tree.pushIds([innerStmt]);
+      idx -= 1;
+      const isOuter = idx === 0;
+      itemId = this.tree.addItem({
+        kind: ItemKind.Namespace,
+        exported: isOuter ? exported : true,
+        flags: 0,
+        attributes: isOuter ? attrs.clone() : emptyRange(),
+        name: names[idx].clone(),
+        a: wrapRange.start,
+        b: wrapRange.len,
+        c: 0,
+        d: 0,
+        e: 0,
+        f: 0,
+      });
+    }
+    return itemId;
   }
 
   // --- Patterns ---

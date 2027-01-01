@@ -30,7 +30,7 @@ instanceof  let         new         null        return      switch
 this        true        try         typeof      unsafe      while
 ```
 
-Contextual keywords (valid as ordinary identifiers outside their syntactic position): `as`, `async`, `declare`, `from`, `get`, `implements`, `interface`, `mut`, `of`, `own`, `private`, `public`, `readonly`, `ref`, `set`, `static`, `type`, `with`.
+Contextual keywords (valid as ordinary identifiers outside their syntactic position): `as`, `async`, `declare`, `from`, `get`, `implements`, `interface`, `mut`, `namespace`, `of`, `own`, `private`, `public`, `readonly`, `ref`, `set`, `static`, `type`, `with`.
 
 ### Literals
 
@@ -204,7 +204,7 @@ function label(code: i32): string {
 
 ## Modules
 
-Each `.jt` file is a module. Top-level statements are restricted to declarations (`import`, `export`, `const`, `function`, `class`, `interface`, `type`, `enum`, `declare function`, and `test`/`describe`/`bench` calls in `*.test.jt` files). Circular imports are rejected (`import-cycle`).
+Each `.jt` file is a module. Top-level statements are restricted to declarations (`import`, `export`, `const`, `function`, `class`, `interface`, `type`, `enum`, `namespace`, `declare function`, and `test`/`describe`/`bench` calls in `*.test.jt` files). Circular imports are rejected (`import-cycle`).
 
 ### `import` and `export`
 
@@ -232,6 +232,53 @@ export function start(cfg: ServerConfig): void {
 - Only declarations prefixed with `export` (or listed in `export { ... }`) are visible to importing modules.
 - Re-exports use `export { a, b as c } from "./mod";`.
 - Conditional imports and exports use `@target(...)`; see [Attributes & Modifiers](attributes.md).
+
+### Namespaces
+
+A `namespace` groups related functions, classes, interfaces, type aliases, enums, compile-time constants, and nested namespaces under a single dotted name with zero runtime overhead:
+
+```ts
+export namespace Tls {
+  const DEFAULT_PORT: u16 = 443; // private to Tls
+
+  export interface ConnectOptions {
+    host: string;
+    port: u16?;
+  }
+
+  export class Stream {
+    host: string;
+    port: u16;
+    constructor(host: string, port: u16) {
+      this.host = host;
+      this.port = port;
+    }
+  }
+
+  export function connect(opts: ConnectOptions): Stream {
+    return new Stream(opts.host, opts.port ?? DEFAULT_PORT);
+  }
+}
+
+// Nested shorthand: equivalent to `export namespace Net { export namespace Quic { ... } }`
+export namespace Net.Quic {
+  export const VERSION: i32 = 1;
+}
+```
+
+Callers import the namespace with a regular named import and access both values and types through it:
+
+```ts
+import { Tls } from "./tls";
+
+const opts: Tls.ConnectOptions = { host: "example.com", port: null };
+const stream: Tls.Stream = Tls.connect(opts);
+```
+
+- Namespaces may only be declared at module top level or inside another namespace (not inside function blocks).
+- Only members marked `export` are visible via `Name.Member`; unexported declarations stay private to the namespace body.
+- Module-level rules apply inside a namespace: `const` is compile-time evaluated, `let` is disallowed, and `import` / `export { ... }` belong at module top level.
+- Namespaces are compile-time groupings only: they cannot be used directly as runtime values, called as functions, or used directly as types.
 
 ### Program entry point
 

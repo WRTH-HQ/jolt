@@ -28,7 +28,7 @@ import {
   platformTarget,
   platformUnsetEnv,
 } from "std/sys/platform";
-import { AbortController, AbortSignal, Time } from "std/time";
+import { Abort, Time } from "std/time";
 
 declare function jolt_console_stopping(): void;
 declare function jolt_args_count(): i32;
@@ -99,8 +99,8 @@ function isValidEnvName(raw: Bytes): boolean {
   return true;
 }
 
-export class Env {
-  static get(name: string): string? {
+export namespace Env {
+  export function get(name: string): string? {
     const raw = stringToBytes(name);
     if (!isValidEnvName(raw)) {
       return null;
@@ -114,7 +114,7 @@ export class Env {
     return stringFromPtr(val, len);
   }
 
-  static set(name: string, value: string): boolean {
+  export function set(name: string, value: string): boolean {
     const rawName = stringToBytes(name);
     if (!isValidEnvName(rawName)) {
       return false;
@@ -130,7 +130,7 @@ export class Env {
     return platformSetEnv(rawName.pointer(), rawVal.pointer()) === 0;
   }
 
-  static remove(name: string): boolean {
+  export function remove(name: string): boolean {
     const rawName = stringToBytes(name);
     if (!isValidEnvName(rawName)) {
       return false;
@@ -189,20 +189,20 @@ function platformTempDir(): string {
   return "/tmp";
 }
 
-export class Os {
-  static name(): string {
+export namespace Os {
+  export function name(): string {
     return platformOs();
   }
 
-  static arch(): string {
+  export function arch(): string {
     return platformArch();
   }
 
-  static target(): string {
+  export function target(): string {
     return platformTarget();
   }
 
-  static args(): string[] {
+  export function args(): string[] {
     const all = readCmdline();
     const given: string[] = [];
     for (let i: usize = 1; i < (all.length as usize); i += 1) {
@@ -211,7 +211,7 @@ export class Os {
     return given;
   }
 
-  static program(): string {
+  export function program(): string {
     const all = readCmdline();
     if (all.length === 0) {
       return "";
@@ -219,26 +219,24 @@ export class Os {
     return all[0].clone();
   }
 
-  static homeDir(): string? {
+  export function homeDir(): string? {
     return platformHomeDir();
   }
 
-  static tempDir(): string {
+  export function tempDir(): string {
     return platformTempDir();
   }
 
-  static cpuCount(): number {
+  export function cpuCount(): number {
     return platformCpuCount() as number;
   }
 
-  static exit(code: number): void {
+  export function exit(code: number): void {
     jolt_console_stopping();
     const exitCode: i32 = code !== code ? 0 : (code as i32);
     unsafe libcExit(exitCode);
   }
 }
-
-export type OsSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
 class SignalPipeGuard {
   private slot: i32;
@@ -269,7 +267,7 @@ async function waitSignalPoll(): Promise<boolean> {
   return true;
 }
 
-async function waitSignalCancel(stopSig: AbortSignal): Promise<boolean> {
+async function waitSignalCancel(stopSig: Abort.Signal): Promise<boolean> {
   await stopSig.untilAborted();
   return false;
 }
@@ -282,8 +280,8 @@ async function watchSignals(
   baseTerm: u32,
   baseHup: u32,
   pipe: SignalPipe,
-  outCtrl: AbortController,
-  stopSig: AbortSignal,
+  outCtrl: Abort.Controller,
+  stopSig: Abort.Signal,
 ): Promise<void> {
   const _guard = new SignalPipeGuard(pipe.slot, pipe.readFd, pipe.writeFd);
   while (!stopSig.aborted) {
@@ -314,112 +312,114 @@ async function watchSignals(
   }
 }
 
-async function waitAbortFired(sig: AbortSignal): Promise<boolean> {
+async function waitAbortFired(sig: Abort.Signal): Promise<boolean> {
   await sig.untilAborted();
   return true;
 }
 
-async function waitStopFired(sig: AbortSignal): Promise<boolean> {
+async function waitStopFired(sig: Abort.Signal): Promise<boolean> {
   await sig.untilAborted();
   return false;
 }
 
-function parseSignalReason(reason: string?): OsSignal? {
-  if (reason === "SIGINT") {
-    return "SIGINT";
-  }
-  if (reason === "SIGTERM") {
-    return "SIGTERM";
-  }
-  if (reason === "SIGHUP") {
-    return "SIGHUP";
-  }
-  return null;
-}
+export namespace Signal {
+  export type Name = "SIGINT" | "SIGTERM" | "SIGHUP";
 
-export class SignalListener {
-  public signal: AbortSignal;
-  private watchInt: boolean;
-  private watchTerm: boolean;
-  private watchHup: boolean;
-  private stopped: boolean = false;
-  private internalStopper: AbortController;
-  private loopTask: Promise<void>?;
-
-  constructor(
-    watchInt: boolean,
-    watchTerm: boolean,
-    watchHup: boolean,
-    signal: AbortSignal,
-    internalStopper: AbortController,
-    loopTask: Promise<void>,
-  ) {
-    this.watchInt = watchInt;
-    this.watchTerm = watchTerm;
-    this.watchHup = watchHup;
-    this.signal = signal;
-    this.internalStopper = internalStopper;
-    this.loopTask = loopTask;
-  }
-
-  received(): OsSignal? {
-    return parseSignalReason(this.signal.reason);
-  }
-
-  async wait(): Promise<OsSignal?> {
-    if (this.signal.aborted) {
-      return this.received();
+  function parseReason(reason: string?): Name? {
+    if (reason === "SIGINT") {
+      return "SIGINT";
     }
-    const stopSig = this.internalStopper.signal;
-    if (stopSig.aborted) {
-      return null;
+    if (reason === "SIGTERM") {
+      return "SIGTERM";
     }
-    const fired = await Promise.race([
-      waitAbortFired(this.signal),
-      waitStopFired(stopSig),
-    ]);
-    if (fired) {
-      return this.received();
+    if (reason === "SIGHUP") {
+      return "SIGHUP";
     }
     return null;
   }
 
-  stop(): void {
-    if (this.stopped) {
-      return;
+  export class Listener {
+    public signal: Abort.Signal;
+    private watchInt: boolean;
+    private watchTerm: boolean;
+    private watchHup: boolean;
+    private stopped: boolean = false;
+    private internalStopper: Abort.Controller;
+    private loopTask: Promise<void>?;
+
+    constructor(
+      watchInt: boolean,
+      watchTerm: boolean,
+      watchHup: boolean,
+      signal: Abort.Signal,
+      internalStopper: Abort.Controller,
+      loopTask: Promise<void>,
+    ) {
+      this.watchInt = watchInt;
+      this.watchTerm = watchTerm;
+      this.watchHup = watchHup;
+      this.signal = signal;
+      this.internalStopper = internalStopper;
+      this.loopTask = loopTask;
     }
-    this.stopped = true;
-    if (this.watchInt) {
-      platformSignalUnsubscribe(0);
+
+    received(): Name? {
+      return parseReason(this.signal.reason);
     }
-    if (this.watchTerm) {
-      platformSignalUnsubscribe(1);
+
+    async wait(): Promise<Name?> {
+      if (this.signal.aborted) {
+        return this.received();
+      }
+      const stopSig = this.internalStopper.signal;
+      if (stopSig.aborted) {
+        return null;
+      }
+      const fired = await Promise.race([
+        waitAbortFired(this.signal),
+        waitStopFired(stopSig),
+      ]);
+      if (fired) {
+        return this.received();
+      }
+      return null;
     }
-    if (this.watchHup) {
-      platformSignalUnsubscribe(2);
+
+    stop(): void {
+      if (this.stopped) {
+        return;
+      }
+      this.stopped = true;
+      if (this.watchInt) {
+        platformSignalUnsubscribe(0);
+      }
+      if (this.watchTerm) {
+        platformSignalUnsubscribe(1);
+      }
+      if (this.watchHup) {
+        platformSignalUnsubscribe(2);
+      }
+      this.internalStopper.abort("stopped");
     }
-    this.internalStopper.abort("stopped");
+
+    static async close(own listener: Listener): Promise<void> {
+      await listener.close();
+    }
+
+    async close(): Promise<void> {
+      this.stop();
+      const task = this.loopTask.take();
+      if (task !== null) {
+        await task;
+      }
+    }
+
+    [Symbol.dispose](): void {
+      this.stop();
+    }
   }
 
-  static async close(own listener: SignalListener): Promise<void> {
-    await listener.close();
-  }
-
-  async close(): Promise<void> {
-    this.stop();
-    const task = this.loopTask.take();
-    if (task !== null) {
-      await task;
-    }
-  }
-
-  [Symbol.dispose](): void {
-    this.stop();
-  }
-}
-
-export class Signal {
-  static listen(signals: OsSignal[]): SignalListener {
+  export function listen(signals: Name[]): Listener {
     let watchInt = false;
     let watchTerm = false;
     let watchHup = false;
@@ -446,9 +446,9 @@ export class Signal {
     if (watchHup) {
       platformSignalSubscribe(2);
     }
-    const outCtrl = new AbortController();
+    const outCtrl = new Abort.Controller();
     const publicSig = outCtrl.signal;
-    const stopCtrl = new AbortController();
+    const stopCtrl = new Abort.Controller();
     const loopStopSig = stopCtrl.signal;
     const loopTask = watchSignals(
       watchInt,
@@ -461,10 +461,10 @@ export class Signal {
       outCtrl,
       loopStopSig,
     );
-    return new SignalListener(watchInt, watchTerm, watchHup, publicSig, stopCtrl, loopTask);
+    return new Listener(watchInt, watchTerm, watchHup, publicSig, stopCtrl, loopTask);
   }
 
-  static onShutdown(): SignalListener {
-    return Signal.listen(["SIGINT", "SIGTERM"]);
+  export function onShutdown(): Listener {
+    return listen(["SIGINT", "SIGTERM"]);
   }
 }

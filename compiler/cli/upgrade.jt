@@ -97,9 +97,12 @@ function escapePsSingle(s: string): string {
 function fetchTextUrl(url: string): Result<string, string> {
   if (unsafe jolt_target_os_id() === TARGET_OS_WINDOWS) {
     const cmd = new Command("powershell");
+    // PowerShell 5.1 returns byte[] for application/octet-stream (such as extensionless release assets).
     const script =
       `$ProgressPreference = 'SilentlyContinue'; ` +
-      `(Invoke-WebRequest -Uri '${escapePsSingle(url)}' -Headers @{ 'User-Agent' = 'jolt-cli' } -UseBasicParsing).Content`;
+      `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ` +
+      `$r = Invoke-WebRequest -Uri '${escapePsSingle(url)}' -Headers @{ 'User-Agent' = 'jolt-cli' } -UseBasicParsing; ` +
+      `if ($r.Content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }`;
     cmd.args(["-NoProfile", "-Command", script]);
     const out = cmd.output();
     if (!out.ok) {
@@ -416,9 +419,16 @@ export function upgradeCommand(argv: string[], currentVersion: string): i32 {
     return 1;
   }
 
-  const sums = fetchTextUrl(sumsUrl);
-  if (sums.ok) {
-    const verified = verifyArchiveSha256(archivePath, archiveName, sums.value);
+  const sumsPath = Path.join(tmpDir, "SHA256SUMS");
+  const sumsDl = downloadFileUrl(sumsUrl, sumsPath);
+  if (sumsDl.ok) {
+    const sumsText = Fs.readText(sumsPath);
+    if (!sumsText.ok) {
+      removeDirTree(tmpDir);
+      console.error(`${cRed}✗ error:${cReset} could not read SHA256SUMS: ${sumsText.error.message}`);
+      return 1;
+    }
+    const verified = verifyArchiveSha256(archivePath, archiveName, sumsText.value);
     if (!verified.ok) {
       removeDirTree(tmpDir);
       console.error(`${cRed}✗ error:${cReset} ${verified.error}`);

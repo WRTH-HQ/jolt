@@ -1,6 +1,6 @@
 import { Pointer } from "std/mem";
 import { isValidUtf8Bytes, isValidUtf8Ptr } from "std/io/utf8";
-import { TlsStream } from "std/net/tls";
+import { Tls } from "std/net/tls";
 import {
   NetError,
   TcpConn,
@@ -19,7 +19,7 @@ import {
   stringFromPtr,
   stringToBytes,
 } from "std/sys/libc";
-import { AbortSignal } from "std/time";
+import { Abort } from "std/time";
 
 declare function jolt_abort_new(): usize;
 declare function jolt_abort_retain(handle: usize): usize;
@@ -50,8 +50,8 @@ export class AbortHandle {
     jolt_abort_trigger(this.handle, reason);
   }
 
-  toSignal(): AbortSignal {
-    return new AbortSignal(jolt_abort_retain(this.handle));
+  toSignal(): Abort.Signal {
+    return new Abort.Signal(jolt_abort_retain(this.handle));
   }
 
   [Symbol.dispose](): void {
@@ -213,12 +213,6 @@ export type ParsedUrl = {
   target: string;
 };
 
-export type RawHttpMessage = {
-  head: string;
-  bodyBytes: Bytes;
-  leftover: Bytes;
-};
-
 export type ParsedRequest = {
   request: Request;
   keepAlive: boolean;
@@ -286,8 +280,8 @@ function decodeFormPart(part: string): string {
   return Url.decode(stringFromBytes(raw));
 }
 
-export class Url {
-  static encode(value: string): string {
+export namespace Url {
+  export function encode(value: string): string {
     const raw = stringToBytes(value);
     const out: Bytes = [];
     for (let i: usize = 0; i < (raw.length as usize); i += 1) {
@@ -303,7 +297,7 @@ export class Url {
     return stringFromBytes(out);
   }
 
-  static decode(value: string): string {
+  export function decode(value: string): string {
     const raw = stringToBytes(value);
     const len = raw.length as usize;
     const out: Bytes = [];
@@ -328,7 +322,7 @@ export class Url {
     return stringFromBytes(out);
   }
 
-  static parseQuery(query: string): Map<string, string> {
+  export function parseQuery(query: string): Map<string, string> {
     const out = new Map<string, string>();
     let clean = query;
     if (clean.startsWith("?")) {
@@ -1013,204 +1007,14 @@ async function waitReadBytes(
   return await task;
 }
 
-async function waitSignalNone(signal: AbortSignal): Promise<Result<Bytes, NetError>?> {
+async function waitSignalNone(signal: Abort.Signal): Promise<Result<Bytes, NetError>?> {
   await signal.untilAborted();
   return null;
 }
 
-export async function readStreamChunk(
-  stream: TcpConn,
-  signal: AbortSignal?,
-): Promise<Result<Bytes, HttpError>> {
-  if (signal !== null && signal.aborted) {
-    return Err(new HttpError("other", "server closed"));
-  }
-  let fastBuf: Bytes = [];
-  const fast = tcpReadNow(stream.fd, fastBuf, 16384);
-  if (!fast.ok) {
-    return Err(new HttpError("network", fast.error.message));
-  }
-  if (fast.value >= 0) {
-    return Ok(fastBuf);
-  }
-  if (signal !== null) {
-    const raced = await Promise.race([
-      waitReadBytes(stream.readBytes(16384)),
-      waitSignalNone(signal),
-    ]);
-    if (raced === null) {
-      return Err(new HttpError("other", "server closed"));
-    }
-    if (!raced.ok) {
-      return Err(new HttpError("network", raced.error.message));
-    }
-    return Ok(raced.value);
-  }
-  const chunkRes = await stream.readBytes(16384);
-  if (!chunkRes.ok) {
-    return Err(new HttpError("network", chunkRes.error.message));
-  }
-  return Ok(chunkRes.value);
-}
-
-export async function readHttpMessageBytes(
-  stream: TcpConn,
-  initial: Bytes,
-  readToEofIfNoLength: boolean,
-  signal: AbortSignal?,
-): Promise<Result<RawHttpMessage, HttpError>> {
-  const buf = initial.clone();
-  let sep = findHeaderEnd(buf);
-  while (sep < 0) {
-    const chunk = try await readStreamChunk(stream, signal);
-    if (chunk.length === 0) {
-      return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
-    }
-    appendBytes(buf, chunk);
-    sep = findHeaderEnd(buf);
-  }
-  const headBytes = sliceBytes(buf, 0, sep as usize);
-  if (!isValidUtf8Bytes(headBytes)) {
-    return Err(new HttpError("protocol", "HTTP headers are not valid UTF-8"));
-  }
-  const head = stringFromBytes(headBytes);
-  const bodyStart = (sep as usize) + 4;
-  let bodyBuf = sliceBytes(buf, bodyStart, buf.length as usize);
-
-  const lines = head.split("\r\n");
-  const headers = parseHeaders(lines, 1);
-  const contentLenStr = headers.get("content-length");
-  const transferEnc = headers.get("transfer-encoding");
-  let leftover: Bytes = [];
-
-  if (contentLenStr !== null) {
-    const expected = u32.parse(contentLenStr.trim(), 10);
-    if (expected !== null) {
-      const want = expected as usize;
-      while ((bodyBuf.length as usize) < want) {
-        const chunk = try await readStreamChunk(stream, signal);
-        if (chunk.length === 0) {
-          break;
-        }
-        appendBytes(bodyBuf, chunk);
-      }
-      if ((bodyBuf.length as usize) > want) {
-        leftover = sliceBytes(bodyBuf, want, bodyBuf.length as usize);
-        bodyBuf = sliceBytes(bodyBuf, 0, want);
-      }
-    }
-  } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
-    let decoded = tryDecodeChunkedBytes(bodyBuf);
-    while (!decoded.done) {
-      const chunk = try await readStreamChunk(stream, signal);
-      if (chunk.length === 0) {
-        break;
-      }
-      appendBytes(bodyBuf, chunk);
-      decoded = tryDecodeChunkedBytes(bodyBuf);
-    }
-    if (decoded.consumed > 0 && decoded.consumed < (bodyBuf.length as usize)) {
-      leftover = sliceBytes(bodyBuf, decoded.consumed, bodyBuf.length as usize);
-    }
-    bodyBuf = decoded.body;
-  } else if (readToEofIfNoLength) {
-    while (true) {
-      const chunkRes = await readStreamChunk(stream, signal);
-      if (!chunkRes.ok) {
-        break;
-      }
-      const chunk = chunkRes.value;
-      if (chunk.length === 0) {
-        break;
-      }
-      appendBytes(bodyBuf, chunk);
-    }
-  } else if (bodyBuf.length > 0) {
-    leftover = bodyBuf;
-    bodyBuf = [];
-  }
-
-  return Ok({ head, bodyBytes: bodyBuf, leftover });
-}
-
-export async function readHttpRequestBytes(
-  stream: TcpConn,
-  initial: Bytes,
-  signal: AbortSignal?,
-): Promise<Result<ReadHttpRequest, HttpError>> {
-  const buf = initial.clone();
-  let sep = findHeaderEnd(buf);
-  while (sep < 0) {
-    const chunk = try await readStreamChunk(stream, signal);
-    if (chunk.length === 0) {
-      return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
-    }
-    appendBytes(buf, chunk);
-    sep = findHeaderEnd(buf);
-  }
-  const headBytes = sliceBytes(buf, 0, sep as usize);
-  if (!isValidUtf8Bytes(headBytes)) {
-    return Err(new HttpError("protocol", "HTTP headers are not valid UTF-8"));
-  }
-  const head = stringFromBytes(headBytes);
-  const bodyStart = (sep as usize) + 4;
-  let bodyBuf: Bytes = bodyStart < (buf.length as usize)
-    ? sliceBytes(buf, bodyStart, buf.length as usize)
-    : [];
-
-  const lines = head.split("\r\n");
-  const firstLine = lines.length > 0 ? lines[0] : "";
-  const headers = parseHeaders(lines, 1);
-  const contentLenStr = headers.get("content-length");
-  const transferEnc = headers.get("transfer-encoding");
-  let leftover: Bytes = [];
-
-  if (contentLenStr !== null) {
-    const expected = u32.parse(contentLenStr.trim(), 10);
-    if (expected !== null) {
-      const want = expected as usize;
-      while ((bodyBuf.length as usize) < want) {
-        const chunk = try await readStreamChunk(stream, signal);
-        if (chunk.length === 0) {
-          break;
-        }
-        appendBytes(bodyBuf, chunk);
-      }
-      if ((bodyBuf.length as usize) > want) {
-        leftover = sliceBytes(bodyBuf, want, bodyBuf.length as usize);
-        bodyBuf = sliceBytes(bodyBuf, 0, want);
-      }
-    }
-  } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
-    let decoded = tryDecodeChunkedBytes(bodyBuf);
-    while (!decoded.done) {
-      const chunk = try await readStreamChunk(stream, signal);
-      if (chunk.length === 0) {
-        break;
-      }
-      appendBytes(bodyBuf, chunk);
-      decoded = tryDecodeChunkedBytes(bodyBuf);
-    }
-    if (decoded.consumed > 0 && decoded.consumed < (bodyBuf.length as usize)) {
-      leftover = sliceBytes(bodyBuf, decoded.consumed, bodyBuf.length as usize);
-    }
-    bodyBuf = decoded.body;
-  } else if (bodyBuf.length > 0) {
-    leftover = bodyBuf;
-    bodyBuf = [];
-  }
-
-  const parsed = parseRequestMessage(firstLine, headers, bodyBuf);
-  if (parsed === null) {
-    return Err(new HttpError("protocol", "bad request"));
-  }
-  const keepAlive = parsed.keepAlive;
-  return Ok({ request: parsed.request, keepAlive, leftover });
-}
-
 export async function readTlsChunk(
-  stream: TlsStream,
-  signal: AbortSignal?,
+  stream: Tls.Stream,
+  signal: Abort.Signal?,
 ): Promise<Result<Bytes, HttpError>> {
   if (signal !== null) {
     if (signal.aborted) {
@@ -1235,77 +1039,10 @@ export async function readTlsChunk(
   return Ok(chunkRes.value);
 }
 
-export async function readHttpMessageTlsBytes(
-  stream: TlsStream,
-  initial: Bytes,
-  signal: AbortSignal?,
-): Promise<Result<RawHttpMessage, HttpError>> {
-  const buf = initial.clone();
-  let sep = findHeaderEnd(buf);
-  while (sep < 0) {
-    const chunk = try await readTlsChunk(stream, signal);
-    if (chunk.length === 0) {
-      return Err(new HttpError("protocol", "connection closed before HTTP headers completed"));
-    }
-    appendBytes(buf, chunk);
-    sep = findHeaderEnd(buf);
-  }
-  const headBytes = sliceBytes(buf, 0, sep as usize);
-  if (!isValidUtf8Bytes(headBytes)) {
-    return Err(new HttpError("protocol", "HTTP headers are not valid UTF-8"));
-  }
-  const head = stringFromBytes(headBytes);
-  const bodyStart = (sep as usize) + 4;
-  let bodyBuf = sliceBytes(buf, bodyStart, buf.length as usize);
-
-  const lines = head.split("\r\n");
-  const headers = parseHeaders(lines, 1);
-  const contentLenStr = headers.get("content-length");
-  const transferEnc = headers.get("transfer-encoding");
-  let leftover: Bytes = [];
-
-  if (contentLenStr !== null) {
-    const expected = u32.parse(contentLenStr.trim(), 10);
-    if (expected !== null) {
-      const want = expected as usize;
-      while ((bodyBuf.length as usize) < want) {
-        const chunk = try await readTlsChunk(stream, signal);
-        if (chunk.length === 0) {
-          break;
-        }
-        appendBytes(bodyBuf, chunk);
-      }
-      if ((bodyBuf.length as usize) > want) {
-        leftover = sliceBytes(bodyBuf, want, bodyBuf.length as usize);
-        bodyBuf = sliceBytes(bodyBuf, 0, want);
-      }
-    }
-  } else if (transferEnc !== null && transferEnc.toLowerCase().includes("chunked")) {
-    let decoded = tryDecodeChunkedBytes(bodyBuf);
-    while (!decoded.done) {
-      const chunk = try await readTlsChunk(stream, signal);
-      if (chunk.length === 0) {
-        break;
-      }
-      appendBytes(bodyBuf, chunk);
-      decoded = tryDecodeChunkedBytes(bodyBuf);
-    }
-    if (decoded.consumed > 0 && decoded.consumed < (bodyBuf.length as usize)) {
-      leftover = sliceBytes(bodyBuf, decoded.consumed, bodyBuf.length as usize);
-    }
-    bodyBuf = decoded.body;
-  } else if (bodyBuf.length > 0) {
-    leftover = bodyBuf;
-    bodyBuf = [];
-  }
-
-  return Ok({ head, bodyBytes: bodyBuf, leftover });
-}
-
 export async function readHttpRequestTlsBytes(
-  stream: TlsStream,
+  stream: Tls.Stream,
   initial: Bytes,
-  signal: AbortSignal?,
+  signal: Abort.Signal?,
 ): Promise<Result<ReadHttpRequest, HttpError>> {
   const buf = initial.clone();
   let sep = findHeaderEnd(buf);
@@ -1457,14 +1194,6 @@ export function parseRequestMessage(
     query = fullUrl.slice(fullUrl.next(qMark));
   }
   return buildParsedRequest(method, fullUrl, path, query, version === "HTTP/1.0", headers.clone(), bodyBytes.clone());
-}
-
-export function parseRequest(head: string, bodyBytes: Bytes): ParsedRequest? {
-  const lines = head.split("\r\n");
-  if (lines.length === 0) {
-    return null;
-  }
-  return parseRequestMessage(lines[0], parseHeaders(lines, 1), bodyBytes);
 }
 
 function bytesAppendUsize(mut dst: Bytes, value: usize): void {

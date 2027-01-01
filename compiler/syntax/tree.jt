@@ -419,6 +419,7 @@ export enum ItemKind {
   Interface,
   TypeAlias,
   Enum,
+  Namespace,
 }
 
 export enum VariableKind {
@@ -1320,6 +1321,36 @@ export class Tree {
     return ordered;
   }
 
+  collectTopLevelStmts(stmts: StmtId[], out: StmtId[]): void {
+    for (let i: usize = 0; i < (stmts.length as usize); i += 1) {
+      const s = stmts[i];
+      out.push(s);
+      const st = this.stmts[s as usize];
+      if (st.kind === StmtKind.Item) {
+        const it = this.items[st.a as usize];
+        if (it.kind === ItemKind.Namespace) {
+          const body: StmtId[] = [];
+          for (let k: usize = 0; k < (it.b as usize); k += 1) {
+            body.push(this.extraIds[(it.a as usize) + k]);
+          }
+          this.collectTopLevelStmts(body, out);
+        }
+      }
+    }
+  }
+
+  allTopLevelStmts(): StmtId[] {
+    const out: StmtId[] = [];
+    this.collectTopLevelStmts(this.root, out);
+    return out;
+  }
+
+  allTopLevelInOrder(): StmtId[] {
+    const out: StmtId[] = [];
+    this.collectTopLevelStmts(this.rootInOrder(), out);
+    return out;
+  }
+
   testsAsMain(end: u32): void {
     const tests: StmtId[] = [];
     const rest: StmtId[] = [];
@@ -1852,6 +1883,16 @@ export class Tree {
           const mr = moveRange({ start: b, len: c }, start.extraEnumMembers, end.extraEnumMembers, to.extraEnumMembers);
           b = mr.start;
           c = mr.len;
+          break;
+        }
+        case ItemKind.Namespace: {
+          const sr = moveRange({ start: a, len: b }, start.extraIds, end.extraIds, to.extraIds);
+          for (let k: usize = 0; k < (sr.len as usize); k += 1) {
+            const idx = (sr.start as usize) + k;
+            this.extraIds[idx] = moveId(this.extraIds[idx], start.stmts, end.stmts, to.stmts);
+          }
+          a = sr.start;
+          b = sr.len;
           break;
         }
       }

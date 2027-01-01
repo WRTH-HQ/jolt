@@ -1,16 +1,14 @@
 import { Checksum, Gzip } from "std/compress";
 import {
-  HttpContext,
   HttpError,
-  HttpListener,
   Response,
-  WebSocket,
+  Ws,
   Http,
 } from "std/http";
 import { Utf8 } from "std/io";
 import { Time } from "std/time";
 
-async function handleExchange(ctx: HttpContext): Promise<void> {
+async function handleExchange(ctx: Http.Context): Promise<void> {
   if (ctx.req.path === "/stream") {
     const _h = await ctx.writeHead(200, null);
     const _1 = await ctx.write("alpha|");
@@ -75,7 +73,7 @@ async function handleExchange(ctx: HttpContext): Promise<void> {
   const _nf = await ctx.send(Response.text("Not Found", 404));
 }
 
-async function serveLoop(incoming: Channel<HttpContext>): Promise<void> {
+async function serveLoop(incoming: Channel<Http.Context>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
     const ex = await incoming.receive();
@@ -119,7 +117,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
   const gzRes = try await Http.fetch(`http://127.0.0.1:${port}/gzip`);
   console.log(`gzipFetch=${gzRes.status === 200 && gzRes.body === "compressed-jolt-response ".repeat(16)}`);
 
-  const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
+  const ws = try await Ws.connect(`ws://127.0.0.1:${port}/ws`);
   try await ws.ping(Utf8.encode("hi"));
   try await ws.sendText("hello-ws");
   const wsReply1 = try await ws.receive();
@@ -141,7 +139,7 @@ async function runChecks(port: number): Promise<Result<void, HttpError>> {
 }
 
 async function main(): Promise<Result<void, HttpError>> {
-  const server = try await HttpListener.bind({ host: "127.0.0.1", port: 0 });
+  const server = try await Http.listen({ host: "127.0.0.1", port: 0 });
   const port = server.port;
   const serverTask = serveLoop(server.incoming());
   const checkRes = await runChecks(port);

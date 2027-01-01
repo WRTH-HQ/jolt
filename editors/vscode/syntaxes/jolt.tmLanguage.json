@@ -204,6 +204,17 @@
           }
         },
         {
+          "match": "\\b(namespace)\\s+([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.jolt"
+            },
+            "2": {
+              "name": "entity.name.namespace.jolt"
+            }
+          }
+        },
+        {
           "match": "\\b(type)\\s+([A-Za-z_$][\\w$]*)(?=\\s*[=<])",
           "captures": {
             "1": {

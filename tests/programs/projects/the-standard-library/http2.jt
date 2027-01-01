@@ -1,6 +1,6 @@
 import { Checksum, Gzip } from "std/compress";
 import { Hex } from "std/crypto";
-import { HttpClient, HttpError, Request, Response, Http } from "std/http";
+import { HttpError, Request, Response, Http } from "std/http";
 import { HpackDecoder } from "std/http/hpack";
 import { Utf8 } from "std/io";
 import { Time } from "std/time";
@@ -76,13 +76,13 @@ async function main(): Promise<Result<void, HttpError>> {
   const h1Res = try await Http.fetch(`${base}/fast?id=h1`);
   console.log(`http1=${h1Res.status === 200 && h1Res.body === "fast:h1"}`);
 
-  const h1Client = try await HttpClient.connect(base);
+  const h1Client = try await Http.connect(base);
   const ka1 = try await h1Client.fetch("/fast?id=ka1");
   const ka2 = try await h1Client.fetch("/fast?id=ka2");
   console.log(`http1Client=${h1Client.protocol() === "http/1.1" && ka1.body === "fast:ka1" && ka2.body === "fast:ka2"}`);
   await h1Client.close();
 
-  const client = try await HttpClient.connect(base, { protocol: "http2" });
+  const client = try await Http.connect(base, { protocol: "http2" });
   try await client.ping();
   console.log(`h2Ping=${client.protocol() === "http/2"}`);
 

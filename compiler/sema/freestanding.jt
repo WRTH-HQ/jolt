@@ -325,6 +325,8 @@ class Checker {
               }
             }
             break;
+          case ItemKind.Namespace:
+            break;
         }
         break;
       }
@@ -768,6 +770,14 @@ class Checker {
               "needs the runtime",
               "use `Arena.fromBuffer(ptr, size)` for freestanding memory",
             );
+          } else if (b === Builtin.Asm) {
+            const call = types.asmCalls.get(id);
+            if (call !== null) {
+              for (let i: usize = 0; i < (call.inputs.length as usize); i += 1) {
+                this.expr(tree, names, types, call.inputs[i], false);
+              }
+              break;
+            }
           }
         }
         this.expr(tree, names, types, e.a, false);
@@ -800,8 +810,9 @@ class Checker {
 
 export function checkFreestanding(tree: Tree, names: Names, types: Types): Diagnostic[] {
   const checker = new Checker();
-  for (let i: usize = 0; i < (tree.root.length as usize); i += 1) {
-    const stmt = tree.root[i];
+  const topStmts = tree.allTopLevelStmts();
+  for (let i: usize = 0; i < (topStmts.length as usize); i += 1) {
+    const stmt = topStmts[i];
     if (tree.libraryAt(tree.stmtSpan(stmt).start) !== null) {
       continue;
     }

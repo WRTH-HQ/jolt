@@ -5,15 +5,15 @@ Process arguments, environment variables, standard directories, CPU count, OS sh
 ## Import
 
 ```ts
-import { Env, Os, OsSignal, Signal, SignalListener } from "std/os";
+import { Env, Os, Signal } from "std/os";
 ```
 
 ## Types
 
 | Type | Definition |
 | --- | --- |
-| `OsSignal` | `"SIGINT" \| "SIGTERM" \| "SIGHUP"` |
-| `SignalListener` | Async OS signal subscription handle with `[Symbol.dispose]()` |
+| `Signal.Name` | `"SIGINT" \| "SIGTERM" \| "SIGHUP"` |
+| `Signal.Listener` | Async OS signal subscription handle with `[Symbol.dispose]()` |
 
 ## Functions & Methods
 
@@ -39,18 +39,18 @@ import { Env, Os, OsSignal, Signal, SignalListener } from "std/os";
 | `Env.set(name: string, value: string): boolean` | Sets environment variable; returns `false` if `name` is empty or contains `=` or NUL |
 | `Env.remove(name: string): boolean` | Unsets environment variable; returns `false` on invalid `name` |
 
-### `Signal` and `SignalListener`
+### `Signal`
 
 Uses an async-signal-safe self-pipe integrated into the native reactor on POSIX and `SetConsoleCtrlHandler` on Windows. Subscriptions are reference-counted so default OS handlers are restored when the last listener stops or leaves scope.
 
 | Signature | Description |
 | --- | --- |
-| `Signal.onShutdown(): SignalListener` | Watches `"SIGINT"` and `"SIGTERM"` |
-| `Signal.listen(signals: OsSignal[]): SignalListener` | Watches specified OS signals |
-| `listener.signal: AbortSignal` | Cooperative `AbortSignal` from [`std/time`](time.md) whose `reason` becomes the received `OsSignal` |
-| `listener.wait(): Promise<OsSignal?>` | Suspends until a watched signal arrives or the listener stops |
-| `listener.received(): OsSignal?` | Non-blocking check for received signal |
-| `listener.stop(): void` / `listener.close(): Promise<void>` | Stops and unsubscribes listener (also consuming `SignalListener.close(own listener)`) |
+| `Signal.onShutdown(): Signal.Listener` | Watches `"SIGINT"` and `"SIGTERM"` |
+| `Signal.listen(signals: Signal.Name[]): Signal.Listener` | Watches specified OS signals |
+| `listener.signal: Abort.Signal` | Cooperative `Abort.Signal` from [`std/time`](time.md) whose `reason` becomes the received `Signal.Name` |
+| `listener.wait(): Promise<Signal.Name?>` | Suspends until a watched signal arrives or the listener stops |
+| `listener.received(): Signal.Name?` | Non-blocking check for received signal |
+| `listener.stop(): void` / `listener.close(): Promise<void>` | Stops and unsubscribes listener (also consuming `Signal.Listener.close(own listener)`) |
 
 ## Example
 

@@ -1,0 +1,34 @@
+// low-level #inline-asm: multiline asm templates via array and backtick string
+import { asm } from "std/mem";
+
+function main() {
+  const a: u64 = 17;
+  const b: u64 = 25;
+  const sum = unsafe asm<u64>(
+    ["add {b}, {a}", "add $10, {a}"],
+    {
+      in: { a, b },
+      out: "a",
+      clobbers: ["cc"],
+    },
+  );
+  // prints: 52
+  console.log(sum);
+
+  const backtick = unsafe asm<u64>(
+    `
+      add {b}, {a}
+      jmp 1f
+      add $999, {a}
+    1:
+      add $5, {a}
+    `,
+    {
+      in: { a, b },
+      out: "a",
+      clobbers: ["cc"],
+    },
+  );
+  // prints: 47
+  console.log(backtick);
+}

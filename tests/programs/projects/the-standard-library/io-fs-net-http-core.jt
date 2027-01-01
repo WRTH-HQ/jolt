@@ -1,11 +1,11 @@
-// projects #the-standard-library: `std/io`, `std/fs`, `std/net`, and `std/http` core primitives (`Io`, `Symlink`, `Dns`, `UnixListener`, `Multipart`, `Static`)
+// projects #the-standard-library: `std/io`, `std/fs`, `std/net`, and `std/http` core primitives (`Io`, `Symlink`, `Dns`, `Unix`, `Multipart`, `Static`)
 import { File, Symlink, Fs } from "std/fs";
 import { HttpError, Multipart, Request, Router, Static } from "std/http";
 import { ByteBuffer, Io, IoError, Utf8 } from "std/io";
-import { Dns, NetError, UnixListener, UnixStream } from "std/net";
+import { Dns, NetError, Unix } from "std/net";
 import { Os } from "std/os";
 
-async function unixServeOne(listener: UnixListener): Promise<string> {
+async function unixServeOne(listener: Unix.Listener): Promise<string> {
   const connRes = await listener.accept();
   if (!connRes.ok) {
     listener.close();
@@ -21,7 +21,7 @@ async function unixServeOne(listener: UnixListener): Promise<string> {
 }
 
 async function unixClientOne(sockPath: string): Promise<string> {
-  const connRes = await UnixStream.connect(sockPath);
+  const connRes = await Unix.connect(sockPath);
   if (!connRes.ok) {
     return "";
   }
@@ -79,7 +79,7 @@ async function main(): Promise<Result<void, IoError | NetError | HttpError>> {
   let unixCleaned = true;
   if (Os.name() !== "windows") {
     const sockPath = `${dir}/ipc.sock`;
-    const listener = try await UnixListener.bind(sockPath);
+    const listener = try await Unix.listen(sockPath);
     const [got, reply] = await Promise.all([unixServeOne(listener), unixClientOne(sockPath)]);
     unixGot = got;
     unixReply = reply;

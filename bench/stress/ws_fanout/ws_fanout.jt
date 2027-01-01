@@ -1,7 +1,6 @@
 import {
-  HttpContext,
-  HttpListener,
-  WebSocket,
+  Http,
+  Ws,
 } from "std/http";
 import { Os } from "std/os";
 import { Time } from "std/time";
@@ -66,7 +65,7 @@ function printLatencyJson(
 }
 
 
-async function wsEchoServer(ctx: HttpContext): Promise<void> {
+async function wsEchoServer(ctx: Http.Context): Promise<void> {
   const wsRes = await ctx.upgrade();
   if (!wsRes.ok) {
     return;
@@ -86,7 +85,7 @@ async function wsEchoServer(ctx: HttpContext): Promise<void> {
   await ws.close();
 }
 
-async function wsStormServe(incoming: Channel<HttpContext>): Promise<void> {
+async function wsStormServe(incoming: Channel<Http.Context>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
     const ctx = await incoming.receive();
@@ -105,7 +104,7 @@ async function wsStormClient(
   readyCh: Channel<number>,
   goCh: Channel<number>,
 ): Promise<{ errors: number; dropped: number; lats: number[] }> {
-  const wsRes = await WebSocket.connect(url);
+  const wsRes = await Ws.connect(url);
   if (!wsRes.ok) {
     await readyCh.send(0);
     const _g = await goCh.receive();
@@ -146,7 +145,7 @@ async function benchStressWsFanout(): Promise<Result<void, Error>> {
   const clients = 100;
   const msgsPerClient = 80;
   const total = clients * msgsPerClient;
-  const listener = try await HttpListener.bind({ port: 0 });
+  const listener = try await Http.listen({ port: 0 });
   const url = `ws://127.0.0.1:${listener.port}/ws`;
   const serverTask = wsStormServe(listener.incoming());
 

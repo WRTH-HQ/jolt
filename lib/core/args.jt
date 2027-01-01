@@ -6,10 +6,28 @@ import { JoltString, jolt_string_from_ptr } from "./string.jt";
 const SAVED_ARGC: Atomic<i32> = new Atomic<i32>(0);
 const SAVED_ARGV: Atomic<usize> = new Atomic<usize>(0);
 
+@target("windows")
+@extern("C")
+declare function SetConsoleOutputCP(wCodePageID: u32): i32;
+
+@target("windows")
+@extern("C")
+declare function SetConsoleCP(wCodePageID: u32): i32;
+
+@target("windows")
+function initConsoleUtf8(): void {
+  const _out = unsafe SetConsoleOutputCP(65001);
+  const _in = unsafe SetConsoleCP(65001);
+}
+
+@target("!windows")
+function initConsoleUtf8(): void {}
+
 @extern("C")
 export function jolt_args_init(argc: i32, argv: Pointer<u8>): void {
   SAVED_ARGC.store(argc);
   SAVED_ARGV.store(argv.address());
+  initConsoleUtf8();
   const _checked = jolt_memory_init_checked();
 }
 

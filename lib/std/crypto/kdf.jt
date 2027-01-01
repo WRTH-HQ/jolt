@@ -1,6 +1,7 @@
 import { Pointer } from "std/mem";
-import { CryptoError } from "std/crypto/encoding";
+import { CryptoError, Hex } from "std/crypto/encoding";
 import { wipePtr } from "std/crypto/hw";
+import { Crypto } from "std/crypto/random";
 import { Sha256, sha256CompressBlocks, sha256IntoPtr } from "std/crypto/sha256";
 import { Sha384, Sha512, sha512CompressBlocks, sha512IntoPtr } from "std/crypto/sha512";
 import { bytesAlloc, bytesAppend, bytesZero, memcpy } from "std/sys/libc";
@@ -388,8 +389,8 @@ function pbkdf2Sha512(
   return out;
 }
 
-export class Pbkdf2 {
-  static sha256(
+export namespace Pbkdf2 {
+  export function sha256(
     password: Bytes,
     salt: Bytes,
     iterations: number,
@@ -400,7 +401,7 @@ export class Pbkdf2 {
     return Ok(pbkdf2Sha256(password, salt, iters, keyLen));
   }
 
-  static sha512(
+  export function sha512(
     password: Bytes,
     salt: Bytes,
     iterations: number,
@@ -456,8 +457,8 @@ function hkdfExpandImpl(
   return Ok(out);
 }
 
-export class Hkdf {
-  static extractSha256(salt: Bytes, ikm: Bytes): Bytes {
+export namespace Hkdf {
+  export function extractSha256(salt: Bytes, ikm: Bytes): Bytes {
     if (salt.length === 0) {
       const zeros = bytesZero(32);
       return Sha256.hmacBytes(zeros, ikm);
@@ -465,21 +466,21 @@ export class Hkdf {
     return Sha256.hmacBytes(salt, ikm);
   }
 
-  static expandSha256(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+  export function expandSha256(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
     return hkdfExpandImpl(prk, info, length, 32);
   }
 
-  static sha256(
+  export function sha256(
     ikm: Bytes,
     salt: Bytes,
     info: Bytes,
     length: number,
   ): Result<Bytes, CryptoError> {
-    const prk = Hkdf.extractSha256(salt, ikm);
-    return Hkdf.expandSha256(prk, info, length);
+    const prk = extractSha256(salt, ikm);
+    return expandSha256(prk, info, length);
   }
 
-  static extractSha384(salt: Bytes, ikm: Bytes): Bytes {
+  export function extractSha384(salt: Bytes, ikm: Bytes): Bytes {
     if (salt.length === 0) {
       const zeros = bytesZero(48);
       return Sha384.hmacBytes(zeros, ikm);
@@ -487,21 +488,21 @@ export class Hkdf {
     return Sha384.hmacBytes(salt, ikm);
   }
 
-  static expandSha384(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+  export function expandSha384(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
     return hkdfExpandImpl(prk, info, length, 48);
   }
 
-  static sha384(
+  export function sha384(
     ikm: Bytes,
     salt: Bytes,
     info: Bytes,
     length: number,
   ): Result<Bytes, CryptoError> {
-    const prk = Hkdf.extractSha384(salt, ikm);
-    return Hkdf.expandSha384(prk, info, length);
+    const prk = extractSha384(salt, ikm);
+    return expandSha384(prk, info, length);
   }
 
-  static extractSha512(salt: Bytes, ikm: Bytes): Bytes {
+  export function extractSha512(salt: Bytes, ikm: Bytes): Bytes {
     if (salt.length === 0) {
       const zeros = bytesZero(64);
       return Sha512.hmacBytes(zeros, ikm);
@@ -509,17 +510,137 @@ export class Hkdf {
     return Sha512.hmacBytes(salt, ikm);
   }
 
-  static expandSha512(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
+  export function expandSha512(prk: Bytes, info: Bytes, length: number): Result<Bytes, CryptoError> {
     return hkdfExpandImpl(prk, info, length, 64);
   }
 
-  static sha512(
+  export function sha512(
     ikm: Bytes,
     salt: Bytes,
     info: Bytes,
     length: number,
   ): Result<Bytes, CryptoError> {
-    const prk = Hkdf.extractSha512(salt, ikm);
-    return Hkdf.expandSha512(prk, info, length);
+    const prk = extractSha512(salt, ikm);
+    return expandSha512(prk, info, length);
+  }
+}
+
+export class Hmac {
+  private kind: u8;
+  private opad: Array<u8, 128>;
+  private blockSize: usize;
+  private inner256: Sha256.Hasher;
+  private inner512: Sha512.Hasher;
+
+  private constructor(kind: u8, key: Bytes) {
+    this.kind = kind;
+    this.opad = Array.fill(0);
+    this.blockSize = kind === 0 ? 64 : 128;
+    this.inner256 = Sha256.hasher();
+    this.inner512 = kind === 1 ? Sha384.hasher() : Sha512.hasher();
+
+    let kBlock: Array<u8, 128> = Array.fill(0);
+    const keyLen = key.length as usize;
+    if (keyLen > this.blockSize) {
+      if (kind === 0) {
+        sha256IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+      } else if (kind === 1) {
+        const d = Sha384.bytes(key);
+        const _c = unsafe memcpy(Pointer.of(kBlock[0]), d.pointer(), 48);
+      } else {
+        sha512IntoPtr(key.pointer(), keyLen, Pointer.of(kBlock[0]));
+      }
+    } else if (keyLen > 0) {
+      const _c = unsafe memcpy(Pointer.of(kBlock[0]), key.pointer(), keyLen);
+    }
+
+    let ipad: Array<u8, 128> = Array.fill(0);
+    for (let i: usize = 0; i < this.blockSize; i += 1) {
+      ipad[i] = kBlock[i] ^ 0x36;
+      this.opad[i] = kBlock[i] ^ 0x5c;
+    }
+    if (kind === 0) {
+      this.inner256.updatePtr(Pointer.of(ipad[0]), 64);
+    } else {
+      this.inner512.updatePtr(Pointer.of(ipad[0]), 128);
+    }
+    wipePtr(Pointer.of(kBlock[0]), 128);
+    wipePtr(Pointer.of(ipad[0]), 128);
+  }
+
+  @mustUse
+  static sha256(key: Bytes): Hmac {
+    return new Hmac(0, key);
+  }
+
+  @mustUse
+  static sha384(key: Bytes): Hmac {
+    return new Hmac(1, key);
+  }
+
+  @mustUse
+  static sha512(key: Bytes): Hmac {
+    return new Hmac(2, key);
+  }
+
+  update(data: Bytes): void {
+    if (this.kind === 0) {
+      this.inner256.update(data);
+    } else {
+      this.inner512.update(data);
+    }
+  }
+
+  updateText(text: string): void {
+    if (this.kind === 0) {
+      this.inner256.updateText(text);
+    } else {
+      this.inner512.updateText(text);
+    }
+  }
+
+  reset(): void {
+    let ipad: Array<u8, 128> = Array.fill(0);
+    for (let i: usize = 0; i < this.blockSize; i += 1) {
+      ipad[i] = this.opad[i] ^ 0x6a;
+    }
+    if (this.kind === 0) {
+      this.inner256.reset();
+      this.inner256.updatePtr(Pointer.of(ipad[0]), 64);
+    } else {
+      this.inner512.reset();
+      this.inner512.updatePtr(Pointer.of(ipad[0]), 128);
+    }
+    wipePtr(Pointer.of(ipad[0]), 128);
+  }
+
+  @mustUse
+  digest(): Bytes {
+    if (this.kind === 0) {
+      const inner = this.inner256.digest();
+      const outer = Sha256.hasher();
+      outer.updatePtr(Pointer.of(this.opad[0]), 64);
+      outer.update(inner);
+      return outer.digest();
+    }
+    const inner = this.inner512.digest();
+    const outer = this.kind === 1 ? Sha384.hasher() : Sha512.hasher();
+    outer.updatePtr(Pointer.of(this.opad[0]), 128);
+    outer.update(inner);
+    return outer.digest();
+  }
+
+  @mustUse
+  digestHex(): string {
+    return Hex.encode(this.digest());
+  }
+
+  @mustUse
+  verify(tag: Bytes): boolean {
+    return Crypto.secureEqual(this.digest(), tag);
+  }
+
+  [Symbol.dispose](): void {
+    wipePtr(Pointer.of(this.opad[0]), 128);
   }
 }

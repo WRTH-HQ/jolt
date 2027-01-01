@@ -46,10 +46,10 @@ To serve a directory of static assets (with MIME detection, `ETag`, `Range` requ
 
 Use `Http.fetch` for one-off requests. It follows redirects (up to `maxRedirects`, default `10`), sets `Accept-Encoding: gzip, deflate`, and decompresses responses automatically.
 
-When sending several requests to the same host, open a persistent `HttpClient` session. Over `https://`, `HttpClient` negotiates HTTP/2 via TLS ALPN and falls back to HTTP/1.1 keep-alive automatically. Over `http://`, pass `{ protocol: "http2" }` for cleartext prior-knowledge HTTP/2 (`h2c`).
+When sending several requests to the same host, open a persistent `Http.Client` session. Over `https://`, `Http.Client` negotiates HTTP/2 via TLS ALPN and falls back to HTTP/1.1 keep-alive automatically. Over `http://`, pass `{ protocol: "http2" }` for cleartext prior-knowledge HTTP/2 (`h2c`).
 
 ```ts
-import { Http, HttpClient, Request, Response } from "std/http";
+import { Http, Request, Response } from "std/http";
 
 async function handle(req: Request): Promise<Response> {
   if (req.method === "POST" && req.path === "/items") {
@@ -76,7 +76,7 @@ async function main(): Promise<Result<void, Error>> {
   });
   console.log(`POST ${created.status}: ${created.body}`);
 
-  const client = try await HttpClient.connect(base, { protocol: "http2" });
+  const client = try await Http.connect(base, { protocol: "http2" });
   const replies = try await Promise.all([
     client.fetch("/items?tag=first"),
     client.fetch("/items?tag=second"),
@@ -89,16 +89,16 @@ async function main(): Promise<Result<void, Error>> {
 }
 ```
 
-Pass `maxRedirects: 0` in `FetchOptions` if you want to inspect `3xx` responses yourself instead of following them.
+Pass `maxRedirects: 0` in `Http.FetchOptions` if you want to inspect `3xx` responses yourself instead of following them.
 
 ## Stream Server-Sent Events (SSE) and upgrade WebSockets
 
-`Http.serve` returns one complete `Response` per request. For chunked streaming, SSE pushes, or WebSocket upgrades, bind an `HttpListener` and process each incoming `HttpContext` from `listener.incoming()`.
+`Http.serve` returns one complete `Response` per request. For chunked streaming, SSE pushes, or Ws.Socket upgrades, bind an `Http.Listener` and process each incoming `Http.Context` from `listener.incoming()`.
 
 ```ts
-import { Http, HttpContext, HttpListener, Response, WebSocket } from "std/http";
+import { Http, Response, Ws } from "std/http";
 
-async function handleContext(ctx: HttpContext): Promise<void> {
+async function handleContext(ctx: Http.Context): Promise<void> {
   if (ctx.req.path === "/events") {
     const _s = await ctx.startSse(null);
     const _e1 = await ctx.sendEvent({ event: "tick", data: "1", id: "1", retryMs: null });
@@ -129,7 +129,7 @@ async function handleContext(ctx: HttpContext): Promise<void> {
   const _ok = await ctx.send(Response.text("ok"));
 }
 
-async function acceptLoop(incoming: Channel<HttpContext>): Promise<void> {
+async function acceptLoop(incoming: Channel<Http.Context>): Promise<void> {
   const group = new TaskGroup();
   while (true) {
     const ctx = await incoming.receive();
@@ -152,7 +152,7 @@ async function runClient(port: number): Promise<Result<void, Error>> {
   }
   stream.close();
 
-  const ws = try await WebSocket.connect(`ws://127.0.0.1:${port}/ws`);
+  const ws = try await Ws.connect(`ws://127.0.0.1:${port}/ws`);
   try await ws.sendText("hello");
   const reply = try await ws.receive();
   if (reply !== null) {
@@ -163,7 +163,7 @@ async function runClient(port: number): Promise<Result<void, Error>> {
 }
 
 async function main(): Promise<Result<void, Error>> {
-  const listener = try await HttpListener.bind({ host: "127.0.0.1", port: 0 });
+  const listener = try await Http.listen({ host: "127.0.0.1", port: 0 });
   const port = listener.port;
   const serverTask = acceptLoop(listener.incoming());
 
@@ -179,7 +179,7 @@ Use `stream.readChunk()` on a `ResponseStream` when downloading large binary pay
 
 ## Enable HTTPS and TLS
 
-Pass `tls: { cert, key }` with PEM certificate chain and private key paths in `ServeOptions` to terminate TLS directly in Jolt with automatic ALPN `"h2"` and `"http/1.1"` negotiation.
+Pass `tls: { cert, key }` with PEM certificate chain and private key paths in `Http.ServeOptions` to terminate TLS directly in Jolt with automatic ALPN `"h2"` and `"http/1.1"` negotiation.
 
 ```ts
 import { Http, Response } from "std/http";
@@ -199,18 +199,18 @@ async function serveHttps(certPath: string, keyPath: string): Promise<Result<voi
 }
 ```
 
-On the client side, `Http.fetch("https://...")`, `HttpClient.connect("https://...")`, and `WebSocket.connect("wss://...")` verify certificates against system trust roots by default. Only pass `{ insecure: true }` when testing against a local self-signed certificate.
+On the client side, `Http.fetch("https://...")`, `Http.connect("https://...")`, and `Ws.connect("wss://...")` verify certificates against system trust roots by default. Only pass `{ insecure: true }` when testing against a local self-signed certificate.
 
-For raw encrypted sockets without HTTP, use `TlsListener.bind(host, port, certPath, keyPath, ["h2", "http/1.1"])` and `TlsStream.connect(host, port)` from `std/net`.
+For raw encrypted sockets without HTTP, use `Tls.listen(host, port, { cert: certPath, key: keyPath, alpn: ["h2", "http/1.1"] })` and `Tls.connect(host, port)` from `std/net`.
 
 ## Build a TCP server and client
 
-Use `TcpListener` and `TcpStream` from `std/net` for custom line or binary protocols. Both implement `[Symbol.dispose]()`, so sockets close automatically when leaving scope.
+Use `Tcp` (`Tcp.listen`, `Tcp.connect`, `Tcp.Listener`, `Tcp.Stream`) from `std/net` for custom line or binary protocols. Both implement `[Symbol.dispose]()`, so sockets close automatically when leaving scope.
 
 ```ts
-import { TcpListener, TcpStream } from "std/net";
+import { Tcp } from "std/net";
 
-async function serveOne(listener: TcpListener): Promise<Result<string, Error>> {
+async function serveOne(listener: Tcp.Listener): Promise<Result<string, Error>> {
   const conn = try await listener.accept();
   const received = try await conn.read(1024);
   try await conn.write(`echo: ${received}`);
@@ -218,16 +218,16 @@ async function serveOne(listener: TcpListener): Promise<Result<string, Error>> {
 }
 
 async function callServer(port: number): Promise<Result<string, Error>> {
-  const client = try await TcpStream.connect("127.0.0.1", port);
+  const client = try await Tcp.connect("127.0.0.1", port);
   try client.setReadTimeout(5000);
   try await client.write("ping");
   const reply = try await client.read(1024);
-  TcpStream.close(client);
+  Tcp.Stream.close(client);
   return Ok(reply);
 }
 
 async function main(): Promise<Result<void, Error>> {
-  const listener = try await TcpListener.bind("127.0.0.1", 0);
+  const listener = try await Tcp.listen("127.0.0.1", 0);
   const port = listener.localPort();
 
   const serverTask = serveOne(listener);
@@ -240,26 +240,26 @@ async function main(): Promise<Result<void, Error>> {
 }
 ```
 
-Calling the static consuming method `TcpStream.close(client)` moves `client` out of scope, turning any accidental use after close into a compile-time error. For binary protocols, use `readBytes` and `writeBytes` instead of `read` and `write`.
+Calling the static consuming method `Tcp.Stream.close(client)` moves `client` out of scope, turning any accidental use after close into a compile-time error. For binary protocols, use `readBytes` and `writeBytes` instead of `read` and `write`.
 
 ## Send and receive UDP datagrams
 
-Use `UdpSocket.bind` from `std/net` for connectionless datagram messaging. `recv` returns a `Datagram` carrying `data: Bytes`, `host`, `port`, and a `text()` helper.
+Use `Udp.bind` from `std/net` for connectionless datagram messaging. `recv` returns a `Udp.Datagram` carrying `data: Bytes`, `host`, `port`, and a `text()` helper.
 
 ```ts
-import { UdpSocket } from "std/net";
+import { Udp } from "std/net";
 
 async function main(): Promise<Result<void, Error>> {
-  const receiver = try await UdpSocket.bind("127.0.0.1", 0);
-  const sender = try await UdpSocket.bind("127.0.0.1", 0);
+  const receiver = try await Udp.bind("127.0.0.1", 0);
+  const sender = try await Udp.bind("127.0.0.1", 0);
   const targetPort = receiver.localPort();
 
   try await sender.send("heartbeat", "127.0.0.1", targetPort);
   const dgram = try await receiver.recv(1024);
   console.log(`${dgram.host}:${dgram.port} sent ${dgram.text()}`);
 
-  UdpSocket.close(sender);
-  UdpSocket.close(receiver);
+  Udp.Socket.close(sender);
+  Udp.Socket.close(receiver);
   return Ok();
 }
 ```

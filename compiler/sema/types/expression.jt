@@ -897,7 +897,7 @@ function nameExpr(
         return c.unbuilt(span, "an `enum` used as a value");
       }
       if (names.namespaceModule(def.id) !== null) {
-        return c.unbuilt(span, "a module namespace used as a value");
+        return c.unbuilt(span, "a namespace used as a value");
       }
       return tyError();
     }
@@ -2004,7 +2004,7 @@ function callExpr(
           c.diagnostics.push(
             new Diagnostic(
               ErrorName.NotAFunction,
-              `\`${text}\` is a module namespace, not a function`,
+              `\`${text}\` is a namespace, not a function`,
               calleeSpan,
               "called here",
             ),
