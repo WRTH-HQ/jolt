@@ -1,6 +1,6 @@
 import { Deque, Pool, PriorityQueue } from "std/collections";
 import { Arena } from "std/mem";
-import { AbortController, AbortSignal, Time } from "std/time";
+import { Abort, Time } from "std/time";
 
 type Job = {
   id: number;
@@ -39,7 +39,7 @@ async function worker(
   jobs: Channel<Job>,
   results: Channel<JobOutcome>,
   ledger: Shared<Ledger>,
-  signal: AbortSignal,
+  signal: Abort.Signal,
 ): Promise<void> {
   while (!signal.aborted) {
     const next = await jobs.receive();
@@ -68,7 +68,7 @@ async function main() {
   const jobs = new Channel<Job>(8);
   const results = new Channel<JobOutcome>(8);
   const ledger = new Shared(new Ledger());
-  const controller = new AbortController();
+  const controller = new Abort.Controller();
 
   const workers = new TaskGroup();
   for (let w = 0; w < 3; w += 1) {

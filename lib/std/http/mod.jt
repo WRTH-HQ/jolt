@@ -3,7 +3,7 @@ import { isValidUtf8Bytes } from "std/io/utf8";
 import { Tls } from "std/net/tls";
 import { NetError, TcpBind, TcpConn, tcpAcceptConnAbortable } from "std/net/tcp";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
-import { AbortController, AbortSignal, Time } from "std/time";
+import { Abort, Time } from "std/time";
 import {
   HttpClient,
   HttpClientOptions as RawHttpClientOptions,
@@ -318,7 +318,7 @@ async function handleConnectionAsync(
 
 async function peekTlsConnectionStart(
   conn: Tls.Stream,
-  signal: AbortSignal,
+  signal: Abort.Signal,
 ): Promise<Bytes?> {
   const buf: Bytes = [];
   while (!signal.aborted) {
@@ -336,7 +336,7 @@ async function peekTlsConnectionStart(
 
 async function handleTlsConnection(
   conn: Tls.Stream,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Response,
 ): Promise<void> {
   const first = await peekTlsConnectionStart(conn, signal);
@@ -373,7 +373,7 @@ async function handleTlsConnection(
 
 async function handleTlsConnectionAsync(
   conn: Tls.Stream,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
   const first = await peekTlsConnectionStart(conn, signal);
@@ -415,7 +415,7 @@ async function waitTlsAccept(task: Promise<Result<Tls.Stream, NetError>>): Promi
   return conn;
 }
 
-async function waitTlsStop(signal: AbortSignal): Promise<Tls.Stream?> {
+async function waitTlsStop(signal: Abort.Signal): Promise<Tls.Stream?> {
   await signal.untilAborted();
   return null;
 }
@@ -460,11 +460,11 @@ async function runServerAsync(
 
 async function runTlsServer(
   listener: Tls.Listener,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Response,
 ): Promise<void> {
   const group = new TaskGroup();
-  const connStopper = new AbortController();
+  const connStopper = new Abort.Controller();
   while (!signal.aborted) {
     const conn = await Promise.race([waitTlsAccept(listener.accept()), waitTlsStop(signal)]);
     if (conn === null || signal.aborted) {
@@ -479,11 +479,11 @@ async function runTlsServer(
 
 async function runTlsServerAsync(
   listener: Tls.Listener,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
   const group = new TaskGroup();
-  const connStopper = new AbortController();
+  const connStopper = new Abort.Controller();
   while (!signal.aborted) {
     const conn = await Promise.race([waitTlsAccept(listener.accept()), waitTlsStop(signal)]);
     if (conn === null || signal.aborted) {

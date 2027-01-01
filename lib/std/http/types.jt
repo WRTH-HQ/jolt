@@ -19,7 +19,7 @@ import {
   stringFromPtr,
   stringToBytes,
 } from "std/sys/libc";
-import { AbortSignal } from "std/time";
+import { Abort } from "std/time";
 
 declare function jolt_abort_new(): usize;
 declare function jolt_abort_retain(handle: usize): usize;
@@ -50,8 +50,8 @@ export class AbortHandle {
     jolt_abort_trigger(this.handle, reason);
   }
 
-  toSignal(): AbortSignal {
-    return new AbortSignal(jolt_abort_retain(this.handle));
+  toSignal(): Abort.Signal {
+    return new Abort.Signal(jolt_abort_retain(this.handle));
   }
 
   [Symbol.dispose](): void {
@@ -1007,14 +1007,14 @@ async function waitReadBytes(
   return await task;
 }
 
-async function waitSignalNone(signal: AbortSignal): Promise<Result<Bytes, NetError>?> {
+async function waitSignalNone(signal: Abort.Signal): Promise<Result<Bytes, NetError>?> {
   await signal.untilAborted();
   return null;
 }
 
 export async function readTlsChunk(
   stream: Tls.Stream,
-  signal: AbortSignal?,
+  signal: Abort.Signal?,
 ): Promise<Result<Bytes, HttpError>> {
   if (signal !== null) {
     if (signal.aborted) {
@@ -1042,7 +1042,7 @@ export async function readTlsChunk(
 export async function readHttpRequestTlsBytes(
   stream: Tls.Stream,
   initial: Bytes,
-  signal: AbortSignal?,
+  signal: Abort.Signal?,
 ): Promise<Result<ReadHttpRequest, HttpError>> {
   const buf = initial.clone();
   let sep = findHeaderEnd(buf);

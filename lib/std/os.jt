@@ -28,7 +28,7 @@ import {
   platformTarget,
   platformUnsetEnv,
 } from "std/sys/platform";
-import { AbortController, AbortSignal, Time } from "std/time";
+import { Abort, Time } from "std/time";
 
 declare function jolt_console_stopping(): void;
 declare function jolt_args_count(): i32;
@@ -267,7 +267,7 @@ async function waitSignalPoll(): Promise<boolean> {
   return true;
 }
 
-async function waitSignalCancel(stopSig: AbortSignal): Promise<boolean> {
+async function waitSignalCancel(stopSig: Abort.Signal): Promise<boolean> {
   await stopSig.untilAborted();
   return false;
 }
@@ -280,8 +280,8 @@ async function watchSignals(
   baseTerm: u32,
   baseHup: u32,
   pipe: SignalPipe,
-  outCtrl: AbortController,
-  stopSig: AbortSignal,
+  outCtrl: Abort.Controller,
+  stopSig: Abort.Signal,
 ): Promise<void> {
   const _guard = new SignalPipeGuard(pipe.slot, pipe.readFd, pipe.writeFd);
   while (!stopSig.aborted) {
@@ -312,12 +312,12 @@ async function watchSignals(
   }
 }
 
-async function waitAbortFired(sig: AbortSignal): Promise<boolean> {
+async function waitAbortFired(sig: Abort.Signal): Promise<boolean> {
   await sig.untilAborted();
   return true;
 }
 
-async function waitStopFired(sig: AbortSignal): Promise<boolean> {
+async function waitStopFired(sig: Abort.Signal): Promise<boolean> {
   await sig.untilAborted();
   return false;
 }
@@ -339,20 +339,20 @@ export namespace Signal {
   }
 
   export class Listener {
-    public signal: AbortSignal;
+    public signal: Abort.Signal;
     private watchInt: boolean;
     private watchTerm: boolean;
     private watchHup: boolean;
     private stopped: boolean = false;
-    private internalStopper: AbortController;
+    private internalStopper: Abort.Controller;
     private loopTask: Promise<void>?;
 
     constructor(
       watchInt: boolean,
       watchTerm: boolean,
       watchHup: boolean,
-      signal: AbortSignal,
-      internalStopper: AbortController,
+      signal: Abort.Signal,
+      internalStopper: Abort.Controller,
       loopTask: Promise<void>,
     ) {
       this.watchInt = watchInt;
@@ -446,9 +446,9 @@ export namespace Signal {
     if (watchHup) {
       platformSignalSubscribe(2);
     }
-    const outCtrl = new AbortController();
+    const outCtrl = new Abort.Controller();
     const publicSig = outCtrl.signal;
-    const stopCtrl = new AbortController();
+    const stopCtrl = new Abort.Controller();
     const loopStopSig = stopCtrl.signal;
     const loopTask = watchSignals(
       watchInt,

@@ -47,7 +47,7 @@ Uses an async-signal-safe self-pipe integrated into the native reactor on POSIX 
 | --- | --- |
 | `Signal.onShutdown(): Signal.Listener` | Watches `"SIGINT"` and `"SIGTERM"` |
 | `Signal.listen(signals: Signal.Name[]): Signal.Listener` | Watches specified OS signals |
-| `listener.signal: AbortSignal` | Cooperative `AbortSignal` from [`std/time`](time.md) whose `reason` becomes the received `Signal.Name` |
+| `listener.signal: Abort.Signal` | Cooperative `Abort.Signal` from [`std/time`](time.md) whose `reason` becomes the received `Signal.Name` |
 | `listener.wait(): Promise<Signal.Name?>` | Suspends until a watched signal arrives or the listener stops |
 | `listener.received(): Signal.Name?` | Non-blocking check for received signal |
 | `listener.stop(): void` / `listener.close(): Promise<void>` | Stops and unsubscribes listener (also consuming `Signal.Listener.close(own listener)`) |

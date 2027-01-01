@@ -1,7 +1,40 @@
+import { exists, readBytes } from "std/fs/file";
+import { Symlink } from "std/fs/symlink";
+import { stringToBytes } from "std/sys/libc";
 import { platformMonotonicMs, platformNowMs } from "std/sys/platform";
-export { AbortController, AbortSignal } from "std/time/abort";
-export { DateTime, DateTimeError, ZonedDateTime } from "std/time/datetime";
-export { TimeZone, ZoneOffset } from "std/time/timezone";
+import {
+  civilFromDays,
+  daysFromCivil,
+  floorDiv,
+  floorMod,
+  formatOffsetIso,
+  monthName,
+  pad2,
+  pad3,
+  pad4,
+  parseDigits,
+  weekdayName,
+} from "std/time/calendar";
+import {
+  DateTimeError,
+  PosixTzRule,
+  RawOffset,
+  TzifData,
+  evalPosixRule,
+  extractIanaNameFromLink,
+  formatOffsetAbbr,
+  formatOffsetName,
+  isSafeZoneName,
+  makeOffset,
+  parseFixedZoneName,
+  parsePosixTz,
+  parseTzifData,
+  readEnv,
+  zoneinfoDirs,
+} from "std/time/tzdata";
+
+export { Abort } from "std/time/abort";
+export { DateTimeError } from "std/time/tzdata";
 
 declare function jolt_time_sleep(milliseconds: number): Promise<void>;
 
@@ -11,6 +44,8 @@ export class TimeoutError implements Error {
 }
 
 export namespace Time {
+  export type Offset = RawOffset;
+
   export function nowMs(): number {
     return platformNowMs();
   }
@@ -28,5 +63,686 @@ export namespace Time {
     own task: Promise<T>,
   ): Promise<Result<T, TimeoutError>> {
     return Ok(await task);
+  }
+
+  export class Zone {
+    public name: string;
+    private fixedOffsetSec: i32;
+    private fixedAbbr: string;
+    private transitions: i64[];
+    private typeIndices: u8[];
+    private ttOffsets: i32[];
+    private ttIsDst: boolean[];
+    private ttAbbrs: string[];
+    private posixRule: PosixTzRule?;
+
+    constructor(
+      name: string,
+      fixedOffsetSec: i32,
+      fixedAbbr: string,
+      own transitions: i64[],
+      own typeIndices: u8[],
+      own ttOffsets: i32[],
+      own ttIsDst: boolean[],
+      own ttAbbrs: string[],
+      own posixRule: PosixTzRule?,
+    ) {
+      this.name = name;
+      this.fixedOffsetSec = fixedOffsetSec;
+      this.fixedAbbr = fixedAbbr;
+      this.transitions = transitions;
+      this.typeIndices = typeIndices;
+      this.ttOffsets = ttOffsets;
+      this.ttIsDst = ttIsDst;
+      this.ttAbbrs = ttAbbrs;
+      this.posixRule = posixRule;
+    }
+
+    static utc(): Zone {
+      return new Zone("UTC", 0, "UTC", [], [], [], [], [], null);
+    }
+
+    static fixed(offsetMinutes: number, name: string? = null): Result<Zone, DateTimeError> {
+      const mins = Math.trunc(offsetMinutes) as i32;
+      if (mins < -1080 || mins > 1080) {
+        return Err(new DateTimeError("timezone offset must be between -1080 and +1080 minutes"));
+      }
+      const sec = mins * 60;
+      const label = name ?? formatOffsetName(mins);
+      const abbr = name ?? formatOffsetAbbr(sec);
+      return Ok(new Zone(label, sec, abbr, [], [], [], [], [], null));
+    }
+
+    static fromTzif(data: TzifData): Zone {
+      const rule = data.posixRule !== null ? data.posixRule.clone() : null;
+      return new Zone(
+        data.name.clone(),
+        data.fixedOffsetSec,
+        data.fixedAbbr.clone(),
+        data.transitions.clone(),
+        data.typeIndices.clone(),
+        data.ttOffsets.clone(),
+        data.ttIsDst.clone(),
+        data.ttAbbrs.clone(),
+        rule,
+      );
+    }
+
+    static named(ianaName: string): Result<Zone, DateTimeError> {
+      const fixed = parseFixedZoneName(ianaName);
+      if (fixed !== null) {
+        if (fixed.isUtc) {
+          return Ok(Zone.utc());
+        }
+        return Zone.fixed(fixed.offsetMinutes, fixed.label);
+      }
+      if (!isSafeZoneName(ianaName)) {
+        return Err(new DateTimeError(`invalid timezone name '${ianaName}'`));
+      }
+      const dirs = zoneinfoDirs();
+      for (let i: usize = 0; i < (dirs.length as usize); i += 1) {
+        const candidate = `${dirs[i]}/${ianaName}`;
+        if (!exists(candidate)) {
+          continue;
+        }
+        const bytes = readBytes(candidate) catch {
+          continue;
+        };
+        const parsed = try parseTzifData(ianaName, bytes);
+        return Ok(Zone.fromTzif(parsed));
+      }
+      const rule = parsePosixTz(ianaName);
+      if (rule !== null) {
+        return Ok(new Zone(
+          ianaName,
+          rule.stdOffsetSec,
+          rule.stdAbbr.clone(),
+          [],
+          [],
+          [],
+          [],
+          [],
+          rule,
+        ));
+      }
+      return Err(new DateTimeError(`unknown timezone '${ianaName}'`));
+    }
+
+    static local(): Zone {
+      const tzEnv = readEnv("TZ");
+      if (tzEnv !== null && tzEnv.byteLength > 0) {
+        const cleaned = tzEnv.startsWith(":") ? tzEnv.slice(tzEnv.next(tzEnv.start), tzEnv.end) : tzEnv;
+        const named = Zone.named(cleaned);
+        if (named.ok) {
+          return named.value;
+        }
+      }
+      if (exists("/etc/localtime")) {
+        const linkTarget = Symlink.read("/etc/localtime") catch "";
+        const label = extractIanaNameFromLink(linkTarget) ?? "Local";
+        const bytes = readBytes("/etc/localtime") catch {
+          return Zone.utc();
+        };
+        const parsed = parseTzifData(label, bytes);
+        return parsed.ok ? Zone.fromTzif(parsed.value) : Zone.utc();
+      }
+      return Zone.utc();
+    }
+
+    private offsetForType(idx: usize): Offset {
+      return makeOffset(this.ttOffsets[idx], this.ttIsDst[idx], this.ttAbbrs[idx].clone());
+    }
+
+    offsetAt(utcSeconds: number): Offset {
+      const sec = Math.floor(utcSeconds) as i64;
+      const tCount = this.transitions.length as usize;
+      if (tCount === 0) {
+        return this.posixRule !== null
+          ? evalPosixRule(this.posixRule, sec)
+          : makeOffset(this.fixedOffsetSec, false, this.fixedAbbr.clone());
+      }
+      if (sec >= this.transitions[tCount - 1] && this.posixRule !== null) {
+        return evalPosixRule(this.posixRule, sec);
+      }
+      if (sec < this.transitions[0]) {
+        let idx: usize = 0;
+        for (let i: usize = 0; i < (this.ttIsDst.length as usize); i += 1) {
+          if (!this.ttIsDst[i]) {
+            idx = i;
+            break;
+          }
+        }
+        return this.offsetForType(idx);
+      }
+      let lo: usize = 0;
+      let hi: usize = tCount;
+      while (lo + 1 < hi) {
+        const mid = lo + ((hi - lo) >> 1);
+        if (this.transitions[mid] <= sec) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      return this.offsetForType(this.typeIndices[lo] as usize);
+    }
+
+    offsetSecondsAt(utcSeconds: number): number {
+      return this.offsetAt(utcSeconds).offsetSeconds;
+    }
+
+    offsetMinutesAt(utcSeconds: number): number {
+      return this.offsetAt(utcSeconds).offsetMinutes;
+    }
+
+    isDstAt(utcSeconds: number): boolean {
+      return this.offsetAt(utcSeconds).isDst;
+    }
+
+    abbreviationAt(utcSeconds: number): string {
+      return this.offsetAt(utcSeconds).abbreviation;
+    }
+
+    clone(): Zone {
+      const rule = this.posixRule !== null ? this.posixRule.clone() : null;
+      return new Zone(
+        this.name.clone(),
+        this.fixedOffsetSec,
+        this.fixedAbbr.clone(),
+        this.transitions.clone(),
+        this.typeIndices.clone(),
+        this.ttOffsets.clone(),
+        this.ttIsDst.clone(),
+        this.ttAbbrs.clone(),
+        rule,
+      );
+    }
+  }
+
+  export class DateTime {
+    constructor(
+      public year: number,
+      public month: number,
+      public day: number,
+      public hour: number,
+      public minute: number,
+      public second: number,
+      public millisecond: number,
+    ) {}
+
+    static isLeapYear(year: number): boolean {
+      const y = Math.floor(year) as i64;
+      return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    }
+
+    static daysInMonth(year: number, month: number): number {
+      const m = Math.floor(month) as i64;
+      if (m === 2) {
+        return DateTime.isLeapYear(year) ? 29 : 28;
+      }
+      if (m === 4 || m === 6 || m === 9 || m === 11) {
+        return 30;
+      }
+      if (m >= 1 && m <= 12) {
+        return 31;
+      }
+      return 0;
+    }
+
+    static now(): DateTime {
+      return DateTime.fromMs(nowMs());
+    }
+
+    static fromMs(ms: number): DateTime {
+      const totalMs = Math.floor(ms) as i64;
+      const totalSec = floorDiv(totalMs, 1000);
+      const milli = floorMod(totalMs, 1000);
+      const days = floorDiv(totalSec, 86400);
+      const secOfDay = floorMod(totalSec, 86400);
+      const civil = civilFromDays(days);
+      const hour = floorDiv(secOfDay, 3600);
+      const minute = floorDiv(secOfDay % 3600, 60);
+      const second = secOfDay % 60;
+      return new DateTime(
+        civil.year as number,
+        civil.month as number,
+        civil.day as number,
+        hour as number,
+        minute as number,
+        second as number,
+        milli as number,
+      );
+    }
+
+    static fromSeconds(seconds: number): DateTime {
+      return DateTime.fromMs(seconds * 1000.0);
+    }
+
+    static fromUtc(
+      year: number,
+      month: number,
+      day: number,
+      hour: number = 0,
+      minute: number = 0,
+      second: number = 0,
+      millisecond: number = 0,
+    ): Result<DateTime, DateTimeError> {
+      if (month < 1 || month > 12) {
+        return Err(new DateTimeError("month must be between 1 and 12"));
+      }
+      const maxDay = DateTime.daysInMonth(year, month);
+      if (day < 1 || day > maxDay) {
+        return Err(new DateTimeError("day is out of range for month"));
+      }
+      if (hour < 0 || hour > 23) {
+        return Err(new DateTimeError("hour must be between 0 and 23"));
+      }
+      if (minute < 0 || minute > 59) {
+        return Err(new DateTimeError("minute must be between 0 and 59"));
+      }
+      if (second < 0 || second > 59) {
+        return Err(new DateTimeError("second must be between 0 and 59"));
+      }
+      if (millisecond < 0 || millisecond > 999) {
+        return Err(new DateTimeError("millisecond must be between 0 and 999"));
+      }
+      return Ok(new DateTime(
+        Math.floor(year),
+        Math.floor(month),
+        Math.floor(day),
+        Math.floor(hour),
+        Math.floor(minute),
+        Math.floor(second),
+        Math.floor(millisecond),
+      ));
+    }
+
+    static parse(text: string): Result<DateTime, DateTimeError> {
+      const trimmed = text.trim();
+      const raw = stringToBytes(trimmed);
+      const len = raw.length as usize;
+      if (len < 10) {
+        return Err(new DateTimeError("ISO-8601 timestamp is too short"));
+      }
+      const year = parseDigits(raw, 0, 4);
+      const month = parseDigits(raw, 5, 2);
+      const day = parseDigits(raw, 8, 2);
+      if (year < 0 || month < 0 || day < 0 || raw[4] !== 45 || raw[7] !== 45) {
+        return Err(new DateTimeError("invalid ISO-8601 date prefix"));
+      }
+      if (len === 10) {
+        return DateTime.fromUtc(year as number, month as number, day as number);
+      }
+      const sep = raw[10];
+      if (sep !== 84 && sep !== 116 && sep !== 32) {
+        return Err(new DateTimeError("expected 'T' or space between date and time"));
+      }
+      if (len < 19 || raw[13] !== 58 || raw[16] !== 58) {
+        return Err(new DateTimeError("invalid ISO-8601 time section"));
+      }
+      const hour = parseDigits(raw, 11, 2);
+      const minute = parseDigits(raw, 14, 2);
+      const second = parseDigits(raw, 17, 2);
+      if (hour < 0 || minute < 0 || second < 0) {
+        return Err(new DateTimeError("invalid ISO-8601 time digits"));
+      }
+      let pos: usize = 19;
+      let milli: i64 = 0;
+      if (pos < len && raw[pos] === 46) {
+        pos += 1;
+        let fracDigits: usize = 0;
+        let scale: i64 = 100;
+        while (pos < len && raw[pos] >= 48 && raw[pos] <= 57) {
+          if (scale > 0) {
+            milli += ((raw[pos] - 48) as i64) * scale;
+            scale = floorDiv(scale, 10);
+          }
+          fracDigits += 1;
+          pos += 1;
+        }
+        if (fracDigits === 0) {
+          return Err(new DateTimeError("missing fractional seconds after '.'"));
+        }
+      }
+      let offsetMinutes: i64 = 0;
+      if (pos < len) {
+        const tz = raw[pos];
+        if (tz === 90 || tz === 122) {
+          pos += 1;
+        } else if (tz === 43 || tz === 45) {
+          const sign: i64 = tz === 43 ? 1 : -1;
+          pos += 1;
+          const tzH = parseDigits(raw, pos, 2);
+          if (tzH < 0 || tzH > 23) {
+            return Err(new DateTimeError("invalid timezone offset hour"));
+          }
+          pos += 2;
+          let tzM: i64 = 0;
+          if (pos < len && raw[pos] === 58) {
+            pos += 1;
+          }
+          if (pos < len) {
+            tzM = parseDigits(raw, pos, 2);
+            if (tzM < 0 || tzM > 59) {
+              return Err(new DateTimeError("invalid timezone offset minute"));
+            }
+            pos += 2;
+          }
+          offsetMinutes = sign * (tzH * 60 + tzM);
+        } else {
+          return Err(new DateTimeError("unexpected trailing timezone character"));
+        }
+      }
+      if (pos !== len) {
+        return Err(new DateTimeError("unexpected trailing characters in ISO-8601 timestamp"));
+      }
+      const base = try DateTime.fromUtc(
+        year as number,
+        month as number,
+        day as number,
+        hour as number,
+        minute as number,
+        second as number,
+        milli as number,
+      );
+      if (offsetMinutes === 0) {
+        return Ok(base);
+      }
+      return Ok(base.addMs(-(offsetMinutes as number) * 60000.0));
+    }
+
+    toMs(): number {
+      const days = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+      const sec =
+        days * 86400 +
+        (this.hour as i64) * 3600 +
+        (this.minute as i64) * 60 +
+        (this.second as i64);
+      return (sec * 1000 + (this.millisecond as i64)) as number;
+    }
+
+    toSeconds(): number {
+      return Math.floor(this.toMs() / 1000.0);
+    }
+
+    weekday(): number {
+      const days = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+      return floorMod(days + 4, 7) as number;
+    }
+
+    toIso(): string {
+      const core = `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}T${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)}`;
+      if (this.millisecond !== 0) {
+        return `${core}.${pad3(this.millisecond)}Z`;
+      }
+      return `${core}Z`;
+    }
+
+    toIsoMs(): string {
+      return `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}T${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)}.${pad3(this.millisecond)}Z`;
+    }
+
+    toHttpDate(): string {
+      return `${weekdayName(this.weekday())}, ${pad2(this.day)} ${monthName(this.month)} ${pad4(this.year)} ${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)} GMT`;
+    }
+
+    addMs(deltaMs: number): DateTime {
+      return DateTime.fromMs(this.toMs() + deltaMs);
+    }
+
+    addSeconds(deltaSeconds: number): DateTime {
+      return this.addMs(deltaSeconds * 1000.0);
+    }
+
+    addDays(deltaDays: number): DateTime {
+      const whole = Math.trunc(deltaDays);
+      return this.addMs(whole * 86400000.0);
+    }
+
+    addMonths(deltaMonths: number): DateTime {
+      const whole = Math.trunc(deltaMonths) as i64;
+      const totalMonths = (this.year as i64) * 12 + ((this.month as i64) - 1) + whole;
+      const newYear = floorDiv(totalMonths, 12);
+      const newMonth = floorMod(totalMonths, 12) + 1;
+      const maxDay = DateTime.daysInMonth(newYear as number, newMonth as number);
+      const clampedDay = this.day > maxDay ? maxDay : this.day;
+      return new DateTime(
+        newYear as number,
+        newMonth as number,
+        clampedDay,
+        this.hour,
+        this.minute,
+        this.second,
+        this.millisecond,
+      );
+    }
+
+    addYears(deltaYears: number): DateTime {
+      return this.addMonths(Math.trunc(deltaYears) * 12.0);
+    }
+
+    dayOfYear(): number {
+      const cur = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+      const jan1 = daysFromCivil(this.year as i64, 1, 1);
+      return (cur - jan1 + 1) as number;
+    }
+
+    startOfDay(): DateTime {
+      return new DateTime(this.year, this.month, this.day, 0, 0, 0, 0);
+    }
+
+    inZone(tz: Zone): Zoned {
+      return Zoned.fromUtc(this, tz);
+    }
+  }
+
+  export class Zoned {
+    public year: number;
+    public month: number;
+    public day: number;
+    public hour: number;
+    public minute: number;
+    public second: number;
+    public millisecond: number;
+    public offsetSeconds: number;
+    public offsetMinutes: number;
+    public isDst: boolean;
+    public abbreviation: string;
+    public timeZoneName: string;
+    private utcMs: number;
+    private zone: Zone;
+
+    constructor(
+      year: number,
+      month: number,
+      day: number,
+      hour: number,
+      minute: number,
+      second: number,
+      millisecond: number,
+      offsetSeconds: number,
+      offsetMinutes: number,
+      isDst: boolean,
+      abbreviation: string,
+      timeZoneName: string,
+      utcMs: number,
+      own zone: Zone,
+    ) {
+      this.year = year;
+      this.month = month;
+      this.day = day;
+      this.hour = hour;
+      this.minute = minute;
+      this.second = second;
+      this.millisecond = millisecond;
+      this.offsetSeconds = offsetSeconds;
+      this.offsetMinutes = offsetMinutes;
+      this.isDst = isDst;
+      this.abbreviation = abbreviation;
+      this.timeZoneName = timeZoneName;
+      this.utcMs = utcMs;
+      this.zone = zone;
+    }
+
+    static fromMs(utcMs: number, tz: Zone): Zoned {
+      const utcSec = Math.floor(utcMs / 1000.0);
+      const info: Offset = tz.offsetAt(utcSec);
+      const localDt = DateTime.fromMs(utcMs + info.offsetSeconds * 1000.0);
+      return new Zoned(
+        localDt.year,
+        localDt.month,
+        localDt.day,
+        localDt.hour,
+        localDt.minute,
+        localDt.second,
+        localDt.millisecond,
+        info.offsetSeconds,
+        info.offsetMinutes,
+        info.isDst,
+        info.abbreviation,
+        tz.name.clone(),
+        utcMs,
+        tz.clone(),
+      );
+    }
+
+    static fromUtc(dt: DateTime, tz: Zone): Zoned {
+      return Zoned.fromMs(dt.toMs(), tz);
+    }
+
+    static now(tz: Zone): Zoned {
+      return Zoned.fromMs(nowMs(), tz);
+    }
+
+    static fromLocal(
+      tz: Zone,
+      year: number,
+      month: number,
+      day: number,
+      hour: number = 0,
+      minute: number = 0,
+      second: number = 0,
+      millisecond: number = 0,
+    ): Result<Zoned, DateTimeError> {
+      const wall = try DateTime.fromUtc(year, month, day, hour, minute, second, millisecond);
+      const wallMs = wall.toMs();
+      const wallSec = Math.floor(wallMs / 1000.0);
+      // Two-pass fixed-point resolves DST boundaries, preferring the earlier offset on fall-back.
+      const guess1 = tz.offsetAt(wallSec - 3600.0);
+      const utc1 = wallMs - guess1.offsetSeconds * 1000.0;
+      const info1 = tz.offsetAt(Math.floor(utc1 / 1000.0));
+      if (info1.offsetSeconds === guess1.offsetSeconds) {
+        return Ok(Zoned.fromMs(utc1, tz));
+      }
+      const utc2 = wallMs - info1.offsetSeconds * 1000.0;
+      return Ok(Zoned.fromMs(utc2, tz));
+    }
+
+    toUtc(): DateTime {
+      return DateTime.fromMs(this.utcMs);
+    }
+
+    toMs(): number {
+      return this.utcMs;
+    }
+
+    toSeconds(): number {
+      return Math.floor(this.utcMs / 1000.0);
+    }
+
+    weekday(): number {
+      const days = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+      return floorMod(days + 4, 7) as number;
+    }
+
+    dayOfYear(): number {
+      const cur = daysFromCivil(this.year as i64, this.month as i64, this.day as i64);
+      const jan1 = daysFromCivil(this.year as i64, 1, 1);
+      return (cur - jan1 + 1) as number;
+    }
+
+    startOfDay(): Zoned {
+      const res = Zoned.fromLocal(this.zone, this.year, this.month, this.day, 0, 0, 0, 0);
+      if (res.ok) {
+        return res.value;
+      }
+      return Zoned.fromMs(this.utcMs, this.zone);
+    }
+
+    inZone(tz: Zone): Zoned {
+      return Zoned.fromMs(this.utcMs, tz);
+    }
+
+    addMs(deltaMs: number): Zoned {
+      return Zoned.fromMs(this.utcMs + deltaMs, this.zone);
+    }
+
+    addSeconds(deltaSeconds: number): Zoned {
+      return this.addMs(deltaSeconds * 1000.0);
+    }
+
+    addDays(deltaDays: number): Zoned {
+      const local = new DateTime(
+        this.year,
+        this.month,
+        this.day,
+        this.hour,
+        this.minute,
+        this.second,
+        this.millisecond,
+      ).addDays(deltaDays);
+      const res = Zoned.fromLocal(
+        this.zone,
+        local.year,
+        local.month,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second,
+        local.millisecond,
+      );
+      return res.ok ? res.value : Zoned.fromMs(this.utcMs + Math.trunc(deltaDays) * 86400000.0, this.zone);
+    }
+
+    addMonths(deltaMonths: number): Zoned {
+      const local = new DateTime(
+        this.year,
+        this.month,
+        this.day,
+        this.hour,
+        this.minute,
+        this.second,
+        this.millisecond,
+      ).addMonths(deltaMonths);
+      const res = Zoned.fromLocal(
+        this.zone,
+        local.year,
+        local.month,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second,
+        local.millisecond,
+      );
+      return res.ok ? res.value : Zoned.fromMs(this.utcMs, this.zone);
+    }
+
+    addYears(deltaYears: number): Zoned {
+      return this.addMonths(Math.trunc(deltaYears) * 12.0);
+    }
+
+    toIso(): string {
+      const core = `${pad4(this.year)}-${pad2(this.month)}-${pad2(this.day)}T${pad2(this.hour)}:${pad2(this.minute)}:${pad2(this.second)}`;
+      const frac = this.millisecond !== 0 ? `.${pad3(this.millisecond)}` : "";
+      if (this.offsetSeconds === 0 && (this.timeZoneName === "UTC" || this.timeZoneName === "Etc/UTC")) {
+        return `${core}${frac}Z`;
+      }
+      return `${core}${frac}${formatOffsetIso(this.offsetSeconds)}`;
+    }
+
+    toIsoZoned(): string {
+      const base = this.toIso();
+      return `${base}[${this.timeZoneName}]`;
+    }
   }
 }

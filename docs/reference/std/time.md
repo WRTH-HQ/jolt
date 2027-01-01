@@ -1,21 +1,11 @@
 # Module `std/time`
 
-Wall-clock and monotonic clocks, async timers, deadlines, UTC `DateTime`, IANA `TimeZone` / `ZonedDateTime`, and cooperative cancellation (`AbortController`, `AbortSignal`). No dependency permission required.
+Wall-clock and monotonic clocks, async timers, deadlines, UTC `Time.DateTime`, IANA `Time.Zone` / `Time.Zoned`, and cooperative cancellation (`Abort.Controller`, `Abort.Signal`). No dependency permission required.
 
 ## Import
 
 ```ts
-import {
-  AbortController,
-  AbortSignal,
-  DateTime,
-  DateTimeError,
-  Time,
-  TimeZone,
-  TimeoutError,
-  ZoneOffset,
-  ZonedDateTime,
-} from "std/time";
+import { Abort, DateTimeError, Time, TimeoutError } from "std/time";
 ```
 
 ## Types & Errors
@@ -23,12 +13,12 @@ import {
 | Type | Fields / Description |
 | --- | --- |
 | `TimeoutError` | Implements `Error`; returned by `Time.timeout` when the deadline expires |
-| `DateTimeError` | Implements `Error`; returned by `DateTime.fromUtc`, `DateTime.parse`, and timezone lookups |
-| `ZoneOffset` | Timezone offset details (`offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`) |
+| `DateTimeError` | Implements `Error`; returned by `Time.DateTime.fromUtc`, `Time.DateTime.parse`, `Time.Zoned.fromLocal`, and timezone lookups |
+| `Time.Offset` | Timezone offset details (`offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`) |
 
-## Functions & Methods
+## `Time` namespace
 
-### `Time` namespace
+### Clocks & timers
 
 | Signature | Description |
 | --- | --- |
@@ -37,47 +27,47 @@ import {
 | `Time.sleep(milliseconds: number): Promise<void>` | Non-blocking async delay (`Time.sleep(0)` yields to other ready tasks) |
 | `Time.timeout<T>(milliseconds: number, task: Promise<T>): Promise<Result<T, TimeoutError>>` | Races `task` against deadline; cancels `task` on expiration |
 
-### `DateTime` (UTC)
+### `Time.DateTime` (UTC)
 
 Fields: `year`, `month` (1..12), `day` (1..31), `hour` (0..23), `minute` (0..59), `second` (0..59), `millisecond` (0..999).
 
 | Category | Members |
 | --- | --- |
-| Construction | `DateTime.now()`, `DateTime.fromMs(ms)`, `DateTime.fromSeconds(sec)`, `DateTime.fromUtc(y, m, d, h = 0, min = 0, s = 0, ms = 0): Result<DateTime, DateTimeError>`, `DateTime.parse(text): Result<DateTime, DateTimeError>` (RFC 3339 with `Z` or `±HH:MM`) |
+| Construction | `Time.DateTime.now()`, `Time.DateTime.fromMs(ms)`, `Time.DateTime.fromSeconds(sec)`, `Time.DateTime.fromUtc(y, m, d, h = 0, min = 0, s = 0, ms = 0): Result<Time.DateTime, DateTimeError>`, `Time.DateTime.parse(text): Result<Time.DateTime, DateTimeError>` (RFC 3339 with `Z` or `±HH:MM`) |
 | Formatting | `toIso()` (RFC 3339 UTC), `toIsoMs()` (always with ms), `toHttpDate()` (RFC 9110 IMF-fixdate) |
-| Inspection & arithmetic | `toMs()`, `toSeconds()`, `weekday()` (`0` = Sunday), `dayOfYear()` (1..366), `startOfDay()`, `addMs`, `addSeconds`, `addDays`, `addMonths`, `addYears`, `inZone(tz): ZonedDateTime` |
-| Calendar helpers | `DateTime.isLeapYear(year)`, `DateTime.daysInMonth(year, month)` |
+| Inspection & arithmetic | `toMs()`, `toSeconds()`, `weekday()` (`0` = Sunday), `dayOfYear()` (1..366), `startOfDay()`, `addMs`, `addSeconds`, `addDays`, `addMonths`, `addYears`, `inZone(tz): Time.Zoned` |
+| Calendar helpers | `Time.DateTime.isLeapYear(year)`, `Time.DateTime.daysInMonth(year, month)` |
 
-### `TimeZone` and `ZonedDateTime`
-
-| Type | Members |
-| --- | --- |
-| `TimeZone` | Constructors: `TimeZone.utc()`, `TimeZone.fixed(offsetMinutes, name?): Result<TimeZone, DateTimeError>`, `TimeZone.local()`, `TimeZone.named(ianaName): Result<TimeZone, DateTimeError>` (reads system IANA TZif v2/v3 from `$TZDIR` or `/usr/share/zoneinfo/` with POSIX TZ fallback). Instance: `name`, `offsetAt(utcSeconds): ZoneOffset`, `offsetSecondsAt(utcSeconds)`, `offsetMinutesAt(utcSeconds)`, `isDstAt(utcSeconds)`, `abbreviationAt(utcSeconds)` |
-| `ZonedDateTime` | Constructors: `ZonedDateTime.now(tz)`, `ZonedDateTime.fromMs(utcMs, tz)`, `ZonedDateTime.fromUtc(dt, tz)`, `ZonedDateTime.fromLocal(tz, y, m, d, h = 0, min = 0, s = 0, ms = 0): Result<ZonedDateTime, DateTimeError>`. Fields: `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`, `timeZoneName`. Methods: `toIso()` (`±HH:MM`), `toIsoZoned()` (`±HH:MM[Zone/Name]`), `toUtc(): DateTime`, `toMs()`, `toSeconds()`, `weekday()`, `dayOfYear()`, `startOfDay()`, `inZone(tz)`, `addMs`, `addSeconds`, `addDays`, `addMonths`, `addYears` |
-
-### `AbortController` and `AbortSignal`
-
-Both implement `[Symbol.dispose]()` to release their underlying handle on scope exit:
+### `Time.Zone` and `Time.Zoned`
 
 | Type | Members |
 | --- | --- |
-| `AbortController` | `new AbortController()`, `signal: AbortSignal`, `abort(reason: string = "aborted"): void` |
-| `AbortSignal` | `aborted: boolean`, `reason: string?`, `untilAborted(): Promise<void>` |
+| `Time.Zone` | Constructors: `Time.Zone.utc()`, `Time.Zone.fixed(offsetMinutes, name?): Result<Time.Zone, DateTimeError>`, `Time.Zone.local()`, `Time.Zone.named(ianaName): Result<Time.Zone, DateTimeError>` (reads system IANA TZif v2/v3 from `$TZDIR` or `/usr/share/zoneinfo/` with POSIX TZ fallback). Instance: `name`, `offsetAt(utcSeconds): Time.Offset`, `offsetSecondsAt(utcSeconds)`, `offsetMinutesAt(utcSeconds)`, `isDstAt(utcSeconds)`, `abbreviationAt(utcSeconds)` |
+| `Time.Zoned` | Constructors: `Time.Zoned.now(tz)`, `Time.Zoned.fromMs(utcMs, tz)`, `Time.Zoned.fromUtc(dt, tz)`, `Time.Zoned.fromLocal(tz, y, m, d, h = 0, min = 0, s = 0, ms = 0): Result<Time.Zoned, DateTimeError>`. Fields: `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`, `offsetSeconds`, `offsetMinutes`, `isDst`, `abbreviation`, `timeZoneName`. Methods: `toIso()` (`±HH:MM`), `toIsoZoned()` (`±HH:MM[Zone/Name]`), `toUtc(): Time.DateTime`, `toMs()`, `toSeconds()`, `weekday()`, `dayOfYear()`, `startOfDay()`, `inZone(tz)`, `addMs`, `addSeconds`, `addDays`, `addMonths`, `addYears` |
+
+## `Abort` namespace
+
+Both `Abort.Controller` and `Abort.Signal` implement `[Symbol.dispose]()` to release their underlying handle on scope exit:
+
+| Type | Members |
+| --- | --- |
+| `Abort.Controller` | `new Abort.Controller()`, `signal: Abort.Signal`, `abort(reason: string = "aborted"): void` |
+| `Abort.Signal` | `aborted: boolean`, `reason: string?`, `untilAborted(): Promise<void>` |
 
 ## Example
 
 ```ts
-import { AbortController, AbortSignal, DateTime, Time } from "std/time";
+import { Abort, Time } from "std/time";
 
-async function worker(signal: AbortSignal): Promise<void> {
+async function worker(signal: Abort.Signal): Promise<void> {
   await signal.untilAborted();
   console.log(`stopped: ${signal.reason ?? "unknown"}`);
 }
 
 async function main(): Promise<void> {
   const start = Time.monotonicMs();
-  const stamp = DateTime.now().toIso();
-  const controller = new AbortController();
+  const stamp = Time.DateTime.now().toIso();
+  const controller = new Abort.Controller();
   const task = worker(controller.signal);
 
   await Time.sleep(10);

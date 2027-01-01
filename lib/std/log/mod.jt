@@ -1,7 +1,7 @@
 import { Stderr } from "std/io";
 import { Env } from "std/os";
 import { stringFromBytes, stringToBytes } from "std/sys/libc";
-import { DateTime } from "std/time";
+import { Time } from "std/time";
 
 function escapeJsonString(text: string): string {
   const raw = stringToBytes(text);
@@ -165,7 +165,7 @@ export namespace Log {
     }
 
     formatEntry(level: Level, message: string, fields: Field[] = []): string {
-      const ts = DateTime.now().toIso();
+      const ts = Time.DateTime.now().toIso();
       const lbl = levelLabel(level);
       if (this.jsonMode) {
         const parts: string[] = [

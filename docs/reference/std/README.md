@@ -50,7 +50,7 @@ Application code may import any safe `std/*` module directly. Third-party depend
 | --- | --- | --- |
 | [`std/http`](http.md) | `net` | `Http`, `Request`, `Response`, `ResponseStream`, `Router`, `RouteContext`, `Cookie`, `Multipart`, `Static`, `Url`, `Ws`, `SseEvent`, `HttpError` |
 | [`std/net`](net.md) | `net` | `Dns`, `Tcp`, `Tls`, `Udp`, `Unix`, `NetError` |
-| [`std/time`](time.md) | None | `Time`, `DateTime`, `ZonedDateTime`, `TimeZone`, `AbortController`, `AbortSignal`, `TimeoutError`, `DateTimeError` |
+| [`std/time`](time.md) | None | `Time`, `Abort`, `TimeoutError`, `DateTimeError` |
 
 ### Math, memory, randomness, and testing
 

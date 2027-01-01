@@ -1,0 +1,119 @@
+export function floorDiv(a: i64, b: i64): i64 {
+  return Math.floor((a as number) / (b as number)) as i64;
+}
+
+export function floorMod(a: i64, b: i64): i64 {
+  return a - floorDiv(a, b) * b;
+}
+
+// Howard Hinnant's proleptic Gregorian calendar conversion (days since 1970-01-01).
+export function daysFromCivil(year: i64, month: i64, day: i64): i64 {
+  const y = month <= 2 ? year - 1 : year;
+  const era = floorDiv(y, 400);
+  const yoe = y - era * 400;
+  const mp = month > 2 ? month - 3 : month + 9;
+  const doy = floorDiv(153 * mp + 2, 5) + day - 1;
+  const doe = yoe * 365 + floorDiv(yoe, 4) - floorDiv(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+export type CivilDate = {
+  year: i64;
+  month: i64;
+  day: i64;
+};
+
+export function civilFromDays(zIn: i64): CivilDate {
+  const z = zIn + 719468;
+  const era = floorDiv(z, 146097);
+  const doe = z - era * 146097;
+  const yoe = floorDiv(doe - floorDiv(doe, 1460) + floorDiv(doe, 36524) - floorDiv(doe, 146096), 365);
+  const y = yoe + era * 400;
+  const doy = doe - (365 * yoe + floorDiv(yoe, 4) - floorDiv(yoe, 100));
+  const mp = floorDiv(5 * doy + 2, 153);
+  const d = doy - floorDiv(153 * mp + 2, 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  const year = m <= 2 ? y + 1 : y;
+  return { year, month: m, day: d };
+}
+
+export function pad2(n: number): string {
+  const v = Math.floor(n) as i64;
+  return v < 10 ? `0${v}` : `${v}`;
+}
+
+export function pad3(n: number): string {
+  const v = Math.floor(n) as i64;
+  if (v < 10) {
+    return `00${v}`;
+  }
+  if (v < 100) {
+    return `0${v}`;
+  }
+  return `${v}`;
+}
+
+export function pad4(n: number): string {
+  const v = Math.floor(n) as i64;
+  if (v < 0) {
+    const abs = -v;
+    if (abs < 10) { return `-000${abs}`; }
+    if (abs < 100) { return `-00${abs}`; }
+    if (abs < 1000) { return `-0${abs}`; }
+    return `-${abs}`;
+  }
+  if (v < 10) { return `000${v}`; }
+  if (v < 100) { return `00${v}`; }
+  if (v < 1000) { return `0${v}`; }
+  return `${v}`;
+}
+
+export function weekdayName(wd: number): string {
+  if (wd === 0) { return "Sun"; }
+  if (wd === 1) { return "Mon"; }
+  if (wd === 2) { return "Tue"; }
+  if (wd === 3) { return "Wed"; }
+  if (wd === 4) { return "Thu"; }
+  if (wd === 5) { return "Fri"; }
+  return "Sat";
+}
+
+export function monthName(m: number): string {
+  if (m === 1) { return "Jan"; }
+  if (m === 2) { return "Feb"; }
+  if (m === 3) { return "Mar"; }
+  if (m === 4) { return "Apr"; }
+  if (m === 5) { return "May"; }
+  if (m === 6) { return "Jun"; }
+  if (m === 7) { return "Jul"; }
+  if (m === 8) { return "Aug"; }
+  if (m === 9) { return "Sep"; }
+  if (m === 10) { return "Oct"; }
+  if (m === 11) { return "Nov"; }
+  return "Dec";
+}
+
+export function parseDigits(bytes: Bytes, start: usize, count: usize): i64 {
+  if (start + count > (bytes.length as usize)) {
+    return -1;
+  }
+  let acc: i64 = 0;
+  for (let i: usize = 0; i < count; i += 1) {
+    const b = bytes[start + i];
+    if (b < 48 || b > 57) {
+      return -1;
+    }
+    acc = acc * 10 + ((b - 48) as i64);
+  }
+  return acc;
+}
+
+export function formatOffsetIso(offsetSeconds: number): string {
+  const totalSec = Math.trunc(offsetSeconds) as i32;
+  const sign = totalSec < 0 ? "-" : "+";
+  const absSec = totalSec < 0 ? -totalSec : totalSec;
+  const hh = Math.floor((absSec as number) / 3600.0) as i32;
+  const rem = absSec - hh * 3600;
+  const mm = Math.floor((rem as number) / 60.0) as i32;
+  return `${sign}${pad2(hh as number)}:${pad2(mm as number)}`;
+}

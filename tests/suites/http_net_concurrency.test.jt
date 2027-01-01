@@ -14,7 +14,7 @@ import { Utf8 } from "std/io";
 import { Dns, Unix } from "std/net";
 import { Os } from "std/os";
 import { Assert, describe, test, testAsync } from "std/test";
-import { AbortController, Time } from "std/time";
+import { Abort, Time } from "std/time";
 
 describe("HTTP Multipart, Static, Router, and Cookie anomalies", () => {
   test("Multipart rejects malformed inputs and preserves binary bytes", () => {
@@ -176,7 +176,7 @@ async function runConcurrencyStress(): Promise<void> {
   const timedOut = await Time.timeout(20, Time.sleep(500));
   Assert.isErr(timedOut, "sleep(500) under timeout(20) must time out");
 
-  const ac = new AbortController();
+  const ac = new Abort.Controller();
   const sig = ac.signal;
   ac.abort("done");
   Assert.ok(sig.aborted);

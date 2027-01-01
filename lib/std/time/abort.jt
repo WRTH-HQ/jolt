@@ -6,54 +6,56 @@ declare function jolt_abort_aborted(handle: usize): boolean;
 declare function jolt_abort_reason(handle: usize): string?;
 declare function jolt_abort_wait(handle: usize): Promise<void>;
 
-export class AbortSignal {
-  private handle: usize;
+export namespace Abort {
+  export class Signal {
+    private handle: usize;
 
-  constructor(handle: usize) {
-    this.handle = handle;
-  }
+    constructor(handle: usize) {
+      this.handle = handle;
+    }
 
-  get aborted(): boolean {
-    return jolt_abort_aborted(this.handle);
-  }
+    get aborted(): boolean {
+      return jolt_abort_aborted(this.handle);
+    }
 
-  get reason(): string? {
-    return jolt_abort_reason(this.handle);
-  }
+    get reason(): string? {
+      return jolt_abort_reason(this.handle);
+    }
 
-  untilAborted(): Promise<void> {
-    return jolt_abort_wait(this.handle);
-  }
+    untilAborted(): Promise<void> {
+      return jolt_abort_wait(this.handle);
+    }
 
-  [Symbol.dispose](): void {
-    if (this.handle !== 0) {
-      const h = this.handle;
-      this.handle = 0;
-      jolt_abort_release(h);
+    [Symbol.dispose](): void {
+      if (this.handle !== 0) {
+        const h = this.handle;
+        this.handle = 0;
+        jolt_abort_release(h);
+      }
     }
   }
-}
 
-export class AbortController {
-  private handle: usize;
+  export class Controller {
+    private handle: usize;
 
-  constructor() {
-    this.handle = jolt_abort_new();
-  }
+    constructor() {
+      this.handle = jolt_abort_new();
+    }
 
-  get signal(): AbortSignal {
-    return new AbortSignal(jolt_abort_retain(this.handle));
-  }
+    get signal(): Signal {
+      return new Signal(jolt_abort_retain(this.handle));
+    }
 
-  abort(reason: string = "aborted"): void {
-    jolt_abort_trigger(this.handle, reason);
-  }
+    abort(reason: string = "aborted"): void {
+      jolt_abort_trigger(this.handle, reason);
+    }
 
-  [Symbol.dispose](): void {
-    if (this.handle !== 0) {
-      const h = this.handle;
-      this.handle = 0;
-      jolt_abort_release(h);
+    [Symbol.dispose](): void {
+      if (this.handle !== 0) {
+        const h = this.handle;
+        this.handle = 0;
+        jolt_abort_release(h);
+      }
     }
   }
 }

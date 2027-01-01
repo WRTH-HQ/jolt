@@ -4,7 +4,7 @@ import { Pointer } from "std/mem";
 import { Tls } from "std/net/tls";
 import { NetError, TcpConn, tcpReadNow, tcpWaitReadable, tcpWaitReadableAbortable } from "std/net/tcp";
 import { bytesAppendPtr, bytesAppendString, stringToBytes } from "std/sys/libc";
-import { AbortSignal } from "std/time";
+import { Abort } from "std/time";
 import { HpackDecoder, HpackHeader, hpackEncode } from "std/http/hpack";
 import {
   FetchOptions,
@@ -1886,7 +1886,7 @@ async function waitH2Reply(ch: Channel<H2ServerReply>): Promise<H2ServerEvent> {
   return { kind: "reply", chunk: null, reply: r };
 }
 
-async function waitH2Abort(signal: AbortSignal): Promise<H2ServerEvent> {
+async function waitH2Abort(signal: Abort.Signal): Promise<H2ServerEvent> {
   await signal.untilAborted();
   return { kind: "abort", chunk: null, reply: null };
 }
@@ -1934,7 +1934,7 @@ export async function handleH2ServerConnection(
   tcp: TcpConn?,
   tls: Tls.Stream?,
   initial: Bytes,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   stopHandle: usize,
   handler: (req: Request) => Response,
 ): Promise<void> {
@@ -2154,7 +2154,7 @@ export async function handleH2ServerConnectionAsync(
   tcp: TcpConn?,
   tls: Tls.Stream?,
   initial: Bytes,
-  signal: AbortSignal,
+  signal: Abort.Signal,
   handler: (req: Request) => Promise<Response>,
 ): Promise<void> {
   const buf = sliceBytes(initial, 24, initial.length as usize);
