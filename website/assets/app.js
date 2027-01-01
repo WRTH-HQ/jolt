@@ -496,6 +496,7 @@
     const nameEl = document.getElementById("exp-name");
     const metaEl = document.getElementById("exp-meta");
     const descEl = document.getElementById("exp-desc");
+    const sourcesEl = document.getElementById("exp-sources");
     const barLabelEl = document.getElementById("exp-bar-label");
     const barSummaryEl = document.getElementById("exp-bar-summary");
     const barsEl = document.getElementById("exp-bars");
@@ -561,6 +562,22 @@
       nameEl.textContent = w.id;
       metaEl.textContent = w.tier;
       descEl.textContent = w.description;
+      if (sourcesEl) {
+        const prefix = w.tier + "_";
+        const slug = w.id.startsWith(prefix) ? w.id.slice(prefix.length) : w.id;
+        const base = "https://github.com/WRTH-HQ/jolt/blob/main/bench/" + encodeURIComponent(w.tier) + "/" + encodeURIComponent(slug) + "/" + encodeURIComponent(slug);
+        const langs = [
+          ["Jolt", "jt"],
+          ["C", "c"],
+          ["Rust", "rs"],
+          ["Go", "go"],
+        ];
+        sourcesEl.innerHTML =
+          '<span class="explorer-sources-label">Source:</span> ' +
+          langs
+            .map(([label, ext]) => '<a href="' + base + "." + ext + '" target="_blank" rel="noopener noreferrer">' + label + "</a>")
+            .join(" · ");
+      }
 
       const isRam = activeMetric === "ram";
       const key = isRam ? "ram_mb" : "time_ms";
