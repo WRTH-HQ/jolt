@@ -1,3 +1,5 @@
+![Jolt for Visual Studio Code](banner.jpg)
+
 # Jolt for Visual Studio Code
 
 Syntax highlighting, Language Server (`jolt lsp`), tasks, and DWARF debugging support for `.jt` files:
